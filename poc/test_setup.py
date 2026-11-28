@@ -14,6 +14,8 @@ import unittest
 import tangle
 
 PROJECT = Path(tangle.__file__).resolve().parent.parent
+SIGN_IN_ENTRY = ("Library/LaunchAgents/org.tangle.recorder.plist" if sys.platform == "darwin"
+                 else ".config/autostart/org.tangle.recorder.desktop")
 
 
 @unittest.skipIf(sys.platform == "win32", "uses POSIX stand-in commands")
@@ -113,7 +115,7 @@ class SetupTests(unittest.TestCase):
             self.assertNotIn("__TANDEM", text)
         self.assertIn("hooks:\n  pre_llm_call:", hermes.read_text())
         self.assertIn("--install-extension", self.calls.read_text())
-        self.assertTrue((self.home / ".config/autostart/org.tangle.recorder.desktop").exists())
+        self.assertTrue((self.home / SIGN_IN_ENTRY).exists())
 
         again = self.cli("setup", "--yes")
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
@@ -145,7 +147,7 @@ class SetupTests(unittest.TestCase):
         self.assertFalse((self.home / ".omp/agent/extensions/tandem.ts").exists())
         self.assertEqual(hermes.read_text(), hermes_text)
         self.assertEqual(waka.read_text(), waka_text)
-        self.assertFalse((self.home / ".config/autostart/org.tangle.recorder.desktop").exists())
+        self.assertFalse((self.home / SIGN_IN_ENTRY).exists())
         self.assertFalse((self.data / "app").exists())
         self.assertTrue((self.data / "state/tangle.sqlite3").exists())
         # A harness that still holds the old command is never blocked by it.

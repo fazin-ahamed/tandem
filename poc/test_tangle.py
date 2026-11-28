@@ -229,6 +229,8 @@ class RecorderTests(unittest.TestCase):
         with closing(tangle.connect(self.state)) as db:
             self.token, _ = tangle.settings(db)
         self.server = tangle.Recorder(self.state, 0)
+        # Fixtures use fixed past dates. The background cleanup deletes them if it runs during a slow test.
+        self.server.next_purge = float("inf")
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
