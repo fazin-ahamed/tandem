@@ -3,9 +3,9 @@ name: ply
 
 on:
   push:
-    paths: ["ply/**", "ply-redteam/**", "phase0/**", "web/**", "docs/**"]
+    paths: ["ply/**", "ply-redteam/**", "phase0/**", "web/**", "docs/**", ".github/workflows/ply.yml"]
   pull_request:
-    paths: ["ply/**", "ply-redteam/**", "phase0/**", "web/**", "docs/**"]
+    paths: ["ply/**", "ply-redteam/**", "phase0/**", "web/**", "docs/**", ".github/workflows/ply.yml"]
 
 permissions:
   contents: read
@@ -16,6 +16,7 @@ env:
 jobs:
   rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -31,6 +32,7 @@ jobs:
 
   python-and-models:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,6 +47,7 @@ jobs:
 
   browser-and-postgres:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17-alpine
@@ -73,4 +76,6 @@ jobs:
       - run: python -m http.server 8765 --bind 127.0.0.1 &
       - run: npm install --prefix /tmp/ply-hallmark puppeteer-core --no-package-lock --no-audit --no-fund
       - run: npm exec --prefix /tmp/ply-hallmark -- puppeteer browsers install chrome-headless-shell
+      # Ubuntu 24.04 blocks the user namespaces Chrome's own sandbox needs. This runner is thrown away afterwards.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: PLY_PUPPETEER=/tmp/ply-hallmark/node_modules/puppeteer-core CHROME_PATH="$(find ~/.cache/puppeteer/chrome-headless-shell -type f -name chrome-headless-shell | head -1)" node --test web/test_browser.cjs web/test_review_browser.cjs
