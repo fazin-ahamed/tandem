@@ -168,6 +168,7 @@ test("connects to the local recorder without a pasted code, and stays off after 
       tasks: { onDidEndTaskProcess: () => disposable }, TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2 } },
     "node:fs": { readFileSync: file => { if (!(file in files)) throw new Error("missing"); return files[file]; } },
     "node:os": { homedir: () => "/home/me" },
+    "node:path": require("node:path").posix, // the fake machine is Linux, even when the test runs on Windows
     "node:http": { request(options, receive) {
       const request = new EventEmitter();
       request.end = () => {
