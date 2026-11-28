@@ -37,9 +37,10 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libwayland-dev wayland-protocols
+          sudo apt-get install --no-install-recommends -y libwayland-dev
           mkdir -p build/wayland
-          protocol=/usr/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml
+          # Pinned copy from wayland-protocols 1.41. The helper needs version 2, newer than Ubuntu ships.
+          protocol=poc/ext-idle-notify-v1.xml
           wayland-scanner client-header "$protocol" build/wayland/ext-idle-notify-v1.h
           wayland-scanner private-code "$protocol" build/wayland/ext-idle-notify-v1.c
           cc -O2 -fPIC -shared -Ibuild/wayland poc/tangle_idle.c build/wayland/ext-idle-notify-v1.c -lwayland-client -o poc/tangle-idle.so
@@ -55,7 +56,7 @@ jobs:
       - name: Archive corresponding recorder source
         shell: bash
         run: |
-          tar -czf dist/tangle-source.tar.gz LICENSE README.md Tangle_Dashboard.html setup.sh setup.ps1 poc/*.py poc/adapters poc/dashboard.js poc/README.md poc/tangle_idle.c poc/vscode/{extension.cjs,package.json,README.md,test_extension.cjs} .github/workflows/build.yml
+          tar -czf dist/tangle-source.tar.gz LICENSE README.md Tangle_Dashboard.html setup.sh setup.ps1 poc/*.py poc/adapters poc/dashboard.js poc/README.md poc/tangle_idle.c poc/ext-idle-notify-v1.xml poc/vscode/{extension.cjs,package.json,README.md,test_extension.cjs} .github/workflows/build.yml
       - uses: actions/upload-artifact@v4
         with:
           name: tangle-${{ matrix.os }}

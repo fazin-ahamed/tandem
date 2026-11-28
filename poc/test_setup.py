@@ -31,9 +31,10 @@ class SetupTests(unittest.TestCase):
             self.stub(name, "exit 0")
         self.stub("code", f'echo "$@" >> "{self.calls}"; [ "$1" = --list-extensions ] && echo tangle.tangle-recorder; exit 0')
         # Only the stand-ins are on PATH, so no real editor or agent on this machine is touched. (/bin is /usr/bin here.)
-        self.env = {"HOME": str(self.home), "PATH": str(self.bin),
-                    "XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_DATA_HOME": str(self.home / ".local/share")}
         self.data = self.home / ".local/share/tandem"
+        # TANDEM_HOME pins the data folder, which otherwise differs between Linux and macOS.
+        self.env = {"HOME": str(self.home), "PATH": str(self.bin), "TANDEM_HOME": str(self.data),
+                    "XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_DATA_HOME": str(self.home / ".local/share")}
         self.addCleanup(self.cli, "uninstall", "--yes")
 
     def stub(self, name, body):
@@ -44,8 +45,12 @@ class SetupTests(unittest.TestCase):
     def cli(self, *arguments):
         script = self.data / "app/poc/tandem.py"
         script = script if script.exists() and arguments[0] != "setup" else PROJECT / "poc/tandem.py"
-        return subprocess.run([sys.executable, str(script), *arguments], env=self.env, capture_output=True,
+        done = subprocess.run([sys.executable, str(script), *arguments], env=self.env, capture_output=True,
                               text=True, timeout=120, stdin=subprocess.DEVNULL)
+        log = self.data / "state/recorder.log"
+        if done.returncode and log.is_file():
+            done.stdout += f"\nrecorder.log:\n{log.read_text(encoding='utf-8', errors='replace')[-2000:]}"
+        return done
 
     def write(self, relative, text, mode=None):
         path = self.home / relative

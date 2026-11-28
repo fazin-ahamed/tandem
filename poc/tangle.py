@@ -18,6 +18,7 @@ from operator import attrgetter, itemgetter
 from pathlib import Path
 import re
 from secrets import token_urlsafe
+from socketserver import TCPServer
 import sqlite3
 import sys
 from tempfile import NamedTemporaryFile, gettempdir
@@ -1244,6 +1245,12 @@ class Ingest(BaseHTTPRequestHandler):
 
 class Recorder(ThreadingHTTPServer):
     daemon_threads = False
+
+    def server_bind(self):
+        # HTTPServer.server_bind looks up this machine's name, which nothing here uses and which can take
+        # half a minute on macOS. Setup would give up before the recorder answered.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def __init__(self, state, port):
         with closing(connect(state)) as db:

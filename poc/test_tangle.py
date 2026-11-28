@@ -403,6 +403,8 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(len({row[3] for row in rows}), 1)
 
     def test_dual_wire_shapes_retry_and_privacy(self):
+        # A CI machine gets no keyboard input, so its real idle time would drop the prompt.
+        self.server.input_idle_ms = lambda: 0
         endpoint = tangle.HEARTBEATS
         event = {"time": tangle.now_ms() / 1000, "type": "file", "entity": str(self.filename)}
         self.assertEqual(self.post(tangle.HOOK_ACTIVITY + "claude", {
