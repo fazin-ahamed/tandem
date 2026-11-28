@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: ply
+
+on:
+  push:
+    paths: ["ply/**", "ply-redteam/**", "phase0/**", "web/**", "docs/**"]
+  pull_request:
+    paths: ["ply/**", "ply-redteam/**", "phase0/**", "web/**", "docs/**"]
+
+permissions:
+  contents: read
+
+env:
+  OPENSSL_NO_VENDOR: 1
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --manifest-path ply/Cargo.toml
+      - run: cargo test --locked --manifest-path ply-redteam/Cargo.toml
+      - run: cargo test --locked --manifest-path phase0/kairos-replay/Cargo.toml
+      - run: cargo run --locked --manifest-path ply-redteam/Cargo.toml -- --seed 20261127 --scenarios 100 --output docs/redteam-report.json
+      - run: cargo build --locked --release --manifest-path ply/Cargo.toml --bin ply --bin ply_bench
+      - run: ./ply/target/release/ply_bench > docs/resource-report.json
+
+  python-and-models:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m unittest phase0.test_baselines phase0.test_evaluate -v
+      - run: node --test web/test_model.cjs web/test_review_model.cjs
+      - run: node --check web/app.js web/model.js web/review.js web/review-model.js
+
+  browser-and-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: synthetic-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --manifest-path ply/Cargo.toml --bin ply
+      - run: PLY_TEST_DATABASE_URL='postgres://postgres:synthetic-only@127.0.0.1:55432/postgres?sslmode=disable' cargo test --locked --manifest-path ply/Cargo.toml --test server
+      - run: ./ply/target/debug/ply keygen ci-service-server /tmp/ply-service.json
+      - run: PLY_ADMIN_TOKEN=synthetic-administrator-token-32-characters ./ply/target/debug/ply serve 'postgres://postgres:synthetic-only@127.0.0.1:55432/postgres?sslmode=disable' synthetic-bootstrap-token-32-characters 'http://127.0.0.1:8765' '127.0.0.1:18987' /tmp/ply-service.json &
+      - run: python -m http.server 8765 --bind 127.0.0.1 &
+      - run: npm install --prefix /tmp/ply-hallmark puppeteer-core --no-package-lock --no-audit --no-fund
+      - run: npm exec --prefix /tmp/ply-hallmark -- puppeteer browsers install chrome-headless-shell
+      - run: PLY_PUPPETEER=/tmp/ply-hallmark/node_modules/puppeteer-core CHROME_PATH="$(find ~/.cache/puppeteer/chrome-headless-shell -type f -name chrome-headless-shell | head -1)" node --test web/test_browser.cjs web/test_review_browser.cjs

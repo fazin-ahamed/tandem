@@ -1,0 +1,10 @@
+[package]
+name = "ply-kairos-replay"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+kairos-core = { git = "https://github.com/hackclub/kairos.git", rev = "088920197f5b08ea687ee98a5dc3925ca2a14b36" }
+serde_json = { version = "=1.0.151", features = ["float_roundtrip"] }

@@ -1,0 +1,35 @@
+{
+  "name": "tangle-recorder",
+  "displayName": "Tandem Recorder",
+  "description": "Send project-scoped editor activity to your local Tandem recorder.",
+  "version": "0.5.0",
+  "publisher": "tangle",
+  "license": "AGPL-3.0-only",
+  "files": ["extension.cjs", "LICENSE"],
+  "categories": ["Other"],
+  "engines": { "vscode": "^1.85.0" },
+  "main": "./extension.cjs",
+  "extensionKind": ["ui"],
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Tandem",
+      "properties": {
+        "tandem.projectSignals": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Use focused editor scrolling to estimate reading time and count build/test task exits on this device for tracked folders. Task counts stay local. Inferred time can sync with paired projects."
+        }
+      }
+    },
+    "commands": [
+      { "command": "tangle.connect", "title": "Tandem: Connect Recorder" },
+      { "command": "tangle.disconnect", "title": "Tandem: Disconnect Recorder" }
+    ]
+  }
+}

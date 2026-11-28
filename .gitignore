@@ -1,0 +1,27 @@
+/tangle-state/
+/tandem-state/
+/tangle-deletion-journal/
+/tangle-server
+/build/
+/dist/
+/poc/vscode/*.vsix
+__pycache__/
+*.py[cod]
+*.spec
+*.sqlite3*
+/phase0/kairos-replay/target/
+.env
+.env.*
+
+# Rust build output
+target/
+# Local agent and design-tool working folders
+/.claude/
+/graphify-out/
+/.hallmark/
+/.taste-skill/
+/.superdesign/
+# Local archives
+/ply-design-system.zip
+# setup.sh installs the editor extension from this package, so a clone needs it
+!/poc/vscode/tangle-recorder.vsix

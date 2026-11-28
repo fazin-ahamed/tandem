@@ -1,0 +1,15 @@
+# Tandem Recorder
+
+`./setup.sh` (or `setup.ps1`) installs this extension into VS Code, VSCodium, Cursor, Windsurf and other VS Code editors it finds. It connects to the recorder on this computer by itself. Work in any git project and the time appears on your dashboard.
+
+To connect by hand, for example to a recorder with a custom data folder, copy the editor code from **Connect VS Code** in your dashboard. Then run **Tandem: Connect Recorder** from the Command Palette.
+
+The extension reports spaced keyboard or mouse cursor movements in focused local project files to the recorder on this device. While a focused local editor remains open, it also asks the recorder every 10 seconds for a local input sample. The recorder stores a presence observation only when the operating system reports input idle for no more than 30 seconds. Presence can support an existing editor heartbeat interval; it adds no time by itself. Missing or unavailable input APIs produce no presence. Switching workspace folders starts a new tracking period, even in the same window. The extension sends the file path for local project matching. File contents, selection ranges, keystrokes, window titles, and process data stay in the editor or operating system. The recorder drops the file path after matching.
+
+The extension reads the recorder's `editor.code` file, which only your user account can read. A pasted code is saved in the editor's local secret storage. **Tandem: Disconnect Recorder** stops reporting until you connect again.
+
+Install version 0.5.0 from the current recorder bundle. When you return to the editor, the next activity carries a new random marker so the recorder can keep the two periods separate. The marker remains on your device.
+
+**Tandem: Project Signals** in VS Code User Settings is off by default. Enable it to estimate reading between nearby changes in the visible part of a focused editor, and count success or failure for folder-scoped build and test tasks. Paths go only to the recorder on this device for project matching. Commands, output, task names and visible line ranges stay in the editor. Inferred time can sync for paired projects. Task counts stay on this device and add zero elapsed time.
+
+The Tandem recorder distribution includes corresponding source and the GNU AGPLv3 license. See `source/poc/vscode/` in the Windows ZIP or `poc/vscode/` in the source distribution.

@@ -1,0 +1,14 @@
+{
+  "searched": true,
+  "date": "2026-11-27",
+  "queries": [
+    {
+      "query": "\"Epoch\" time tracking app for developers",
+      "result": "Rejected: github.com/Mirello-dev/Epoch is a self-hosted coding-time tracker."
+    },
+    {
+      "query": "\"Tandem\" time tracking app for developers",
+      "result": "Chosen: no developer time tracker named Tandem in the results. The .domain and trademarks were not checked."
+    }
+  ]
+}

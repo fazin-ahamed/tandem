@@ -1,0 +1,58 @@
+// Managed by tandem setup. SPDX-License-Identifier: AGPL-3.0-only
+// For opencode (and Kilo). Reports your prompts and when a session goes busy or idle, so Tandem can count your time.
+// It sends the session id and project folder to the local recorder, never prompts, replies or code.
+import { spawn } from "node:child_process";
+
+const COMMAND = __TANDEM_COMMAND__;
+
+export const TandemPlugin = async ({ directory, client }) => {
+  const busy = new Set();
+  const subagents = new Map();
+  let queue = Promise.resolve();
+
+  // The task tool runs subagents as child sessions. Only your own sessions count.
+  const isSubagent = async id => {
+    if (!subagents.has(id)) {
+      let parent;
+      try {
+        parent = (await client.session.get({ path: { id } }))?.data?.parentID;
+      } catch {}
+      subagents.set(id, Boolean(parent));
+    }
+    return subagents.get(id);
+  };
+
+  const send = payload => {
+    const child = spawn(COMMAND[0], COMMAND.slice(1), { detached: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+    child.on("error", () => {});
+    child.stdin.on("error", () => {});
+    child.stdin.end(JSON.stringify(payload));
+    child.unref();
+  };
+
+  // Reports leave in order and never make opencode wait.
+  const report = (event, id) => {
+    queue = queue.then(async () => {
+      if (!(await isSubagent(id))) send({ event, session_id: id, cwd: directory });
+    }).catch(() => {});
+  };
+
+  return {
+    "chat.message": async (input, output) => {
+      const parts = output?.parts ?? [];
+      // Compaction and other automatic follow-ups send only synthetic parts.
+      if (input?.sessionID && !(parts.length && parts.every(part => part.synthetic))) report("prompt", input.sessionID);
+    },
+    event: async ({ event }) => {
+      if (event?.type !== "session.status") return;
+      const { sessionID, status } = event.properties ?? {};
+      if (!sessionID) return;
+      if (status?.type === "idle") {
+        if (busy.delete(sessionID)) report("stop", sessionID);
+      } else if (!busy.has(sessionID)) {
+        busy.add(sessionID);
+        report("start", sessionID);
+      }
+    },
+  };
+};

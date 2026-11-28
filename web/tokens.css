@@ -1,0 +1,121 @@
+@font-face {
+  font-family: "Departure Mono";
+  src: url("./fonts/DepartureMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("./fonts/bricolage-grotesque-latin.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  color-scheme: dark;
+  --ground: #0A0A09;
+  --raised: #141412;
+  --rule: #2E2E29;
+  --rule-strong: #5E5E56;
+  --ink: #EDEDE6;
+  --ink-soft: #A3A398;
+  --steel: #8E9AAA;
+  --lime: #C8FF2E;
+  --on-lime: #0A0A09;
+  --flag: #FF7A59;
+
+  --color-paper: var(--ground);
+  --color-paper-2: var(--raised);
+  --color-paper-3: var(--rule);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-soft);
+  --color-muted: var(--ink-soft);
+  --color-rule: var(--rule);
+  --color-accent: var(--lime);
+  --color-accent-ink: var(--on-lime);
+  --color-focus: var(--lime);
+  --color-error: var(--flag);
+  --color-success: var(--ink);
+
+  --font-pixel: "Departure Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --font-display: "Bricolage Grotesque", system-ui, "Segoe UI", sans-serif;
+  --font-body: var(--font-display);
+  --font-outlier: var(--font-pixel);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 11px;
+  --space-4: 22px;
+  --space-5: 33px;
+  --space-6: 44px;
+  --space-7: 66px;
+  --space-3xs: 2px;
+  --space-2xs: var(--space-1);
+  --space-xs: var(--space-2);
+  --space-sm: var(--space-3);
+  --space-md: var(--space-4);
+  --space-lg: var(--space-5);
+  --space-xl: var(--space-6);
+  --space-2xl: var(--space-7);
+  --space-3xl: 132px;
+  --space-4xl: 176px;
+
+  --text-label: 11px;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.2rem;
+  --text-xl: 1.44rem;
+  --text-2xl: 1.728rem;
+  --text-3xl: 2.074rem;
+  --text-display-s: 1.44rem;
+  --text-display: 1.728rem;
+  --text-section: 1.2rem;
+  --text-title: 1rem;
+  --text-lead: 1rem;
+  --text-numeral-md: 22px;
+  --text-numeral-lg: 66px;
+  --text-numeral-mobile: 88px;
+  --text-numeral-xl: 132px;
+  --text-sentence: 33px;
+
+  --container: 1180px;
+  --gutter: var(--space-4);
+  --gap-columns: var(--space-5);
+  --section-gap-s: var(--space-6);
+  --section-gap: var(--space-7);
+  --section-gap-l: var(--space-3xl);
+  --control-height: 40px;
+  --control-height-coarse: 44px;
+  --border-thin: 1px;
+  --border-strong: 2px;
+  --px-unit: 4px;
+  --type-unit: 11px;
+  --checker-size: 8px;
+
+  --radius-none: 0;
+  --radius-card: 0;
+  --radius-pill: 0;
+  --radius-input: 0;
+  --rule-hair: var(--border-thin);
+  --shadow-card: none;
+  --shadow-focus: 0 0 0 3px #0A0A09, 0 0 0 6px #C8FF2E;
+  --tracking-display: -0.02em;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+}

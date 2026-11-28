@@ -1,0 +1,94 @@
+name: Verify and package
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recorder:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m unittest discover -s poc -v
+      - run: node --test poc/vscode/test_extension.cjs
+      - name: Package the editor extension
+        shell: bash
+        run: |
+          mkdir -p build/vscode
+          cp poc/vscode/{package.json,extension.cjs,README.md} LICENSE build/vscode/
+          cd build/vscode
+          npx --yes @vscode/vsce@3.7.1 package --no-dependencies --allow-missing-repository --out ../../poc/vscode/tangle-recorder.vsix
+      - name: Build the Linux input helper
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libwayland-dev wayland-protocols
+          mkdir -p build/wayland
+          protocol=/usr/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml
+          wayland-scanner client-header "$protocol" build/wayland/ext-idle-notify-v1.h
+          wayland-scanner private-code "$protocol" build/wayland/ext-idle-notify-v1.c
+          cc -O2 -fPIC -shared -Ibuild/wayland poc/tangle_idle.c build/wayland/ext-idle-notify-v1.c -lwayland-client -o poc/tangle-idle.so
+      - run: python -m pip install pyinstaller==6.17.0
+      - name: Package the recorder
+        shell: bash
+        run: |
+          platform=()
+          if [ "$RUNNER_OS" = Linux ]; then platform=(--add-data 'poc/tangle-idle.so:.'); fi
+          python -m PyInstaller --noconfirm --onedir --name tangle --add-data 'Tangle_Dashboard.html:.' --add-data 'poc/dashboard.js:poc' --add-data 'poc/vscode/tangle-recorder.vsix:poc/vscode' --add-data 'poc/adapters:poc/adapters' "${platform[@]}" poc/tangle.py
+      - name: Smoke-test the packaged recorder
+        run: python poc/smoke_bundle.py
+      - name: Archive corresponding recorder source
+        shell: bash
+        run: |
+          tar -czf dist/tangle-source.tar.gz LICENSE README.md Tangle_Dashboard.html setup.sh setup.ps1 poc/*.py poc/adapters poc/dashboard.js poc/README.md poc/tangle_idle.c poc/vscode/{extension.cjs,package.json,README.md,test_extension.cjs} .github/workflows/build.yml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tangle-${{ matrix.os }}
+          path: |
+            dist/tangle/
+            dist/tangle-source.tar.gz
+            poc/README.md
+            LICENSE
+
+  service:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 2s
+          --health-retries 8
+    env:
+      TANGLE_TEST_DATABASE_URL: postgres://postgres:fixture@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: go test -race -v ./...
+        working-directory: server
+      - run: go vet ./...
+        working-directory: server
+      - run: docker build -f server/Dockerfile -t tangle-test .

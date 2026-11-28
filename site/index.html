@@ -1,0 +1,237 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en" data-type="software">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tandem: AI time tracking for builders</title>
+<meta name="description" content="Tandem tracks the time you spend building with AI agents. Your time counts. Runs your agent does alone are left out.">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Tandem: AI time tracking for builders">
+<meta property="og:description" content="Free time tracking for building with AI agents. Your time counts, solo agent runs don’t.">
+<meta property="og:image" content="share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1b46d6">
+<!-- canonical: add once the site has its domain -->
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/moments/pinned-chapters/moment.css">
+<link rel="stylesheet" href="styles.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/pinned-chapters/moment.js">
+<script>document.documentElement.classList.add('js3d');setTimeout(()=>{if(!document.querySelector('.has-3d'))document.documentElement.classList.remove('js3d')},2000)</script>
+<script type="module" src="nav.js"></script>
+<script type="module" src="hero3d.js"></script>
+<script type="module" src="modes.js"></script>
+<script type="module" src="assets/moments/moments.js"></script>
+</head>
+<body>
+<!-- type: software. Hand-built to the user's Hack Club Orchard reference; no deal for hero, nav or colour.
+     moments: pinned-chapters on #counting (dealt, seed a7e5ac06) -->
+<svg width="0" height="0" class="defs" aria-hidden="true">
+  <defs>
+    <path id="mark" fill-rule="evenodd" d="M14.5 2h3a5.5 5.5 0 0 1 0 11H16a1 1 0 0 0-1 1v2.5a5.5 5.5 0 0 1-5.5 5.5h-3a5.5 5.5 0 0 1 0-11H8a1 1 0 0 0 1-1V7.500A5.500 5.500 0 0 1 14.500 2Zm.7 5.500a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Zm-11 9a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/>
+  </defs>
+</svg>
+
+<header class="nav">
+  <div class="nav-bar">
+    <a class="skip" href="#top">Skip to content</a>
+    <a class="logo" href="#top"><span class="logo-tile"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg></span><span class="logo-word">tandem</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <div class="nav-track">
+        <span class="nav-ink" aria-hidden="true"></span>
+        <a href="#week">Dashboard</a>
+        <a href="#counting">Counting</a>
+        <a href="#review">Review</a>
+        <a href="#install">Install</a>
+        <a href="#questions">Questions</a>
+      </div>
+    </nav>
+    <a class="btn btn--light" href="#install">Install Tandem</a>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero" aria-labelledby="hero-h" data-enter>
+    <div class="wrap hero-wrap">
+    <div class="hero-text hero-copy">
+      <h1 id="hero-h">Time tracking for <b>building</b> with <b><i>AI agents</i></b></h1>
+      <p class="lead">Tandem logs your work and your agent’s runs side by side. The time you put into a project counts. A run your agent does alone shows up hollow and adds nothing.</p>
+      <div class="hero-actions">
+        <a class="btn btn--light" href="#install">Install Tandem</a>
+        <a class="btn btn--ghost" href="#counting">See how time counts</a>
+      </div>
+      <p class="fine">Built for Hack Club’s AI time tracking bounty. One command sets it up. Free under AGPLv3.</p>
+    </div>
+    <div class="readout" data-state="tandem">
+      <p class="readout-title" id="modes-title">What counts as your time</p>
+      <div class="modes" role="group" aria-labelledby="modes-title">
+        <button type="button" data-mode="you" aria-pressed="false">You</button>
+        <button type="button" data-mode="tandem" aria-pressed="true">You + agent</button>
+        <button type="button" data-mode="agent" aria-pressed="false">Agent alone</button>
+      </div>
+      <p class="readout-result">Counted. You and your agent, together.</p>
+    </div>
+    </div>
+    <div class="giant" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><use href="#mark"/></svg>
+    </div>
+  </section>
+
+  <section class="band band--ice week" id="week" aria-labelledby="week-h">
+    <div class="wrap">
+      <div class="head head--split">
+        <h2 id="week-h">Your week, agent time included</h2>
+        <p>Solid dots count, yellow ones with your agent. Hollow dots are the agent alone and stay out of your total.</p>
+      </div>
+      <div class="window">
+        <picture>
+          <source media="(max-width: 639px)" srcset="assets/dashboard-phone.webp" width="1000" height="1740">
+          <img src="assets/dashboard.webp" width="2560" height="1800" loading="lazy" alt="The Tandem dashboard with demo data: counted time, time with an agent and agent-alone time, a chart of solid and hollow dots by day, and three projects across seven days.">
+        </picture>
+      </div>
+    </div>
+  </section>
+
+  <section class="band counting" id="counting" aria-labelledby="counting-h" data-moment="pinned-chapters">
+    <div class="wrap mo-pc__grid">
+      <div class="mo-pc__text">
+        <div class="head">
+          <h2 id="counting-h">How Tandem counts your time</h2>
+          <p>Your editor and your agent each report what happened. Tandem lines the two up, minute by minute.</p>
+        </div>
+        <ol class="mo-pc__steps">
+          <li class="mo-pc__step">
+            <h3>Records without a timer</h3><p>Editor activity and agent hooks arrive as you work. Reports close together join into blocks, and long gaps earn nothing.</p>
+            <figure class="mo-pc__visual">
+              <div class="viz viz--join" role="img" aria-label="Reports close together join into blocks of time, and the gap between the blocks stays empty">
+                <div class="beats"><i style="--x:6%"></i><i style="--x:11%"></i><i style="--x:19%"></i><i style="--x:24%"></i><i style="--x:33%"></i><i style="--x:67%"></i><i style="--x:72%"></i><i style="--x:80%"></i><i style="--x:91%"></i></div>
+                <div class="blocks"><i style="--x:6%;--w:29%"></i><i style="--x:67%;--w:26%"></i></div>
+                <span class="gap"></span>
+              </div>
+            </figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>Counts the time you put in</h3><p>While your agent runs, a minute counts when your activity shows you’re there. After its answer, the time to your next prompt counts too, up to 5 minutes, marked inferred.</p>
+            <figure class="mo-pc__visual">
+              <div class="viz viz--lanes" role="img" aria-label="Two lanes, you and your agent. Where both are active, the time is yellow and counted. Where only the agent is, the lane is hollow.">
+                <span class="lane-name">You</span>
+                <div class="lane"><i class="solid" style="--x:0%;--w:20%"></i><i class="both" style="--x:20%;--w:28%"></i><i class="both" style="--x:76%;--w:24%"></i></div>
+                <span class="lane-name">Agent</span>
+                <div class="lane"><i class="both" style="--x:20%;--w:28%"></i><i class="hollow" style="--x:48%;--w:28%"></i><i class="both" style="--x:76%;--w:24%"></i></div>
+              </div>
+            </figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>Leaves agent-only runs out</h3><p>A run your agent does alone shows as hollow dots on your dashboard. It adds zero seconds to your total.</p>
+            <figure class="mo-pc__visual">
+              <div class="viz viz--split" role="img" aria-label="A grid of dots: solid for your time, yellow for time with your agent, hollow for the agent alone">
+                <div class="matrix"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i></div>
+                <div class="keys"><span>You</span><span class="with">With agent</span><span class="alone">Agent alone</span></div>
+              </div>
+            </figure>
+          </li>
+        </ol>
+      </div>
+      <div class="mo-pc__visuals"></div>
+    </div>
+  </section>
+
+  <section class="band band--ink review" id="review" aria-labelledby="review-h">
+    <div class="wrap">
+      <div class="head">
+        <h2 id="review-h">How a Tandem review works</h2>
+        <p>A reviewer gets a frozen record of the time you claim, and only after you preview it and share it.</p>
+      </div>
+      <div class="split">
+        <ol class="steps">
+          <li><h3><b>1.</b> Freeze the time you claim</h3><p>Pick a project, dates and a reviewer. The ledger for that claim is fixed before review windows are drawn.</p></li>
+          <li><h3><b>2.</b> Preview the time you share</h3><p>Check the ledger and any evidence you attach, such as editor and agent event counts. You can withdraw access later.</p></li>
+          <li><h3><b>3.</b> Get your time reviewed</h3><p>The reviewer records a reason. You can appeal to a second approved reviewer, who gets access for up to seven days.</p></li>
+        </ol>
+        <div class="boundary">
+          <div class="sent">
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M5 15v5h14v-5"/></svg>
+            <h3>What reaches your Tandem account</h3>
+            <ul><li>Project IDs</li><li>Start and end times, in whole seconds</li><li>Whether editor activity supports each interval</li></ul>
+          </div>
+          <div class="kept">
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3M12 14.500v2"/></svg>
+            <h3>What never leaves your device</h3>
+            <ul><li>Prompts and code</li><li>Detailed observations</li><li>Folder paths</li></ul>
+          </div>
+          <p>Sync is off until you pair your recorder with an account.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band--ice install" id="install" aria-labelledby="install-h">
+    <div class="wrap">
+      <div class="head">
+        <h2 id="install-h">Install Tandem with one command</h2>
+      </div>
+      <div class="split">
+        <ol class="setup">
+          <li><h3><b>1.</b> Run the setup script</h3><code>./setup.sh</code><p>On Windows, run <strong>setup.ps1</strong>. It lists every change and asks before making them.</p></li>
+          <li><h3><b>2.</b> Approve Codex once</h3><p>If you use Codex, open it and approve the Tandem hooks under <strong>/hooks</strong>.</p></li>
+          <li><h3><b>3.</b> Work as usual</h3><p>Open any git project. It joins your dashboard the first time a connected tool reports from it.</p></li>
+          <li><h3><b>4.</b> Check your connections</h3><code>tandem doctor</code><p>See which tools are connected and when each one last reported.</p></li>
+        </ol>
+        <div class="shot">
+          <picture>
+            <source media="(max-width: 1023px)" srcset="assets/first-run-phone.webp" width="1000" height="2040">
+            <img src="assets/first-run.webp" width="2520" height="1776" alt="A new Tandem recorder with one project added, before any time is recorded.">
+          </picture>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band questions" id="questions" aria-labelledby="questions-h">
+    <div class="wrap">
+      <div class="split">
+        <div class="head">
+          <h2 id="questions-h">Questions about Tandem</h2>
+          <svg class="head-mark" viewBox="1 2 22 20" aria-hidden="true"><use href="#mark"/></svg>
+        </div>
+        <div class="faq">
+          <div><h3>Does my agent’s time count?</h3><p>Your time with it does, including up to 5 minutes from its answer to your next prompt. A run it does alone adds nothing.</p></div>
+          <div><h3>Which agents and editors work with Tandem?</h3><p>Claude Code, Codex, Copilot CLI, oh-my-pi, pi, opencode and Hermes, plus VS Code and WakaTime editors. Claude Code and Codex cover T3 Code.</p></div>
+          <div><h3>Is Tandem part of Hackatime?</h3><p>No. It’s a separate project built for Hack Club’s AI time tracking bounty.</p></div>
+          <div><h3>How long does the service keep time?</h3><p>Synced days are deleted after 30 days. A submission is kept for 90 days at most.</p></div>
+          <div><h3>Is hosted Tandem open?</h3><p>It’s a pilot with invite codes. Use test data until the pilot’s privacy checks are signed off.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="closing" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="close-call">
+    <div class="close-head">
+      <h2 id="close-h">Start your first tracked week</h2>
+      <a class="btn btn--light btn--xl" href="#install">Install Tandem</a>
+    </div>
+    <svg class="wordmark" viewBox="0 0 1280 300" aria-hidden="true">
+      <use href="#mark" transform="translate(-11 14) scale(11.4)"/>
+      <text x="292" y="236" textLength="988" lengthAdjust="spacingAndGlyphs">tandem</text>
+    </svg>
+    </div>
+    <div class="foot">
+      <nav aria-label="Footer">
+        <a href="#week">Dashboard</a><a href="#counting">Counting</a><a href="#review">Review</a><a href="#install">Install</a><a href="#questions">Questions</a><a href="LICENSE.txt">License</a>
+      </nav>
+      <p>© 2026 Tandem</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
