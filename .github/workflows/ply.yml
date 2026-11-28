@@ -78,4 +78,5 @@ jobs:
       - run: npm exec --prefix /tmp/ply-hallmark -- puppeteer browsers install chrome-headless-shell
       # Ubuntu 24.04 blocks the user namespaces Chrome's own sandbox needs. This runner is thrown away afterwards.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: mkdir -p .hallmark/shots  # the browser tests save screenshots here, and the folder is not in git
       - run: PLY_PUPPETEER=/tmp/ply-hallmark/node_modules/puppeteer-core CHROME_PATH="$(find ~/.cache/puppeteer/chrome-headless-shell -type f -name chrome-headless-shell | head -1)" node --test web/test_browser.cjs web/test_review_browser.cjs

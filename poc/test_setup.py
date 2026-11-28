@@ -121,6 +121,10 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertEqual(self.commands_in(claude), commands)
 
+        # A CI machine gets no keyboard input, so the real recorder would drop the prompt as automated.
+        with closing(tangle.connect(self.data / "state")) as db, db:
+            tangle.set_preference(db, "presence_check", "off")
+
         # The installed hook command, run the way a harness runs it, registers the git project and records a turn.
         repo = self.home / "code/rocket"
         (repo / ".git").mkdir(parents=True)
