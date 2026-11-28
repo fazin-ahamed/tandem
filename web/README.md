@@ -10,7 +10,7 @@ All fonts, icons, styles, and runtime assets are local. The session pages make n
 node --test web/test_model.cjs web/test_review_model.cjs
 CHROME_PATH=/path/to/chrome PLY_PUPPETEER=/path/to/puppeteer-core node --test web/test_browser.cjs
 CHROME_PATH=/path/to/chrome PLY_PUPPETEER=/path/to/puppeteer-core node --test web/test_review_browser.cjs
-node /home/fazinahamed/.agents/skills/design-taste-frontend/scripts/moments.mjs check web/index.html --page software --effects grain-gradient
+node ~/.agents/skills/design-taste-frontend/scripts/moments.mjs check web/index.html --page software --effects grain-gradient
 ```
 
 The audit browser test expects the synthetic service on `127.0.0.1:18987`, the static site on `127.0.0.1:8765`, and the binary at `ply/target/debug/ply`. Use disposable PostgreSQL and the synthetic bootstrap and administrator tokens documented in `ply/README.md` and the test file. `PLY_API_URL` and `PLY_REVIEW_URL` override the defaults. Set `TASTE_FAST=1` for the design skill's CPU-only checks. The Hallmark screenshots remain under `.hallmark/shots/`.

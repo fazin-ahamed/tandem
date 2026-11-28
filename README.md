@@ -1,113 +1,215 @@
-# Tandem
+<p align="center">
+  <img src="docs/images/banner.webp" alt="Tandem: time tracking for building with AI agents" width="100%">
+</p>
 
-Tandem was formerly called Tangle. Code identifiers (the `tangle` executable, `tangle.py`, `TANGLE_*` settings) keep the old name so existing installs keep working. `python poc/tandem.py` is the new entry point. The landing page is in [site/](site/index.html).
+<p align="center">
+  Tandem tracks the time you spend building with AI agents. It logs your editor activity and your agent's runs on your own computer.<br>
+  The minutes you were there count. A run your agent does alone shows up hollow and adds nothing.
+</p>
 
-Tandem tracks project time while you work. The desktop recorder keeps sparse observations on your device. You can pair it with a private account and share a frozen interval ledger with a named reviewer when you submit a project. [AGPLv3 license](LICENSE)
+<p align="center">
+  <a href="https://github.com/fazin-ahamed/tandem/actions/workflows/build.yml"><img src="https://github.com/fazin-ahamed/tandem/actions/workflows/build.yml/badge.svg?branch=main" alt="Recorder and service checks"></a>
+  <a href="https://github.com/fazin-ahamed/tandem/actions/workflows/ply.yml"><img src="https://github.com/fazin-ahamed/tandem/actions/workflows/ply.yml/badge.svg?branch=main" alt="Ply checks"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-1b46d6" alt="License: AGPL-3.0"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-1b46d6" alt="Python 3.10 or later">
+  <img src="https://img.shields.io/badge/status-pilot-ffc53d" alt="Status: pilot">
+</p>
+
+<p align="center">
+  <a href="#set-up-in-one-command">Install</a> ·
+  <a href="#what-counts-as-your-time">What counts</a> ·
+  <a href="#works-with-your-tools">Tools</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#documentation">Docs</a>
+</p>
+
+Tandem is built for Hack Club's AI time tracking bounty. It is a separate project and isn't part of Hackatime.
+
+> [!NOTE]
+> Tandem is a pilot. Hosted accounts are invite-only, so use test data until the pilot's privacy checks are signed off.
+
+## What counts as your time
+
+Each minute is yours, shared with your agent, or your agent's alone. Solid counts, hollow doesn't.
+
+<p align="center">
+  <img src="docs/images/modes.webp" alt="Three views of the Tandem mark: You, counted as your own work. You plus agent, counted together. Agent alone, not counted because the agent ran without you." width="100%">
+</p>
+
+| On your dashboard | What happened | In your total |
+| --- | --- | --- |
+| Blue dot | You worked on the project yourself | Yes |
+| Yellow dot | You and your agent worked on it together | Yes |
+| Hollow dot | Your agent ran and nothing shows you were there | No |
+
+The work Tandem's plan wants counted is productive struggle: time you personally spend trying to make something work, or finding out what to do next. Deciding what the AI should build, checking its answer against a requirement and ruling out a failed approach can all qualify. A test can still be red when you stop.
+
+### The rules
+
+| Situation | What Tandem does |
+| --- | --- |
+| Editor reports in one project arrive up to 150 seconds apart | Counts the time between them. Marking it editor-supported takes direct editor activity or recent input in a focused VS Code window |
+| You send your next prompt within 5 minutes of the agent finishing, in the same session and project | Counts the gap and marks it inferred |
+| You send two prompts within 150 seconds while steering a running agent | Counts the gap and marks it inferred |
+| Your agent runs and nothing shows you were there | Shows it as agent alone and counts zero |
+| You work on another project between turns | Stops the reply estimate there. It can pick up again once Tandem sees you back |
+| A new session sends its first prompt, as a one-shot script does | Gives no reply time |
+| A harness injects a message, such as a task notification | Ignores it as your prompt |
+| A prompt arrives after a minute with no local keyboard or mouse input, where idle time can be read | Doesn't count it as yours. `--remote` turns this check off for prompting over SSH or from a phone |
+| A single prompt, test result or commit arrives | Adds no time by itself |
+
+Subagent events are ignored. The [recorder guide](poc/README.md#interpret-the-report) has the exact policy. VS Code users can also turn on [Tandem: Project Signals](poc/README.md#optional-project-signals), off by default, for a bounded reading estimate and local counts of build and test results.
+
+## See your week
+
+<p align="center">
+  <img src="docs/images/dashboard.webp" alt="The Tandem dashboard with demo data: counted time, time with your agent, agent-only time, editor-supported time, dots for each day, totals for each project and the tools that reported this week." width="73%">
+  <img src="docs/images/dashboard-phone.webp" alt="The same demo week on a phone-width screen." width="24%">
+</p>
+
+The local dashboard shows your week by day and by project, which tools reported, and how much of your time editor activity supports. The screenshots show demo data.
 
 ## Set up in one command
 
-Use Python 3.10 or later. From this folder:
+You need Python 3.10 or later and Git.
 
 ```sh
-./setup.sh        # macOS and Linux
-.\setup.ps1       # Windows PowerShell
+git clone https://github.com/fazin-ahamed/tandem.git
+cd tandem
+./setup.sh          # Linux and macOS
 ```
 
-Setup lists every change and asks before making it. It copies the recorder to your user data folder, starts it now and at each sign-in, and connects every supported tool it finds. After that, git projects appear on your dashboard the first time a connected tool reports from them, and linked worktrees count toward their main project. `tandem doctor` shows each connection and when it last reported.
+On Windows, run `.\setup.ps1` in PowerShell.
 
-| Tool | How setup connects it | Verified with |
-|---|---|---|
-| Claude Code (and T3 Code) | hooks in `~/.claude/settings.json` | Claude Code 2.1.332, live run |
-| Codex (and T3 Code) | hooks in `~/.codex/hooks.json`; **approve them once in Codex under `/hooks`** | Codex 0.172.0, `exec` and `app-server` |
-| GitHub Copilot CLI | `~/.copilot/hooks/tandem.json` | Copilot CLI 1.0.117, live run |
-| oh-my-pi | extension in `~/.omp/agent/extensions/` | omp 19.2.1, headless and RPC |
-| pi | extension in `~/.pi/agent/extensions/` | pi 1.7.0, live run |
-| opencode | plugin in `~/.config/opencode/plugins/` | opencode 1.19.0, live run |
-| Hermes Agent | marked block in `config.yaml` (asks your consent on first use) | Hermes, live run |
-| Cursor agent, Gemini CLI | their hook files | formats from source and docs, no live run |
-| Factory Droid, Qwen Code, Kilo, Amp | their hook or plugin files | untested |
-| VS Code, Insiders, VSCodium, Cursor, Windsurf and other VS Code editors | Tandem extension, which connects by itself | extension tests; VSIX install in VS Code Insiders |
-| JetBrains, Vim, Neovim, Sublime, Zed and other WakaTime plugins | `~/.wakatime.cfg` | WakaTime CLI 2.28.4 |
+Setup lists every change and asks before making it. It copies the recorder to your user data folder, starts it now and at each sign-in, and connects every supported tool it finds. Then:
 
-Live runs used a local stand-in model, so no account or model call was needed. Coverage in everyday projects still needs a pilot.
+1. If you use Codex, open it and approve the Tandem hooks under `/hooks`. Codex skips them until you do.
+2. Restart any Claude Code sessions that were already open. Hermes asks for your consent the first time.
+3. Work in any Git project. It appears on your dashboard the first time a connected tool reports from it. Linked worktrees count toward their main project.
+4. Run `tandem doctor` to see each connection and when it last reported. Run `tandem dashboard` for your private dashboard link.
 
-**Existing WakaTime or Hackatime setups are left as they are.** Add `--also-wakatime` to send editor activity to both. While the Tandem recorder is stopped, WakaTime then delays your other uploads, because it sends to one destination at a time. Tandem ignores the AI-coding heartbeats that WakaTime creates from agent transcripts.
+If `tandem` isn't on your `PATH`, run `python3 poc/tandem.py` from the cloned folder instead.
 
-Setup never rewrites a settings file it cannot parse. It backs up a file before changing it, keeps symlinked dotfiles as symlinks, and never approves its own hooks in a tool that asks you to trust them.
+| Option or command | What it does |
+| --- | --- |
+| `--dry-run` | Shows what would change, then stops |
+| `--only claude,codex` or `--skip hermes` | Chooses which tools to connect |
+| `--yes` | Applies the changes without asking |
+| `--no-auto-projects` | Tracks only folders you add yourself |
+| `--remote` | Keeps prompts you send from another device, over SSH or a phone |
+| `--also-wakatime` | Also sends an existing WakaTime or Hackatime setup's editor activity to Tandem |
+| `tandem ignore FOLDER` | Stops tracking a project and never adds it again |
+| `tandem uninstall` | Removes every connection and keeps your journal. Add `--purge-data` to delete it too |
 
-Useful options: `--dry-run`, `--yes`, `--only claude,codex`, `--skip hermes`, `--no-auto-projects`, and `--remote` for prompting from another device over SSH or a phone. Run `tandem ignore FOLDER` to stop tracking a project. Run `tandem uninstall` to remove every connection. It keeps your journal unless you add `--purge-data`, and it deletes only files Tandem made. Without the `tandem` command on your `PATH`, use `python poc/tandem.py` instead.
+> [!WARNING]
+> Setup leaves an existing WakaTime or Hackatime configuration alone. If you add `--also-wakatime`, WakaTime sends to one destination at a time, so it delays your other uploads while the Tandem recorder is stopped. Tandem drops the AI-coding heartbeats WakaTime builds from agent transcripts.
 
-## How agent time counts
+Setup never rewrites a settings file it can't parse. It backs up each file before changing it, keeps symlinked dotfiles as symlinks, and never approves its own hooks in a tool that asks you to trust them.
 
-- **Productive struggle** is the time you personally spend trying to make something work, or finding out what to do next on your project. Deciding what the AI should build, checking its answer against a requirement, and ruling out a failed approach can all qualify. A test can still be red when you stop.
-- While an agent runs, a minute counts when your own activity shows you were there. Agent-only runs are shown and never counted.
-- The time from the agent finishing to your next prompt in the same session counts, up to 5 minutes. Two prompts within 150 seconds while you steer a running agent count too. This reply time is **inferred**, never editor-supported.
-- If you work on another project between those turns, the reply estimate can resume at the first observed return to the original project. Your next prompt alone gives zero seconds after the switch. The reviewer decides which submitted intervals qualify.
-- A session you start fresh has no earlier turn, so one-shot scripts earn no reply time.
-- Messages a harness injects, such as task notifications, are not your prompts. On Linux, macOS and Windows, a prompt that arrives after a minute without local keyboard or mouse input isn't counted as yours, where idle time can be read.
-- Prompt and reply text never leave the hook process. Only the event, session ID and folder reach the local recorder.
+## Works with your tools
 
-Enable **Tandem: Project Signals** in VS Code User Settings for a bounded reading estimate from focused scrolls and local counts of build and test outcomes. [What gets recorded](poc/README.md#optional-project-signals)
+| Tool | How setup connects it | How it was tested |
+| --- | --- | --- |
+| Claude Code, also inside T3 Code | Hooks in `~/.claude/settings.json` | Live run, Claude Code 2.1.332 |
+| Codex, also inside T3 Code | Hooks in `~/.codex/hooks.json`, approved once under `/hooks` | Live `exec` and `app-server` runs, Codex 0.172.0 |
+| GitHub Copilot CLI | `~/.copilot/hooks/tandem.json` | Live run, 1.0.117 |
+| oh-my-pi | Extension in `~/.omp/agent/extensions/` | Live headless and RPC runs, 19.2.1 |
+| pi | Extension in `~/.pi/agent/extensions/` | Live run, 1.7.0 |
+| opencode | Plugin in `~/.config/opencode/plugins/` | Live run, 1.19.0 |
+| Hermes Agent | Marked block in `config.yaml` | Live run |
+| VS Code, VSCodium, Cursor, Windsurf and other VS Code editors | Tandem extension, which connects by itself | Extension tests, a live VS Code session on Linux, and a package install in VS Code Insiders |
+| JetBrains, Vim, Neovim, Sublime, Zed and other editors with WakaTime plugins | A new `~/.wakatime.cfg` | WakaTime CLI 2.28.4 |
+| Cursor agent and Gemini CLI | Their hook files | Built from source and docs, no live run yet |
+| Factory Droid, Qwen Code, Kilo and Amp | Their hook or plugin files | Untested |
 
-## Try account sync and review
+The live agent runs used a local stand-in model, so they needed no account or model calls. Everyday coverage still needs a pilot. opencode installs a plugin library before it loads any plugin, so a start without a network connection can stall for about a minute.
 
-1. Run a disposable PostgreSQL 17 instance with a private password. Set `DATABASE_URL` in your terminal. For example, a test instance on Linux or macOS can be started with Docker.
+## How it works
 
-   ```sh
-   export POSTGRES_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(24))')"
-   docker run --rm --name tangle-dev-db -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD postgres:17-alpine
-   ```
+```mermaid
+flowchart LR
+  subgraph you["Your computer"]
+    editors["Editors<br/>VS Code extension, WakaTime plugins"] --> recorder["Tandem recorder<br/>listens on 127.0.0.1"]
+    agents["Coding agents<br/>hooks and plugins"] --> recorder
+    recorder --> journal[("SQLite journal")]
+    journal --> local["Local dashboard"]
+  end
+  journal -- "opt-in sync:<br/>project IDs, whole-second<br/>intervals, support flag" --> server["Tandem service<br/>Go and PostgreSQL"]
+  server --> account["Your private account"]
+  account -- "a frozen claim<br/>you choose to share" --> reviewer["Named reviewer"]
+```
 
-   Set `DATABASE_URL` in the terminal used for the app. Use the same password as the fixture and keep the database bound to loopback.
+The recorder works without an account. When it's stopped, agent hooks can still write to the local journal.
 
-2. Build the server with Go 1.26 and issue two one-time login codes. Use a private directory outside the database for account deletion markers. Run the commands below from the project root. Each code expires after 15 minutes.
+## Privacy
 
-   ```sh
-   export DATABASE_URL='postgres://postgres:YOUR_FIXTURE_PASSWORD@127.0.0.1:5432/postgres?sslmode=disable'
-   mkdir -m 700 tangle-deletion-journal
-   export TANGLE_DELETION_DIR="$PWD/tangle-deletion-journal"
-   (cd server && go build -o ../tangle-server .)
-   ./tangle-server invite demo-builder
-   ./tangle-server invite demo-reviewer
-   ./tangle-server reviewer demo-reviewer
-   ./tangle-server
-   ```
+| Stays on your computer | Leaves only if you pair an account |
+| --- | --- |
+| Prompt and reply text, which never leaves the hook process. The recorder receives only the event, session ID and folder | Project IDs |
+| Code, file contents, typed text, window titles and process data | Start and end times, in whole seconds |
+| Folder paths and detailed observations | Whether editor activity supports each interval |
+| Build and test counts | |
 
-3. Open `http://127.0.0.1:8080`, sign in as the builder, and add a project under **Settings**. In **Devices**, enter a device name and create a pairing code. Open **Account sync** in your private recorder dashboard, paste the code, and load your projects. Choose which folders to map and enable sync. Check **Include up to 30 days of retained time** if you want to sync past activity.
+The VS Code extension sends file paths to the recorder on your computer. The recorder uses a path to find the project, then drops it.
 
-   The server receives project IDs, whole-second intervals, and an editor support flag. It merges matching records from multiple devices and excludes conflicting overlaps. **Account sync** shows queued days and the last successful upload. The recorder retries interrupted uploads automatically. If the device clock moves behind saved activity, uploads wait until it catches up. Use **Sync now** to retry after reconnecting. If the server rejects the device key, disconnect and pair again. Choose whether to include retained time when you pair again.
+When you prepare a claim, you can choose to share more: totals for the sampled windows, your own notes and an AI-use disclosure. If you ask Tandem to check a public commit, it sends that repository and commit ID to GitHub.
 
-   Stop uploads with **Disconnect recorder** locally or **Revoke** in account settings. Previously synced data follows account retention and deletion. To change the selected projects, disconnect, revoke the old device in account settings, and create a new code.
+| Data | Kept for |
+| --- | --- |
+| Local journal entries | 30 days, while the recorder runs |
+| Synced days on the service | 30 days |
+| A submitted claim | 90 days at most |
 
-4. Open **Submissions**, choose a project and UTC date range, and freeze the claim. The frozen ledger shows how much time had editor support and how much was sampled. Open **How samples were picked** to check the recorded draws for a new claim, or **Other ranges** to inspect the rest of the ledger. If you supplied an exact commit link, use **Check public commit** to have Tandem look up its SHA and committer date on GitHub. The check sends the linked repository and SHA to GitHub. Tandem stores the date recorded in Git and the time of the check. The reviewer uses the actual change and the rest of the evidence to assess eligibility.
+## Submitting time for review
 
-   In **Work context**, you can disclose AI use, including browser or cloud tools Tandem may have missed. Use **Add context for review** to explain quiet work or an unsupported workflow. The server saves your note in the private draft. The named reviewer can read it after you share. Neither field changes the hours in the ledger.
+1. Pick a project and a date range. The service freezes that ledger before it draws up to two random and two lower-coverage windows to check.
+2. Preview the ledger and any evidence, then share it with a named reviewer. Their access lasts seven days, and you can withdraw it sooner.
+3. The reviewer approves time and records a reason. You can appeal to a second approved reviewer, who gets access for up to seven days.
 
-   Download the optional evidence request and open **Submission evidence** in your private recorder dashboard. Preview the observation counts and seconds for each sampled window, then copy the packet into the account submission. You can also prepare it with `tangle --state STATE_FOLDER evidence REQUEST.json`. The seconds show editor support, inferred time, and overlap with an observed agent run on this recorder. The packet includes only window totals. The named reviewer sees it after you share the current preview, can select eligible ranges, and records a reason. You can withdraw access at any time. For older recorders, download the version 1 request from the submission.
+[Try the review flow on your machine](docs/self-hosting.md#try-account-sync-and-review).
 
-5. After a decision, use **Request an appeal** to save a private note. The pilot lets the builder enter the handle of a different reviewer already approved by the operator. Use **Share appeal** to grant access to the frozen ledger, attached evidence, first decision, and appeal note for up to seven days. The independent reviewer can uphold or change the approved ranges. The builder can withdraw appeal access and read both decisions. The original submission retention limit still applies.
+## Project status
 
-## Build and verify
+The [roadmap](ROADMAP.md) lists two of four phases as built, with a tested path from local tracking to review on Linux. A release still needs wider platform coverage, calibrated review results, a measured hosting bill and Hack Club's acceptance.
 
-- Local checks use `python -m unittest discover -s poc -v`. Install the WakaTime CLI to include the dual-receiver transport test.
-- Service checks use `cd server && go test -race -v ./...`. Set `TANGLE_TEST_DATABASE_URL` to a disposable PostgreSQL database to exercise auth, sync, grants and concurrent awards. Set `TANGLE_RUN_SCALE=1` to include the reference workload. The suite creates and drops an isolated schema.
-- Build the hosted service with `docker build -f server/Dockerfile -t tangle .`. Set `DATABASE_URL`, set `TANGLE_ORIGIN` to your reverse proxy's HTTPS origin, and mount a private persistent journal directory at `TANGLE_DELETION_DIR`. The container runs as UID and GID 65532. It needs read and write access to that directory. Preserve the public `Host` header and expose only the proxy. The image serves its source archive at `/source`.
-- Run `python3 server/benchmark/run.py` on a Linux Docker host with OpenSSL to reproduce the reference HTTPS capacity check. It creates and removes disposable containers with synthetic data. [Benchmark runner](server/benchmark/run.py)
-- Run `python3 poc/pilot_replay.py` to compare the recorder and a capped-heartbeat baseline against fixed synthetic work intervals. The replay prints matched, missed, idle, and wrong-project seconds. [Replay runner](poc/pilot_replay.py)
-- The build workflow packages a console recorder for Linux, Windows, and macOS. Use the entire bundle from the same OS and architecture. The recorder offers opt-in sign-in startup. Signing and physical low-spec validation remain release gates. [Build workflow](.github/workflows/build.yml)
+| Platform | Automated checks | Hands-on testing |
+| --- | --- | --- |
+| Linux | Ubuntu 22.04 | Fedora, plus packaged builds on Ubuntu 22.04 |
+| Windows | Windows Server 2022. The setup tests don't run on Windows yet | An earlier packaged build in a Windows 11 virtual machine. One-command setup not yet tried |
+| macOS | macOS 15 on Apple silicon and Intel | Not yet |
 
-Use synthetic accounts and activity until the pilot's data policy, age and privacy safeguards, service capacity, and reviewer procedures are approved. Hosted deployments need a private database, monitored retention, and verified backups before accepting real submissions. [Delivery roadmap](ROADMAP.md) · [Open work](TODO.md)
+## Documentation
 
-## Deploy the HTTPS ingress
+| Guide | What's inside |
+| --- | --- |
+| [Recorder guide](poc/README.md) | Capture rules, manual setup, pausing and removal |
+| [VS Code extension](poc/vscode/README.md) | What the extension sends and how to connect it by hand |
+| [Account sync, review and hosting](docs/self-hosting.md) | Running the service, review and appeals, HTTPS and restores |
+| [Development](docs/development.md) | Tests, builds, benchmarks and packaging |
+| [Plan](Tangle_Plan.md), [roadmap](ROADMAP.md), [to-do](TODO.md) | Design decisions and open work |
+| [Ply evidence engine](ply/README.md) and its [threat model](docs/threat-model.md) | A research prototype that runs on synthetic data only |
 
-Use [the bundled Nginx configuration](server/ingress.conf) with the private app container on the same Docker network. Give the app the network alias `app`. Mount the config at `/etc/nginx/nginx.conf` and mount certificate files `tls.crt` and `tls.key` from your certificate manager at `/etc/nginx/tangle`, both read-only. Mount `/var/cache/nginx` as a 64 MiB tmpfs for temporary request buffers. Publish host port 443 to proxy port 8443. Reload Nginx after certificate renewal or app container replacement. Keep health and aggregate error monitoring at the edge and check the Go service logs for retention or recovery errors.
+<details>
+<summary><b>Repository layout</b></summary>
 
-The tested starting limits are 1,000 requests per second across one proxy and 20 per second per source IP across sign-in and pairing, with short bursts allowed. Excess requests get HTTP 429. Check sign-in and pairing from a shared school network during staging. Client IP limits use the immediate network peer. If a load balancer sits in front, configure trusted client IP forwarding and repeat the limits test. Request-level logging is disabled in the proxy. Apply the same data policy to any upstream load balancer.
+| Path | Contents |
+| --- | --- |
+| `poc/` | Recorder, one-command setup, agent adapters, VS Code extension and their tests |
+| `server/` | Go and PostgreSQL service for sync, claims and review |
+| `Tangle_Dashboard.html` | The local and account dashboard |
+| `site/` | Landing page |
+| `ply/`, `ply-redteam/`, `web/`, `phase0/` | The Ply research prototype and its evaluation scripts |
+| `docs/` | Guides, Ply design notes and README images |
 
-## Restore the hosted database
+</details>
 
-Keep the deletion journal on persistent storage distinct from PostgreSQL. Back it up independently and preserve every marker. Each marker is an empty file named for a random account UUID. Take your first recoverable PostgreSQL backup after the service binds the journal. Keep database backups encrypted and expire them under your retention policy.
+Tandem was formerly called Tangle. The `tangle` executable, `tangle.py` and `TANGLE_*` settings keep the old name so existing installs keep working. `python poc/tandem.py` is the new entry point.
 
-1. Keep the service and proxy offline. Restore PostgreSQL into a private database. Mount the latest deletion journal from the same deployment. The journal must include deletions made after the database backup.
-2. Point `DATABASE_URL` at the restored database and `TANGLE_DELETION_DIR` at the journal. Run `./tangle-server prepare-restore` or run the service image with `prepare-restore` as its argument. Fix any error before proceeding. The command replays account deletions, clears browser sessions and login and pairing codes, revokes device keys and reviewer grants, and makes restored profiles private.
-3. Start the service and verify access before reopening the proxy. Issue new login codes and device keys. Builders can republish their profiles. Reconcile program awards issued after the backup before resuming approvals.
+## Contributing
+
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the checks to run and the rules for anything that changes how time counts.
+
+## License
+
+Tandem is released under the [GNU AGPLv3](LICENSE). Bundled fonts, design assets and protocol files keep their own licenses, listed in [third-party notices](THIRD_PARTY_NOTICES.md).
