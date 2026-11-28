@@ -1,4 +1,4 @@
-module tangle.local/server
+module tandem.local/server
 
 go 1.26.10
 

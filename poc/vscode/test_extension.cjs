@@ -35,7 +35,7 @@ test("workspace switches break capture and focused polls report presence", async
       request(options, receive) {
         const request = new EventEmitter();
         request.end = body => {
-          posts.push({ body: JSON.parse(body), focus: options.headers["X-Tangle-Focus"], path: options.path });
+          posts.push({ body: JSON.parse(body), focus: options.headers["X-Tandem-Focus"], path: options.path });
           const response = new EventEmitter();
           response.statusCode = 201;
           response.resume = () => {};
@@ -189,7 +189,7 @@ test("connects to the local recorder without a pasted code, and stays off after 
   const type = async () => { now += 6_000; selectionChanged({ textEditor: editor, kind: 1 }); await new Promise(setImmediate); };
   await type();
   assert.deepEqual(posts, [{ port: 9001, authorization: `Bearer ${"b".repeat(64)}` }]);
-  await commands["tangle.disconnect"]();
+  await commands["tandem.disconnect"]();
   await type();
   assert.equal(posts.length, 1);
 });

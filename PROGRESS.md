@@ -1,6 +1,6 @@
 # Kairos comparison validation
 
-Goal: close Tangle's quiet-work and hook-latency gaps without adopting Kairos's default file-path uploads, process inspection, or staff-wide review access.
+Goal: close Tandem's quiet-work and hook-latency gaps without adopting Kairos's default file-path uploads, process inspection, or staff-wide review access.
 
 - [x] Inspect Kairos credit, platform, upload, and reviewer code at commit ccc2f42f1360bba6b4e3b5833b7ef7e0dcf3d243. Acceptance: distinguish verified mechanisms from unmeasured performance or accuracy claims. Evidence: findings recorded below.
 - [x] Add authenticated loopback hook ingestion with offline SQLite fallback. Acceptance: existing hook tests pass and a live recorder receives the same events. Evidence: lost-response idempotency, dual-transport/privacy, and the full Python suite passed.
@@ -17,8 +17,8 @@ Hook review found lost-response duplication and uncaught HTTP protocol errors; b
 Kairos review findings:
 
 - `crates/core/src/credit.rs` combines typing, reading, terminal, testing, focus, input, and bounded bridges.
-- `crates/agent/src/platform/windows.rs` reads foreground process data and some process memory; this is outside Tangle's privacy choice.
+- `crates/agent/src/platform/windows.rs` reads foreground process data and some process memory; this is outside Tandem's privacy choice.
 - `crates/agent/src/platform/macos` uses CGWindowList and CGEventSource without reading window titles.
-- `README.md` discloses project names and relative file paths in uploads. Tangle keeps paths local.
-- `crates/server/src/web/review.rs` restricts timeline inspection to staff and records views. Tangle's named-reviewer grants, frozen sampled ranges, revocation, and appeals provide narrower disclosure.
-- Kairos has much broader agent log parsers and native focus collectors. Its code does not establish that its time is more accurate on Tangle's fixtures or on physical low-spec hardware.
+- `README.md` discloses project names and relative file paths in uploads. Tandem keeps paths local.
+- `crates/server/src/web/review.rs` restricts timeline inspection to staff and records views. Tandem's named-reviewer grants, frozen sampled ranges, revocation, and appeals provide narrower disclosure.
+- Kairos has much broader agent log parsers and native focus collectors. Its code does not establish that its time is more accurate on Tandem's fixtures or on physical low-spec hardware.

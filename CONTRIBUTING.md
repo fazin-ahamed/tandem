@@ -17,7 +17,7 @@ node --test poc/vscode/test_extension.cjs     # VS Code extension
 python3 poc/pilot_replay.py                   # counted time against fixed synthetic work
 ```
 
-Database tests for the service run only when `TANGLE_TEST_DATABASE_URL` points to a disposable PostgreSQL database. [Development](docs/development.md) has the rest, and [the Ply README](ply/README.md) covers the research prototype.
+Database tests for the service run only when `TANDEM_TEST_DATABASE_URL` points to a disposable PostgreSQL database. [Development](docs/development.md) has the rest.
 
 Use temporary folders and made-up activity in tests. The setup tests use a throwaway home folder, so they leave your real settings alone.
 

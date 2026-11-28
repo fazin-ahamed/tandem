@@ -9,7 +9,6 @@
 
 <p align="center">
   <a href="https://github.com/fazin-ahamed/tandem/actions/workflows/build.yml"><img src="https://github.com/fazin-ahamed/tandem/actions/workflows/build.yml/badge.svg?branch=main" alt="Recorder and service checks"></a>
-  <a href="https://github.com/fazin-ahamed/tandem/actions/workflows/ply.yml"><img src="https://github.com/fazin-ahamed/tandem/actions/workflows/ply.yml/badge.svg?branch=main" alt="Ply checks"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-1b46d6" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-1b46d6" alt="Python 3.10 or later">
   <img src="https://img.shields.io/badge/status-pilot-ffc53d" alt="Status: pilot">
@@ -187,8 +186,7 @@ The [roadmap](ROADMAP.md) lists two of four phases as built, with a tested path 
 | [VS Code extension](poc/vscode/README.md) | What the extension sends and how to connect it by hand |
 | [Account sync, review and hosting](docs/self-hosting.md) | Running the service, review and appeals, HTTPS and restores |
 | [Development](docs/development.md) | Tests, builds, benchmarks and packaging |
-| [Plan](Tangle_Plan.md), [roadmap](ROADMAP.md), [to-do](TODO.md) | Design decisions and open work |
-| [Ply evidence engine](ply/README.md) and its [threat model](docs/threat-model.md) | A research prototype that runs on synthetic data only |
+| [Plan](Tandem_Plan.md), [roadmap](ROADMAP.md), [to-do](TODO.md) | Design decisions and open work |
 
 <details>
 <summary><b>Repository layout</b></summary>
@@ -197,14 +195,11 @@ The [roadmap](ROADMAP.md) lists two of four phases as built, with a tested path 
 | --- | --- |
 | `poc/` | Recorder, one-command setup, agent adapters, VS Code extension and their tests |
 | `server/` | Go and PostgreSQL service for sync, claims and review |
-| `Tangle_Dashboard.html` | The local and account dashboard |
+| `Tandem_Dashboard.html` | The local and account dashboard |
 | `site/` | Landing page |
-| `ply/`, `ply-redteam/`, `web/`, `phase0/` | The Ply research prototype and its evaluation scripts |
-| `docs/` | Guides, Ply design notes and README images |
+| `docs/` | Guides and README images |
 
 </details>
-
-Tandem was formerly called Tangle. The `tangle` executable, `tangle.py` and `TANGLE_*` settings keep the old name so existing installs keep working. `python poc/tandem.py` is the new entry point.
 
 ## Contributing
 

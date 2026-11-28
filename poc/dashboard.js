@@ -252,7 +252,7 @@ async function refresh() {
       showTools();
       render();
       if (account) { location.replace('/login'); return; }
-      try { sessionStorage.removeItem('tangle-dashboard-key'); } catch {}
+      try { sessionStorage.removeItem('tandem-dashboard-key'); } catch {}
       updateProjectChoices([]);
       byId('add-project').hidden = true;
       byId('add-project').setAttribute('aria-expanded', 'false');
@@ -741,8 +741,8 @@ if (live) {
     history.replaceState(null, '', '/');
   }
   if (!account) try {
-    if (supplied) sessionStorage.setItem('tangle-dashboard-key', key);
-    else key = sessionStorage.getItem('tangle-dashboard-key') || '';
+    if (supplied) sessionStorage.setItem('tandem-dashboard-key', key);
+    else key = sessionStorage.getItem('tandem-dashboard-key') || '';
   } catch {}
   if (account) {
     byId('settings-link').hidden = false;

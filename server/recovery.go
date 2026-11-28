@@ -12,7 +12,7 @@ import (
 
 func openDeletionDir(path string) (*os.File, error) {
 	if !filepath.IsAbs(path) {
-		return nil, errors.New("set TANGLE_DELETION_DIR to a private absolute directory")
+		return nil, errors.New("set TANDEM_DELETION_DIR to a private absolute directory")
 	}
 	dir, err := os.Open(path)
 	if err != nil {

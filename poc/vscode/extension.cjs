@@ -6,7 +6,7 @@ const { homedir } = require("node:os");
 const path = require("node:path");
 const vscode = require("vscode");
 
-const secretName = "tangle.editor";
+const secretName = "tandem.editor";
 const codePattern = /^([1-9][0-9]{0,4}):([0-9a-f]{64})$/;
 
 function localRequest(connection, body, focus, route = "/v1/editor-activity") {
@@ -19,7 +19,7 @@ function localRequest(connection, body, focus, route = "/v1/editor-activity") {
       signal: AbortSignal.timeout(900),
       headers: body ? {
         Authorization: connection.authorization,
-        ...(focus ? { "X-Tangle-Focus": focus } : {}),
+        ...(focus ? { "X-Tandem-Focus": focus } : {}),
         "Content-Type": "application/json",
         "Content-Length": Buffer.byteLength(body),
       } : { Authorization: connection.authorization },
@@ -149,7 +149,7 @@ async function activate(context) {
         resetFocus();
       }
     }),
-    vscode.commands.registerCommand("tangle.connect", async () => {
+    vscode.commands.registerCommand("tandem.connect", async () => {
       if (changing) return;
       changing = true;
       try {
@@ -175,7 +175,7 @@ async function activate(context) {
         changing = false;
       }
     }),
-    vscode.commands.registerCommand("tangle.disconnect", async () => {
+    vscode.commands.registerCommand("tandem.disconnect", async () => {
       if (changing) return;
       changing = true;
       secretRevision++;

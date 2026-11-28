@@ -4,13 +4,10 @@ Tandem's own code is released under the [GNU AGPLv3](LICENSE). The files below c
 
 | Files | Source | License |
 | --- | --- | --- |
-| `web/assets/system.css`, `web/assets/system.js`, the folders under `web/assets/`, and `site/assets/moments/` | [taste-skill](https://github.com/Leonxlnx/taste-skill) | MIT, full text below |
+| `site/assets/moments/` | [taste-skill](https://github.com/Leonxlnx/taste-skill) | MIT, full text below |
 | `poc/ext-idle-notify-v1.xml` | [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols) 1.41, Copyright 2015 Martin Gräßlin and 2022 Simon Ser | MIT, full text in the file |
 | Figtree, in `site/assets/` | [Figtree](https://github.com/erikdkennedy/figtree) | [SIL OFL 1.1](site/assets/Figtree-OFL.txt) |
-| JetBrains Mono, in `site/assets/` and `web/fonts/` | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | [SIL OFL 1.1](site/assets/JetBrains-Mono-OFL.txt) |
-| Bricolage Grotesque, in `web/fonts/` | [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) | [SIL OFL 1.1](web/licenses/OFL-Bricolage-Grotesque.txt) |
-| Departure Mono, in `web/fonts/` | Copyright 2022-2024 [Helena Zhang](https://helenazhang.com) | [SIL OFL 1.1](web/licenses/OFL-Departure-Mono.txt) |
-| SUSE, in `web/fonts/` | [SUSE font](https://github.com/SUSE/suse-font) | [SIL OFL 1.1](web/licenses/SUSE-OFL.txt) |
+| JetBrains Mono, in `site/assets/` | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | [SIL OFL 1.1](site/assets/JetBrains-Mono-OFL.txt) |
 
 ## taste-skill (MIT)
 

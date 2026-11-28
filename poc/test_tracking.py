@@ -14,13 +14,13 @@ import unittest
 from unittest.mock import patch
 from urllib.request import Request, urlopen
 
-import tangle
+import tandem_core as tandem
 
 S = 1000
 
 
 def event(kind, seconds, project="a", session="s", source="claude"):
-    return tangle.Event(source, kind, project, session, seconds * S)
+    return tandem.Event(source, kind, project, session, seconds * S)
 
 
 def turn(prompt, done, **extra):
@@ -29,7 +29,7 @@ def turn(prompt, done, **extra):
 
 class ReplyTimeTests(unittest.TestCase):
     def totals(self, events, end=10_000):
-        totals, timeline = tangle.summarize(events, end * S)
+        totals, timeline = tandem.summarize(events, end * S)
         return totals, timeline
 
     def test_reply_to_a_finished_agent_counts_as_inferred_time(self):
@@ -54,7 +54,7 @@ class ReplyTimeTests(unittest.TestCase):
         self.assertEqual(totals["a"]["tracked_ms"], 100 * S)
 
     def test_pause_breaks_reply_time(self):
-        totals, _ = tangle.summarize(turn(0, 100) + turn(200, 250), 1000 * S, pauses=(150 * S,))
+        totals, _ = tandem.summarize(turn(0, 100) + turn(200, 250), 1000 * S, pauses=(150 * S,))
         self.assertEqual(totals["a"]["tracked_ms"], 0)
 
     def test_parallel_replies_on_two_projects_are_left_unallocated(self):
@@ -94,7 +94,7 @@ class ReplyTimeTests(unittest.TestCase):
     def test_silent_gap_syncs_only_as_inferred_even_when_followed_by_a_real_prompt(self):
         totals, timeline = self.totals(turn(0, 100) + turn(200, 210))
         self.assertEqual(totals["a"]["human_supported_ms"], 0)
-        self.assertEqual(tangle.tangle_sync.day_buckets(timeline, {"a": "remote"}, 210, 0)[0], [
+        self.assertEqual(tandem.tandem_sync.day_buckets(timeline, {"a": "remote"}, 210, 0)[0], [
             {"start_s": 100, "end_s": 200, "project": "remote", "human_supported": False},
         ])
 
@@ -107,12 +107,12 @@ class IntakeTests(unittest.TestCase):
         self.repo = self.root / "repo"
         (self.repo / ".git").mkdir(parents=True)
         self.state = self.root / "state"
-        tangle.initialize(self.state, [("Repo", self.repo)])
+        tandem.initialize(self.state, [("Repo", self.repo)])
 
     def kinds(self, payload, source):
-        with closing(tangle.connect(self.state)) as db:
-            token, projects = tangle.settings(db)
-        return [item.kind for item in tangle.harness_event(payload, source, projects, token, 5000)]
+        with closing(tandem.connect(self.state)) as db:
+            token, projects = tandem.settings(db)
+        return [item.kind for item in tandem.harness_event(payload, source, projects, token, 5000)]
 
     def test_command_hooks_map_to_prompts_and_stops(self):
         base = {"session_id": "abc", "cwd": str(self.repo)}
@@ -142,14 +142,14 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.kinds({**base, "prompt": "fix the <div> layout"}, "claude"), ["human_turn", "agent_start"])
 
     def test_ai_heartbeats_from_wakatime_never_count_as_editor_work(self):
-        with closing(tangle.connect(self.state)) as db:
-            _, projects = tangle.settings(db)
+        with closing(tandem.connect(self.state)) as db:
+            _, projects = tandem.settings(db)
         entity = str(self.repo / "main.py")
         human = {"type": "file", "entity": entity, "time": 5, "category": "coding", "ai_line_changes": None}
-        self.assertIsNotNone(tangle.heartbeat(human, projects, 5000))
+        self.assertIsNotNone(tandem.heartbeat(human, projects, 5000))
         for marker in ({"category": "ai coding"}, {"ai_session": "s1"}, {"ai_line_changes": -3},
                        {"ai_input_tokens": 10}, {"ai_output_tokens": 4}, {"ai_prompt_length": 12}):
-            self.assertIsNone(tangle.heartbeat({**human, **marker}, projects, 5000), marker)
+            self.assertIsNone(tandem.heartbeat({**human, **marker}, projects, 5000), marker)
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -162,9 +162,9 @@ class DiscoveryTests(unittest.TestCase):
         patched.start()
         self.addCleanup(patched.stop)
         self.state = self.home.parent / "state"
-        tangle.initialize(self.state, [])
-        with closing(tangle.connect(self.state)) as db, db:
-            tangle.set_preference(db, "auto_projects", "on")
+        tandem.initialize(self.state, [])
+        with closing(tandem.connect(self.state)) as db, db:
+            tandem.set_preference(db, "auto_projects", "on")
 
     def repo(self, relative):
         path = self.home / relative
@@ -173,10 +173,10 @@ class DiscoveryTests(unittest.TestCase):
         return path
 
     def locate(self, path):
-        with closing(tangle.connect(self.state)) as db:
-            _, projects = tangle.settings(db)
-            project = tangle.locate(db, str(path), projects)
-            labels = [row[1] for row in tangle.settings(db)[1]]
+        with closing(tandem.connect(self.state)) as db:
+            _, projects = tandem.settings(db)
+            project = tandem.locate(db, str(path), projects)
+            labels = [row[1] for row in tandem.settings(db)[1]]
         return project, labels
 
     def test_a_git_project_registers_itself_once(self):
@@ -195,20 +195,20 @@ class DiscoveryTests(unittest.TestCase):
         hidden = self.repo(".local/share/nvim/lazy/plugin")
         vendored = self.repo("code/app/node_modules/dep")
         ignored = self.repo("code/secret")
-        with closing(tangle.connect(self.state)) as db, db:
-            tangle.set_preference(db, "ignored_roots", json.dumps([str(ignored)]))
+        with closing(tandem.connect(self.state)) as db, db:
+            tandem.set_preference(db, "ignored_roots", json.dumps([str(ignored)]))
         for path in (self.home / "notes", hidden, vendored, ignored, self.home):
             self.assertIsNone(self.locate(path)[0], path)
 
     def test_discovery_is_off_by_default_and_while_paused(self):
         repo = self.repo("code/quiet")
-        with closing(tangle.connect(self.state)) as db:
-            tangle.set_capture_paused(db, True)
+        with closing(tandem.connect(self.state)) as db:
+            tandem.set_capture_paused(db, True)
         self.assertIsNone(self.locate(repo)[0])
-        with closing(tangle.connect(self.state)) as db:
-            tangle.set_capture_paused(db, False)
-        with closing(tangle.connect(self.state)) as db, db:
-            tangle.set_preference(db, "auto_projects", "off")
+        with closing(tandem.connect(self.state)) as db:
+            tandem.set_capture_paused(db, False)
+        with closing(tandem.connect(self.state)) as db, db:
+            tandem.set_preference(db, "auto_projects", "off")
         self.assertIsNone(self.locate(repo)[0])
 
     def test_linked_worktrees_belong_to_their_main_project(self):
@@ -227,7 +227,7 @@ class DiscoveryTests(unittest.TestCase):
 
 class HookSafetyTests(unittest.TestCase):
     def run_hook(self, *arguments, payload=b"{}", script=None):
-        return subprocess.run([sys.executable, script or tangle.__file__, *arguments], input=payload,
+        return subprocess.run([sys.executable, script or tandem.__file__, *arguments], input=payload,
                               capture_output=True, timeout=30)
 
     def test_a_hook_never_blocks_the_harness(self):
@@ -244,28 +244,28 @@ class ServerAndWeekTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
         (self.root / "repo").mkdir()
-        tangle.initialize(self.root / "state", [("Repo", self.root / "repo")])
-        with closing(tangle.connect(self.root / "state")) as db:
-            self.token, _ = tangle.settings(db)
+        tandem.initialize(self.root / "state", [("Repo", self.root / "repo")])
+        with closing(tandem.connect(self.root / "state")) as db:
+            self.token, _ = tandem.settings(db)
 
     def post_prompt(self, idle, preference=None):
         if preference:
-            with closing(tangle.connect(self.root / "state")) as db, db:
-                tangle.set_preference(db, "presence_check", preference)
-        with tangle.Recorder(self.root / "state", 0) as server:
+            with closing(tandem.connect(self.root / "state")) as db, db:
+                tandem.set_preference(db, "presence_check", preference)
+        with tandem.Recorder(self.root / "state", 0) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             with patch.object(server, "input_idle_ms", return_value=idle):
                 body = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": f"s{idle}{preference}",
                                    "cwd": str(self.root / "repo")}).encode()
-                request = Request(f"http://{server.host}{tangle.HOOK_ACTIVITY}claude", body, {
+                request = Request(f"http://{server.host}{tandem.HOOK_ACTIVITY}claude", body, {
                     "Authorization": "Basic " + base64.b64encode(self.token.encode()).decode(),
                     "Content-Type": "application/json"})
                 with urlopen(request, timeout=10) as response:
                     self.assertEqual(response.status, 201)
             server.shutdown()
-        with closing(tangle.connect(self.root / "state")) as db:
+        with closing(tandem.connect(self.root / "state")) as db:
             kinds = [kind for kind, in db.execute("SELECT kind FROM events ORDER BY kind")]
-        with closing(tangle.connect(self.root / "state")) as db, db:
+        with closing(tandem.connect(self.root / "state")) as db, db:
             db.execute("DELETE FROM events")
         return kinds
 
@@ -276,31 +276,31 @@ class ServerAndWeekTests(unittest.TestCase):
         self.assertEqual(self.post_prompt(600_001, preference="off"), ["agent_start", "human_turn"])
 
     def test_the_week_view_and_the_report_agree_on_reply_time(self):
-        day = tangle.DAY_MS
+        day = tandem.DAY_MS
         left = 40 * day
-        with closing(tangle.connect(self.root / "state")) as db:
-            _, [(project, _, _)] = tangle.settings(db)
-            events = [tangle.Event("pi", kind, project, "s", left + offset * 1000) for kind, offset in (
+        with closing(tandem.connect(self.root / "state")) as db:
+            _, [(project, _, _)] = tandem.settings(db)
+            events = [tandem.Event("pi", kind, project, "s", left + offset * 1000) for kind, offset in (
                 ("agent_start", -100), ("agent_stop", -40), ("human_turn", 60), ("agent_start", 60),
                 ("agent_stop", 400), ("human_turn", 520))]
-            tangle.append_events(db, events, left + day)
+            tandem.append_events(db, events, left + day)
             bounds = tuple(left + index * day for index in range(8))
-            [row] = tangle.week_summary(db, bounds, left + day)["projects"]
-            totals, _ = tangle.summarize(events, left + day)
+            [row] = tandem.week_summary(db, bounds, left + day)["projects"]
+            totals, _ = tandem.summarize(events, left + day)
         # The reply that straddles midnight is split; only its part inside the week shows.
         self.assertEqual(row["tracked_ms"][0], 60_000 + 120_000)
         self.assertEqual(totals[project]["tracked_ms"], 100_000 + 120_000)
         self.assertEqual(row["human_supported_ms"][0], 0)
 
     def test_ignoring_a_folder_removes_it_and_stops_it_coming_back(self):
-        with closing(tangle.connect(self.root / "state")) as db:
-            _, [(project, _, root)] = tangle.settings(db)
-            now = tangle.now_ms()
-            tangle.append_events(db, [tangle.Event("pi", "agent_start", project, "s", now)], now)
-            self.assertIn("Removed Repo", tangle.ignore_folder(db, root))
-            self.assertEqual(tangle.settings(db)[1], [])
+        with closing(tandem.connect(self.root / "state")) as db:
+            _, [(project, _, root)] = tandem.settings(db)
+            now = tandem.now_ms()
+            tandem.append_events(db, [tandem.Event("pi", "agent_start", project, "s", now)], now)
+            self.assertIn("Removed Repo", tandem.ignore_folder(db, root))
+            self.assertEqual(tandem.settings(db)[1], [])
             self.assertEqual(db.execute("SELECT count(*) FROM events").fetchone()[0], 0)
-            self.assertIn(str(root), json.loads(tangle.preference(db, "ignored_roots")))
+            self.assertIn(str(root), json.loads(tandem.preference(db, "ignored_roots")))
 
 
 class WaylandIdleTests(unittest.TestCase):
@@ -332,14 +332,14 @@ class DashboardToolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             (root / "repo").mkdir()
-            tangle.initialize(root / "state", [("Repo", root / "repo")])
-            with closing(tangle.connect(root / "state")) as db:
-                _, [(project, _, _)] = tangle.settings(db)
-                received = tangle.now_ms()
-                tangle.append_events(db, [tangle.Event("omp", "agent_start", project, "x", received - 1000)], received)
-            with tangle.Recorder(root / "state", 0) as server:
+            tandem.initialize(root / "state", [("Repo", root / "repo")])
+            with closing(tandem.connect(root / "state")) as db:
+                _, [(project, _, _)] = tandem.settings(db)
+                received = tandem.now_ms()
+                tandem.append_events(db, [tandem.Event("omp", "agent_start", project, "x", received - 1000)], received)
+            with tandem.Recorder(root / "state", 0) as server:
                 threading.Thread(target=server.serve_forever, daemon=True).start()
-                day = tangle.DAY_MS
+                day = tandem.DAY_MS
                 bounds = ",".join(str(received - 6 * day + index * day) for index in range(8))
                 request = Request(f"http://{server.host}/v1/dashboard/week?bounds={bounds}",
                                   headers={"Authorization": f"Bearer {server.dashboard_key}"})

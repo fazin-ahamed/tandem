@@ -40,19 +40,19 @@ class WaylandInput:
         if not os.environ.get("XDG_RUNTIME_DIR"):
             raise OSError("Wayland input time is unavailable")
         root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-        self.protocol = CDLL(str(root / "tangle-idle.so"))
-        self.protocol.tangle_wayland_connect.restype = c_void_p
-        self.protocol.tangle_wayland_registry.argtypes = [c_void_p]
-        self.protocol.tangle_wayland_registry.restype = c_void_p
-        self.protocol.tangle_wayland_bind.argtypes = [c_void_p, c_uint, c_void_p, c_uint]
-        self.protocol.tangle_wayland_bind.restype = c_void_p
-        self.protocol.tangle_idle_notification.argtypes = [c_void_p, c_void_p, c_uint]
-        self.protocol.tangle_idle_interface.restype = c_void_p
-        self.protocol.tangle_idle_notification.restype = c_void_p
-        self.protocol.tangle_idle_listen.argtypes = [c_void_p, c_void_p, c_void_p]
-        self.protocol.tangle_registry_listen.argtypes = [c_void_p, c_void_p, c_void_p]
-        self.protocol.tangle_idle_destroy.argtypes = [c_void_p]
-        self.display = self.protocol.tangle_wayland_connect()
+        self.protocol = CDLL(str(root / "tandem-idle.so"))
+        self.protocol.tandem_wayland_connect.restype = c_void_p
+        self.protocol.tandem_wayland_registry.argtypes = [c_void_p]
+        self.protocol.tandem_wayland_registry.restype = c_void_p
+        self.protocol.tandem_wayland_bind.argtypes = [c_void_p, c_uint, c_void_p, c_uint]
+        self.protocol.tandem_wayland_bind.restype = c_void_p
+        self.protocol.tandem_idle_notification.argtypes = [c_void_p, c_void_p, c_uint]
+        self.protocol.tandem_idle_interface.restype = c_void_p
+        self.protocol.tandem_idle_notification.restype = c_void_p
+        self.protocol.tandem_idle_listen.argtypes = [c_void_p, c_void_p, c_void_p]
+        self.protocol.tandem_registry_listen.argtypes = [c_void_p, c_void_p, c_void_p]
+        self.protocol.tandem_idle_destroy.argtypes = [c_void_p]
+        self.display = self.protocol.tandem_wayland_connect()
         if not self.display:
             raise OSError("Wayland input time is unavailable")
         self.library = CDLL("libwayland-client.so.0")
@@ -61,7 +61,7 @@ class WaylandInput:
         library.wl_display_dispatch_pending.argtypes = [c_void_p]
         library.wl_proxy_destroy.argtypes = [c_void_p]
         library.wl_display_disconnect.argtypes = [c_void_p]
-        self.registry = self.protocol.tangle_wayland_registry(self.display)
+        self.registry = self.protocol.tandem_wayland_registry(self.display)
         self.seat = None
         self.notifier = None
         self.notifier_version = None
@@ -71,25 +71,25 @@ class WaylandInput:
         callback = CFUNCTYPE(None, c_void_p, c_void_p, c_uint, c_char_p, c_uint)
         self.global_callback = callback(self._registry_event)
         self.listeners = (c_void_p * 2)()
-        self.protocol.tangle_registry_listen(self.registry, self.listeners, self.global_callback)
+        self.protocol.tandem_registry_listen(self.registry, self.listeners, self.global_callback)
         library.wl_display_roundtrip(self.display)
         if self.notifier and self.seat:
-            self.notification = self.protocol.tangle_idle_notification(self.notifier, self.seat, self.notifier_version)
+            self.notification = self.protocol.tandem_idle_notification(self.notifier, self.seat, self.notifier_version)
         if not self.notification:
             self.close()
             raise OSError("This compositor has no input idle monitor")
         self.idle_callback = CFUNCTYPE(None, c_void_p, c_int)(self._notification_event)
-        self.protocol.tangle_idle_listen(self.notification, self.idle_callback, None)
+        self.protocol.tandem_idle_listen(self.notification, self.idle_callback, None)
         library.wl_display_roundtrip(self.display)
 
     def _registry_event(self, _data, registry, name, interface, version):
         if interface == b"wl_seat" and self.seat is None:
             symbol = addressof(c_void_p.in_dll(self.library, "wl_seat_interface"))
-            self.seat = self.protocol.tangle_wayland_bind(registry, name, symbol, min(version, 1))
+            self.seat = self.protocol.tandem_wayland_bind(registry, name, symbol, min(version, 1))
         elif interface == b"ext_idle_notifier_v1" and self.notifier is None:
-            symbol = self.protocol.tangle_idle_interface()
+            symbol = self.protocol.tandem_idle_interface()
             self.notifier_version = min(version, 2)
-            self.notifier = self.protocol.tangle_wayland_bind(registry, name, symbol, self.notifier_version)
+            self.notifier = self.protocol.tandem_wayland_bind(registry, name, symbol, self.notifier_version)
 
     def _notification_event(self, _data, idle):
         now = time.monotonic()
@@ -106,7 +106,7 @@ class WaylandInput:
 
     def close(self):
         if self.notification:
-            self.protocol.tangle_idle_destroy(self.notification)
+            self.protocol.tandem_idle_destroy(self.notification)
         for proxy in (self.notifier, self.seat, self.registry):
             if proxy:
                 self.library.wl_proxy_destroy(proxy)

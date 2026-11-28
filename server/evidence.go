@@ -98,7 +98,7 @@ func (a *application) evidenceManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", `attachment; filename="tangle-evidence-request.json"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="tandem-evidence-request.json"`)
 	_ = json.NewEncoder(w).Encode(manifest)
 }
 

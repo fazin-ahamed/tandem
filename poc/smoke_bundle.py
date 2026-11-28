@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 
 def main():
-    binary = Path("dist/tangle/tangle.exe" if os.name == "nt" else "dist/tangle/tangle").resolve()
+    binary = Path("dist/tandem/tandem.exe" if os.name == "nt" else "dist/tandem/tandem").resolve()
     with TemporaryDirectory() as directory:
         root = Path(directory)
         project = root / "Café project"
@@ -29,15 +29,15 @@ def main():
             # The workflow job provides an overall timeout if startup never prints its address.
             url, key = process.stdout.readline().strip().split()[-1].split("/#key=", 1)
             source = Path(__file__).resolve().parent
-            for path, asset in (("/", source.parent / "Tangle_Dashboard.html"), ("/poc/dashboard.js", source / "dashboard.js")):
+            for path, asset in (("/", source.parent / "Tandem_Dashboard.html"), ("/poc/dashboard.js", source / "dashboard.js")):
                 with urlopen(url + path, timeout=5) as response:
                     assert response.read() == asset.read_bytes(), f"Packaged asset differs from source: {path}"
             request = Request(url + "/v1/dashboard/projects", json.dumps({"label": "Fixture", "root": str(project)}).encode(),
                               {"Origin": url, "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
             with urlopen(request, timeout=5) as response:
                 assert response.status == 201 and json.load(response) == {"label": "Fixture"}
-            with urlopen(url + "/tangle-recorder.vsix", timeout=5) as response, ZipFile(BytesIO(response.read())) as vsix:
-                assert json.loads(vsix.read("extension/package.json"))["name"] == "tangle-recorder"
+            with urlopen(url + "/tandem-recorder.vsix", timeout=5) as response, ZipFile(BytesIO(response.read())) as vsix:
+                assert json.loads(vsix.read("extension/package.json"))["name"] == "tandem-recorder"
                 assert b"GNU AFFERO GENERAL PUBLIC LICENSE" in vsix.read("extension/LICENSE.txt")
             request = Request(url + "/v1/dashboard/editor", headers={"Authorization": f"Bearer {key}"})
             with urlopen(request, timeout=5) as response:
@@ -82,7 +82,7 @@ def main():
                 assert json.load(response)["paused"] is True
             presence = Request(url + "/v1/presence", json.dumps({"file": str(project / "main.py")}).encode(),
                                {"Authorization": f"Bearer {editor_code}", "Content-Type": "application/json",
-                                "X-Tangle-Focus": "0123456789abcdef" * 2})
+                                "X-Tandem-Focus": "0123456789abcdef" * 2})
             with urlopen(presence, timeout=5) as response:
                 assert response.status == 201
             process.terminate()

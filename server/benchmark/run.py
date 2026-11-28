@@ -29,7 +29,7 @@ def output(*args):
 
 def main():
     suffix = uuid4().hex[:10]
-    network = "tangle-reference-" + suffix
+    network = "tandem-reference-" + suffix
     app, db, ingress, load = (f"{network}-{kind}" for kind in ("app", "db", "ingress", "load"))
     image = f"{network}:local"
     # Fixture-only credential. The database has no host port or public network.
@@ -47,7 +47,7 @@ def main():
                 raise RuntimeError(f"Timed out waiting for {args[2]}")
             time.sleep(.3)
 
-    with TemporaryDirectory(prefix="tangle-reference-") as temporary:
+    with TemporaryDirectory(prefix="tandem-reference-") as temporary:
         fixtures = Path(temporary)
         command("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
                 "-noenc", "-days", "1", "-subj", "/CN=ingress", "-addext", "subjectAltName=DNS:ingress",
@@ -66,14 +66,14 @@ def main():
             command("docker", "run", "-d", "--name", app, "--network", network, "--network-alias", "app",
                     "--cpus=2", "--memory=512m", "--memory-swap=512m", "--tmpfs",
                     "/journal:uid=65532,gid=65532,mode=0700", "-e", "DATABASE_URL",
-                    "-e", "TANGLE_DELETION_DIR=/journal", "-e", "TANGLE_ORIGIN=https://ingress:8443",
+                    "-e", "TANDEM_DELETION_DIR=/journal", "-e", "TANDEM_ORIGIN=https://ingress:8443",
                     "-e", "GOMEMLIMIT=384MiB", image,
                     env={**os.environ, "DATABASE_URL": f"postgres://postgres:{password}@db/postgres?sslmode=disable&pool_max_conns=16"},
                     stdout=subprocess.DEVNULL)
             deadline = time.monotonic() + 20
             while sql("SELECT to_regclass('deletion_journal')") != "deletion_journal":
                 if time.monotonic() >= deadline:
-                    raise RuntimeError("Tangle did not initialize PostgreSQL.")
+                    raise RuntimeError("Tandem did not initialize PostgreSQL.")
                 time.sleep(.3)
             with (HERE / "reference.sql").open() as seed:
                 command("docker", "exec", "-i", db, "psql", "-Xq", "-v", "ON_ERROR_STOP=1",
@@ -83,7 +83,7 @@ def main():
             mount = f"{fixtures}:/fixtures:ro,z"
             command("docker", "run", "-d", "--name", ingress, "--network", network, "--network-alias", "ingress",
                     "--cpus=1", "--memory=128m", "--memory-swap=128m", "-v", mount,
-                    "--tmpfs", "/var/cache/nginx:rw,size=64m", "-v", f"{fixtures}:/etc/nginx/tangle:ro,z", PROXY,
+                    "--tmpfs", "/var/cache/nginx:rw,size=64m", "-v", f"{fixtures}:/etc/nginx/tandem:ro,z", PROXY,
                     "nginx", "-c", "/fixtures/nginx.conf", "-g", "daemon off;", stdout=subprocess.DEVNULL)
             wait_ready("docker", "exec", ingress, "wget", "--no-check-certificate", "-qO", "-", "https://ingress:8443/healthz")
 
@@ -92,7 +92,7 @@ def main():
                     "-e", "SSL_CERT_FILE=/fixtures/tls.crt", K6,
                     "run", "--quiet", "/fixtures/ingress.js")
             log = command("docker", "logs", ingress, capture_output=True)
-            assert b"tangle-ingress-fixture-private" not in log.stdout + log.stderr
+            assert b"tandem-ingress-fixture-private" not in log.stdout + log.stderr
 
             def totals(database="postgres"):
                 return sql("""SELECT (SELECT count(*) FROM members),count(*),sum(end_s-start_s),

@@ -84,7 +84,7 @@ func (a *application) routes() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Disposition", `attachment; filename="tangle-source.tar.gz"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="tandem-source.tar.gz"`)
 		http.ServeFile(w, r, a.sourceArchive)
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -129,9 +129,9 @@ func render(w http.ResponseWriter, page string, data any) {
 
 func (a *application) cookieName() string {
 	if a.secure {
-		return "__Host-tangle_session"
+		return "__Host-tandem_session"
 	}
-	return "tangle_local_session"
+	return "tandem_local_session"
 }
 
 func (a *application) setSession(w http.ResponseWriter, value string, age int) {

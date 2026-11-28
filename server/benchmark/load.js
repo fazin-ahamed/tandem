@@ -39,7 +39,7 @@ export const options = {
 };
 
 function cookie(id) {
-  return { '__Host-tangle_session': String(id).padStart(43, 'a') };
+  return { '__Host-tandem_session': String(id).padStart(43, 'a') };
 }
 
 export default function () {

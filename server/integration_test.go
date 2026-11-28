@@ -21,9 +21,9 @@ import (
 
 func testApplication(t *testing.T) *application {
 	t.Helper()
-	connection := os.Getenv("TANGLE_TEST_DATABASE_URL")
+	connection := os.Getenv("TANDEM_TEST_DATABASE_URL")
 	if connection == "" {
-		t.Skip("set TANGLE_TEST_DATABASE_URL for a disposable PostgreSQL integration test")
+		t.Skip("set TANDEM_TEST_DATABASE_URL for a disposable PostgreSQL integration test")
 	}
 	ctx := context.Background()
 	admin, err := pgxpool.New(ctx, connection)
@@ -31,7 +31,7 @@ func testApplication(t *testing.T) *application {
 		t.Fatal(err)
 	}
 	t.Cleanup(admin.Close)
-	name := fmt.Sprintf("tangle_test_%d", time.Now().UnixNano())
+	name := fmt.Sprintf("tandem_test_%d", time.Now().UnixNano())
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func testApplication(t *testing.T) *application {
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	app := &application{db: db, origin: "https://tangle.test", host: "tangle.test", secure: true, page: []byte(`<html lang="en">`)}
+	app := &application{db: db, origin: "https://tandem.test", host: "tandem.test", secure: true, page: []byte(`<html lang="en">`)}
 	if err := app.bindDeletionJournal(ctx, privateTestDir(t), false); err != nil {
 		t.Fatal(err)
 	}

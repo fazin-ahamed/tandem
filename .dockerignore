@@ -24,8 +24,6 @@
 !.github/workflows/
 !.github/workflows/build.yml
 !.dockerignore
-!Tangle_Dashboard.html
+!Tandem_Dashboard.html
 !README.md
 !LICENSE
-!ply/
-!ply-redteam/

@@ -1,9 +1,9 @@
 {
-  "name": "tangle-recorder",
+  "name": "tandem-recorder",
   "displayName": "Tandem Recorder",
   "description": "Send project-scoped editor activity to your local Tandem recorder.",
   "version": "0.5.0",
-  "publisher": "tangle",
+  "publisher": "tandem",
   "license": "AGPL-3.0-only",
   "files": ["extension.cjs", "LICENSE"],
   "categories": ["Other"],
@@ -28,8 +28,8 @@
       }
     },
     "commands": [
-      { "command": "tangle.connect", "title": "Tandem: Connect Recorder" },
-      { "command": "tangle.disconnect", "title": "Tandem: Disconnect Recorder" }
+      { "command": "tandem.connect", "title": "Tandem: Connect Recorder" },
+      { "command": "tandem.disconnect", "title": "Tandem: Disconnect Recorder" }
     ]
   }
 }

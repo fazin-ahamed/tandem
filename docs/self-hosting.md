@@ -11,7 +11,7 @@
 
    ```sh
    export POSTGRES_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(24))')"
-   docker run --rm --name tangle-dev-db -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD postgres:17-alpine
+   docker run --rm --name tandem-dev-db -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD postgres:17-alpine
    ```
 
    Set `DATABASE_URL` in the terminal used for the app. Use the same password as the fixture and keep the database bound to loopback.
@@ -20,13 +20,13 @@
 
    ```sh
    export DATABASE_URL='postgres://postgres:YOUR_FIXTURE_PASSWORD@127.0.0.1:5432/postgres?sslmode=disable'
-   mkdir -m 700 tangle-deletion-journal
-   export TANGLE_DELETION_DIR="$PWD/tangle-deletion-journal"
-   (cd server && go build -o ../tangle-server .)
-   ./tangle-server invite demo-builder
-   ./tangle-server invite demo-reviewer
-   ./tangle-server reviewer demo-reviewer
-   ./tangle-server
+   mkdir -m 700 tandem-deletion-journal
+   export TANDEM_DELETION_DIR="$PWD/tandem-deletion-journal"
+   (cd server && go build -o ../tandem-server .)
+   ./tandem-server invite demo-builder
+   ./tandem-server invite demo-reviewer
+   ./tandem-server reviewer demo-reviewer
+   ./tandem-server
    ```
 
 3. Open `http://127.0.0.1:8080`, sign in as the builder, and add a project under **Settings**. In **Devices**, enter a device name and create a pairing code. Open **Account sync** in your private recorder dashboard, paste the code, and load your projects. Choose which folders to map and enable sync. Check **Include up to 30 days of retained time** if you want to sync past activity.
@@ -39,13 +39,13 @@
 
    In **Work context**, you can disclose AI use, including browser or cloud tools Tandem may have missed. Use **Add context for review** to explain quiet work or an unsupported workflow. The server saves your note in the private draft. The named reviewer can read it after you share. Neither field changes the hours in the ledger.
 
-   Download the optional evidence request and open **Submission evidence** in your private recorder dashboard. Preview the observation counts and seconds for each sampled window, then copy the packet into the account submission. You can also prepare it with `tangle --state STATE_FOLDER evidence REQUEST.json`. The seconds show editor support, inferred time, and overlap with an observed agent run on this recorder. The packet includes only window totals. The named reviewer sees it after you share the current preview, can select eligible ranges, and records a reason. You can withdraw access at any time. For older recorders, download the version 1 request from the submission.
+   Download the optional evidence request and open **Submission evidence** in your private recorder dashboard. Preview the observation counts and seconds for each sampled window, then copy the packet into the account submission. You can also prepare it with `tandem --state STATE_FOLDER evidence REQUEST.json`. The seconds show editor support, inferred time, and overlap with an observed agent run on this recorder. The packet includes only window totals. The named reviewer sees it after you share the current preview, can select eligible ranges, and records a reason. You can withdraw access at any time. For older recorders, download the version 1 request from the submission.
 
 5. After a decision, use **Request an appeal** to save a private note. The pilot lets the builder enter the handle of a different reviewer already approved by the operator. Use **Share appeal** to grant access to the frozen ledger, attached evidence, first decision, and appeal note for up to seven days. The independent reviewer can uphold or change the approved ranges. The builder can withdraw appeal access and read both decisions. The original submission retention limit still applies.
 
 ## Deploy the HTTPS ingress
 
-Use [the bundled Nginx configuration](../server/ingress.conf) with the private app container on the same Docker network. Give the app the network alias `app`. Mount the config at `/etc/nginx/nginx.conf` and mount certificate files `tls.crt` and `tls.key` from your certificate manager at `/etc/nginx/tangle`, both read-only. Mount `/var/cache/nginx` as a 64 MiB tmpfs for temporary request buffers. Publish host port 443 to proxy port 8443. Reload Nginx after certificate renewal or app container replacement. Keep health and aggregate error monitoring at the edge and check the Go service logs for retention or recovery errors.
+Use [the bundled Nginx configuration](../server/ingress.conf) with the private app container on the same Docker network. Give the app the network alias `app`. Mount the config at `/etc/nginx/nginx.conf` and mount certificate files `tls.crt` and `tls.key` from your certificate manager at `/etc/nginx/tandem`, both read-only. Mount `/var/cache/nginx` as a 64 MiB tmpfs for temporary request buffers. Publish host port 443 to proxy port 8443. Reload Nginx after certificate renewal or app container replacement. Keep health and aggregate error monitoring at the edge and check the Go service logs for retention or recovery errors.
 
 The tested starting limits are 1,000 requests per second across one proxy and 20 per second per source IP across sign-in and pairing, with short bursts allowed. Excess requests get HTTP 429. Check sign-in and pairing from a shared school network during staging. Client IP limits use the immediate network peer. If a load balancer sits in front, configure trusted client IP forwarding and repeat the limits test. Request-level logging is disabled in the proxy. Apply the same data policy to any upstream load balancer.
 
@@ -54,5 +54,5 @@ The tested starting limits are 1,000 requests per second across one proxy and 20
 Keep the deletion journal on persistent storage distinct from PostgreSQL. Back it up independently and preserve every marker. Each marker is an empty file named for a random account UUID. Take your first recoverable PostgreSQL backup after the service binds the journal. Keep database backups encrypted and expire them under your retention policy.
 
 1. Keep the service and proxy offline. Restore PostgreSQL into a private database. Mount the latest deletion journal from the same deployment. The journal must include deletions made after the database backup.
-2. Point `DATABASE_URL` at the restored database and `TANGLE_DELETION_DIR` at the journal. Run `./tangle-server prepare-restore` or run the service image with `prepare-restore` as its argument. Fix any error before proceeding. The command replays account deletions, clears browser sessions and login and pairing codes, revokes device keys and reviewer grants, and makes restored profiles private.
+2. Point `DATABASE_URL` at the restored database and `TANDEM_DELETION_DIR` at the journal. Run `./tandem-server prepare-restore` or run the service image with `prepare-restore` as its argument. Fix any error before proceeding. The command replays account deletions, clears browser sessions and login and pairing codes, revokes device keys and reviewer grants, and makes restored profiles private.
 3. Start the service and verify access before reopening the proxy. Issue new login codes and device keys. Builders can republish their profiles. Reconcile program awards issued after the backup before resuming approvals.

@@ -23,20 +23,20 @@ import time
 from urllib.parse import urlsplit
 
 import autostart
-import tangle
+import tandem_core as tandem
 
-SOURCE = tangle.ROOT
-APP_FILES = ("LICENSE", "Tangle_Dashboard.html", "poc/tangle.py", "poc/tandem.py", "poc/tandem_setup.py",
-             "poc/presence.py", "poc/autostart.py", "poc/tangle_sync.py", "poc/dashboard.js", "poc/adapters/tandem.ts",
-             "poc/adapters/opencode.js", "poc/adapters/amp.ts", "poc/vscode/tangle-recorder.vsix", "poc/tangle-idle.so")
-OPTIONAL_FILES = {"LICENSE", "poc/vscode/tangle-recorder.vsix", "poc/tangle-idle.so"}
-STATE_FILES = ("tangle.sqlite3", "tangle.sqlite3-wal", "tangle.sqlite3-shm", "tangle.sqlite3-journal",
+SOURCE = tandem.ROOT
+APP_FILES = ("LICENSE", "Tandem_Dashboard.html", "poc/tandem_core.py", "poc/tandem.py", "poc/tandem_setup.py",
+             "poc/presence.py", "poc/autostart.py", "poc/tandem_sync.py", "poc/dashboard.js", "poc/adapters/tandem.ts",
+             "poc/adapters/opencode.js", "poc/adapters/amp.ts", "poc/vscode/tandem-recorder.vsix", "poc/tandem-idle.so")
+OPTIONAL_FILES = {"LICENSE", "poc/vscode/tandem-recorder.vsix", "poc/tandem-idle.so"}
+STATE_FILES = ("tandem.sqlite3", "tandem.sqlite3-wal", "tandem.sqlite3-shm", "tandem.sqlite3-journal",
                "dashboard.url", "editor.code", "recorder.pid", "recorder.log")
 BACKUP_NAME = re.compile(r"\d{8}-\d{6}-")
 OURS = "Managed by tandem setup"
 INSTALLED = ".installed-by-tandem-setup"
 BEGIN, END = "# tandem setup (begin)", "# tandem setup (end)"
-EXTENSION_ID = "tangle.tangle-recorder"
+EXTENSION_ID = "tandem.tandem-recorder"
 EDITORS = (("code", "VS Code"), ("code-insiders", "VS Code Insiders"), ("codium", "VSCodium"),
            ("cursor", "Cursor editor"), ("windsurf", "Windsurf"), ("antigravity", "Antigravity"),
            ("trae", "Trae"), ("kiro", "Kiro"), ("positron", "Positron"))
@@ -49,13 +49,13 @@ class Manual(Exception):
 class Context:
     def __init__(self, state=None, also_wakatime=False):
         self.home = Path.home()
-        self.data = tangle.default_home()
-        self.state = Path(state).absolute() if state else tangle.default_state()
+        self.data = tandem.default_home()
+        self.state = Path(state).absolute() if state else tandem.default_state()
         self.frozen = bool(getattr(sys, "frozen", False))
         self.app = SOURCE if self.frozen else self.data / "app"
         self.python = sys.executable
         self.also_wakatime = also_wakatime
-        self.port = tangle.DEFAULT_PORT
+        self.port = tandem.DEFAULT_PORT
         self.token = ""
         self.backed_up = set()
 
@@ -68,7 +68,7 @@ class Context:
         return configured if configured.is_absolute() else self.home / ".config"
 
     def hook_argv(self, source):
-        # Through the small launcher, Python caches tangle.py's bytecode instead of compiling it on every hook.
+        # Through the small launcher, Python caches tandem_core.py's bytecode instead of compiling it on every hook.
         program = [self.python] if self.frozen else [self.python, "-E", "-s", str(self.app / "poc/tandem.py")]
         return [*program, "--state", str(self.state), "hook", source, "--managed"]
 
@@ -110,10 +110,10 @@ def write_text(ctx, path, text):
             folder = ctx.data / "backups"
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             copy = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{target.parent.name.lstrip('.')}-{target.name}"
-            tangle.write_private(copy, previous)
+            tandem.write_private(copy, previous)
             ctx.backed_up.add(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tangle.write_private(target, text)
+    tandem.write_private(target, text)
     os.chmod(target, mode)
     return True
 
@@ -409,7 +409,7 @@ class VSCodeFamily(Tool):
             return False
 
     def install(self, ctx):
-        package = ctx.app / "poc/vscode/tangle-recorder.vsix"
+        package = ctx.app / "poc/vscode/tandem-recorder.vsix"
         if not package.is_file():
             raise Manual("this copy has no packaged extension; build it with the step in .github/workflows/build.yml")
         self.run_cli("--install-extension", str(package), "--force")
@@ -478,12 +478,12 @@ def tools():
 def recorder_alive(ctx):
     try:
         link = (ctx.state / "dashboard.url").read_text(encoding="ascii")
-        with closing(tangle.connect(ctx.state)) as db:
-            token, _ = tangle.settings(db)
-        editor = hmac.digest(token.encode(), b"tangle-editor-v1", "sha256").hex()
+        with closing(tandem.connect(ctx.state)) as db:
+            token, _ = tandem.settings(db)
+        editor = hmac.digest(token.encode(), b"tandem-editor-v1", "sha256").hex()
         connection = HTTPConnection("127.0.0.1", urlsplit(link).port or 80, timeout=1)
         try:
-            connection.request("GET", tangle.EDITOR_ACTIVITY, headers={"Authorization": f"Bearer {editor}"})
+            connection.request("GET", tandem.EDITOR_ACTIVITY, headers={"Authorization": f"Bearer {editor}"})
             return connection.getresponse().status == 200
         finally:
             connection.close()
@@ -507,7 +507,7 @@ def stop_recorder(ctx):
 
 
 def start_recorder(ctx):
-    program = [ctx.python] if ctx.frozen else [ctx.python, "-E", "-s", str(ctx.app / "poc/tangle.py")]
+    program = [ctx.python] if ctx.frozen else [ctx.python, "-E", "-s", str(ctx.app / "poc/tandem.py")]
     options = ({"creationflags": 0x00000008 | 0x00000200} if sys.platform == "win32" else {"start_new_session": True})
     log = os.open(ctx.state / "recorder.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
@@ -523,7 +523,7 @@ def start_recorder(ctx):
 
 
 def free_port(preferred):
-    for port in [preferred, *range(tangle.DEFAULT_PORT, tangle.DEFAULT_PORT + 20)]:
+    for port in [preferred, *range(tandem.DEFAULT_PORT, tandem.DEFAULT_PORT + 20)]:
         with socket.socket() as probe:
             try:
                 probe.bind(("127.0.0.1", port))
@@ -546,7 +546,7 @@ def install_app(ctx):
         temporary = target.with_name(target.name + ".new")
         shutil.copy2(source, temporary)
         os.replace(temporary, target)
-    tangle.write_private(ctx.app / INSTALLED, f"{OURS}\n")
+    tandem.write_private(ctx.app / INSTALLED, f"{OURS}\n")
 
 
 def prune(root, *folders):
@@ -628,19 +628,19 @@ def setup(ctx, args):
 
     install_app(ctx)
     ctx.data.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not (ctx.state / "tangle.sqlite3").exists():
-        tangle.initialize(ctx.state, [])
+    if not (ctx.state / "tandem.sqlite3").exists():
+        tandem.initialize(ctx.state, [])
     # A running recorder keeps its port; stop it so the new copy takes over.
     was_running = recorder_alive(ctx)
     if was_running and not stop_recorder(ctx):
         print("\n  An older recorder is still running. Stop it, then run setup again.")
         return 1
-    with closing(tangle.connect(ctx.state)) as db, db:
-        ctx.token, _ = tangle.settings(db)
-        ctx.port = free_port(int(tangle.preference(db, "port", str(tangle.DEFAULT_PORT))))
-        tangle.set_preference(db, "port", str(ctx.port))
-        tangle.set_preference(db, "auto_projects", "off" if args.no_auto_projects else "on")
-        tangle.set_preference(db, "presence_check", "off" if args.remote else "on")
+    with closing(tandem.connect(ctx.state)) as db, db:
+        ctx.token, _ = tandem.settings(db)
+        ctx.port = free_port(int(tandem.preference(db, "port", str(tandem.DEFAULT_PORT))))
+        tandem.set_preference(db, "port", str(ctx.port))
+        tandem.set_preference(db, "auto_projects", "off" if args.no_auto_projects else "on")
+        tandem.set_preference(db, "presence_check", "off" if args.remote else "on")
 
     print()
     next_steps = []
@@ -661,7 +661,7 @@ def setup(ctx, args):
         write_text(ctx, command, f"#!/bin/sh\n# {OURS}\nexec {shlex.join(argv)} \"$@\"\n")
         os.chmod(command, 0o755)
     try:
-        autostart.configure(ctx.state, ctx.app / "poc/tangle.py", True)
+        autostart.configure(ctx.state, ctx.app / "poc/tandem.py", True)
     except (OSError, ValueError) as error:
         print(f"  [failed]  start at sign-in: {error}")
 
@@ -696,7 +696,7 @@ def uninstall(ctx, args):
     if command.is_file() and OURS in (read_text(command) or ""):
         command.unlink()
     try:
-        autostart.configure(ctx.state, ctx.app / "poc/tangle.py", False)
+        autostart.configure(ctx.state, ctx.app / "poc/tandem.py", False)
     except (OSError, ValueError) as error:
         failures += 1
         print(f"  [failed]  sign-in entry: {error}")
@@ -715,7 +715,7 @@ def uninstall(ctx, args):
 
 
 def ago(milliseconds):
-    seconds = max(0, tangle.now_ms() - milliseconds) // 1000
+    seconds = max(0, tandem.now_ms() - milliseconds) // 1000
     if seconds < 90:
         return "just now"
     if seconds < 5400:
@@ -733,9 +733,9 @@ def doctor(ctx):
         print(f"  dashboard  {(ctx.state / 'dashboard.url').read_text(encoding='ascii')}")
     seen, projects = {}, []
     try:
-        with closing(tangle.connect(ctx.state)) as db:
+        with closing(tandem.connect(ctx.state)) as db:
             seen = dict(db.execute("SELECT source, max(received_ms) FROM events GROUP BY source"))
-            _, projects = tangle.settings(db)
+            _, projects = tandem.settings(db)
     except (sqlite3.Error, TypeError):
         print("  journal    not set up yet: run setup")
     print(f"  projects   {len(projects)} tracked\n")

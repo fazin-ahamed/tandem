@@ -11,11 +11,11 @@ import sys
 import tempfile
 import unittest
 
-import tangle
+import tandem_core as tandem
 
-PROJECT = Path(tangle.__file__).resolve().parent.parent
-SIGN_IN_ENTRY = ("Library/LaunchAgents/org.tangle.recorder.plist" if sys.platform == "darwin"
-                 else ".config/autostart/org.tangle.recorder.desktop")
+PROJECT = Path(tandem.__file__).resolve().parent.parent
+SIGN_IN_ENTRY = ("Library/LaunchAgents/org.tandem.recorder.plist" if sys.platform == "darwin"
+                 else ".config/autostart/org.tandem.recorder.desktop")
 
 
 @unittest.skipIf(sys.platform == "win32", "uses POSIX stand-in commands")
@@ -31,7 +31,7 @@ class SetupTests(unittest.TestCase):
         self.calls = self.root / "editor-calls.txt"
         for name in ("claude", "codex", "gemini", "hermes", "omp", "opencode"):
             self.stub(name, "exit 0")
-        self.stub("code", f'echo "$@" >> "{self.calls}"; [ "$1" = --list-extensions ] && echo tangle.tangle-recorder; exit 0')
+        self.stub("code", f'echo "$@" >> "{self.calls}"; [ "$1" = --list-extensions ] && echo tandem.tandem-recorder; exit 0')
         # Only the stand-ins are on PATH, so no real editor or agent on this machine is touched. (/bin is /usr/bin here.)
         self.data = self.home / ".local/share/tandem"
         # TANDEM_HOME pins the data folder, which otherwise differs between Linux and macOS.
@@ -75,7 +75,7 @@ class SetupTests(unittest.TestCase):
         return found
 
     def events(self):
-        with closing(tangle.connect(self.data / "state")) as db:
+        with closing(tandem.connect(self.data / "state")) as db:
             return list(db.execute("SELECT source, kind, label FROM events JOIN projects ON projects.id=project "
                                    "ORDER BY observed_ms, kind"))
 
@@ -122,8 +122,8 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.commands_in(claude), commands)
 
         # A CI machine gets no keyboard input, so the real recorder would drop the prompt as automated.
-        with closing(tangle.connect(self.data / "state")) as db, db:
-            tangle.set_preference(db, "presence_check", "off")
+        with closing(tandem.connect(self.data / "state")) as db, db:
+            tandem.set_preference(db, "presence_check", "off")
 
         # The installed hook command, run the way a harness runs it, registers the git project and records a turn.
         repo = self.home / "code/rocket"
@@ -136,7 +136,7 @@ class SetupTests(unittest.TestCase):
             self.assertEqual((ran.returncode, ran.stdout), (0, ""))
         self.assertEqual(self.events(), [("claude", "agent_start", "rocket"), ("claude", "human_turn", "rocket"),
                                          ("claude", "agent_stop", "rocket")])
-        self.assertNotIn(b"secret words", (self.data / "state/tangle.sqlite3").read_bytes())
+        self.assertNotIn(b"secret words", (self.data / "state/tandem.sqlite3").read_bytes())
 
         report = self.cli("doctor")
         self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
@@ -153,7 +153,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(waka.read_text(), waka_text)
         self.assertFalse((self.home / SIGN_IN_ENTRY).exists())
         self.assertFalse((self.data / "app").exists())
-        self.assertTrue((self.data / "state/tangle.sqlite3").exists())
+        self.assertTrue((self.data / "state/tandem.sqlite3").exists())
         # A harness that still holds the old command is never blocked by it.
         ran = subprocess.run(["/bin/sh", "-c", hook], input="{}", env=self.env, capture_output=True, text=True, timeout=30)
         self.assertEqual(ran.returncode, 0)
@@ -199,7 +199,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
         for path in keep:
             self.assertEqual(path.read_text(), "mine", path)
-        self.assertFalse((self.home / "state/tangle.sqlite3").exists())
+        self.assertFalse((self.home / "state/tandem.sqlite3").exists())
         self.assertFalse((self.home / "app/poc").exists())
         self.assertEqual(list((self.home / "backups").iterdir()), [self.home / "backups/photo.jpg"])
 

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Compare fixed reference intervals with Tangle and a two-minute heartbeat cap."""
+"""Compare fixed reference intervals with Tandem and a two-minute heartbeat cap."""
 
 from contextlib import closing
 from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tangle import (DAY_MS, VIEWPORT_IDLE_MS, append_events, connect, explicit_interaction, harness_event, heartbeat,
+from tandem_core import (DAY_MS, VIEWPORT_IDLE_MS, append_events, connect, explicit_interaction, harness_event, heartbeat,
                     initialize, presence_event, read_report, settings, week_summary)
 
 SECOND = 1000
@@ -130,14 +130,14 @@ def replay(root, heartbeats, interactions, hooks, presence=(), viewport=()):
 def main():
     assert score([(0, 10, "A")], [(5, 7, "A"), (7, 10, "B"), (10, 12, "A")]) == (2, 5, 2, 3)
     assert heartbeat_baseline([(0, "A"), (200, "B")]) == [(0, 120, "A")]
-    print("| Scenario | Reference work (s) | Capped heartbeats | Tangle |")
+    print("| Scenario | Reference work (s) | Capped heartbeats | Tandem |")
     print("|---|---:|---|---|")
     for name, expected, heartbeats, interactions, hooks, presence, *viewport in CASES:
-        with TemporaryDirectory(prefix="tangle-pilot-") as directory:
-            tangle = replay(Path(directory), heartbeats, interactions, hooks, presence, *viewport)
+        with TemporaryDirectory(prefix="tandem-pilot-") as directory:
+            tandem = replay(Path(directory), heartbeats, interactions, hooks, presence, *viewport)
         truth = sum(end - start for start, end, _ in expected)
         baseline = score(expected, heartbeat_baseline(heartbeats))
-        result = score(expected, tangle)
+        result = score(expected, tandem)
         print(f"| {name} | {truth} | {' / '.join(map(str, baseline))} | {' / '.join(map(str, result))} |")
 
     print("\n| 30-minute fixture | Reference work (s) | Tandem tracked (s) | Flat AI rule applied to session (s) |")

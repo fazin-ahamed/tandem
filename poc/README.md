@@ -1,4 +1,4 @@
-# Tangle local proof of concept
+# Tandem local proof of concept
 
 Run the recorder on a test workspace with Python 3.10 or later. SQLite is included in Python. The recorder listens on loopback, stores filtered observations in a local journal, and prints a local project timeline. Run fixtures before connecting a real workspace.
 
@@ -12,11 +12,11 @@ The tests use disposable files, a local HTTP server, and synthetic Claude Code a
 
 Most people should run [one-command setup](../README.md#set-up-in-one-command). It handles the steps below, including hooks, plugins, the editor extension and sign-in start. The manual steps remain for development.
 
-From the Tangle workspace, use an existing test project and a new private state directory.
+From the Tandem workspace, use an existing test project and a new private state directory.
 
 ```sh
-python poc/tangle.py --state /path/to/tangle-state init
-python poc/tangle.py --state /path/to/tangle-state serve
+python poc/tandem.py --state /path/to/tandem-state init
+python poc/tandem.py --state /path/to/tandem-state serve
 ```
 
 Use **Add project** in the private dashboard to enter a name and paste the full path to a project folder. The recorder starts matching new events as soon as you add the folder. Existing journals can use the same dashboard control. You can also repeat `--project LABEL ROOT` on `init`. The default port is 8765. Add `--port` after `serve` to choose another. Use `report` to see project totals, source coverage, and the interval timeline. Use `token` to obtain the local-only write credential when configuring a test sender. Use `purge` to remove recorded events. Stop test senders before purging if you want the journal to stay empty.
@@ -25,25 +25,25 @@ The recorder prints a private dashboard link. Keep the link private. The dashboa
 
 The recorder compares wall time with an awake clock when it receives a tracked observation. If wall time advances by more than two extra seconds, the recorder keeps a local boundary that prevents it from filling the gap between observations. The clock values and boundary stay on this device.
 
-If a project moves, open **Manage folders**, choose its name, and enter the new path. **Update folder** retains the project's history and account pairing. Capture uses the new path on the next observation. Tangle starts a new interval after the change and discards delayed observations for that project dated before the move. Folder paths stay on the device.
+If a project moves, open **Manage folders**, choose its name, and enter the new path. **Update folder** retains the project's history and account pairing. Capture uses the new path on the next observation. Tandem starts a new interval after the change and discards delayed observations for that project dated before the move. Folder paths stay on the device.
 
-For headless use, generate a device key under **Command-line setup** in the account settings. Run `tangle --state STATE_FOLDER pair SERVER_ORIGIN --map "Local project name" ACCOUNT_PROJECT_ID` and paste the key at the prompt. This command includes retained activity for mapped projects. Run `unpair` to stop local uploads or revoke the key in account settings.
+For headless use, generate a device key under **Command-line setup** in the account settings. Run `tandem --state STATE_FOLDER pair SERVER_ORIGIN --map "Local project name" ACCOUNT_PROJECT_ID` and paste the key at the prompt. This command includes retained activity for mapped projects. Run `unpair` to stop local uploads or revoke the key in account settings.
 
 ### Pause tracking
 
 Choose **Pause tracking** in the private recorder dashboard to stop new editor and AI observations on that device. The pause survives a restart. Choose **Resume tracking** using the current private link. Time on either side stays separate, and delayed editor heartbeats dated during the pause are discarded. Previously recorded time can still sync. Pause timestamps stay in the local journal.
 
-AI hooks can write to the journal when the HTTP server is stopped. To pause from a terminal, run `tangle --state STATE_FOLDER tracking pause`. Use `tracking status` to check the saved state and `tracking resume` to resume. These commands use the same pause as the dashboard and work without the server. For a source install, replace `tangle` with `python poc/tangle.py`.
+AI hooks can write to the journal when the HTTP server is stopped. To pause from a terminal, run `tandem --state STATE_FOLDER tracking pause`. Use `tracking status` to check the saved state and `tracking resume` to resume. These commands use the same pause as the dashboard and work without the server. For a source install, replace `tandem` with `python poc/tandem.py`.
 
 ### Start at sign-in
 
-Store the bundle or source directory at a stable path. After setup, `tangle --state STATE_FOLDER autostart enable` installs a per-user entry for the next sign-in. `tangle --state STATE_FOLDER dashboard` prints the running recorder's private link. Use `autostart disable` to remove the entry. Stop any running instance separately. For a source install, replace `tangle` with `python poc/tangle.py`.
+Store the bundle or source directory at a stable path. After setup, `tandem --state STATE_FOLDER autostart enable` installs a per-user entry for the next sign-in. `tandem --state STATE_FOLDER dashboard` prints the running recorder's private link. Use `autostart disable` to remove the entry. Stop any running instance separately. For a source install, replace `tandem` with `python poc/tandem.py`.
 
-### Remove Tangle from this device
+### Remove Tandem from this device
 
-1. Run `tangle --state STATE_FOLDER tracking pause`, then `tangle --state STATE_FOLDER autostart disable` if you enabled startup. Stop the recorder if it is running.
-2. In VS Code, run **Tangle: Disconnect Recorder** and uninstall **Tangle Recorder**. Remove the Tangle command entries you added to Claude Code, Codex, Cursor, or other harness configs. For WakaTime, remove the Tangle URL and its credential while keeping your other tracker settings.
-3. If you paired this device, run `tangle --state STATE_FOLDER unpair` and choose **Revoke** next to the device in account settings. Previously uploaded time stays in the account.
+1. Run `tandem --state STATE_FOLDER tracking pause`, then `tandem --state STATE_FOLDER autostart disable` if you enabled startup. Stop the recorder if it is running.
+2. In VS Code, run **Tandem: Disconnect Recorder** and uninstall **Tandem Recorder**. Remove the Tandem command entries you added to Claude Code, Codex, Cursor, or other harness configs. For WakaTime, remove the Tandem URL and its credential while keeping your other tracker settings.
+3. If you paired this device, run `tandem --state STATE_FOLDER unpair` and choose **Revoke** next to the device in account settings. Previously uploaded time stays in the account.
 4. Remove the extracted bundle. Keep the state directory if you want to retain your local journal. To erase local setup and history, delete the exact directory you passed to `--state`.
 
 ## Connect a test sender
@@ -59,7 +59,7 @@ api_key = <local-token>
 sync_ai_disabled = true
 ```
 
-An editor must send a file heartbeat with an absolute path under a configured root for this fixture. Tangle uses the path in memory to find its project. Hidden or opaque filenames, URLs, ignored folders, and files outside all configured roots are acknowledged without recording. Keep settings that protect your existing tracker. Test any compatibility changes using a separate config.
+An editor must send a file heartbeat with an absolute path under a configured root for this fixture. Tandem uses the path in memory to find its project. Hidden or opaque filenames, URLs, ignored folders, and files outside all configured roots are acknowledged without recording. Keep settings that protect your existing tracker. Test any compatibility changes using a separate config.
 
 WakaTime CLI v2.28.4 sent one heartbeat to each of two isolated loopback backends using `[api_urls]`. This verifies the tested CLI transport with both endpoints online. The default send throttle is 120 seconds, so connection freshness can differ from when a user worked. The tests set the throttle to zero in the temporary invocation. The test configuration also disables upstream AI transcript processing. [WakaTime CLI usage](https://github.com/wakatime/wakatime-cli/blob/v2.28.4/USAGE.md#api-urls-section)
 
@@ -75,10 +75,10 @@ Claude Code project config is `.claude/settings.json`. Replace or merge only wit
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "\"/path/to/python\" \"/path/to/poc/tangle.py\" --state \"/path/to/state\" hook claude" }] }
+      { "hooks": [{ "type": "command", "command": "\"/path/to/python\" \"/path/to/poc/tandem.py\" --state \"/path/to/state\" hook claude" }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "\"/path/to/python\" \"/path/to/poc/tangle.py\" --state \"/path/to/state\" hook claude" }] }
+      { "hooks": [{ "type": "command", "command": "\"/path/to/python\" \"/path/to/poc/tandem.py\" --state \"/path/to/state\" hook claude" }] }
     ]
   }
 }
@@ -94,15 +94,15 @@ For a test project, add the following to `.cursor/hooks.json`. Replace the paths
 {
   "version": 1,
   "hooks": {
-    "beforeSubmitPrompt": [{ "command": "\"/path/to/tangle\" --state \"/path/to/state\" hook cursor" }],
-    "stop": [{ "command": "\"/path/to/tangle\" --state \"/path/to/state\" hook cursor" }]
+    "beforeSubmitPrompt": [{ "command": "\"/path/to/tandem\" --state \"/path/to/state\" hook cursor" }],
+    "stop": [{ "command": "\"/path/to/tandem\" --state \"/path/to/state\" hook cursor" }]
   }
 }
 ```
 
-Use one registered workspace, or roots that all belong to the same registered project. Tangle pairs agent starts and stops by project and generation. Hooks with an unknown workspace or missing generation ID create no observations. The journal keeps pseudonymous IDs instead of the identifiers received from Cursor. Fixture tests cover this flow. Cursor CLI 2026.11.19-f005e9d started in an isolated workspace, but required sign-in before running the hooks. An authenticated session still needs verification.
+Use one registered workspace, or roots that all belong to the same registered project. Tandem pairs agent starts and stops by project and generation. Hooks with an unknown workspace or missing generation ID create no observations. The journal keeps pseudonymous IDs instead of the identifiers received from Cursor. Fixture tests cover this flow. Cursor CLI 2026.11.19-f005e9d started in an isolated workspace, but required sign-in before running the hooks. An authenticated session still needs verification.
 
-Other adapters can send one bounded v1 JSON message to `tangle --state STATE_FOLDER hook adapter` on stdin. Send one start and one stop only when the harness observes those boundaries. Use a stable local session identifier for the pair. Optional fields are rejected. The project path and raw session ID are discarded after matching and pseudonymization.
+Other adapters can send one bounded v1 JSON message to `tandem --state STATE_FOLDER hook adapter` on stdin. Send one start and one stop only when the harness observes those boundaries. Use a stable local session identifier for the pair. Optional fields are rejected. The project path and raw session ID are discarded after matching and pseudonymization.
 
 ```json
 {
@@ -117,10 +117,10 @@ Other adapters can send one bounded v1 JSON message to `tangle --state STATE_FOL
 ### VS Code editor activity
 
 1. Start a packaged recorder, open its private dashboard, and add your project.
-2. Open **Connect VS Code** and download **Tangle Recorder**. In the VS Code Command Palette, run **Extensions: Install from VSIX…** and select that file.
-3. Copy the editor code from Tangle. Run **Tangle: Connect Recorder**, paste the code, and open a file in your tracked folder. Edit or move the cursor a few times over 10 seconds. **VS Code activity received** confirms that an observation reached the recorder. Two observations within 45 seconds in the same focused editor window can support a recorded interval. Check **Tracked time** to confirm it counted.
+2. Open **Connect VS Code** and download **Tandem Recorder**. In the VS Code Command Palette, run **Extensions: Install from VSIX…** and select that file.
+3. Copy the editor code from Tandem. Run **Tandem: Connect Recorder**, paste the code, and open a file in your tracked folder. Edit or move the cursor a few times over 10 seconds. **VS Code activity received** confirms that an observation reached the recorder. Two observations within 45 seconds in the same focused editor window can support a recorded interval. Check **Tracked time** to confirm it counted.
 
-VS Code saves the local connection in its secret store. Run **Tangle: Disconnect Recorder** to remove it. Connect again if the recorder changes ports or uses a different state directory. The extension sends a file reference to loopback when VS Code reports keyboard or mouse selection activity in a focused local workspace. It also checks focused presence every 10 seconds. On those checks, the recorder samples local OS input and stores an observation only when input has been idle for no more than 30 seconds. Tangle drops the path after project matching. Selection ranges, typed text, file contents, window titles, and process data are not collected.
+VS Code saves the local connection in its secret store. Run **Tandem: Disconnect Recorder** to remove it. Connect again if the recorder changes ports or uses a different state directory. The extension sends a file reference to loopback when VS Code reports keyboard or mouse selection activity in a focused local workspace. It also checks focused presence every 10 seconds. On those checks, the recorder samples local OS input and stores an observation only when input has been idle for no more than 30 seconds. Tandem drops the path after project matching. Selection ranges, typed text, file contents, window titles, and process data are not collected.
 
 Install VS Code extension version 0.5.0 from the current recorder bundle. The extension generates a new random marker when activity resumes after losing window focus or changing workspace folders. Opening another file in the same workspace folder preserves the current marker. The marker stays in the local journal and expires with the observations.
 
@@ -135,7 +135,7 @@ The recorder keeps task counts on this device and drops command text, task names
 
 For a source checkout, package the VSIX using the editor extension step in the [build workflow](../.github/workflows/build.yml), then restart the recorder. On Linux, build the Wayland input helper with the workflow's Linux input-helper step. A missing helper or unsupported OS input API disables presence observations without disabling other capture.
 
-To check the focus boundary, use a fresh local journal and a test file. Move the cursor twice at least five seconds apart, spend about twelve seconds in another window, then move the cursor twice again. Run `tangle --state STATE_FOLDER report` and compare the two `human_supported` intervals with your separately timed actions. The gap between the editor visits should carry zero supported time.
+To check the focus boundary, use a fresh local journal and a test file. Move the cursor twice at least five seconds apart, spend about twelve seconds in another window, then move the cursor twice again. Run `tandem --state STATE_FOLDER report` and compare the two `human_supported` intervals with your separately timed actions. The gap between the editor visits should carry zero supported time.
 
 ## Interpret the report
 
@@ -149,6 +149,6 @@ To check the focus boundary, use a fresh local journal and a test file. Move the
 - Generic editor heartbeats during known same-project agent activity produce an uncertainty annotation. Independently observed editor interactions or focused presence with recent input can still support concurrent human time. Agent time is reported separately. An unmatched start produces up to 150 seconds of uncertainty. If another prompt starts a turn with the same harness, project, and session, the old uncertainty window ends by the new start and the next stop closes the new turn. Observations timestamped ahead of receiver time remain in the journal and are reported as clock uncertainty.
 - An opaque ID connects observations to a locally configured root. The journal stores source categories, times, project IDs, and pseudonymous harness session IDs. Exact project roots and labels belong to local setup settings. Entries expire after 30 days, subject to recorder operation.
 - The SQLite journal uses OS file permissions. Device-level encryption and Windows ACLs depend on where you place the state directory. Treat reports as private. A modified client can send incorrect observations.
-- The local recorder works without an account. The optional service has frozen sampling, scoped reviewer access, and decision recording. Installer UX, live harness calibration, and measured cross-platform performance remain release work. [Tangle execution plan](../Tangle_Plan.md)
+- The local recorder works without an account. The optional service has frozen sampling, scoped reviewer access, and decision recording. Installer UX, live harness calibration, and measured cross-platform performance remain release work. [Tandem execution plan](../Tandem_Plan.md)
 
 [GNU AGPLv3 license](../LICENSE)

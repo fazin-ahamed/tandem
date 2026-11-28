@@ -3,7 +3,7 @@ import { check, sleep } from 'k6';
 import http from 'k6/http';
 
 const origin = 'https://ingress:8443';
-const canary = 'tangle-ingress-fixture-private';
+const canary = 'tandem-ingress-fixture-private';
 
 export const options = {
   batch: 512,

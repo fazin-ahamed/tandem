@@ -77,7 +77,7 @@ func main() {
 func run() error {
 	restore := len(os.Args) == 2 && os.Args[1] == "prepare-restore"
 	if !restore && len(os.Args) != 1 && !(len(os.Args) == 3 && (os.Args[1] == "invite" || os.Args[1] == "reviewer")) {
-		return errors.New("usage: tangle-server [invite HANDLE | reviewer HANDLE | prepare-restore]")
+		return errors.New("usage: tandem-server [invite HANDLE | reviewer HANDLE | prepare-restore]")
 	}
 	connection := os.Getenv("DATABASE_URL")
 	if connection == "" {
@@ -98,7 +98,7 @@ func run() error {
 			return errors.New("could not initialize the PostgreSQL schema")
 		}
 	}
-	if err := app.bindDeletionJournal(startup, os.Getenv("TANGLE_DELETION_DIR"), restore); err != nil {
+	if err := app.bindDeletionJournal(startup, os.Getenv("TANDEM_DELETION_DIR"), restore); err != nil {
 		return fmt.Errorf("could not open account deletion journal: %w", err)
 	}
 	if restore {
@@ -111,7 +111,7 @@ func run() error {
 		return nil
 	}
 	if err := app.discardDeletedMembers(startup); err != nil {
-		return errors.New("could not apply the account deletion journal; check TANGLE_DELETION_DIR")
+		return errors.New("could not apply the account deletion journal; check TANDEM_DELETION_DIR")
 	}
 	if len(os.Args) == 3 {
 		if os.Args[1] == "reviewer" {
@@ -129,37 +129,37 @@ func run() error {
 		return nil
 	}
 
-	origin := os.Getenv("TANGLE_ORIGIN")
+	origin := os.Getenv("TANDEM_ORIGIN")
 	if origin == "" {
 		origin = "http://127.0.0.1:8080"
 	}
 	parsed, err := url.Parse(origin)
 	if err != nil || parsed.Host == "" || origin != parsed.Scheme+"://"+parsed.Host || parsed.User != nil ||
 		(parsed.Scheme != "https" && !(parsed.Scheme == "http" && parsed.Hostname() == "127.0.0.1")) {
-		return errors.New("TANGLE_ORIGIN must be an HTTPS origin or a local 127.0.0.1 HTTP origin")
+		return errors.New("TANDEM_ORIGIN must be an HTTPS origin or a local 127.0.0.1 HTTP origin")
 	}
-	listen := os.Getenv("TANGLE_LISTEN")
+	listen := os.Getenv("TANDEM_LISTEN")
 	if listen == "" {
 		listen = "127.0.0.1:8080"
 	}
 	bindHost, _, err := net.SplitHostPort(listen)
 	if err != nil || (parsed.Scheme == "http" && bindHost != "127.0.0.1") {
-		return errors.New("TANGLE_LISTEN must be host:port and use 127.0.0.1 in HTTP development mode")
+		return errors.New("TANDEM_LISTEN must be host:port and use 127.0.0.1 in HTTP development mode")
 	}
-	root := os.Getenv("TANGLE_ASSETS")
+	root := os.Getenv("TANDEM_ASSETS")
 	if root == "" {
 		root = "."
 	}
-	page, err := os.ReadFile(filepath.Join(root, "Tangle_Dashboard.html"))
+	page, err := os.ReadFile(filepath.Join(root, "Tandem_Dashboard.html"))
 	if err != nil {
-		return errors.New("dashboard HTML missing from TANGLE_ASSETS")
+		return errors.New("dashboard HTML missing from TANDEM_ASSETS")
 	}
 	script, err := os.ReadFile(filepath.Join(root, "poc", "dashboard.js"))
 	if err != nil {
-		return errors.New("dashboard script missing from TANGLE_ASSETS")
+		return errors.New("dashboard script missing from TANDEM_ASSETS")
 	}
 	app.origin, app.host, app.secure = origin, parsed.Host, parsed.Scheme == "https"
-	app.page, app.script, app.sourceArchive = page, script, os.Getenv("TANGLE_SOURCE_ARCHIVE")
+	app.page, app.script, app.sourceArchive = page, script, os.Getenv("TANDEM_SOURCE_ARCHIVE")
 	if err := app.expire(startup); err != nil {
 		return errors.New("could not run data retention")
 	}

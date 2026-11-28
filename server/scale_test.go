@@ -17,8 +17,8 @@ import (
 )
 
 func TestReferenceWorkload(t *testing.T) {
-	if os.Getenv("TANGLE_RUN_SCALE") != "1" {
-		t.Skip("set TANGLE_RUN_SCALE=1 to seed the reference workload")
+	if os.Getenv("TANDEM_RUN_SCALE") != "1" {
+		t.Skip("set TANDEM_RUN_SCALE=1 to seed the reference workload")
 	}
 	a := testApplication(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
