@@ -40,6 +40,18 @@ Each minute is yours, shared with your agent, or your agent's alone. Solid count
 
 The work Tandem's plan wants counted is productive struggle: time you personally spend trying to make something work, or finding out what to do next. Deciding what the AI should build, checking its answer against a requirement and ruling out a failed approach can all qualify. A test can still be red when you stop.
 
+### Problem loops
+
+When a test, build or lint check fails, Tandem follows how it gets worked through:
+
+| | |
+| --- | --- |
+| **Attempt** | Something changes, then the check runs again. A rerun with no change isn't one |
+| **Yours** | You edited by hand, prompted the agent or ran the check yourself. A loop the agent works alone is marked as the agent's |
+| **Solved or left open** | Solved when what failed passes. Left open after 30 minutes without a run. Open ones can still count |
+
+Loops add no time. Your dashboard shows them, and you can send them with a claim so the reviewer sees what you were working out. [How Tandem defines and detects productive struggle](docs/productive-struggle.md).
+
 ### The rules
 
 | Situation | What Tandem does |
@@ -113,7 +125,7 @@ Setup never rewrites a settings file it can't parse. It backs up each file befor
 | pi | Extension in `~/.pi/agent/extensions/` | Live run, 1.7.0 |
 | opencode | Plugin in `~/.config/opencode/plugins/` | Live run, 1.19.0 |
 | Hermes Agent | Marked block in `config.yaml` | Live run |
-| VS Code, VSCodium, Cursor, Windsurf and other VS Code editors | Tandem extension, which connects by itself | Extension tests, a live VS Code session on Linux, and a package install in VS Code Insiders |
+| VS Code, VSCodium, Cursor, Windsurf and other VS Code editors | Tandem extension, which connects by itself and reports hand edits and terminal check results | Extension tests, a live VS Code session on Linux, and a package install in VS Code Insiders |
 | JetBrains, Vim, Neovim, Sublime, Zed and other editors with WakaTime plugins | A new `~/.wakatime.cfg` | WakaTime CLI 2.28.4 |
 | Cursor agent and Gemini CLI | Their hook files | Built from source and docs, no live run yet |
 | Factory Droid, Qwen Code, Kilo and Amp | Their hook or plugin files | Untested |
@@ -145,10 +157,11 @@ The recorder works without an account. When it's stopped, agent hooks can still 
 | Code, file contents, typed text, window titles and process data | Start and end times, in whole seconds |
 | Folder paths and detailed observations | Whether editor activity supports each interval |
 | Build and test counts | |
+| Check results (tool name, pass or fail, never the command) | |
 
 The VS Code extension sends file paths to the recorder on your computer. The recorder uses a path to find the project, then drops it.
 
-When you prepare a claim, you can choose to share more: totals for the sampled windows, your own notes, an AI-use disclosure, and the start and end times of unattended runs you pick. If you ask Tandem to check a public commit, it sends that repository and commit ID to GitHub.
+When you prepare a claim, you can choose to share more: totals for the sampled windows, your problem loops, your own notes, an AI-use disclosure, and the start and end times of unattended runs you pick. If you ask Tandem to check a public commit, it sends that repository and commit ID to GitHub.
 
 | Data | Kept for |
 | --- | --- |
@@ -159,8 +172,8 @@ When you prepare a claim, you can choose to share more: totals for the sampled w
 ## Submitting time for review
 
 1. Pick a project and a date range. The service freezes that ledger and the credit rates, then draws up to two random and two lower-coverage windows to check.
-2. If you want, include unattended runs. Your recorder shows each one before you copy it into the claim, and any time you were tracked is cut out.
-3. Preview the ledger and any evidence, then share it with a named reviewer. Their access lasts seven days, and you can withdraw it sooner.
+2. In your recorder dashboard, open **Submission evidence**, pick the claim and check what it would send: problem loops, counts for the sampled windows and, if you tick them, unattended runs with any tracked time cut out. Then send it.
+3. Preview the claim, with its timeline and problem loops, then share it with a named reviewer. Their access lasts seven days, and you can withdraw it sooner.
 4. The reviewer gives each stretch a work type, splitting mixed ones, and records a reason. You can appeal to a second approved reviewer, who gets access for up to seven days. The first decision stays on record.
 
 Tracked time never changes. Program credit weighs what the reviewer approves, using the plan's proposed pilot rates:
@@ -191,6 +204,7 @@ The [roadmap](ROADMAP.md) lists two of four phases as built, with a tested path 
 | Guide | What's inside |
 | --- | --- |
 | [Recorder guide](poc/README.md) | Capture rules, manual setup, pausing and removal |
+| [Productive struggle](docs/productive-struggle.md) | The definition, problem loops, what's detected and what's missed |
 | [VS Code extension](poc/vscode/README.md) | What the extension sends and how to connect it by hand |
 | [Host it yourself](deploy/README.md) | One command on Google Cloud Run, or on any server with Docker |
 | [Account sync, review and hosting](docs/self-hosting.md) | Running the service, review and appeals, HTTPS and restores |

@@ -26,6 +26,7 @@ test("workspace switches break capture and focused polls report presence", async
       workspace: {
         isTrusted: true, getConfiguration: () => ({ get: () => enabled }),
         onDidChangeConfiguration: callback => { settingsChanged = callback; return disposable; },
+        onDidChangeTextDocument: () => disposable,
         getWorkspaceFolder: uri => ({ uri: `file:///${uri.fsPath.split("/")[1]}` }),
       },
       tasks: { onDidEndTaskProcess: callback => { taskEnded = callback; return disposable; } },
@@ -164,7 +165,8 @@ test("connects to the local recorder without a pasted code, and stays off after 
   const files = { "/home/me/.local/share/tandem/state/editor.code": `9001:${"b".repeat(64)}\n` };
   const mocked = {
     vscode: { window, commands: { registerCommand: (name, run) => { commands[name] = run; return disposable; } },
-      workspace: { getWorkspaceFolder: () => ({ uri: "file:///a" }), onDidChangeConfiguration: () => disposable },
+      workspace: { getWorkspaceFolder: () => ({ uri: "file:///a" }), onDidChangeConfiguration: () => disposable,
+        onDidChangeTextDocument: () => disposable },
       tasks: { onDidEndTaskProcess: () => disposable }, TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2 } },
     "node:fs": { readFileSync: file => { if (!(file in files)) throw new Error("missing"); return files[file]; } },
     "node:os": { homedir: () => "/home/me" },
@@ -192,4 +194,81 @@ test("connects to the local recorder without a pasted code, and stays off after 
   await commands["tandem.disconnect"]();
   await type();
   assert.equal(posts.length, 1);
+});
+
+test("reports your own edits and terminal check results, and nothing an agent typed", async () => {
+  let selectionChanged, documentChanged, commandEnded, now = 0, checks = true;
+  const disposable = { dispose() {} };
+  const posts = [];
+  const document = { uri: { scheme: "file", fsPath: "/a/one.js" } };
+  const textEditor = { document };
+  const window = {
+    state: { focused: true }, activeTextEditor: textEditor,
+    onDidChangeWindowState: () => disposable,
+    onDidChangeActiveTextEditor: () => disposable,
+    onDidChangeTextEditorSelection: callback => { selectionChanged = callback; return disposable; },
+    onDidChangeTextEditorVisibleRanges: () => disposable,
+    onDidEndTerminalShellExecution: callback => { commandEnded = callback; return disposable; },
+  };
+  const mocked = {
+    vscode: {
+      window,
+      commands: { registerCommand: () => disposable },
+      workspace: {
+        isTrusted: true, getConfiguration: () => ({ get: key => key === "checkResults" ? checks : false }),
+        onDidChangeConfiguration: () => disposable,
+        onDidChangeTextDocument: callback => { documentChanged = callback; return disposable; },
+        getWorkspaceFolder: () => ({ uri: "file:///a" }),
+      },
+      tasks: { onDidEndTaskProcess: () => disposable },
+      TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2, Command: 3 },
+    },
+    "node:http": {
+      request(options, receive) {
+        const request = new EventEmitter();
+        request.end = body => {
+          posts.push({ path: options.path, body: JSON.parse(body) });
+          const response = new EventEmitter();
+          response.statusCode = 201;
+          response.resume = () => {};
+          receive(response);
+          response.emit("end");
+        };
+        return request;
+      },
+    },
+  };
+  const module = {};
+  runInNewContext(extension, { module, require: name => mocked[name] ?? require(name),
+    AbortSignal, Buffer, performance: { now: () => now }, setInterval: () => 1, clearInterval: () => {} });
+  await module.exports.activate({ subscriptions: [], secrets: {
+    get: async () => `8765:${"a".repeat(64)}`, onDidChange: () => disposable,
+  } });
+  async function keyboard(time, { changed, kind = 1 } = {}) {
+    now = time;
+    if (changed) documentChanged({ document });
+    selectionChanged({ textEditor, kind });
+    await new Promise(setImmediate);
+  }
+  await keyboard(20_000);                       // moving the cursor is not an edit
+  await keyboard(30_000, { changed: true });    // typing is
+  await keyboard(31_000, { changed: true });    // spaced to one every 10 seconds
+  documentChanged({ document });                // an agent edits the file
+  await keyboard(45_000);                       // and you move the cursor a while later
+  await keyboard(60_000, { changed: true, kind: 3 });
+  assert.deepEqual(posts.filter(post => post.path === "/v1/hand-edit").map(post => post.body),
+    [{ file: "/a/one.js" }]);
+
+  const before = posts.length;
+  const run = (value, exitCode, cwd = { scheme: "file", fsPath: "/a" }) =>
+    commandEnded({ execution: { commandLine: { value }, cwd }, exitCode });
+  run("npm test", 1);
+  run("git status", 0);                          // not a check: never sent
+  run("pytest", undefined);
+  run("pytest", 0, { scheme: "vscode-remote", fsPath: "/a" });
+  checks = false;
+  run("npm test", 0);
+  await new Promise(setImmediate);
+  assert.deepEqual(posts.slice(before),
+    [{ path: "/v1/check", body: { folder: "/a", command: "npm test", exit: 1 } }]);
 });

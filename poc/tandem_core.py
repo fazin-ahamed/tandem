@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from getpass import getpass
 from heapq import merge
+import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import chain, groupby, pairwise
@@ -28,6 +29,8 @@ from typing import NamedTuple
 from uuid import uuid4
 
 import autostart
+import checks
+import struggle
 from presence import PresenceMonitor
 import tandem_sync
 
@@ -60,7 +63,9 @@ EDITOR_ACTIVITY = "/v1/editor-activity"
 PRESENCE_ACTIVITY = "/v1/presence"
 VIEWPORT_ACTIVITY = "/v1/viewport"
 TASK_OUTCOME = "/v1/task-outcome"
-EDITOR_ROUTES = (EDITOR_ACTIVITY, PRESENCE_ACTIVITY, VIEWPORT_ACTIVITY, TASK_OUTCOME)
+CHECK_ACTIVITY = "/v1/check"
+HAND_EDIT = "/v1/hand-edit"
+EDITOR_ROUTES = (EDITOR_ACTIVITY, PRESENCE_ACTIVITY, VIEWPORT_ACTIVITY, TASK_OUTCOME, CHECK_ACTIVITY, HAND_EDIT)
 HOOK_ACTIVITY = "/v1/hooks/"
 HOOK_RECEIVED = "X-Tandem-Received"
 DASHBOARD_PROJECTS = "/v1/dashboard/projects"
@@ -68,6 +73,7 @@ DASHBOARD_EDITOR = "/v1/dashboard/editor"
 DASHBOARD_SYNC = "/v1/dashboard/sync"
 DASHBOARD_EVIDENCE = "/v1/dashboard/evidence"
 DASHBOARD_CAPTURE = "/v1/dashboard/capture"
+DASHBOARD_CLAIMS = "/v1/dashboard/claims"
 MAX_EVIDENCE_REQUEST = 4096
 EDITOR_EXTENSION = "/tandem-recorder.vsix"
 EXCLUDED_DIRS = {".git", ".hg", ".venv", "node_modules", "dist", "build"}
@@ -92,7 +98,9 @@ HOOK_SOURCES = (*HOOK_EVENTS, *PLUGIN_SOURCES, "adapter")
 # Messages a harness injects on its own. Nobody typed them, so they are not your turn.
 AUTOMATED_PROMPTS = ("<task-notification>", "<bash-notification>", "[SYSTEM NOTIFICATION")
 HOOK_FIELDS = ("hook_event_name", "session_id", "cwd", "agent_id", "parent_session_id", "generation_id",
-               "conversation_id", "workspace_roots", "event")
+               "conversation_id", "workspace_roots", "event", "check")
+# Tool hooks, asked for shell commands only. A failed command arrives as its own event.
+TOOL_EVENTS = ("PostToolUse", "PostToolUseFailure")
 
 SCHEMA = """
 CREATE TABLE settings (token TEXT NOT NULL);
@@ -408,6 +416,11 @@ def slim_payload(payload, source):
     if source == "adapter" or not isinstance(payload, dict):
         return payload
     slim = {field: payload[field] for field in HOOK_FIELDS if field in payload}
+    slim.pop("check", None)
+    if payload.get("hook_event_name") in TOOL_EVENTS:
+        check = tool_check(payload)
+        if check:
+            slim["check"] = check
     if from_subagent(payload):
         slim["agent_id"] = slim.get("agent_id") or "subagent"
     if automated_prompt(payload):
@@ -415,11 +428,46 @@ def slim_payload(payload, source):
     return slim
 
 
+def tool_check(payload):
+    """A test, build or lint result from a shell tool hook. The command text goes no further than this."""
+    command = payload.get("tool_input")
+    if payload.get("tool_name") != "Bash" or not isinstance(command, dict):
+        return None
+    if payload["hook_event_name"] == "PostToolUse":
+        response = payload.get("tool_response")
+        # A background command returns before it has a result, and an interrupted one never gets one.
+        if command.get("run_in_background") or isinstance(response, dict) and response.get("interrupted"):
+            return None
+        code = 0
+    else:
+        if payload.get("is_interrupt"):
+            return None
+        status = re.match(r"Exit code (\d{1,3})\b", str(payload.get("error", "")))
+        code = int(status[1]) if status else None
+    return checks.observed(command.get("command"), code)
+
+
+def check_event(source, check, project, token, received):
+    """The stored form of a check result, or None. Targets are told apart by a hash only this device can make."""
+    if not (isinstance(check, dict) and set(check) == {"tool", "category", "id", "broad", "result"}
+            and check["tool"] in checks.LABELS and check["category"] in ("test", "build", "lint")
+            and check["result"] in ("pass", "fail", "ran") and type(check["broad"]) is bool
+            and isinstance(check["id"], str) and re.fullmatch(r"[0-9a-f]{16}", check["id"])):
+        return None
+    target = hmac.digest(token.encode(), check["id"].encode(), "sha256").hex()[:12]
+    session = struggle.check_session(check["category"], check["tool"], target, check["broad"])
+    return Event(source, "check_" + check["result"], project, session, received)
+
+
 def harness_event(payload, source, projects, token, received, find=project_for):
     if not isinstance(payload, dict):
         raise ValueError("invalid hook payload")
     session, kinds = payload.get("session_id"), ()
     path = payload.get("cwd")
+    if source == "claude" and payload.get("hook_event_name") in TOOL_EVENTS:
+        project = find(path, projects) if "check" in payload else None
+        event = check_event(source, payload["check"], project, token, received) if project else None
+        return [event] if event else []
     if source == "adapter":
         if set(payload) != {"version", "source", "phase", "project_path", "session"} or type(payload["version"]) is not int or payload["version"] != 1:
             return []
@@ -575,6 +623,21 @@ def record_task(db, payload, received):
                 AND NOT EXISTS (SELECT 1 FROM project_moves WHERE project=projects.id AND moved_ms>=?)
                 ON CONFLICT(project,utc_day,kind,success) DO UPDATE SET total=total+1""",
                 (received // DAY_MS, payload["group"], payload["success"], str(folder), received))
+
+
+def task_check(payload):
+    """An editor build or test task as a check. Its name is not sent, so one stands for the whole group."""
+    group = payload["group"]
+    return {"tool": group + " task", "category": group, "id": hashlib.sha256(group.encode()).hexdigest()[:16],
+            "broad": True, "result": "pass" if payload["success"] else "fail"}
+
+
+def editor_check(payload):
+    """A command that finished in an editor terminal: {folder, command, exit}."""
+    if (not isinstance(payload, dict) or set(payload) != {"folder", "command", "exit"}
+            or not isinstance(payload["command"], str) or type(payload["exit"]) is not int):
+        raise ValueError("invalid command result")
+    return checks.observed(payload["command"], payload["exit"])
 
 
 def local_task_totals(db, received):
@@ -856,18 +919,27 @@ def read_report(db, received):
         else:
             events.append(Event(source, kind, project, session, observed))
     totals, timeline = summarize(events, received, pause_boundaries(db, received), project_boundaries(db, received))
+    loops, struggled = find_loops(events, received, [
+        (part["start_ms"], part["end_ms"], part["project"], part["state"], part["agent_projects"]) for part in timeline])
     return {
         "policy": "poc-10",
         "projects": [
             {"id": project, "label": label, "tracked_ms": totals[project]["tracked_ms"],
              "human_supported_ms": totals[project]["human_supported_ms"],
              "agent_observed_ms": totals[project]["agent_observed_ms"],
+             "struggle_ms": struggled.get(project, 0),
              "sources_observed": sorted(sources[project]), "ai_coverage": "partial_or_unknown",
              "clock_uncertain_events": clock_uncertain[project]}
             for project, label, _ in sorted(projects, key=lambda row: row[1])
         ],
         "intervals": timeline,
+        "loops": loops,
     }
+
+
+def find_loops(events, until_ms, timeline):
+    loops = struggle.problem_loops(events, until_ms)
+    return loops, struggle.measure(loops, timeline)
 
 
 def week_summary(db, bounds, received):
@@ -912,7 +984,7 @@ def week_summary(db, bounds, received):
         paused = capture_paused(db)
         fields = ("tracked_ms", "human_supported_ms", "tandem_ms", "agent_solo_ms")
         projects = {
-            project: {"id": project, "label": label, **{field: [0] * 7 for field in fields}}
+            project: {"id": project, "label": label, "struggle_ms": 0, **{field: [0] * 7 for field in fields}}
             for project, label in db.execute("SELECT id, label FROM projects ORDER BY label")
         }
         bridges = [tracked_spans(*lane) for lane in BRIDGES]
@@ -921,11 +993,13 @@ def week_summary(db, bounds, received):
         agents = agent_spans(events(("agent_start", "agent_stop"), oldest, received, stops_first=True), received, pauses, moves)
         replies = reply_spans(events(REPLY_EVENTS, max(oldest, bounds[0] - REPLY_GAP_MS),
                                      min(received, bounds[-1] + REPLY_GAP_MS), stops_first=True), pauses, moves)
+        parts = []
         for start, end, project, state, running, _ in reconciled_spans(bridges, chain(agents, replies)):
             if start >= bounds[-1]:
                 break
             if end <= bounds[0]:
                 continue
+            parts.append((max(start, bounds[0]), min(end, bounds[-1]), project, state, tuple(running)))
             for i, (left, right) in enumerate(days):
                 duration = min(end, right) - max(start, left)
                 if duration <= 0:
@@ -941,7 +1015,17 @@ def week_summary(db, bounds, received):
                 for other in running:
                     if other != project:
                         projects[other]["agent_solo_ms"][i] += duration
-    return {"projects": list(projects.values()), "paused": paused}
+        loops = []
+        if db.execute("""SELECT 1 FROM events WHERE observed_ms BETWEEN ? AND ? AND kind='check_fail' LIMIT 1""",
+                      (max(oldest, bounds[0]), min(received, bounds[-1]))).fetchone():
+            loops, struggled = find_loops(
+                events(struggle.LOOP_KINDS, max(oldest, bounds[0] - struggle.LOOP_GAP_MS),
+                       min(received, bounds[-1])), received,
+                parts)
+            loops = [loop for loop in loops if loop["end_ms"] >= bounds[0]]
+            for project, spent in struggled.items():
+                projects[project]["struggle_ms"] = spent
+    return {"projects": list(projects.values()), "paused": paused, "loops": loops}
 
 
 class Ingest(BaseHTTPRequestHandler):
@@ -1033,6 +1117,8 @@ class Ingest(BaseHTTPRequestHandler):
             return self.preview_evidence()
         if self.path == DASHBOARD_CAPTURE:
             return self.change_capture()
+        if self.path == DASHBOARD_CLAIMS:
+            return self.claim_evidence()
         if self.path not in (HEARTBEATS, HEARTBEATS + ".bulk", *EDITOR_ROUTES) and not self.path.startswith(HOOK_ACTIVITY):
             return self.reply(404, {"error": "unknown endpoint"})
         source = self.path.removeprefix(HOOK_ACTIVITY) if self.path.startswith(HOOK_ACTIVITY) else None
@@ -1046,7 +1132,7 @@ class Ingest(BaseHTTPRequestHandler):
         cursor_prompt = False
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            limit = 32_768 if self.path in (TASK_OUTCOME, VIEWPORT_ACTIVITY) else MAX_BODY
+            limit = 32_768 if self.path in (TASK_OUTCOME, VIEWPORT_ACTIVITY, CHECK_ACTIVITY, HAND_EDIT) else MAX_BODY
             if not 0 < length <= limit:
                 return self.reply(413, {"error": "invalid request size"})
             received = now_ms()
@@ -1117,6 +1203,46 @@ class Ingest(BaseHTTPRequestHandler):
         except sqlite3.Error:
             return self.reply(503, {"error": "Could not read the local journal. Try again."})
         self.reply(200, packet)
+
+    def claim_evidence(self):
+        """List open claims, preview what this device can add to one, or send what was previewed."""
+        if not self.dashboard_post():
+            return self.reply(403, {"error": "Open the current private dashboard link to send evidence."})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 3 * tandem_sync.MAX_CLAIMS_BODY or self.headers.get_content_type() != "application/json":
+                raise ValueError("invalid request size or type")
+            request = json.loads(self.rfile.read(length))
+            action = request["action"]
+            if action not in ("list", "preview", "send"):
+                raise ValueError("unknown action")
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return self.reply(400, {"error": "Invalid evidence request."})
+        try:
+            with closing(connect(self.server.state)) as db:
+                if action == "send":
+                    config = tandem_sync.configuration(db)
+                    if config is None:
+                        raise tandem_sync.SyncError("Pair this recorder with your account first.")
+                    result = tandem_sync.send_packets(config, request.get("claim"), request.get("packets"))
+                else:
+                    config, claims = tandem_sync.open_claims(db)
+                    if action == "list":
+                        result = {"claims": claims}
+                    else:
+                        claim = next((claim for claim in claims if claim["id"] == request.get("claim")), None)
+                        if claim is None:
+                            raise tandem_sync.SyncError("That claim is no longer open for evidence.")
+                        with db:
+                            db.execute("BEGIN")
+                            result = tandem_sync.claim_packets(db, config, claim, now_ms(), read_report)
+        except tandem_sync.SyncError as error:
+            return self.reply(400, {"error": str(error)})
+        except (KeyError, TypeError):
+            return self.reply(502, {"error": "The server sent an unexpected claim."})
+        except sqlite3.Error:
+            return self.reply(503, {"error": "Could not read the local journal. Try again."})
+        self.reply(200, result)
 
     def change_sync(self):
         if not self.dashboard_post():
@@ -1189,8 +1315,20 @@ class Ingest(BaseHTTPRequestHandler):
         def find(raw_path, projects):
             return locate(db, raw_path, projects)
 
-        if self.path == TASK_OUTCOME:
-            record_task(db, payload, received)
+        if self.path in (TASK_OUTCOME, CHECK_ACTIVITY):
+            if self.path == TASK_OUTCOME:
+                record_task(db, payload, received)
+                check = task_check(payload)
+            else:
+                check = editor_check(payload)
+            token, projects = settings(db)
+            project = find(payload["folder"], projects) if check else None
+            if project:
+                # With no recent input at this computer, you probably did not start the command.
+                idle = self.server.input_idle_ms()
+                source = "vscode-unclear" if idle is not None and idle > PROMPT_IDLE_MS else "vscode"
+                event = check_event(source, check, project, token, received)
+                append_events(db, [event], received, awake_ms())
             return 201, {"data": {}}
         if hook_source is not None:
             token, projects = settings(db)
@@ -1209,7 +1347,10 @@ class Ingest(BaseHTTPRequestHandler):
         events, responses = [], []
         for row in payload if bulk else [payload]:
             try:
-                if self.path in (EDITOR_ACTIVITY, PRESENCE_ACTIVITY, VIEWPORT_ACTIVITY):
+                if self.path == HAND_EDIT:
+                    event = explicit_interaction(row, projects, received, find=find)
+                    event = event and event._replace(kind="edit")
+                elif self.path in (EDITOR_ACTIVITY, PRESENCE_ACTIVITY, VIEWPORT_ACTIVITY):
                     focus = self.headers.get_all("X-Tandem-Focus", [])
                     if len(focus) > 1:
                         raise ValueError("repeated editor focus marker")

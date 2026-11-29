@@ -124,6 +124,30 @@ a { color: var(--brand); text-underline-offset: .2em; }
 
 .message { margin-inline: .5rem; color: var(--muted); }
 
+.problems { padding: 1.15rem 1.25rem; }
+.problem-summary { margin-block: .35rem 0; color: var(--muted); }
+.loop-key { display: flex; align-items: center; gap: .6rem; color: var(--muted); font-size: .82rem; }
+.loop-key .pip-mark { width: .75rem; height: .75rem; }
+.loops { display: grid; gap: .65rem; }
+.loops:not(:empty) { margin-block-start: .9rem; }
+.loop { display: grid; gap: .45rem; padding: .85rem 1rem; background: var(--shell); border: 1px solid var(--line); border-radius: 1.1rem; }
+.loop-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; overflow-wrap: anywhere; }
+.badge { padding: .12rem .65rem; border-radius: 100px; font-size: .76rem; font-weight: 700; white-space: nowrap; }
+.badge.is-solved { background: var(--mint); color: var(--mint-ink); }
+.badge.is-open { background: var(--sun); color: var(--sun-ink); }
+.badge.is-agent { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.loop-facts { color: var(--muted); font-size: .85rem; }
+.trail { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 0; margin: 0; padding: 0; list-style: none; }
+.pip { display: flex; align-items: center; }
+.pip:not(:first-child)::before { content: ''; width: .9rem; height: 2px; background: var(--line-strong); }
+.pip-mark { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; font-size: .75rem; font-weight: 700; }
+.pip.is-fail .pip-mark { background: var(--coral); color: var(--coral-ink); }
+.pip.is-pass .pip-mark { background: var(--mint); color: var(--mint-ink); }
+.pip.is-ran .pip-mark { background: var(--line); color: var(--muted); }
+.pip.is-mine .pip-mark { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--brand); }
+.pip.is-mine { margin-inline-end: 4px; }
+.loop-detail summary { min-height: 32px; align-content: center; color: var(--brand); font-size: .85rem; font-weight: 600; cursor: pointer; }
+.loop-steps { margin: .35rem 0 0; padding-inline-start: 1.2rem; color: var(--muted); font-size: .85rem; }
 .projects { padding: 1.15rem 1.25rem; }
 .project-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) auto; align-items: end; gap: .75rem; padding: 1rem; margin-block-start: .85rem; background: var(--shell); border: 1px solid var(--line); border-radius: 1.1rem; }
 .project-form label { display: grid; gap: .3rem; font-size: .86rem; font-weight: 600; }
@@ -200,14 +224,14 @@ a { color: var(--brand); text-underline-offset: .2em; }
 .setup details { border-radius: 1.05rem; }
 .setup details[open] { background: var(--shell); }
 .setup details + details { margin-block-start: .15rem; }
-.setup summary { display: grid; grid-template-columns: 2.4rem 1fr auto; align-items: center; gap: .75rem; min-height: 3.9rem; padding: .55rem .75rem; border-radius: 1.05rem; list-style: none; cursor: pointer; transition: background-color 150ms var(--ease); }
-.setup summary::-webkit-details-marker { display: none; }
-.setup summary:hover { background: var(--brand-soft); }
-.setup summary::after { content: ''; width: .45rem; height: .45rem; margin-inline-end: .3rem; border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg); transition: transform 150ms var(--ease); }
-.setup details[open] summary::after { transform: rotate(135deg); }
-.setup summary svg { width: 2.4rem; height: 2.4rem; padding: .55rem; border-radius: .75rem; background: var(--bg); color: var(--fg); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.setup summary strong { display: block; font-weight: 600; line-height: 1.25; }
-.setup summary small { display: block; color: var(--muted); font-size: .8rem; }
+.setup > details > summary { display: grid; grid-template-columns: 2.4rem 1fr auto; align-items: center; gap: .75rem; min-height: 3.9rem; padding: .55rem .75rem; border-radius: 1.05rem; list-style: none; cursor: pointer; transition: background-color 150ms var(--ease); }
+.setup > details > summary::-webkit-details-marker { display: none; }
+.setup > details > summary:hover { background: var(--brand-soft); }
+.setup > details > summary::after { content: ''; width: .45rem; height: .45rem; margin-inline-end: .3rem; border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg); transition: transform 150ms var(--ease); }
+.setup > details[open] > summary::after { transform: rotate(135deg); }
+.setup > details > summary svg { width: 2.4rem; height: 2.4rem; padding: .55rem; border-radius: .75rem; background: var(--bg); color: var(--fg); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.setup > details > summary strong { display: block; font-weight: 600; line-height: 1.25; }
+.setup > details > summary small { display: block; color: var(--muted); font-size: .8rem; }
 #local-task-results summary { grid-template-columns: 1fr auto; }
 #local-task-list { margin: .5rem 0 0; padding-inline-start: 1.15rem; }
 .setup-body { padding: .25rem .85rem .9rem; color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
@@ -223,6 +247,18 @@ a { color: var(--brand); text-underline-offset: .2em; }
 .sync-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 #evidence-file { display: block; width: 100%; min-height: 44px; margin-block-start: .3rem; }
 #evidence-windows { padding-inline-start: 1.15rem; }
+.claim-choices, #claim-preview, #claim-sample-list, .claim-missing { display: grid; gap: .5rem; }
+.claim-choices button { display: grid; width: 100%; min-height: 44px; padding: .5rem .75rem; text-align: left; background: var(--shell); border: 1px solid var(--line); border-radius: .75rem; }
+.claim-choices button:hover, .claim-choices button[aria-pressed="true"] { background: var(--brand-soft); border-color: var(--brand); }
+.claim-choices small { color: var(--muted); }
+.claim-what { font-weight: 600; }
+#claim-preview .loops { margin: 0; max-height: 24rem; overflow-y: auto; }
+#claim-preview .loops:empty { display: none; }
+.claim-runs { display: flex; align-items: flex-start; gap: .5rem; }
+.claim-runs input { margin-block-start: .3rem; accent-color: var(--brand); }
+.claim-missing, #claim-sample-list { color: var(--muted); font-size: .85rem; }
+.by-file { border-top: 1px solid var(--line); padding-top: .35rem; }
+.by-file > summary, #claim-samples > summary, #claim-preview .loop-detail > summary { min-height: 40px; align-content: center; font-weight: 600; cursor: pointer; }
 #evidence-windows strong { display: block; color: var(--ink); }
 
 .privacy { padding: .2rem 1.1rem; color: var(--muted); font-size: .88rem; }
@@ -370,6 +406,14 @@ a { color: var(--brand); text-underline-offset: .2em; }
       <p class="empty" id="empty" hidden>No recorded time for this period.</p>
       <p class="message" id="project-status" role="status"></p>
     </section>
+    <section class="card problems" id="problems" aria-labelledby="problems-title" hidden>
+      <div class="card-head">
+        <h2 id="problems-title">Problems you worked through</h2>
+        <p class="loop-key"><span class="pip is-ran is-mine"><span class="pip-mark" aria-hidden="true"></span></span> Ringed runs end an attempt of yours</p>
+      </div>
+      <p class="problem-summary" id="problem-summary"></p>
+      <ul class="loops" id="problem-list"></ul>
+    </section>
   </div>
   <aside class="col-side">
     <section class="card recorder" aria-label="Recorder">
@@ -438,8 +482,22 @@ a { color: var(--brand); text-underline-offset: .2em; }
         </div>
       </details>
       <details id="evidence-setup" hidden>
-        <summary class="tone-2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 13l2 2 4-4"/></svg><span><strong>Submission evidence</strong><small>Preview on this device</small></span></summary>
+        <summary class="tone-2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 13l2 2 4-4"/></svg><span><strong>Submission evidence</strong><small>Check it, then send it</small></span></summary>
         <div class="setup-body">
+          <p>Add proof of your work to a claim. You see all of it here first, and your reviewer sees nothing until you share the claim.</p>
+          <button class="pill pill--primary" type="button" id="claims-load">Show open claims</button>
+          <ul class="claim-choices" id="claims-list" aria-label="Open claims"></ul>
+          <div id="claim-preview" hidden>
+            <p class="claim-what" id="claim-what"></p>
+            <ul class="loops" id="claim-loops" aria-label="Problem loops to send"></ul>
+            <details id="claim-samples" hidden><summary>Sampled range counts</summary><ul id="claim-sample-list"></ul></details>
+            <label class="claim-runs" id="claim-runs" hidden><input type="checkbox" id="claim-runs-include"> <span id="claim-runs-text"></span></label>
+            <ul class="claim-missing" id="claim-missing"></ul>
+            <button class="pill pill--primary" type="button" id="claim-send">Send to claim</button>
+          </div>
+          <p id="claims-status" role="status"></p>
+          <details class="by-file">
+          <summary>Use a request file instead</summary>
           <p>Choose the request from your account’s submission. The preview stays on this device.</p>
           <form id="evidence-preview" autocomplete="off">
             <label>Evidence request <input id="evidence-file" type="file" accept=".json,application/json" required></label>
@@ -452,6 +510,7 @@ a { color: var(--brand); text-underline-offset: .2em; }
             <label id="evidence-manual" hidden>Evidence packet <textarea class="editor-code" id="evidence-packet" rows="3" readonly></textarea></label>
           </div>
           <p id="evidence-status" role="status"></p>
+          </details>
         </div>
       </details>
     </div>

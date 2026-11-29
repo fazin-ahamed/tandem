@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.}} · Tandem</title>
+<meta name="description" content="Sign in to Tandem, free time tracking for building with AI agents.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tandem">
+<meta property="og:title" content="Tandem: AI time tracking for builders">
+<meta property="og:description" content="Free time tracking for building with AI agents. Your time counts, solo agent runs don’t.">
+<meta property="og:image" content="{{origin}}/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%231b46d6'/%3E%3Cpath transform='translate(3 3) scale(.75)' fill='%23fff' fill-rule='evenodd' d='M14.5 2h3a5.5 5.5 0 0 1 0 11H16a1 1 0 0 0-1 1v2.5a5.5 5.5 0 0 1-5.5 5.5h-3a5.5 5.5 0 0 1 0-11H8a1 1 0 0 0 1-1V7.5A5.5 5.5 0 0 1 14.5 2Zm.7 5.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Zm-11 9a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z'/%3E%3C/svg%3E">
 <style>
 /* brand-font:start */
@@ -65,10 +74,96 @@ li { margin: .3rem 0; overflow-wrap: anywhere; }
 code { font-size: .875rem; overflow-wrap: anywhere; }
 .inline { display: flex; align-items: center; gap: .55rem; }
 .inline button { margin-left: auto; }
+body.wide header, body.wide main { max-width: 62rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.crumb { margin: 0 0 .5rem; font-size: .92rem; }
+.claim-head { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
+.claim-head h1 { margin: 0; }
+.status-pill { padding: .2rem .75rem; border-radius: 100px; background: var(--brand-soft); color: var(--brand); font-size: .84rem; font-weight: 700; white-space: nowrap; }
+.meta { margin: .45rem 0 0; color: var(--muted); font-size: .92rem; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: .7rem; margin: 1.3rem 0 0; }
+.stat { display: grid; align-content: start; gap: .15rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 1.1rem; background: var(--card); }
+.stat dt { font-size: .88rem; font-weight: 600; color: var(--muted); }
+.stat dd { margin: 0; font-size: 1.85rem; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.stat .stat-note { font-size: .8rem; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+.stat.is-lead { background: var(--brand); border-color: var(--brand); color: #fff; }
+.stat.is-lead dt, .stat.is-lead .stat-note { color: #dbe4ff; }
+.legend { display: flex; flex-wrap: wrap; gap: .35rem 1.1rem; color: var(--muted); font-size: .82rem; }
+.legend span { display: inline-flex; align-items: center; gap: .4rem; }
+.key { width: 1.1rem; height: .7rem; border-radius: 3px; }
+.key.is-supported, .bar.is-supported { background: var(--brand); }
+.key.is-inferred, .bar.is-inferred { background: #b9c8fb; }
+.key.is-run, .bar.is-run { background: repeating-linear-gradient(135deg, #ffc53d 0 4px, #ffe9ad 4px 8px); }
+.key.is-sample { box-shadow: 0 0 0 2px var(--ink); }
+.dot-key, .mark { width: .65rem; height: .65rem; border-radius: 50%; }
+.dot-key.is-fail, .mark.is-fail { background: #d6452b; }
+.dot-key.is-pass, .mark.is-pass { background: #0f8a62; }
+.mark.is-ran { background: #8d96b3; }
+.day-row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); align-items: end; gap: .8rem; margin-block-start: .6rem; }
+.day-name { display: grid; font-weight: 700; font-size: .9rem; line-height: 1.25; }
+.day-name small { color: var(--muted); font-weight: 500; font-size: .75rem; }
+.track { position: relative; height: 3rem; border-radius: .6rem; background: linear-gradient(var(--ground), var(--ground)) bottom / 100% 1.9rem no-repeat; }
+.bar { position: absolute; bottom: .4rem; height: 1.1rem; min-width: 2px; border-radius: 3px; }
+.bar.is-sample { box-shadow: 0 0 0 2px var(--ink); }
+.mark { position: absolute; top: .25rem; margin-inline-start: -.32rem; border: 1.5px solid #fff; }
+.loops { display: grid; grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); gap: .75rem; margin: .8rem 0; padding: 0; list-style: none; }
+.loop { display: grid; align-content: start; gap: .5rem; margin: 0; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 1.1rem; background: var(--ground); }
+.loop-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.loop-head h3 { margin: 0; font-size: 1.05rem; }
+.loop-facts { margin: 0; color: var(--muted); font-size: .86rem; }
+.badge { padding: .12rem .65rem; border-radius: 100px; font-size: .76rem; font-weight: 700; white-space: nowrap; }
+.badge.is-solved { background: #d8f5ea; color: #0a5c43; }
+.badge.is-open { background: #ffe9ad; color: #5e4100; }
+.badge.is-agent { color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.trail { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem 0; margin: .15rem 0; padding: 0 0 0 4px; list-style: none; }
+.pip { display: flex; align-items: center; margin: 0; }
+.pip:not(:first-child)::before { content: ''; width: 1rem; height: 2px; background: var(--line-strong); }
+.pip-mark { display: grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 50%; font-size: .78rem; font-weight: 700; }
+.pip.is-fail .pip-mark { background: #ffded7; color: #8a2412; }
+.pip.is-pass .pip-mark { background: #d8f5ea; color: #0a5c43; }
+.pip.is-ran .pip-mark { background: #dfe3f0; color: var(--muted); }
+.pip.is-mine .pip-mark { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--brand); }
+.pip.is-mine { margin-inline-end: 4px; }
+.loop-detail summary { min-height: 32px; align-content: center; color: var(--brand); font-size: .86rem; font-weight: 600; }
+.loop-detail ol { margin: .3rem 0 0; padding-inline-start: 1.2rem; color: var(--muted); font-size: .85rem; }
+.rubric { margin-block: .6rem 1rem; padding: .9rem 1.1rem; border-radius: 1rem; background: var(--ground); }
+.rubric h3 { margin: 0; font-size: 1rem; }
+.rubric ul { margin: .4rem 0 0; padding-inline-start: 1.1rem; font-size: .92rem; }
+.range-cards { display: grid; gap: .7rem; margin: .6rem 0; padding: 0; list-style: none; }
+.range-card { display: grid; gap: .55rem; margin: 0; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 1.1rem; }
+.range-card.is-sampled { border-color: var(--line-strong); box-shadow: 0 8px 22px -18px #1b2c6b66; }
+.range-card.is-run { border-style: dashed; }
+.range-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.range-top strong { display: block; font-variant-numeric: tabular-nums; }
+.range-top small { color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+.chip { padding: .1rem .6rem; border-radius: 100px; background: var(--ground); font-size: .76rem; font-weight: 600; }
+.chip.is-supported { background: var(--brand); color: #fff; }
+.chip.is-inferred { background: #dbe3fd; }
+.chip.is-approved { background: #d8f5ea; color: #0a5c43; }
+.signals { margin: 0; padding: .55rem .75rem; border-inline-start: 3px solid var(--brand); border-radius: .4rem; background: var(--brand-soft); font-size: .88rem; list-style: none; }
+.signals li { margin: .1rem 0; }
+.recorder-note { color: var(--muted); font-size: .85rem; }
+.recorder-note p { margin: .2rem 0; }
+.decide-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); align-items: end; gap: .3rem 1rem; padding-top: .55rem; border-top: 1px solid var(--line); }
+.decide-row .range-more { margin: 0; }
+.reason { margin-block: 1rem .7rem; }
+.how { margin: .4rem 0 .8rem; padding-inline-start: 1.3rem; }
+.share { border-color: var(--brand); }
+.quiet-button { color: var(--ink); background: var(--card); border: 1px solid var(--line-strong); }
+.quiet-button:hover { background: var(--brand-soft); }
+.claim-list { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.claim-list li { margin: 0; }
+.claim-list a { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; min-height: 52px; padding: .6rem 1rem; border: 1px solid var(--line); border-radius: .9rem; color: var(--ink); text-decoration: none; }
+.claim-list a:hover { border-color: var(--brand); background: var(--brand-soft); }
+.form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+@media (max-width: 600px) { .form-grid { grid-template-columns: minmax(0, 1fr); } .loops { grid-template-columns: minmax(0, 1fr); } }
+.form-grid .span-all, .form-grid button { grid-column: 1 / -1; }
+@media (max-width: 560px) { .day-row { grid-template-columns: minmax(0, 1fr); gap: .2rem; } .day-name { display: flex; gap: .5rem; align-items: baseline; } }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 </style>
 </head>
-<body>
+<body{{if or (eq . "Submission") (eq . "Submissions")}} class="wide"{{end}}>
 <header><a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M14.5 2h3a5.5 5.5 0 0 1 0 11H16a1 1 0 0 0-1 1v2.500a5.500 5.500 0 0 1-5.500 5.500h-3a5.5 5.5 0 0 1 0-11H8a1 1 0 0 0 1-1V7.500A5.500 5.500 0 0 1 14.500 2Zm.7 5.500a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Zm-11 9a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/></svg>tandem</a>{{if eq . "Settings"}}<a href="/submissions">Submissions</a>{{else if or (eq . "Submissions") (eq . "Submission")}}<a href="/">My week</a>{{end}}</header>
 <main>{{end}}
 {{define "end"}}</main></body></html>{{end}}
@@ -148,74 +243,80 @@ code { font-size: .875rem; overflow-wrap: anywhere; }
 {{template "end"}}{{end}}
 {{define "submissions"}}{{template "start" "Submissions"}}
 <h1>Submissions</h1>
-{{if .Assigned}}<section>
-  <h2>Shared with you</h2>
-  <ul>{{range .Assigned}}<li><a href="/submissions/{{.ID}}">{{.Project}}</a> · {{.Status}}</li>{{end}}</ul>
+{{if .Assigned}}<section aria-labelledby="assigned-title">
+  <h2 id="assigned-title">Shared with you to review</h2>
+  <ul class="claim-list">{{range .Assigned}}<li><a href="/submissions/{{.ID}}"><strong>{{.Project}}</strong><span class="status-pill">{{.Status}}</span></a></li>{{end}}</ul>
 </section>{{end}}
-{{if .Own}}<section>
-  <h2>Your submissions</h2>
-  <ul>{{range .Own}}<li><a href="/submissions/{{.ID}}">{{.Project}}</a> · {{.Status}}</li>{{end}}</ul>
+{{if .Own}}<section aria-labelledby="own-title">
+  <h2 id="own-title">Your submissions</h2>
+  <ul class="claim-list">{{range .Own}}<li><a href="/submissions/{{.ID}}"><strong>{{.Project}}</strong><span class="status-pill">{{.Status}}</span></a></li>{{end}}</ul>
 </section>{{end}}
-<section>
-  <h2>Prepare a submission</h2>
+<section aria-labelledby="new-title">
+  <h2 id="new-title">Prepare a submission</h2>
   {{if .Projects}}
-  <p>Freeze the project's synced time and see what the reviewer would receive before you share it.</p>
-  <form method="post" action="/submissions">
-    <label for="submission-project">Project</label>
-    <select id="submission-project" name="project" required>{{range .Projects}}<option value="{{.ID}}">{{.Label}}</option>{{end}}</select>
+  <p class="ledger-key">Freeze a project’s synced time, then check everything your reviewer would see before you share it.</p>
+  <form class="form-grid" method="post" action="/submissions">
+    <label>Project <select id="submission-project" name="project" required>{{range .Projects}}<option value="{{.ID}}">{{.Label}}</option>{{end}}</select></label>
+    <label>Reviewer’s handle <input name="reviewer" required minlength="3" maxlength="32" autocapitalize="none"></label>
     <label>First date (UTC) <input name="start" type="date" required></label>
     <label>End date (UTC, excluded) <input name="end" type="date" required></label>
-    <label>Reviewer's handle <input name="reviewer" required minlength="3" maxlength="32" autocapitalize="none"></label>
-    <label>Exact GitHub commit URL (optional) <input name="commit" type="url" maxlength="220"></label>
+    <label class="span-all">Exact GitHub commit URL (optional) <input name="commit" type="url" maxlength="220"></label>
     <button>Freeze and preview</button>
   </form>
   {{else}}<p><a href="/settings">Add a project</a> and pair a recorder to start.</p>{{end}}
 </section>
 {{template "end"}}{{end}}
+{{define "loop"}}<li class="loop">
+  <div class="loop-head"><h3>{{.Tool}}</h3><span class="badge is-{{.Class}}">{{.Badge}}</span></div>
+  <p class="loop-facts">{{.StartTime}} – {{.EndTime}} UTC · {{if .LedgerSeconds}}{{duration .LedgerSeconds}} of frozen time inside{{else}}none of the frozen time inside{{end}} · {{.Attempts}} attempt{{if ne .Attempts 1}}s{{end}}, {{.YourAttempts}} by the builder{{with .Samples}} · overlaps a sampled range{{end}}</p>
+  <ol class="trail" aria-label="Check runs in order">{{range $i, $run := .Runs}}
+    <li class="pip is-{{.Result}}{{if and $i .Yours}} is-mine{{end}}" title="{{.Time}} · {{.Story (not $i)}}"><span class="pip-mark" aria-hidden="true">{{if eq .Result "pass"}}✓{{else if eq .Result "fail"}}✕{{else}}?{{end}}</span><span class="sr-only">{{.Time}} · {{.Story (not $i)}}</span></li>{{end}}
+  </ol>
+  <details class="loop-detail"><summary>Step by step</summary>
+    <ol>{{range $i, $run := .Runs}}<li>{{.Time}} · {{.Story (not $i)}}</li>{{end}}</ol>
+  </details>
+</li>{{end}}
 {{define "claim"}}{{template "start" "Submission"}}
-<p><a href="/submissions">All submissions</a></p>
-<h1>{{.Project}}</h1>
-<p>{{.Status}} · {{.Claimed}} seconds submitted · {{.Approved}} seconds approved</p>
-{{if .Policy.WorkTypes}}<section aria-labelledby="credit-title">
-  <h2 id="credit-title">Program credit</h2>
-  <p class="ledger-key">Policy {{.Policy.Version}}, fixed when this claim was frozen: human-led {{.Policy.HumanRate}}, AI-directed {{.Policy.DirectedRate}}, eligible unattended execution {{.Policy.UnattendedRate}}. Rounded down once, over the whole claim.</p>
-  {{if .Decided}}<dl class="ledger-summary">
-    <div><dt>Approved human time</dt><dd>{{duration .Totals.ApprovedHuman}}</dd></div>
-    <div><dt>Approved unattended runtime</dt><dd>{{duration .Totals.Unattended}}{{if .Totals.Unattended}} ({{.Totals.UnattendedCredit}} s of credit){{end}}</dd></div>
-    <div><dt>Program credit</dt><dd>{{duration .Totals.Credit}}</dd></div>
-    <div><dt>Needs context</dt><dd>{{duration .Totals.Context}}</dd></div>
-  </dl>
-  {{if .Breakdown}}<h3>Decision by stretch</h3>
-  <ul class="ranges">{{range .Breakdown}}
-    <li><span>{{.StartTime}} – {{.EndTime}} UTC · {{duration .Seconds}} · {{.Label}}{{if .Run}} (unattended run){{end}}{{if .Outcome}}<br><small>Project result: {{.Outcome}}</small>{{end}}</span></li>{{end}}
-  </ul>{{end}}
-  {{else}}<p>Credit pending review.</p>{{end}}
+<p class="crumb"><a href="/submissions">All submissions</a></p>
+<div class="claim-head"><h1>{{.Project}}</h1><span class="status-pill">{{.Status}}</span></div>
+<p class="meta">{{.StartDate}} to {{.EndDate}} (end excluded, UTC) · Frozen {{.FrozenAt.UTC.Format "Jan 02, 15:04 UTC"}}{{if .Reviewer}} · {{if or .Appeal .Appealed}}First reviewer{{else}}Assigned reviewer{{end}} @{{.Reviewer}}{{if and .Grant .CanWithdraw (not .ReviewingAppeal)}} · Access expires {{.Grant.UTC.Format "Jan 02, 2006 15:04 MST"}}{{end}}{{end}}</p>
+<dl class="stats">
+  <div class="stat is-lead"><dt>Claimed time</dt><dd>{{duration .Claimed}}</dd><dd class="stat-note">{{.Claimed}} seconds submitted</dd></div>
+  <div class="stat"><dt>Editor support reported</dt><dd>{{duration .DirectSeconds}}</dd><dd class="stat-note">Backed by editor activity</dd></div>
+  <div class="stat"><dt>Working problems through</dt><dd>{{if .Loops}}{{duration .StruggleSeconds}}{{else}}–{{end}}</dd><dd class="stat-note">{{if .Loops}}Inside loops the builder worked{{else}}No problem loops added{{end}}</dd></div>
+  <div class="stat"><dt>{{if .Decided}}Program credit{{else}}Approved{{end}}</dt><dd>{{if and .Decided .Policy.WorkTypes}}{{duration .Totals.Credit}}{{else if .Decided}}{{duration .Approved}}{{else}}Pending{{end}}</dd><dd class="stat-note">{{.Approved}} seconds approved</dd></div>
+</dl>
+
+{{if and .Policy.WorkTypes (not .Decided)}}<p class="meta">Credit pending review. Rates fixed when this claim was frozen: human-led {{.Policy.HumanRate}}, AI-directed {{.Policy.DirectedRate}}, eligible unattended execution {{.Policy.UnattendedRate}}. Rounded down once, over the whole claim.</p>{{end}}
+
+{{with .Timeline}}<section aria-labelledby="timeline-title">
+  <h2 id="timeline-title">Timeline</h2>
+  <p class="legend"><span><i class="key is-supported"></i>Editor-supported</span><span><i class="key is-inferred"></i>Inferred</span><span><i class="key is-run"></i>Unattended run</span><span><i class="key is-sample"></i>Sampled</span><span><i class="dot-key is-fail"></i>Check failed</span><span><i class="dot-key is-pass"></i>Check passed</span></p>
+  {{range .}}<div class="day-row">
+    <span class="day-name">{{.Name}}<small>{{.From}} – {{.To}}</small></span>
+    <div class="track" role="img" aria-label="{{.Summary}}">
+      {{range .Bars}}<span class="bar is-{{.Kind}}{{if .Sampled}} is-sample{{end}}" style="left:{{.Left}}%;width:{{.Width}}%" title="{{.Title}}"></span>{{end}}
+      {{range .Marks}}<span class="mark is-{{.Kind}}" style="left:{{.Left}}%" title="{{.Title}}"></span>{{end}}
+    </div>
+  </div>{{end}}
 </section>{{end}}
-{{if .Reviewer}}<p>{{if or .Appeal .Appealed}}First reviewer{{else}}Assigned reviewer{{end}} @{{.Reviewer}}{{if and .Grant .CanWithdraw (not .ReviewingAppeal)}} · Access expires {{.Grant.UTC.Format "Jan 02, 2006 15:04 MST"}}{{end}}</p>{{end}}
+
+{{if .Loops}}<section aria-labelledby="loops-title">
+  <h2 id="loops-title">How problems were worked through</h2>
+  <p class="ledger-key">Each loop starts with a failing check. A ringed run ends an attempt by the builder: they changed something by hand or by prompt, or ran the check on the change themselves. The builder’s recorder reports the runs. Tandem works out the time from the frozen ledger. A loop adds no time, and one left open can still count.</p>
+  <ul class="loops">{{range .Loops}}{{template "loop" .}}{{end}}</ul>
+  {{if and .Owner (eq .Status "Awaiting consent")}}<form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="remove-loops"><button class="quiet-button">Remove problem loops</button></form>{{end}}
+</section>{{end}}
+
 <section aria-labelledby="work-context-title">
   <h2 id="work-context-title">Work context</h2>
   <p>{{if eq .AIUse "none"}}Builder reports no AI use.{{else if eq .AIUse "used"}}Builder reports using AI.{{else if eq .AIUse "outside"}}Builder reports using AI that Tandem may have missed.{{else}}No AI disclosure provided.{{end}}</p>
-  {{if and .Owner (eq .Status "Awaiting consent")}}
-  <form method="post" action="/submissions/{{.ID}}">
-    <input type="hidden" name="action" value="ai-use">
-    <label>AI use in this submission (optional)
-      <select name="ai-use">
-        <option value="" {{if eq .AIUse ""}}selected{{end}}>Leave blank</option>
-        <option value="none" {{if eq .AIUse "none"}}selected{{end}}>I didn’t use AI</option>
-        <option value="used" {{if eq .AIUse "used"}}selected{{end}}>I used AI</option>
-        <option value="outside" {{if eq .AIUse "outside"}}selected{{end}}>I used AI that Tandem may have missed</option>
-      </select>
-    </label>
-    <p>Include tools such as browser or cloud AI. Your reviewer sees this when you share the submission.</p>
-    <button>Save AI disclosure</button>
-  </form>
-  {{end}}
   {{if .BuilderNote}}<div class="builder-context">
     <h3>Builder’s note</h3>
     <p class="decision-note">{{.BuilderNote}}</p>
   </div>{{end}}
   {{if and .Owner (eq .Status "Awaiting consent")}}
-  <details class="range-more{{if not .BuilderNote}} builder-context{{end}}">
+  <details class="range-more">
     <summary>{{if .BuilderNote}}Edit note{{else}}Add context for review{{end}}</summary>
     <form method="post" action="/submissions/{{.ID}}">
       <input type="hidden" name="action" value="builder-note">
@@ -226,28 +327,59 @@ code { font-size: .875rem; overflow-wrap: anywhere; }
       <button>Save note</button>
     </form>
   </details>
+  <details class="range-more">
+    <summary>AI disclosure</summary>
+    <form method="post" action="/submissions/{{.ID}}">
+      <input type="hidden" name="action" value="ai-use">
+      <label>AI use in this submission (optional)
+        <select name="ai-use">
+          <option value="" {{if eq .AIUse ""}}selected{{end}}>Leave blank</option>
+          <option value="none" {{if eq .AIUse "none"}}selected{{end}}>I didn’t use AI</option>
+          <option value="used" {{if eq .AIUse "used"}}selected{{end}}>I used AI</option>
+          <option value="outside" {{if eq .AIUse "outside"}}selected{{end}}>I used AI that Tandem may have missed</option>
+        </select>
+      </label>
+      <p class="ledger-key">Include tools such as browser or cloud AI. Your reviewer sees this when you share the submission.</p>
+      <button>Save AI disclosure</button>
+    </form>
+  </details>
   {{end}}
+  {{if .Commit}}<div class="builder-context">
+    <h3>GitHub commit</h3>
+    <p><a href="{{.Commit}}" rel="noreferrer" target="_blank">Open the change on GitHub</a></p>
+    {{if and .CommitChecked .CommitDate}}
+    <dl class="commit-detail">
+      <dt>Public commit checked</dt><dd>{{.CommitChecked.UTC.Format "Jan 02, 2006 15:04 UTC"}}</dd>
+      <dt>Committer date recorded in Git</dt><dd>{{.CommitDate.UTC.Format "Jan 02, 2006 15:04 UTC"}}</dd>
+    </dl>
+    <p class="ledger-key">Git dates can be set locally. Use the change itself when assessing the project.</p>
+    {{else}}
+    <p>Builder-supplied link for manual review.</p>
+    {{if .CommitCheckMessage}}<p role="status">{{.CommitCheckMessage}}</p>{{end}}
+    {{if and .Owner (eq .Status "Awaiting consent")}}
+    <form method="post" action="/submissions/{{.ID}}">
+      <input type="hidden" name="action" value="check-commit">
+      <p class="ledger-key">The check sends the repository name and commit ID to GitHub. Tandem saves the dates shown here.</p>
+      <button class="quiet-button">Check public commit</button>
+    </form>
+    {{end}}
+    {{end}}
+  </div>{{end}}
 </section>
-{{if .Commit}}<section aria-labelledby="commit-title">
-  <h2 id="commit-title">GitHub commit</h2>
-  <p><a href="{{.Commit}}" rel="noreferrer" target="_blank">Open the change on GitHub</a></p>
-  {{if and .CommitChecked .CommitDate}}
-  <dl class="commit-detail">
-    <dt>Public commit checked</dt><dd>{{.CommitChecked.UTC.Format "Jan 02, 2006 15:04 UTC"}}</dd>
-    <dt>Committer date recorded in Git</dt><dd>{{.CommitDate.UTC.Format "Jan 02, 2006 15:04 UTC"}}</dd>
+
+{{if and .Policy.WorkTypes .Decided}}<section aria-labelledby="credit-title">
+  <h2 id="credit-title">Program credit</h2>
+  <p class="ledger-key">Policy {{.Policy.Version}}, fixed when this claim was frozen: human-led {{.Policy.HumanRate}}, AI-directed {{.Policy.DirectedRate}}, eligible unattended execution {{.Policy.UnattendedRate}}. Rounded down once, over the whole claim.</p>
+  <dl class="ledger-summary">
+    <div><dt>Approved human time</dt><dd>{{duration .Totals.ApprovedHuman}}</dd></div>
+    <div><dt>Approved unattended runtime</dt><dd>{{duration .Totals.Unattended}}{{if .Totals.Unattended}} ({{.Totals.UnattendedCredit}} s of credit){{end}}</dd></div>
+    <div><dt>Program credit</dt><dd>{{duration .Totals.Credit}}</dd></div>
+    <div><dt>Needs context</dt><dd>{{duration .Totals.Context}}</dd></div>
   </dl>
-  <p>Git dates can be set locally. Use the change itself when assessing the project.</p>
-  {{else}}
-  <p>Builder-supplied link for manual review.</p>
-  {{if .CommitCheckMessage}}<p role="status">{{.CommitCheckMessage}}</p>{{end}}
-  {{if and .Owner (eq .Status "Awaiting consent")}}
-  <form method="post" action="/submissions/{{.ID}}">
-    <input type="hidden" name="action" value="check-commit">
-    <p>The check sends the repository name and commit ID to GitHub. Tandem saves the dates shown here.</p>
-    <button>Check public commit</button>
-  </form>
-  {{end}}
-  {{end}}
+  {{if .Breakdown}}<h3>Decision by stretch</h3>
+  <ul class="ranges">{{range .Breakdown}}
+    <li><span>{{.StartTime}} – {{.EndTime}} UTC · {{duration .Seconds}} · {{.Label}}{{if .Run}} (unattended run){{end}}{{if .Outcome}}<br><small>Project result: {{.Outcome}}</small>{{end}}</span></li>{{end}}
+  </ul>{{end}}
 </section>{{end}}
 {{if .Decision}}<section><h2>{{if .Appeal}}First decision{{else}}Decision{{end}}</h2>
   {{if .Appeal}}<p class="ledger-key">{{.InitialApproved}} seconds approved in the first review.</p>{{end}}
@@ -272,15 +404,14 @@ code { font-size: .875rem; overflow-wrap: anywhere; }
     <input type="hidden" name="action" value="withdraw-appeal"><button>Withdraw appeal access</button>
   </form>{{end}}
 </div></section>{{end}}
+
 <section class="ledger-panel" aria-labelledby="ledger-title"><div>
-  <h2 id="ledger-title">Frozen time ledger</h2>
-  <p class="ledger-key">{{.StartDate}} to {{.EndDate}} (end excluded, UTC)<br>Frozen {{.FrozenAt.UTC.Format "2006-01-02 15:04:05 UTC"}}</p>
+  <h2 id="ledger-title">{{if .CanDecide}}Review the time{{else}}Frozen time ledger{{end}}</h2>
   <dl class="ledger-summary">
-    <div><dt>Editor support reported</dt><dd>{{.DirectSeconds}} s</dd></div>
-    <div><dt>Random sample</dt><dd>{{.RandomSeconds}} s</dd></div>
-    <div><dt>Lower-coverage sample</dt><dd>{{.LowerCoverageSeconds}} s</dd></div>
+    <div><dt>Random sample</dt><dd>{{duration .RandomSeconds}}</dd></div>
+    <div><dt>Lower-coverage sample</dt><dd>{{duration .LowerCoverageSeconds}}</dd></div>
   </dl>
-  {{if .Owner}}<p>Reviewers see these ranges and any work context, recorder counts, and GitHub evidence you added.</p>{{end}}
+  {{if .Owner}}<p class="ledger-key">Reviewers see these ranges and any work context, problem loops, recorder counts and GitHub evidence you added.</p>{{end}}
   <details class="range-more ledger-method">
     <summary>How samples were picked</summary>
     <p>{{if eq .SamplePolicy 2}}Random selection draws from submitted seconds.{{else}}Random selection draws from submitted ranges.{{end}} Lower-coverage samples help reviewers inspect inferred time.</p>
@@ -292,37 +423,50 @@ code { font-size: .875rem; overflow-wrap: anywhere; }
     {{else}}<p>Draw offsets are unavailable for this submission.</p>{{end}}
   </details>
   {{if .CanDecide}}<form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="{{if .ReviewingAppeal}}decide-appeal{{else}}decide{{end}}">
-    <p>Approve the time the builder spent making, investigating, deciding, or checking something for the project. Apply the same rule to manual and AI-assisted work. An unsuccessful attempt can qualify.</p>
-    {{if .Policy.WorkTypes}}<p>Give each range you approve a work type. <strong>Human-led</strong> is research, design, implementation, debugging or checking the builder led. <strong>AI-directed</strong> is prompting, steering or inspecting substantive work the AI did. Split a mixed range by writing lengths in order, such as <code>3m human; 2m directed</code>.</p>{{end}}
-    <p>Use the sampled timelines and project evidence to assess specific intervals. Record why you exclude an interval or leave its eligibility unresolved.</p>
+    <div class="rubric">
+      <h3>What to approve</h3>
+      <ul>
+        <li>Time the builder spent making, investigating, deciding or checking something for the project. Use the same rule for manual and AI-assisted work. An unsuccessful attempt can qualify.</li>
+        {{if .Policy.WorkTypes}}<li><strong>Human-led</strong>: research, design, implementation, debugging or checking the builder led. <strong>AI-directed</strong>: prompting, steering or inspecting substantive work the AI did.</li>
+        <li>Split a mixed range by writing lengths in order, such as <code>3m human; 2m directed</code>.</li>{{end}}
+        <li>A problem loop shows what changed between check runs. Passing earns nothing extra, and an agent-only loop is the agent’s work.</li>
+        <li>Say why you leave an interval out or unresolved.</li>
+      </ul>
+    </div>
     {{if .ReviewingAppeal}}<input type="hidden" name="appeal-revision" value="{{.AppealGrantRevision}}">
     <p>{{if .Policy.WorkTypes}}Give a work type to every range you approve, including ranges you uphold from the first decision.{{else}}Select every range you approve, including ranges you uphold from the first decision.{{end}} Saving replaces the first review’s approved time. Leaving everything unapproved approves zero seconds.</p>
     {{else}}<p>{{if .Policy.WorkTypes}}Check Other ranges too. Leaving everything as Not approved declines the submission.{{else}}Select each range you approve, including any in Other ranges. An empty selection declines the submission.{{end}}</p>{{end}}
   {{end}}
   {{range .RangeGroups}}{{if .Ranges}}
   {{if .Sampled}}<h3 class="sample-title">Sampled ranges</h3>{{else}}<details class="range-more"><summary>Other ranges ({{len .Ranges}})</summary>{{end}}
-  <ul class="ranges">
+  <ul class="range-cards">
     {{range $range := .Ranges}}
-    <li>
-      {{if and $.CanDecide (not $.Policy.WorkTypes)}}<label class="inline"><input type="checkbox" name="position" value="{{.Position}}">{{end}}
-      <span>{{.StartTime}} – {{.EndTime}} UTC · {{.Seconds}} seconds<br><small>{{if .Human}}Editor activity observed{{else}}Time inferred{{end}}{{if .Sample}} · {{.Sample}} sample{{end}}{{if $.Appeal}}{{if .InitiallyApproved}} · Approved in first review{{end}}{{if and $.Appealed .Approved}} · Approved on appeal{{end}}{{else if .Approved}} · Approved{{end}}</small></span>
-      {{if and $.CanDecide (not $.Policy.WorkTypes)}}</label>{{end}}
+    <li class="range-card{{if .Sample}} is-sampled{{end}}">
+      <div class="range-top">
+        {{if and $.CanDecide (not $.Policy.WorkTypes)}}<label class="inline"><input type="checkbox" name="position" value="{{.Position}}">{{end}}
+        <span><strong>{{.StartTime}} – {{.EndTime}} UTC</strong><small>{{duration .Seconds}}</small></span>
+        {{if and $.CanDecide (not $.Policy.WorkTypes)}}</label>{{end}}
+        <span class="chips"><span class="chip {{if .Human}}is-supported{{else}}is-inferred{{end}}">{{if .Human}}Editor activity observed{{else}}Time inferred{{end}}</span>{{if .Sample}}<span class="chip">{{.Sample}} sample</span>{{end}}{{if $.Appeal}}{{if .InitiallyApproved}}<span class="chip is-approved">Approved in first review</span>{{end}}{{if and $.Appealed .Approved}}<span class="chip is-approved">Approved on appeal</span>{{end}}{{else if .Approved}}<span class="chip is-approved">Approved</span>{{end}}</span>
+      </div>
+      {{with .Loops}}<ul class="signals">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+      {{with .Evidence}}<div class="recorder-note"><p>Builder attached {{.Editor}} editor heartbeats, {{.Interactions}} direct interactions, {{.Starts}} agent starts, and {{.Stops}} agent stops in this window. Counts are self-reported.</p>
+        {{with .Seconds}}<p><strong>Time on the builder’s recorder</strong><br>
+          Editor-supported {{.Supported}} s, plus {{.SupportedWithAgent}} s during an observed agent run.<br>
+          Inferred {{.Inferred}} s, plus {{.InferredWithAgent}} s during an observed agent run.<br>
+          Agent running without counted time on this project {{.AgentWithoutCountedTime}} s.<br>
+          Unclassified by this recorder {{$range.UnclassifiedSeconds}} s.
+        </p>{{end}}</div>
+      {{else}}{{if .Sample}}<p class="ledger-key">Evidence counts unavailable for this window.</p>{{end}}{{end}}
       {{if and $.CanDecide $.Policy.WorkTypes}}
-      <label>Work type, {{.StartTime}}
-        <select name="type-L{{.Position}}"><option value="">Not approved</option><option value="human">Human-led</option><option value="directed">AI-directed</option><option value="idle">Idle or blocked</option><option value="context">Needs context</option></select>
-      </label>
-      <details class="range-more"><summary>Split this range</summary>
-        <label>Lengths in order, instead of one work type <input name="split-L{{.Position}}" maxlength="300" placeholder="3m human; 2m directed"></label>
-      </details>
+      <div class="decide-row">
+        <label>Work type, {{.StartTime}}
+          <select name="type-L{{.Position}}"><option value="">Not approved</option><option value="human">Human-led</option><option value="directed">AI-directed</option><option value="idle">Idle or blocked</option><option value="context">Needs context</option></select>
+        </label>
+        <details class="range-more"><summary>Split this range</summary>
+          <label>Lengths in order, instead of one work type <input name="split-L{{.Position}}" maxlength="300" placeholder="3m human; 2m directed"></label>
+        </details>
+      </div>
       {{end}}
-      {{with .Evidence}}<p>Builder attached {{.Editor}} editor heartbeats, {{.Interactions}} direct interactions, {{.Starts}} agent starts, and {{.Stops}} agent stops in this window. Counts are self-reported.</p>
-      {{with .Seconds}}<p><strong>Time on the builder’s recorder</strong><br>
-        Editor-supported {{.Supported}} s, plus {{.SupportedWithAgent}} s during an observed agent run.<br>
-        Inferred {{.Inferred}} s, plus {{.InferredWithAgent}} s during an observed agent run.<br>
-        Agent running without counted time on this project {{.AgentWithoutCountedTime}} s.<br>
-        Unclassified by this recorder {{$range.UnclassifiedSeconds}} s.
-      </p>{{end}}
-      {{else}}{{if .Sample}}<p>Evidence counts unavailable for this window.</p>{{end}}{{end}}
     </li>
     {{end}}
   </ul>
@@ -330,45 +474,51 @@ code { font-size: .875rem; overflow-wrap: anywhere; }
   {{end}}{{end}}
   {{if .Runs}}<h3 class="sample-title">Unattended runs the builder included</h3>
   <p class="ledger-key">Observed start and stop on the builder’s recorder, where no one’s time was tracked on any project. The recorder can’t tell when an agent waited for permission.</p>
-  <ul class="ranges">{{range .Runs}}
-    <li><span>{{.StartTime}} – {{.EndTime}} UTC · {{.Seconds}} seconds{{if .Approved}}<br><small>Approved unattended execution</small>{{end}}</span>
+  <ul class="range-cards">{{range .Runs}}
+    <li class="range-card is-run">
+      <div class="range-top"><span><strong>{{.StartTime}} – {{.EndTime}} UTC</strong><small>{{duration .Seconds}}</small></span>{{if .Approved}}<span class="chips"><span class="chip is-approved">Approved unattended execution</span></span>{{end}}</div>
       {{if $.CanDecide}}
-      <label>Decision for the run at {{.StartTime}}
-        <select name="type-R{{.Position}}"><option value="">Not approved</option><option value="unattended">Unattended execution</option><option value="idle">Idle or blocked</option><option value="context">Needs context</option></select>
-      </label>
-      <label>Project result that makes it eligible <input name="outcome-R{{.Position}}" maxlength="300" placeholder="Checked the migration it ran, then kept it"></label>
-      <details class="range-more"><summary>Split this run</summary>
-        <label>Lengths in order, instead of one decision <input name="split-R{{.Position}}" maxlength="300" placeholder="4m unattended; 6m idle"></label>
-      </details>
+      <div class="decide-row">
+        <label>Decision for the run at {{.StartTime}}
+          <select name="type-R{{.Position}}"><option value="">Not approved</option><option value="unattended">Unattended execution</option><option value="idle">Idle or blocked</option><option value="context">Needs context</option></select>
+        </label>
+        <label>Project result that makes it eligible <input name="outcome-R{{.Position}}" maxlength="300" placeholder="Checked the migration it ran, then kept it"></label>
+        <details class="range-more"><summary>Split this run</summary>
+          <label>Lengths in order, instead of one decision <input name="split-R{{.Position}}" maxlength="300" placeholder="4m unattended; 6m idle"></label>
+        </details>
+      </div>
       {{end}}
     </li>{{end}}
   </ul>{{end}}
   {{if .CanDecide}}
-    <label>Reason for your decision <textarea name="reason" maxlength="1000" required rows="3"></textarea></label>
+    <label class="reason">Reason for your decision <textarea name="reason" maxlength="1000" required rows="3"></textarea></label>
     <button>{{if .ReviewingAppeal}}Save appeal decision{{else}}Save decision{{end}}</button>
   </form>{{end}}
 </div></section>
 {{if .Owner}}
-  {{if and (eq .Status "Awaiting consent") .Policy.WorkTypes}}<section>
-    <h2>Unattended runs</h2>
-    <p>Optional. Add runs your agent finished while no one’s time was tracked, for possible credit at {{.Policy.UnattendedRate}}. Download the request, open <strong>Submission evidence</strong> in your private recorder dashboard, check the runs, then paste the packet here. Only start and end times are added, with any of your tracked time cut out of them. Your recorder’s ordinary sync still sends none of them.</p>
-    <p><a href="/submissions/{{.ID}}/unattended">Download unattended runs request</a></p>
-    <form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="attach-runs">
-      <label>Unattended runs packet <textarea name="packet" maxlength="12288" rows="3" required></textarea></label>
-      <button>Include these runs</button>
-    </form>
-    {{if .Runs}}<form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="remove-runs"><button>Remove unattended runs</button></form>{{end}}
-  </section>{{end}}
-  {{if eq .Status "Awaiting consent"}}<section>
-    <h2>Evidence for sampled windows</h2>
-    <p>Optional. Download the request and open <strong>Submission evidence</strong> in your private recorder dashboard. Preview the observation counts and seconds, then copy and paste the packet here. Attaching saves a private copy in your account. Your reviewer gets access when you share it.</p>
-    <p><a href="/submissions/{{.ID}}/evidence">Download evidence request</a> · <a href="/submissions/{{.ID}}/evidence?version=1">Request for older recorders</a></p>
-    <form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="attach">
-      <label>Recorder evidence packet <textarea name="packet" maxlength="4096" rows="3" required></textarea></label>
-      <button>Attach evidence</button>
-    </form>
-    {{if .HasEvidence}}<form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="remove-evidence"><button>Remove attached evidence</button></form>{{end}}
-  </section><section>
+  {{if eq .Status "Awaiting consent"}}<section aria-labelledby="add-title">
+    <h2 id="add-title">Add evidence from your recorder</h2>
+    <ol class="how">
+      <li>On the computer you built on, open your recorder dashboard and choose <strong>Submission evidence</strong>.</li>
+      <li>Pick this claim. You see everything before it leaves your computer: problem loops, counts for the sampled ranges{{if .Policy.WorkTypes}}, and unattended runs if you tick them ({{.Policy.UnattendedRate}} credit){{end}}.</li>
+      <li>Choose <strong>Send</strong>, then reload this page.</li>
+    </ol>
+    <p class="ledger-key">Nothing reaches your reviewer until you share it below. Your recorder’s ordinary sync sends none of this.</p>
+    <details class="range-more"><summary>Paste packets by hand instead</summary>
+      <p><a href="/submissions/{{.ID}}/evidence">Download evidence request</a> · <a href="/submissions/{{.ID}}/evidence?version=1">Request for older recorders</a></p>
+      <form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="attach">
+        <label>Recorder evidence packet <textarea name="packet" maxlength="4096" rows="3" required></textarea></label>
+        <button class="quiet-button">Attach evidence</button>
+      </form>
+      {{if .Policy.WorkTypes}}<p><a href="/submissions/{{.ID}}/unattended">Download unattended runs request</a></p>
+      <form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="attach-runs">
+        <label>Unattended runs packet <textarea name="packet" maxlength="12288" rows="3" required></textarea></label>
+        <button class="quiet-button">Include these runs</button>
+      </form>{{end}}
+    </details>
+    {{if .HasEvidence}}<form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="remove-evidence"><button class="quiet-button">Remove attached evidence</button></form>{{end}}
+    {{if .Runs}}<form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="remove-runs"><button class="quiet-button">Remove unattended runs</button></form>{{end}}
+  </section><section class="share">
     <h2>Share for review</h2>
     <p>Sharing gives @{{.Reviewer}} access for seven days. Tandem retains the submission for up to 90 days. You can withdraw reviewer access sooner.</p>
     {{if .PreviewChanged}}<p role="status">Evidence changed since your last preview. Check it above before sharing.</p>{{end}}
@@ -380,7 +530,7 @@ code { font-size: .875rem; overflow-wrap: anywhere; }
   </section>{{end}}
   {{if .CanWithdraw}}<section>
     <h2>Reviewer access</h2>
-    <form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="withdraw"><button>Withdraw access</button></form>
+    <form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="withdraw"><button class="quiet-button">Withdraw access</button></form>
   </section>{{end}}
   {{if and .Decision (not .Appeal)}}<section>
     <h2>Request an appeal</h2>

@@ -38,6 +38,7 @@ type rangeView struct {
 	Approved          bool
 	InitiallyApproved bool
 	Evidence          *evidenceCounts
+	Loops             []string
 }
 
 func (p rangeView) StartTime() string { return time.Unix(p.StartS, 0).UTC().Format("Jan 02, 15:04:05") }
@@ -70,6 +71,8 @@ type claimView struct {
 	CanWithdraw, CanShareAppeal, Appealed, ReviewingAppeal  bool
 	Policy                                                  creditPolicy
 	Runs                                                    []rangeView
+	Loops                                                   []loopView
+	StruggleSeconds                                         int64
 	Breakdown                                               []segment
 	Totals, FirstTotals                                     creditTotals
 	Decided                                                 bool
@@ -441,6 +444,15 @@ func (a *application) viewSubmission(w http.ResponseWriter, r *http.Request) {
 		}
 		group.Ranges = append(group.Ranges, part)
 	}
+	loops, err := readLoops(ctx, tx, id)
+	if err != nil {
+		reviewUnavailable(w)
+		return
+	}
+	claim.Loops, claim.StruggleSeconds = viewLoops(loops, ranges)
+	for i := range claim.RangeGroups {
+		annotate(claim.RangeGroups[i].Ranges, claim.Loops)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		reviewUnavailable(w)
 		return
@@ -488,6 +500,8 @@ func (a *application) changeSubmission(w http.ResponseWriter, r *http.Request) {
 		err = a.attachRuns(ctx, id, viewer.ID, r.PostForm.Get("packet"))
 	case "remove-runs":
 		err = a.removeRuns(ctx, id, viewer.ID)
+	case "remove-loops":
+		err = a.removeLoops(ctx, id, viewer.ID)
 	case "ai-use":
 		choice := r.PostForm.Get("ai-use")
 		if len(r.PostForm["ai-use"]) != 1 || (choice != "" && choice != "none" && choice != "used" && choice != "outside") {

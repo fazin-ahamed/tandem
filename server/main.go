@@ -168,6 +168,7 @@ func run() error {
 	}
 	app.origin, app.host, app.secure = origin, parsed.Host, parsed.Scheme == "https"
 	app.page, app.script, app.sourceArchive = page, script, os.Getenv("TANDEM_SOURCE_ARCHIVE")
+	app.card, cardOrigin = filepath.Join(root, "site", "share.jpg"), origin
 	if err := app.expire(startup); err != nil {
 		return errors.New("could not run data retention")
 	}

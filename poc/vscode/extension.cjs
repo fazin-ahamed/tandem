@@ -8,6 +8,8 @@ const vscode = require("vscode");
 
 const secretName = "tandem.editor";
 const codePattern = /^([1-9][0-9]{0,4}):([0-9a-f]{64})$/;
+// Only commands that could be a test, build or lint run go to the recorder, which drops the text after matching.
+const mightBeCheck = /test|lint|build|check|spec|jest|mocha|tsc|ruff|mypy|pyright|rubocop|make|tox|nox|phpunit|clippy|vet|verify|compile|package|analyze|cypress|playwright/;
 
 function localRequest(connection, body, focus, route = "/v1/editor-activity") {
   return new Promise(resolve => {
@@ -69,6 +71,8 @@ async function activate(context) {
   let lastViewport = Number.NEGATIVE_INFINITY;
   let viewportPending = false;
   let presencePending = false;
+  let typed;
+  let lastEdit = Number.NEGATIVE_INFINITY;
   let changing = false;
   let secretRevision = 0;
   let focus;
@@ -135,6 +139,17 @@ async function activate(context) {
         folder: folder.fsPath, group, success: exitCode === 0,
       }), undefined, "/v1/task-outcome");
     }),
+    vscode.window.onDidEndTerminalShellExecution?.(({ execution, exitCode }) => {
+      if (vscode.workspace.getConfiguration("tandem").get("checkResults") === false) return;
+      const command = execution.commandLine.value;
+      if (!Number.isInteger(exitCode) || execution.cwd?.scheme !== "file" || command.length > 8192 ||
+          !mightBeCheck.test(command) || !(connection = connected())) return;
+      void localRequest(connection, JSON.stringify({ folder: execution.cwd.fsPath, command, exit: exitCode }),
+        undefined, "/v1/check");
+    }) ?? { dispose() {} },
+    vscode.workspace.onDidChangeTextDocument(({ document }) => {
+      typed = { document, at: performance.now() };
+    }),
     vscode.window.onDidChangeActiveTextEditor(updateWorkspace),
     vscode.window.onDidChangeWindowState(({ focused }) => {
       if (!focused) resetFocus();
@@ -198,6 +213,15 @@ async function activate(context) {
       if (!updateWorkspace(event.textEditor)) return;
 
       const now = performance.now();
+      // A keystroke that changed this file just now is your own edit. An agent's edit moves no cursor by keyboard.
+      if (event.kind === Keyboard && typed?.document === event.textEditor.document && now - typed.at < 500) {
+        typed = undefined;
+        if (now - lastEdit >= 10_000 && (connection = connected())) {
+          lastEdit = now;
+          void localRequest(connection, JSON.stringify({ file: event.textEditor.document.uri.fsPath }),
+            undefined, "/v1/hand-edit");
+        }
+      }
       if (pending || now - lastSent < 5_000 || !(connection = connected())) return;
       lastSent = now;
       pending = true;

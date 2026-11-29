@@ -10,6 +10,7 @@ let week = 0;
 let selected = -1;
 let dates;
 let projects;
+let loops = [];
 let request;
 let loaded = '';
 let paused = false;
@@ -117,6 +118,78 @@ function showLocalTasks(counts) {
   byId('local-task-list').replaceChildren(...rows);
 }
 
+// A run's changes are what happened since the run before it. An attempt is yours when you did part of it.
+function runStory(run, first) {
+  const result = { fail: 'Failed', pass: 'Passed', ran: 'Ran, result unknown' }[run.result];
+  const by = { you: 'you ran it', agent: 'the agent ran it', unclear: 'unclear who ran it' }[run.by];
+  if (first) return `${result} first, ${by}`;
+  const changes = [run.edits && 'your hand edits',
+    run.prompts && (run.prompts === 1 ? 'your prompt' : `${run.prompts} of your prompts`),
+    run.agent && 'agent work'].filter(Boolean);
+  return `${result} after ${changes.join(' and ') || 'no change'}, ${by}`;
+}
+
+function loopCard(loop, label) {
+  const row = element('li', 'loop');
+  const agentOnly = !loop.your_attempts && loop.attempts;
+  const state = loop.outcome === 'solved' ? 'Solved' : loop.active ? 'In progress' : 'Left open';
+  const head = element('div', 'loop-head');
+  head.append(element('strong', '', `${loop.tool} · ${label}`),
+    element('span', `badge is-${agentOnly ? 'agent' : loop.outcome}`, agentOnly ? `${state} by the agent alone` : state));
+  const when = new Date(loop.start_ms);
+  const facts = [`${weekday.format(when)} ${clockTime.format(when)}`,
+    loop.your_ms && `${duration(loop.your_ms)} of your time`,
+    loop.agent_alone_ms && `${duration(loop.agent_alone_ms)} agent alone`,
+    `${loop.attempts} ${loop.attempts === 1 ? 'attempt' : 'attempts'}, ${loop.your_attempts} yours`].filter(Boolean);
+  const trail = element('ol', 'trail');
+  trail.setAttribute('aria-label', 'Check runs in order');
+  loop.runs.forEach((run, index) => {
+    const mine = index && (run.edits || run.prompts || (run.agent && run.by === 'you'));
+    const pip = element('li', `pip is-${run.result}${mine ? ' is-mine' : ''}`);
+    const story = `${clockTime.format(new Date(run.at_ms))} · ${runStory(run, !index)}`;
+    pip.title = story;
+    pip.append(element('span', 'sr-only', story),
+      element('span', 'pip-mark', { fail: '✕', pass: '✓', ran: '?' }[run.result]));
+    trail.append(pip);
+  });
+  const detail = element('details', 'loop-detail');
+  const steps = element('ol', 'loop-steps');
+  loop.runs.forEach((run, index) => steps.append(
+    element('li', '', `${clockTime.format(new Date(run.at_ms))} · ${runStory(run, !index)}`)));
+  detail.append(element('summary', '', 'Step by step'), steps);
+  row.append(head, element('p', 'loop-facts', facts.join(' · ')), trail, detail);
+  return row;
+}
+
+function showLoops() {
+  const card = byId('problems');
+  // The hosted account doesn't receive check results with its sync, so only your recorder shows them.
+  card.hidden = account || !projects;
+  if (card.hidden) return;
+  const labels = new Map(projects.map(({ id, label }) => [id, label]));
+  const start = selected < 0 ? dates[0] : dates[selected];
+  const end = selected < 0 ? dates[7] : dates[selected + 1];
+  const shown = loops.filter(loop => loop.end_ms >= start && loop.start_ms < end).reverse();
+  const yours = shown.filter(loop => loop.your_attempts);
+  // The week's figure comes from the recorder, which counts overlapping problems once.
+  const spent = selected < 0 ? sum(projects.map(row => row.struggle_ms || 0)) : null;
+  byId('problem-summary').textContent = !shown.length
+    ? 'When a test, build or lint check fails, the way you work it through shows up here.'
+    : [spent !== null && `${duration(spent)} of your time on problems you worked`,
+      `${yours.filter(loop => loop.outcome === 'solved').length} solved with you`,
+      `${yours.filter(loop => loop.outcome === 'open').length} still open`,
+      shown.length - yours.length && `${shown.length - yours.length} without an attempt of yours`]
+      .filter(Boolean).join(' · ');
+  const open = new Set([...byId('problem-list').querySelectorAll('details[open]')].map(node => node.dataset.loop));
+  byId('problem-list').replaceChildren(...shown.map(loop => {
+    const row = loopCard(loop, labels.get(loop.project) || 'Removed project');
+    const detail = row.querySelector('details');
+    detail.dataset.loop = `${loop.project}:${loop.tool}:${loop.start_ms}`;
+    detail.open = open.has(detail.dataset.loop);
+    return row;
+  }));
+}
+
 function render() {
   const perDay = field => names.map((_, index) => sum((projects || []).map(row => row[field]?.[index] || 0)));
   const totals = perDay('tracked_ms');
@@ -142,6 +215,7 @@ function render() {
   byId('supported-share').hidden = !projects || !shown;
   byId('supported-share').textContent = shown ? `${Math.round(amount(supportedTotals) / shown * 100)}%` : '';
   byId('clear').hidden = selected < 0;
+  showLoops();
 
   const longest = Math.max(0, ...totals.map((value, index) => value + soloTotals[index])) / 60_000;
   const unit = UNITS.find(minutes => longest / minutes <= DOTS) || Math.ceil(longest / DOTS);
@@ -274,6 +348,7 @@ async function refresh() {
     if (loaded !== body) {
       const data = JSON.parse(body);
       projects = data.projects;
+      loops = data.loops || [];
       showTools(data.tools);
       if (!account) {
         showLocalTasks(data.local_task_counts_30_utc_days);
@@ -468,6 +543,118 @@ async function copyEditorCode() {
   } finally {
     button.disabled = false;
   }
+}
+
+function enableClaimSending() {
+  const load = byId('claims-load');
+  const list = byId('claims-list');
+  const preview = byId('claim-preview');
+  const send = byId('claim-send');
+  const status = byId('claims-status');
+  const include = byId('claim-runs-include');
+  const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  let shown;
+  let revision = 0;
+
+  async function ask(body) {
+    const response = await fetch('/v1/dashboard/claims', {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    return data;
+  }
+
+  async function work(control, task) {
+    const current = ++revision;
+    control.disabled = true;
+    try {
+      await task(() => current === revision);
+    } catch (problem) {
+      if (current === revision) status.textContent = problem instanceof TypeError
+        ? 'Could not reach the recorder. Try again.' : problem.message;
+    } finally {
+      control.disabled = false;
+    }
+  }
+
+  const chosen = () => shown.packets.filter(packet => packet.kind !== 'unattended' || include.checked);
+  const ready = () => { send.disabled = !chosen().length; };
+
+  function show(data) {
+    shown = data;
+    const loopsPacket = data.packets.find(packet => packet.kind === 'loops');
+    const samples = data.packets.find(packet => packet.samples)?.samples || [];
+    const runs = data.packets.find(packet => packet.kind === 'unattended')?.runs || [];
+    const sent = (loopsPacket?.loops || []).map(loop => {
+      const rows = loop.runs.map(run => ({ ...run, at_ms: run.at_s * 1000 }));
+      const tried = rows.slice(1).filter(run => run.edits || run.prompts || run.agent);
+      return { ...loop, active: false, runs: rows, start_ms: rows[0].at_ms, attempts: tried.length,
+        your_attempts: tried.filter(run => run.edits || run.prompts || run.by === 'you').length };
+    });
+    byId('claim-what').textContent = `${sent.length} problem ${sent.length === 1 ? 'loop' : 'loops'} and counts for ` +
+      `${samples.length} sampled ${samples.length === 1 ? 'range' : 'ranges'} will be sent. ` +
+      'Tool names, times and results only: no commands, code, file names or prompts.';
+    byId('claim-loops').replaceChildren(...sent.map(loop => loopCard(loop, data.claim.label)));
+    byId('claim-samples').hidden = !samples.length;
+    byId('claim-sample-list').replaceChildren(...samples.map(sample => {
+      const parts = [`Range ${sample.position}: ${sample.editor} editor heartbeats, ${sample.interaction} interactions, ` +
+        `${sample.agent_start} agent starts, ${sample.agent_stop} agent stops`];
+      if (sample.seconds) parts.push(`Editor-supported ${sample.seconds.supported + sample.seconds.supported_with_agent} s, ` +
+        `inferred ${sample.seconds.inferred + sample.seconds.inferred_with_agent} s, ` +
+        `agent without counted time ${sample.seconds.agent_without_counted_time} s`);
+      return element('li', '', parts.join('. '));
+    }));
+    include.checked = false;
+    byId('claim-runs').hidden = !runs.length;
+    byId('claim-runs-text').textContent = `Also send ${runs.length} unattended ${runs.length === 1 ? 'run' : 'runs'} ` +
+      `(${duration(sum(runs.map(run => run.end_s - run.start_s)) * 1000)}). Check them first: the recorder can’t tell ` +
+      'when an agent waited for permission.';
+    byId('claim-missing').replaceChildren(...Object.values(data.missing).map(reason => element('li', '', reason)));
+    preview.hidden = false;
+    ready();
+  }
+
+  include.addEventListener('change', ready);
+  load.addEventListener('click', () => work(load, async fresh => {
+    preview.hidden = true;
+    list.replaceChildren();
+    status.textContent = 'Loading your claims…';
+    const { claims } = await ask({ action: 'list' });
+    if (!fresh()) return;
+    status.textContent = claims.length ? 'Choose a claim to preview.'
+      : 'No unshared claims for projects on this computer. Prepare one under Submissions in your account.';
+    list.replaceChildren(...claims.map(claim => {
+      const row = document.createElement('li');
+      const button = element('button', '');
+      button.type = 'button';
+      button.setAttribute('aria-pressed', 'false');
+      button.append(element('strong', '', claim.label), element('small', '',
+        `${day.format(claim.start_s * 1000)} – ${day.format((claim.end_s - 1) * 1000)} · reviewer @${claim.reviewer}`));
+      button.addEventListener('click', () => work(button, async current => {
+        list.querySelectorAll('button').forEach(other => other.setAttribute('aria-pressed', String(other === button)));
+        preview.hidden = true;
+        status.textContent = 'Preparing the preview on this computer…';
+        const data = await ask({ action: 'preview', claim: claim.id });
+        if (!current()) return;
+        show(data);
+        status.textContent = '';
+      }));
+      row.append(button);
+      return row;
+    }));
+  }));
+  send.addEventListener('click', () => work(send, async () => {
+    status.textContent = 'Sending…';
+    const result = await ask({ action: 'send', claim: shown.claim.id, packets: chosen() });
+    preview.hidden = true;
+    const link = element('a', '', 'Open the claim');
+    link.href = result.url;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    status.replaceChildren('Sent. ', link, ' to check it, then share it.');
+  }));
 }
 
 function enableEvidencePreview() {
@@ -770,6 +957,7 @@ if (live) {
       enableProjectSetup();
       enableAccountSync();
       enableEvidencePreview();
+      enableClaimSending();
       byId('capture-help').hidden = false;
       byId('capture-toggle').addEventListener('click', toggleCapture);
       byId('editor-copy').addEventListener('click', copyEditorCode);
@@ -802,12 +990,29 @@ if (live) {
     ['Tiny Radio', [20, 0, 55, 95, 16, 45, 0], .58, [0, 0, 20, 35, 0, 15, 0], [0, 0, 15, 30, 0, 10, 0]],
     ['Garden Map', [0, 80, 0, 40, 49, 0, 32], .81, [0, 25, 0, 10, 20, 0, 0], [0, 20, 20, 0, 10, 0, 0]],
   ].map(([label, minutes, share, together, alone]) => ({
+    id: label,
+    struggle_ms: { 'Bento Engine': 66, 'Tiny Radio': 0, 'Garden Map': 18 }[label] * 60_000,
     label,
     tracked_ms: minutes.map(value => value * 60_000),
     human_supported_ms: minutes.map(value => Math.round(value * share) * 60_000),
     tandem_ms: together.map(value => value * 60_000),
     agent_solo_ms: alone.map(value => value * 60_000),
   }));
+  const sampleLoop = (project, tool, day, hour, outcome, mine, alone, steps) => {
+    const runs = steps.map(([minute, result, by, edits = 0, prompts = 0, agent = false]) =>
+      ({ at_ms: new Date(2026, 10, 16 + day, hour, minute).getTime(), result, by, edits, prompts, agent }));
+    const tried = runs.slice(1).filter(run => run.edits || run.prompts || run.agent);
+    return { project, tool, outcome, active: false, runs, start_ms: runs[0].at_ms, end_ms: runs.at(-1).at_ms,
+      your_ms: mine * 60_000, agent_alone_ms: alone * 60_000, attempts: tried.length,
+      your_attempts: tried.filter(run => run.edits || run.prompts || run.by === 'you').length };
+  };
+  loops = [
+    sampleLoop('Bento Engine', 'cargo test', 0, 16, 'solved', 31, 6,
+      [[4, 'fail', 'you'], [11, 'fail', 'you', 2], [19, 'fail', 'agent', 0, 1, true], [38, 'pass', 'you', 3]]),
+    sampleLoop('Tiny Radio', 'npm test', 2, 11, 'solved', 0, 9,
+      [[20, 'fail', 'agent'], [24, 'fail', 'agent', 0, 0, true], [29, 'pass', 'agent', 0, 0, true]]),
+    sampleLoop('Garden Map', 'tsc', 3, 18, 'open', 18, 0, [[2, 'fail', 'you'], [9, 'fail', 'you', 1], [20, 'ran', 'you', 2]]),
+  ];
   setStatus('Demo data', 'on');
   showTools({ claude: Date.now() - 4 * 60_000, vscode: Date.now() - 40 * 60_000, codex: Date.now() - 26 * 3_600_000,
     omp: Date.now() - 2 * 86_400_000 });

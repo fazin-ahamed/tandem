@@ -2,7 +2,7 @@
   "name": "tandem-recorder",
   "displayName": "Tandem Recorder",
   "description": "Send project-scoped editor activity to your local Tandem recorder.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "tandem",
   "license": "AGPL-3.0-only",
   "files": ["extension.cjs", "LICENSE"],
@@ -19,6 +19,12 @@
     "configuration": {
       "title": "Tandem",
       "properties": {
+        "tandem.checkResults": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Tell the recorder on this computer whether test, build and lint commands in the editor terminal passed or failed, to show how you worked problems through. The command text is never stored."
+        },
         "tandem.projectSignals": {
           "type": "boolean",
           "default": false,

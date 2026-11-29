@@ -19,6 +19,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 DAY = 86_400
 RETENTION = 30 * DAY
 MAX_RUNS = 200  # the most runs one claim takes, as the server enforces
+MAX_LOOPS, MAX_LOOP_RUNS = 50, 40  # the same for problem loops
+MAX_CLAIMS_BODY = 256 * 1024
 KEY = re.compile(r"[A-Za-z0-9_-]{43}")
 PROJECT_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 STATUS_SCHEMA = "CREATE TABLE IF NOT EXISTS sync_status (id INTEGER PRIMARY KEY CHECK (id=1), outcome TEXT NOT NULL, last_upload INTEGER)"
@@ -389,6 +391,102 @@ def evidence_packet(db, request, now_ms, read_report=None):
             window = windows[sample["position"]]
             sample["seconds"] = sample_seconds(timeline, set(allowed), window["start_s"] * 1000, window["end_s"] * 1000)
     return {"version": request["version"], "submission": request["submission"], "samples": samples}
+
+
+def server_request(config, path, body=None):
+    """One call to the paired account with this device's key. Redirects and proxies are refused, as in sync."""
+    origin, token = config[:2]
+    headers = {"Authorization": "Bearer " + token}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        with build_opener(NoRedirect(), ProxyHandler({})).open(
+                Request(origin + path, data=body, headers=headers), timeout=10) as response:
+            return response.read(MAX_CLAIMS_BODY + 1)
+    except HTTPError as error:
+        error.close()
+        if error.code == 401:
+            raise SyncError("The server rejected this device key. Pair the recorder again.", "reconnect") from None
+        if error.code == 404:
+            raise SyncError("That claim is no longer open for evidence. Load your claims again.") from None
+        raise SyncError(f"The server refused the request (HTTP {error.code}).") from None
+    except (URLError, OSError, HTTPException, ValueError):
+        raise SyncError("Server unreachable. Nothing was sent.") from None
+
+
+def open_claims(db):
+    """The account's unshared claims for projects paired on this device."""
+    config = configuration(db)
+    if config is None:
+        raise SyncError("Pair this recorder with your account first, under Account sync.")
+    try:
+        claims = json.loads(server_request(config, "/v1/claims"))["claims"]
+        paired = set(json.loads(config[2]).values())
+        found = [claim for claim in claims if claim["project"] in paired and PROJECT_ID.fullmatch(claim["id"])]
+    except (ValueError, KeyError, TypeError):
+        raise SyncError("The server sent an unexpected list of claims.") from None
+    return config, found
+
+
+def loops_packet(config, claim, loops):
+    """This project's problem loops inside the claim's period: tool names, times, results and what changed."""
+    allowed = set(paired_projects(config, claim["project"]))
+    start_ms, end_ms = claim["start_s"] * 1000, claim["end_s"] * 1000
+    chosen = []
+    for loop in loops:
+        if loop["project"] not in allowed:
+            continue
+        runs = [run for run in loop["runs"] if start_ms <= run["at_ms"] < end_ms]
+        while runs and runs[0]["result"] != "fail":
+            runs.pop(0)
+        if len(runs) < 2:
+            continue
+        solved = loop["outcome"] == "solved" and runs[-1] == loop["runs"][-1]
+        if len(runs) > MAX_LOOP_RUNS:
+            # Keep how it started and how it ended.
+            runs = [runs[0], *runs[1 - MAX_LOOP_RUNS:]]
+        chosen.append({"tool": loop["tool"], "outcome": "solved" if solved else "open", "runs": [
+            {"at_s": run["at_ms"] // 1000, "result": run["result"], "by": run["by"],
+             "edits": min(run["edits"], 10_000), "prompts": min(run["prompts"], 10_000), "agent": run["agent"]}
+            for run in runs]})
+    if not chosen:
+        return None
+    return {"kind": "loops", "version": 1, "submission": claim["id"], "loops": chosen[-MAX_LOOPS:]}
+
+
+def claim_packets(db, config, claim, now_ms, read_report):
+    """Everything this device can add to a claim, built here so you can read it before any of it is sent."""
+    report = read_report(db, now_ms)
+    cached = lambda *_: report
+    packets, missing = [], {}
+    loops = loops_packet(config, claim, report["loops"])
+    if loops:
+        packets.append(loops)
+    else:
+        missing["loops"] = "No problem loops for this project in that period."
+    requests = {"samples": {"version": 2, "submission": claim["id"], "project": claim["project"],
+                            "windows": claim["windows"]}}
+    if claim.get("runs_allowed"):
+        requests["unattended"] = {"kind": "unattended", "version": 1, "submission": claim["id"],
+                                  "project": claim["project"], "start_s": claim["start_s"], "end_s": claim["end_s"]}
+    for name, request in requests.items():
+        try:
+            packets.append(evidence_packet(db, request, now_ms, cached))
+        except SyncError as error:
+            missing[name] = str(error)
+    return {"claim": claim, "packets": packets, "missing": missing}
+
+
+def send_packets(config, claim_id, packets):
+    """Sends exactly the packets you previewed. The claim stays private until you share it on your account."""
+    if (not isinstance(claim_id, str) or not PROJECT_ID.fullmatch(claim_id) or not isinstance(packets, list)
+            or not 1 <= len(packets) <= 3
+            or any(not isinstance(packet, dict) or packet.get("submission") != claim_id for packet in packets)):
+        raise SyncError("Preview the claim again before sending.")
+    for packet in packets:
+        server_request(config, f"/v1/claims/{claim_id}/evidence",
+                       json.dumps(packet, separators=(",", ":")).encode())
+    return {"sent": len(packets), "url": f"{config[0]}/submissions/{claim_id}"}
 
 
 def paired_projects(config, remote):

@@ -104,7 +104,12 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(dotfile.stat().st_mode & 0o777, 0o640)
         self.assertIn("\n    \"model\"", dotfile.read_text())
         commands = self.commands_in(claude)
-        self.assertEqual(sum("hook claude --managed" in command for command in commands), 3)
+        # Prompt, stop and session end, then the two shell command results.
+        self.assertEqual(sum("hook claude --managed" in command for command in commands), 5)
+        installed = json.loads(claude.read_text())["hooks"]
+        for event in ("PostToolUse", "PostToolUseFailure"):
+            [entry] = installed[event]
+            self.assertEqual((entry["matcher"], entry["hooks"][0]["async"]), ("Bash", True))
         self.assertIn("notify-send done", commands)
         self.assertIn("guard", commands)
         self.assertEqual(len(list((self.data / "backups").glob("*claude.json"))), 1)

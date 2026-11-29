@@ -667,7 +667,7 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Cache-Control"], "no-store")
         self.assertNotIn(key.encode(), body)
-        self.assertEqual(json.loads(body)["projects"], [{"id": project, "label": "Fixture project",
+        self.assertEqual(json.loads(body)["projects"], [{"id": project, "label": "Fixture project", "struggle_ms": 0,
                          "tracked_ms": [15_000, 15_000, 0, 0, 0, 0, 0],
                          "human_supported_ms": [15_000, 15_000, 0, 0, 0, 0, 0],
                          "tandem_ms": [0] * 7, "agent_solo_ms": [0] * 7}])
@@ -1054,8 +1054,9 @@ class RecorderTests(unittest.TestCase):
             tandem.append_events(db, [tandem.Event("wakatime", "editor", project, "", left + 80_000)],
                                  left + 75_000)
 
-            self.assertEqual(tandem.week_summary(db, bounds, received), {"paused": False, "projects": [{
+            self.assertEqual(tandem.week_summary(db, bounds, received), {"paused": False, "loops": [], "projects": [{
                 "id": project,
+                "struggle_ms": 0,
                 "label": label,
                 "tracked_ms": [50_000, 10_000, 0, 0, 0, 0, 10_000],
                 "human_supported_ms": [10_000, 10_000, 0, 0, 0, 0, 10_000],

@@ -138,6 +138,8 @@ ALTER TABLE submissions ADD COLUMN IF NOT EXISTS policy_version smallint NOT NUL
 ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rate_human integer NOT NULL DEFAULT 10000 CHECK (rate_human BETWEEN 0 AND 10000);
 ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rate_directed integer NOT NULL DEFAULT 0 CHECK (rate_directed BETWEEN 0 AND 10000);
 ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rate_unattended integer NOT NULL DEFAULT 0 CHECK (rate_unattended BETWEEN 0 AND 10000);
+-- Problem loops the builder's recorder sent: failing checks and how they were worked through.
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS loops jsonb;
 -- Unattended runs the builder opted into, previewed on their own recorder.
 CREATE TABLE IF NOT EXISTS submitted_runs (
     submission uuid NOT NULL REFERENCES submissions ON DELETE CASCADE,

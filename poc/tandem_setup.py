@@ -27,7 +27,7 @@ import tandem_core as tandem
 
 SOURCE = tandem.ROOT
 APP_FILES = ("LICENSE", "Tandem_Dashboard.html", "poc/tandem_core.py", "poc/tandem.py", "poc/tandem_setup.py",
-             "poc/presence.py", "poc/autostart.py", "poc/tandem_sync.py", "poc/dashboard.js", "poc/adapters/tandem.ts",
+             "poc/presence.py", "poc/autostart.py", "poc/checks.py", "poc/struggle.py", "poc/tandem_sync.py", "poc/dashboard.js", "poc/adapters/tandem.ts",
              "poc/adapters/opencode.js", "poc/adapters/amp.ts", "poc/vscode/tandem-recorder.vsix", "poc/tandem-idle.so")
 OPTIONAL_FILES = {"LICENSE", "poc/vscode/tandem-recorder.vsix", "poc/tandem-idle.so"}
 STATE_FILES = ("tandem.sqlite3", "tandem.sqlite3-wal", "tandem.sqlite3-shm", "tandem.sqlite3-journal",
@@ -133,9 +133,10 @@ class JsonHooks(Tool):
     """Merges command hooks into a harness's JSON settings, touching only entries that carry our marker."""
 
     def __init__(self, name, label, path, events, handler=None, grouped=True, version=False, note="",
-                 commands=(), folders=()):
+                 commands=(), folders=(), tool_events=()):
         super().__init__(name, label, commands, folders)
         self.path, self.events, self.grouped, self.version, self.note = path, events, grouped, version, note
+        self.tool_events = tool_events
         self.handler = handler or (lambda command: {"type": "command", "command": command, "timeout": 10})
 
     def describe(self, ctx):
@@ -203,6 +204,10 @@ class JsonHooks(Tool):
         for event in self.events:
             handler = self.handler(command)
             hooks.setdefault(event, []).append({"hooks": [handler]} if self.grouped else handler)
+        for event in self.tool_events:
+            # Shell commands only, and in the background, so the agent never waits for Tandem.
+            handler = {**self.handler(command), "async": True}
+            hooks.setdefault(event, []).append({"matcher": "Bash", "hooks": [handler]})
         if self.version:
             data.setdefault("version", 1)
         if json.dumps(data, sort_keys=True) != before:
@@ -432,7 +437,8 @@ def tools():
     return [
         JsonHooks("claude", "Claude Code (also in T3 Code)", lambda ctx: ctx.folder("CLAUDE_CONFIG_DIR", ".claude")
                   / "settings.json", claude_events, commands=("claude",), folders=(in_home(".claude"),),
-                  note="Restart open Claude Code sessions so they pick up the hooks."),
+                  note="Restart open Claude Code sessions so they pick up the hooks.",
+                  tool_events=tandem.TOOL_EVENTS),
         JsonHooks("codex", "Codex (also in T3 Code)", lambda ctx: ctx.folder("CODEX_HOME", ".codex") / "hooks.json",
                   ("UserPromptSubmit", "Stop", "SessionEnd", "Interrupt"), commands=("codex",),
                   # Codex caps SessionEnd and Interrupt hooks at 3 seconds and warns about anything longer.

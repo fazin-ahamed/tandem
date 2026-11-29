@@ -24,7 +24,10 @@ const sessionAge = 7 * 24 * time.Hour
 //go:embed pages.html
 var pages string
 
-var site = template.Must(template.New("site").Funcs(template.FuncMap{"duration": duration}).Parse(pages))
+// cardOrigin is the service's public address. Link previews need the full address of their image.
+var cardOrigin string
+
+var site = template.Must(template.New("site").Funcs(template.FuncMap{"duration": duration, "origin": func() string { return cardOrigin }}).Parse(pages))
 var repositoryPattern = regexp.MustCompile(`^https://github\.com/[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9._-]{1,100}$`)
 
 type application struct {
@@ -33,6 +36,7 @@ type application struct {
 	secure          bool
 	page, script    []byte
 	sourceArchive   string
+	card            string
 	journal         deletionJournal
 	journalID       string
 	githubTransport http.RoundTripper
@@ -78,9 +82,12 @@ func (a *application) routes() http.Handler {
 	mux.HandleFunc("GET /submissions/{id}/unattended", a.runsManifest)
 	mux.HandleFunc("POST /submissions/{id}", a.changeSubmission)
 	mux.HandleFunc("GET /v1/dashboard/week", a.dashboardWeek)
+	mux.HandleFunc("GET /v1/claims", a.openClaims)
+	mux.HandleFunc("POST /v1/claims/{id}/evidence", a.deviceEvidence)
 	mux.HandleFunc("POST /v1/sync", a.ingest)
 	mux.HandleFunc("GET /v1/pairing", a.previewPairing)
 	mux.HandleFunc("POST /v1/pairing", a.redeemPairing)
+	mux.HandleFunc("GET /share.jpg", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, a.card) })
 	mux.HandleFunc("GET /source", func(w http.ResponseWriter, r *http.Request) {
 		if a.sourceArchive == "" {
 			http.NotFound(w, r)
@@ -109,7 +116,8 @@ func (a *application) routes() http.Handler {
 		if a.secure {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		}
-		if r.Method == http.MethodPost && r.URL.Path != "/v1/sync" && r.URL.Path != "/v1/pairing" && r.Header.Get("Origin") != a.origin {
+		if r.Method == http.MethodPost && r.URL.Path != "/v1/sync" && r.URL.Path != "/v1/pairing" &&
+			!strings.HasPrefix(r.URL.Path, "/v1/claims/") && r.Header.Get("Origin") != a.origin {
 			http.Error(w, "Unexpected request origin", http.StatusForbidden)
 			return
 		}

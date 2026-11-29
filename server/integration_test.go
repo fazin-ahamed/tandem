@@ -418,9 +418,9 @@ func TestFrozenReviewScopeAndConcurrentAwards(t *testing.T) {
 		}
 	}
 	for _, metric := range []string{
-		"Editor support reported</dt><dd>0 s",
-		fmt.Sprintf("Random sample</dt><dd>%d s", randomSeconds),
-		fmt.Sprintf("Lower-coverage sample</dt><dd>%d s", lowerCoverageSeconds),
+		"Editor support reported</dt><dd>0s</dd>",
+		"Random sample</dt><dd>" + duration(randomSeconds) + "</dd>",
+		"Lower-coverage sample</dt><dd>" + duration(lowerCoverageSeconds) + "</dd>",
 	} {
 		if !strings.Contains(before.Body.String(), metric) {
 			t.Fatalf("incorrect coverage summary: %q", metric)
