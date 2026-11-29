@@ -176,6 +176,21 @@ code { font-size: .875rem; overflow-wrap: anywhere; }
 <p><a href="/submissions">All submissions</a></p>
 <h1>{{.Project}}</h1>
 <p>{{.Status}} · {{.Claimed}} seconds submitted · {{.Approved}} seconds approved</p>
+{{if .Policy.WorkTypes}}<section aria-labelledby="credit-title">
+  <h2 id="credit-title">Program credit</h2>
+  <p class="ledger-key">Policy {{.Policy.Version}}, fixed when this claim was frozen: human-led {{.Policy.HumanRate}}, AI-directed {{.Policy.DirectedRate}}, eligible unattended execution {{.Policy.UnattendedRate}}. Rounded down once, over the whole claim.</p>
+  {{if .Decided}}<dl class="ledger-summary">
+    <div><dt>Approved human time</dt><dd>{{duration .Totals.ApprovedHuman}}</dd></div>
+    <div><dt>Approved unattended runtime</dt><dd>{{duration .Totals.Unattended}}{{if .Totals.Unattended}} ({{.Totals.UnattendedCredit}} s of credit){{end}}</dd></div>
+    <div><dt>Program credit</dt><dd>{{duration .Totals.Credit}}</dd></div>
+    <div><dt>Needs context</dt><dd>{{duration .Totals.Context}}</dd></div>
+  </dl>
+  {{if .Breakdown}}<h3>Decision by stretch</h3>
+  <ul class="ranges">{{range .Breakdown}}
+    <li><span>{{.StartTime}} – {{.EndTime}} UTC · {{duration .Seconds}} · {{.Label}}{{if .Run}} (unattended run){{end}}{{if .Outcome}}<br><small>Project result: {{.Outcome}}</small>{{end}}</span></li>{{end}}
+  </ul>{{end}}
+  {{else}}<p>Credit pending review.</p>{{end}}
+</section>{{end}}
 {{if .Reviewer}}<p>{{if or .Appeal .Appealed}}First reviewer{{else}}Assigned reviewer{{end}} @{{.Reviewer}}{{if and .Grant .CanWithdraw (not .ReviewingAppeal)}} · Access expires {{.Grant.UTC.Format "Jan 02, 2006 15:04 MST"}}{{end}}</p>{{end}}
 <section aria-labelledby="work-context-title">
   <h2 id="work-context-title">Work context</h2>
@@ -278,19 +293,28 @@ code { font-size: .875rem; overflow-wrap: anywhere; }
   </details>
   {{if .CanDecide}}<form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="{{if .ReviewingAppeal}}decide-appeal{{else}}decide{{end}}">
     <p>Approve the time the builder spent making, investigating, deciding, or checking something for the project. Apply the same rule to manual and AI-assisted work. An unsuccessful attempt can qualify.</p>
+    {{if .Policy.WorkTypes}}<p>Give each range you approve a work type. <strong>Human-led</strong> is research, design, implementation, debugging or checking the builder led. <strong>AI-directed</strong> is prompting, steering or inspecting substantive work the AI did. Split a mixed range by writing lengths in order, such as <code>3m human; 2m directed</code>.</p>{{end}}
     <p>Use the sampled timelines and project evidence to assess specific intervals. Record why you exclude an interval or leave its eligibility unresolved.</p>
     {{if .ReviewingAppeal}}<input type="hidden" name="appeal-revision" value="{{.AppealGrantRevision}}">
-    <p>Select every range you approve, including ranges you uphold from the first decision. Saving replaces the first review’s approved time. An empty selection approves zero seconds.</p>
-    {{else}}<p>Select each range you approve, including any in Other ranges. An empty selection declines the submission.</p>{{end}}
+    <p>{{if .Policy.WorkTypes}}Give a work type to every range you approve, including ranges you uphold from the first decision.{{else}}Select every range you approve, including ranges you uphold from the first decision.{{end}} Saving replaces the first review’s approved time. Leaving everything unapproved approves zero seconds.</p>
+    {{else}}<p>{{if .Policy.WorkTypes}}Check Other ranges too. Leaving everything as Not approved declines the submission.{{else}}Select each range you approve, including any in Other ranges. An empty selection declines the submission.{{end}}</p>{{end}}
   {{end}}
   {{range .RangeGroups}}{{if .Ranges}}
   {{if .Sampled}}<h3 class="sample-title">Sampled ranges</h3>{{else}}<details class="range-more"><summary>Other ranges ({{len .Ranges}})</summary>{{end}}
   <ul class="ranges">
     {{range $range := .Ranges}}
     <li>
-      {{if $.CanDecide}}<label class="inline"><input type="checkbox" name="position" value="{{.Position}}">{{end}}
+      {{if and $.CanDecide (not $.Policy.WorkTypes)}}<label class="inline"><input type="checkbox" name="position" value="{{.Position}}">{{end}}
       <span>{{.StartTime}} – {{.EndTime}} UTC · {{.Seconds}} seconds<br><small>{{if .Human}}Editor activity observed{{else}}Time inferred{{end}}{{if .Sample}} · {{.Sample}} sample{{end}}{{if $.Appeal}}{{if .InitiallyApproved}} · Approved in first review{{end}}{{if and $.Appealed .Approved}} · Approved on appeal{{end}}{{else if .Approved}} · Approved{{end}}</small></span>
-      {{if $.CanDecide}}</label>{{end}}
+      {{if and $.CanDecide (not $.Policy.WorkTypes)}}</label>{{end}}
+      {{if and $.CanDecide $.Policy.WorkTypes}}
+      <label>Work type, {{.StartTime}}
+        <select name="type-L{{.Position}}"><option value="">Not approved</option><option value="human">Human-led</option><option value="directed">AI-directed</option><option value="idle">Idle or blocked</option><option value="context">Needs context</option></select>
+      </label>
+      <details class="range-more"><summary>Split this range</summary>
+        <label>Lengths in order, instead of one work type <input name="split-L{{.Position}}" maxlength="300" placeholder="3m human; 2m directed"></label>
+      </details>
+      {{end}}
       {{with .Evidence}}<p>Builder attached {{.Editor}} editor heartbeats, {{.Interactions}} direct interactions, {{.Starts}} agent starts, and {{.Stops}} agent stops in this window. Counts are self-reported.</p>
       {{with .Seconds}}<p><strong>Time on the builder’s recorder</strong><br>
         Editor-supported {{.Supported}} s, plus {{.SupportedWithAgent}} s during an observed agent run.<br>
@@ -304,12 +328,37 @@ code { font-size: .875rem; overflow-wrap: anywhere; }
   </ul>
   {{if not .Sampled}}</details>{{end}}
   {{end}}{{end}}
+  {{if .Runs}}<h3 class="sample-title">Unattended runs the builder included</h3>
+  <p class="ledger-key">Observed start and stop on the builder’s recorder, where no one’s time was tracked on any project. The recorder can’t tell when an agent waited for permission.</p>
+  <ul class="ranges">{{range .Runs}}
+    <li><span>{{.StartTime}} – {{.EndTime}} UTC · {{.Seconds}} seconds{{if .Approved}}<br><small>Approved unattended execution</small>{{end}}</span>
+      {{if $.CanDecide}}
+      <label>Decision for the run at {{.StartTime}}
+        <select name="type-R{{.Position}}"><option value="">Not approved</option><option value="unattended">Unattended execution</option><option value="idle">Idle or blocked</option><option value="context">Needs context</option></select>
+      </label>
+      <label>Project result that makes it eligible <input name="outcome-R{{.Position}}" maxlength="300" placeholder="Checked the migration it ran, then kept it"></label>
+      <details class="range-more"><summary>Split this run</summary>
+        <label>Lengths in order, instead of one decision <input name="split-R{{.Position}}" maxlength="300" placeholder="4m unattended; 6m idle"></label>
+      </details>
+      {{end}}
+    </li>{{end}}
+  </ul>{{end}}
   {{if .CanDecide}}
     <label>Reason for your decision <textarea name="reason" maxlength="1000" required rows="3"></textarea></label>
     <button>{{if .ReviewingAppeal}}Save appeal decision{{else}}Save decision{{end}}</button>
   </form>{{end}}
 </div></section>
 {{if .Owner}}
+  {{if and (eq .Status "Awaiting consent") .Policy.WorkTypes}}<section>
+    <h2>Unattended runs</h2>
+    <p>Optional. Add runs your agent finished while no one’s time was tracked, for possible credit at {{.Policy.UnattendedRate}}. Download the request, open <strong>Submission evidence</strong> in your private recorder dashboard, check the runs, then paste the packet here. Only start and end times are added, with any of your tracked time cut out of them. Your recorder’s ordinary sync still sends none of them.</p>
+    <p><a href="/submissions/{{.ID}}/unattended">Download unattended runs request</a></p>
+    <form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="attach-runs">
+      <label>Unattended runs packet <textarea name="packet" maxlength="12288" rows="3" required></textarea></label>
+      <button>Include these runs</button>
+    </form>
+    {{if .Runs}}<form method="post" action="/submissions/{{.ID}}"><input type="hidden" name="action" value="remove-runs"><button>Remove unattended runs</button></form>{{end}}
+  </section>{{end}}
   {{if eq .Status "Awaiting consent"}}<section>
     <h2>Evidence for sampled windows</h2>
     <p>Optional. Download the request and open <strong>Submission evidence</strong> in your private recorder dashboard. Preview the observation counts and seconds, then copy and paste the packet here. Attaching saves a private copy in your account. Your reviewer gets access when you share it.</p>

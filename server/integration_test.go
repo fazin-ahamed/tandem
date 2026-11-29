@@ -618,7 +618,7 @@ func TestFrozenReviewScopeAndConcurrentAwards(t *testing.T) {
 		t.Fatalf("concurrent credit: %d and %d", one, two)
 	}
 	var approved int
-	if err := a.db.QueryRow(ctx, `SELECT coalesce(sum(end_s-start_s),0) FROM awards WHERE owner=$1`, ownerID).Scan(&approved); err != nil || approved != 300 {
+	if err := a.db.QueryRow(ctx, `SELECT coalesce(sum(end_s-start_s),0) FROM award_segments WHERE owner=$1`, ownerID).Scan(&approved); err != nil || approved != 300 {
 		t.Fatalf("award ledger has %d seconds; %v", approved, err)
 	}
 	if post(path, builder, "action=withdraw").Code != 303 || get(path, reviewer).Code != 404 {
@@ -634,7 +634,7 @@ func TestFrozenReviewScopeAndConcurrentAwards(t *testing.T) {
 		t.Fatal("account deletion left a claim visible")
 	}
 	var left int
-	if err := a.db.QueryRow(ctx, `SELECT (SELECT count(*) FROM submissions WHERE owner=$1)+(SELECT count(*) FROM awards WHERE owner=$1)`, ownerID).Scan(&left); err != nil || left != 0 {
+	if err := a.db.QueryRow(ctx, `SELECT (SELECT count(*) FROM submissions WHERE owner=$1)+(SELECT count(*) FROM award_segments WHERE owner=$1)`, ownerID).Scan(&left); err != nil || left != 0 {
 		t.Fatal("account deletion left submitted or approved time", left, err)
 	}
 }
@@ -775,7 +775,7 @@ func TestIndependentAppealConsentAndAwards(t *testing.T) {
 	check("GET", path, builder, "", 200, "Independent decision")
 	check("POST", "/settings", builder, "action=delete&confirm=builder", 303)
 	var count int
-	if err := a.db.QueryRow(ctx, `SELECT (SELECT count(*) FROM submissions)+(SELECT count(*) FROM awards)`).Scan(&count); err != nil || count != 0 {
+	if err := a.db.QueryRow(ctx, `SELECT (SELECT count(*) FROM submissions)+(SELECT count(*) FROM award_segments)`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("deletion left appeal data or awards: %d %v", count, err)
 	}
 }
@@ -795,19 +795,19 @@ func TestRestoredAccountDeletionAndConsent(t *testing.T) {
 	if err := a.db.QueryRow(ctx, `SELECT recovery_id::text FROM snapshot_members`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	journal := a.deletionDir
-	a.deletionDir = filepath.Join(journal, "missing")
+	root := a.journal.(dirJournal)
+	a.journal = dirJournal(filepath.Join(string(root), "missing"))
 	remove := func() int {
 		return testRequest(a, "POST", "/settings", "application/x-www-form-urlencoded", "action=delete&confirm=remove-me", a.origin, "", deleted).Code
 	}
 	if code := remove(); code != 503 {
 		t.Fatalf("deletion without a journal: %d", code)
 	}
-	a.deletionDir = journal
+	a.journal = root
 	if code := remove(); code != 303 {
 		t.Fatalf("deletion with durable journal: %d", code)
 	}
-	if info, err := os.Stat(filepath.Join(a.deletionDir, id)); err != nil || info.Size() != 0 {
+	if info, err := os.Stat(filepath.Join(string(root), a.journalID, id)); err != nil || info.Size() != 0 {
 		t.Fatalf("expected an empty marker for the removed identity: %v", err)
 	}
 	if _, err := a.db.Exec(ctx, `INSERT INTO members (id, handle, public, recovery_id) OVERRIDING SYSTEM VALUE
@@ -821,7 +821,7 @@ func TestRestoredAccountDeletionAndConsent(t *testing.T) {
 		SELECT member_id,id,100,200,'Kept project','',now()+interval '1 day' FROM project;`); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.bindDeletionJournal(ctx, filepath.Dir(journal), true); err != nil {
+	if err := a.bindDeletionJournal(ctx, string(root), true); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.prepareRestore(ctx); err != nil {

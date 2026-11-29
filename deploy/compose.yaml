@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Tandem on one server: HTTPS (Caddy), then rate limits (nginx), then the service, then PostgreSQL.
+# Start it with ./deploy/up.sh, which writes the settings to deploy/.env. See deploy/README.md.
+name: tandem
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tandem
+      POSTGRES_DB: tandem
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run ./deploy/up.sh to create deploy/.env}
+    volumes:
+      - database:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, tandem, -d, tandem]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # The service refuses a deletion journal that others can read, so hand the empty volume to its user first.
+  journal-permissions:
+    image: busybox:1.37
+    command: [sh, -c, "chown 65532:65532 /journal && chmod 700 /journal"]
+    volumes:
+      - deletions:/journal
+    network_mode: none
+
+  app:
+    image: tandem-service
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://tandem:${DB_PASSWORD}@db:5432/tandem?sslmode=disable
+      TANDEM_ORIGIN: https://${APP_HOST:?set APP_HOST in deploy/.env}
+      TANDEM_DELETION_DIR: /var/lib/tandem/deletions
+    volumes:
+      - deletions:/var/lib/tandem/deletions
+    depends_on:
+      db:
+        condition: service_healthy
+      journal-permissions:
+        condition: service_completed_successfully
+    # "backend" also gives the service outbound access, which the optional public commit check needs.
+    networks: [data, backend]
+
+  ingress:
+    image: tandem-ingress
+    build: {context: .., dockerfile: deploy/proxies.Dockerfile, target: ingress}
+    restart: unless-stopped
+    tmpfs:
+      - /var/cache/nginx:size=64m
+    depends_on: [app]
+    networks: [backend, front]
+
+  web:
+    image: tandem-web
+    build: {context: .., dockerfile: deploy/proxies.Dockerfile, target: web}
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${HTTP_PORT:-80}:80"
+      - "${BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443"
+    environment:
+      APP_HOST: ${APP_HOST}
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST in deploy/.env}
+    volumes:
+      - certificates:/data
+      - caddy-config:/config
+    depends_on: [ingress]
+    networks: [front]
+
+volumes:
+  database:
+  deletions:
+  certificates:
+  caddy-config:
+
+networks:
+  data:
+    internal: true
+  backend:
+  front:

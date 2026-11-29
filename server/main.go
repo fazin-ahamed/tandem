@@ -76,8 +76,9 @@ func main() {
 
 func run() error {
 	restore := len(os.Args) == 2 && os.Args[1] == "prepare-restore"
-	if !restore && len(os.Args) != 1 && !(len(os.Args) == 3 && (os.Args[1] == "invite" || os.Args[1] == "reviewer")) {
-		return errors.New("usage: tandem-server [invite HANDLE | reviewer HANDLE | prepare-restore]")
+	expireOnly := len(os.Args) == 2 && os.Args[1] == "expire"
+	if !restore && !expireOnly && len(os.Args) != 1 && !(len(os.Args) == 3 && (os.Args[1] == "invite" || os.Args[1] == "reviewer")) {
+		return errors.New("usage: tandem-server [invite HANDLE | reviewer HANDLE | prepare-restore | expire]")
 	}
 	connection := os.Getenv("DATABASE_URL")
 	if connection == "" {
@@ -112,6 +113,13 @@ func run() error {
 	}
 	if err := app.discardDeletedMembers(startup); err != nil {
 		return errors.New("could not apply the account deletion journal; check TANDEM_DELETION_DIR")
+	}
+	if expireOnly {
+		// Hosts that sleep between visits run this on a schedule, in place of the service's hourly retention.
+		if err := app.expire(startup); err != nil {
+			return errors.New("could not run data retention")
+		}
+		return nil
 	}
 	if len(os.Args) == 3 {
 		if os.Args[1] == "reviewer" {
@@ -164,8 +172,16 @@ func run() error {
 		return errors.New("could not run data retention")
 	}
 	go app.retain(ctx)
+	handler := app.routes()
+	switch os.Getenv("TANDEM_RATE_LIMIT") {
+	case "":
+	case "forwarded":
+		handler = limitRequests(handler)
+	default:
+		return errors.New(`TANDEM_RATE_LIMIT must be "forwarded" or unset`)
+	}
 	server := &http.Server{
-		Addr: listen, Handler: app.routes(), ReadHeaderTimeout: 4 * time.Second,
+		Addr: listen, Handler: handler, ReadHeaderTimeout: 4 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024,
 	}
 	go func() {

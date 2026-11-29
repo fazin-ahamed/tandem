@@ -132,3 +132,45 @@ CREATE TABLE IF NOT EXISTS sample_evidence (
     FOREIGN KEY (submission, position) REFERENCES submitted_ranges ON DELETE CASCADE
 );
 ALTER TABLE sample_evidence ADD COLUMN IF NOT EXISTS timeline_seconds jsonb;
+
+-- Program credit (Tandem_Plan.md 9.1). Rates are frozen with each claim; policy 0 claims predate work types.
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS policy_version smallint NOT NULL DEFAULT 0;
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rate_human integer NOT NULL DEFAULT 10000 CHECK (rate_human BETWEEN 0 AND 10000);
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rate_directed integer NOT NULL DEFAULT 0 CHECK (rate_directed BETWEEN 0 AND 10000);
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rate_unattended integer NOT NULL DEFAULT 0 CHECK (rate_unattended BETWEEN 0 AND 10000);
+-- Unattended runs the builder opted into, previewed on their own recorder.
+CREATE TABLE IF NOT EXISTS submitted_runs (
+    submission uuid NOT NULL REFERENCES submissions ON DELETE CASCADE,
+    position integer NOT NULL CHECK (position BETWEEN 1 AND 200),
+    start_s bigint NOT NULL,
+    end_s bigint NOT NULL,
+    PRIMARY KEY (submission, position),
+    CHECK (end_s > start_s)
+);
+-- What a reviewer decided, by stretch. Round 1 is the first decision and round 2 the appeal, which replaces it
+-- while the first stays on record.
+CREATE TABLE IF NOT EXISTS award_segments (
+    submission uuid NOT NULL REFERENCES submissions ON DELETE CASCADE,
+    owner bigint NOT NULL REFERENCES members ON DELETE CASCADE,
+    round smallint NOT NULL CHECK (round IN (1, 2)),
+    start_s bigint NOT NULL,
+    end_s bigint NOT NULL,
+    work_type text NOT NULL CHECK (work_type IN ('human', 'directed', 'unattended', 'idle', 'context')),
+    from_run boolean NOT NULL DEFAULT false,
+    outcome text NOT NULL DEFAULT '' CHECK (char_length(outcome) <= 300),
+    PRIMARY KEY (submission, round, start_s),
+    CHECK (end_s > start_s)
+);
+CREATE INDEX IF NOT EXISTS award_segments_owner ON award_segments (owner, start_s);
+-- Decisions made before work types move over once, as human-led time. "awards" stays empty afterwards.
+INSERT INTO award_segments (submission, owner, round, start_s, end_s, work_type)
+    SELECT r.submission, s.owner, 1, r.start_s, r.end_s, 'human'
+    FROM submissions s JOIN submitted_ranges r ON r.submission = s.id AND r.position = ANY(s.initial_award_positions)
+    WHERE s.appeal_decided_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM award_segments g WHERE g.submission = s.id AND g.round = 1)
+    ON CONFLICT DO NOTHING;
+WITH moved AS (DELETE FROM awards RETURNING *)
+INSERT INTO award_segments (submission, owner, round, start_s, end_s, work_type)
+    SELECT m.submission, m.owner, CASE WHEN s.appeal_decided_at IS NULL THEN 1 ELSE 2 END, m.start_s, m.end_s, 'human'
+    FROM moved m JOIN submissions s ON s.id = m.submission
+    ON CONFLICT DO NOTHING;

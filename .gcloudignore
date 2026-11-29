@@ -1,0 +1,3 @@
+# What gcloud uploads to Cloud Build. Everything git ignores stays on your computer, including keys and local data.
+.git
+#!include:.gitignore

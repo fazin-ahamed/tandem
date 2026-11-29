@@ -68,6 +68,11 @@ type claimView struct {
 	AppealGrant                                             *time.Time
 	AppealGrantRevision                                     int64
 	CanWithdraw, CanShareAppeal, Appealed, ReviewingAppeal  bool
+	Policy                                                  creditPolicy
+	Runs                                                    []rangeView
+	Breakdown                                               []segment
+	Totals, FirstTotals                                     creditTotals
+	Decided                                                 bool
 }
 
 func (c claimView) StartDate() string { return time.Unix(c.WindowStart, 0).UTC().Format(time.DateOnly) }
@@ -287,8 +292,10 @@ func (a *application) freeze(ctx context.Context, owner int64, projectID, review
 	if err != nil {
 		return "", err
 	}
-	if err := tx.QueryRow(ctx, `INSERT INTO submissions (owner,project,reviewer,start_s,end_s,project_label,commit_url,sample_policy,sample_draws)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, owner, projectID, reviewer, start, end, label, commit, sampleBySeconds, draws).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO submissions (owner,project,reviewer,start_s,end_s,project_label,commit_url,sample_policy,sample_draws,
+		policy_version,rate_human,rate_directed,rate_unattended) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+		owner, projectID, reviewer, start, end, label, commit, sampleBySeconds, draws, currentPolicy.Version, currentPolicy.Human,
+		currentPolicy.Directed, currentPolicy.Unattended).Scan(&id); err != nil {
 		return "", err
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"submitted_ranges"},
@@ -328,7 +335,7 @@ func (a *application) viewSubmission(w http.ResponseWriter, r *http.Request) {
 		CASE WHEN s.appeal_grant_expires>now() THEN s.appeal_grant_expires END,
 		(s.grant_expires>now() AND s.revoked_at IS NULL) IS TRUE, coalesce(`+appealAccess+`,false),
 		s.appeal_decided_at IS NULL AND (s.appeal_reviewer IS NULL OR s.appeal_grant_expires IS NULL OR s.appeal_grant_expires<=now()),
-		s.appeal_grant_revision
+		s.appeal_grant_revision,s.policy_version,s.rate_human,s.rate_directed,s.rate_unattended,s.decision_at IS NOT NULL
 		FROM submissions s LEFT JOIN members m ON m.id=coalesce(s.decision_reviewer,s.reviewer)
 		LEFT JOIN members m2 ON m2.id=s.appeal_reviewer
 		WHERE s.id=$2 AND (s.owner=$1 OR `+originalAccess+` OR `+appealAccess+`)`,
@@ -336,7 +343,8 @@ func (a *application) viewSubmission(w http.ResponseWriter, r *http.Request) {
 		&claim.Decision, &claim.Appeal, &claim.SamplePolicy, &claim.FrozenAt, &claim.WindowStart, &claim.WindowEnd, &claim.SampleDraws,
 		&claim.CommitChecked, &claim.CommitDate, &claim.EvidenceRevision, &claim.AIUse, &claim.BuilderNote, &claim.Status,
 		&claim.AppealReviewer, &claim.AppealDecision, &claim.Appealed, &claim.AppealGrant, &claim.CanWithdraw,
-		&claim.ReviewingAppeal, &claim.CanShareAppeal, &claim.AppealGrantRevision)
+		&claim.ReviewingAppeal, &claim.CanShareAppeal, &claim.AppealGrantRevision, &claim.Policy.Version, &claim.Policy.Human,
+		&claim.Policy.Directed, &claim.Policy.Unattended, &claim.Decided)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -353,22 +361,51 @@ func (a *application) viewSubmission(w http.ResponseWriter, r *http.Request) {
 			claim.Status = "Decided"
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT r.position,r.start_s,r.end_s,r.human_supported,r.sample,(a.position IS NOT NULL),
-		coalesce(r.position=ANY(s.initial_award_positions),a.position IS NOT NULL)
-		FROM submitted_ranges r LEFT JOIN awards a USING (submission,position)
-		JOIN submissions s ON s.id=r.submission WHERE r.submission=$1 ORDER BY r.position`, id)
+	rows, err := tx.Query(ctx, `SELECT position,start_s,end_s,human_supported,sample
+		FROM submitted_ranges WHERE submission=$1 ORDER BY position`, id)
 	if err != nil {
 		reviewUnavailable(w)
 		return
 	}
 	ranges, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (rangeView, error) {
 		var data rangeView
-		err := row.Scan(&data.Position, &data.StartS, &data.EndS, &data.Human, &data.Sample, &data.Approved, &data.InitiallyApproved)
+		err := row.Scan(&data.Position, &data.StartS, &data.EndS, &data.Human, &data.Sample)
 		return data, err
 	})
 	if err != nil {
 		reviewUnavailable(w)
 		return
+	}
+	rows, err = tx.Query(ctx, `SELECT position,start_s,end_s FROM submitted_runs WHERE submission=$1 ORDER BY position`, id)
+	if err != nil {
+		reviewUnavailable(w)
+		return
+	}
+	claim.Runs, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (rangeView, error) {
+		var data rangeView
+		err := row.Scan(&data.Position, &data.StartS, &data.EndS)
+		return data, err
+	})
+	if err != nil {
+		reviewUnavailable(w)
+		return
+	}
+	first, latest, err := decisionRounds(ctx, tx, id)
+	if err != nil {
+		reviewUnavailable(w)
+		return
+	}
+	// The first reviewer keeps seeing their own decision. Only the builder and the appeal reviewer see an appeal.
+	if !claim.Owner && !claim.ReviewingAppeal {
+		latest = first
+	}
+	claim.Breakdown = joined(latest)
+	claim.Totals, claim.FirstTotals = totalCredit(latest, claim.Policy), totalCredit(first, claim.Policy)
+	claim.Approved, claim.InitialApproved = claim.Totals.ApprovedHuman(), claim.FirstTotals.ApprovedHuman()
+	for _, list := range [][]rangeView{ranges, claim.Runs} {
+		for i := range list {
+			list[i].Approved, list[i].InitiallyApproved = overlapsCredit(latest, list[i]), overlapsCredit(first, list[i])
+		}
 	}
 	evidence, err := tx.Query(ctx, `SELECT position,editor_count,interaction_count,agent_starts,agent_stops,timeline_seconds
 		FROM sample_evidence WHERE submission=$1`, id)
@@ -397,15 +434,6 @@ func (a *application) viewSubmission(w http.ResponseWriter, r *http.Request) {
 			claim.RandomSeconds += part.Seconds()
 		case "lower coverage":
 			claim.LowerCoverageSeconds += part.Seconds()
-		}
-		if part.InitiallyApproved {
-			claim.InitialApproved += part.Seconds()
-		}
-		if !claim.Owner && !claim.ReviewingAppeal {
-			part.Approved = part.InitiallyApproved
-		}
-		if part.Approved {
-			claim.Approved += part.Seconds()
 		}
 		group := &claim.RangeGroups[0]
 		if part.Sample == "" {
@@ -456,6 +484,10 @@ func (a *application) changeSubmission(w http.ResponseWriter, r *http.Request) {
 		err = a.attachEvidence(ctx, id, viewer.ID, r.PostForm.Get("packet"))
 	case "remove-evidence":
 		err = a.removeEvidence(ctx, id, viewer.ID)
+	case "attach-runs":
+		err = a.attachRuns(ctx, id, viewer.ID, r.PostForm.Get("packet"))
+	case "remove-runs":
+		err = a.removeRuns(ctx, id, viewer.ID)
 	case "ai-use":
 		choice := r.PostForm.Get("ai-use")
 		if len(r.PostForm["ai-use"]) != 1 || (choice != "" && choice != "none" && choice != "used" && choice != "outside") {
@@ -538,18 +570,12 @@ func (a *application) changeSubmission(w http.ResponseWriter, r *http.Request) {
 			}
 			appealRevision = revision
 		}
-		positions := make(map[int]bool)
-		for _, value := range r.PostForm["position"] {
-			position, parseErr := strconv.Atoi(value)
-			if parseErr != nil || position < 1 || position > maxClaimRanges || positions[position] {
-				err = errReviewInput
-				break
-			}
-			positions[position] = true
+		input, parseErr := readDecision(r.PostForm)
+		if parseErr != nil {
+			err = parseErr
+			break
 		}
-		if err == nil {
-			err = a.decide(ctx, id, viewer.ID, positions, reason, appealRevision)
-		}
+		err = a.decide(ctx, id, viewer.ID, input, reason, appealRevision)
 	default:
 		err = errReviewInput
 	}
@@ -557,7 +583,11 @@ func (a *application) changeSubmission(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errReviewScope), errors.Is(err, pgx.ErrNoRows):
 		http.NotFound(w, r)
 	case errors.Is(err, errReviewInput):
-		http.Error(w, "Check the submission form", http.StatusBadRequest)
+		message := "Check the submission form"
+		if detail, found := strings.CutPrefix(err.Error(), errReviewInput.Error()+": "); found {
+			message += ": " + detail
+		}
+		http.Error(w, message, http.StatusBadRequest)
 	case errors.Is(err, errAwardConflict):
 		http.Error(w, "Some selected time was already approved in another submission. Review the selected ranges.", http.StatusConflict)
 	case err != nil:
@@ -575,7 +605,59 @@ func (a *application) updateOwnClaim(ctx context.Context, sql string, args ...an
 	return err
 }
 
-func (a *application) decide(ctx context.Context, id string, reviewer int64, positions map[int]bool, reason string, appealRevision int64) error {
+// decisionRounds returns the first decision's segments and the ones in force now, which an appeal replaces.
+func decisionRounds(ctx context.Context, tx pgx.Tx, id string) (first, latest []segment, err error) {
+	rows, err := tx.Query(ctx, `SELECT g.round,g.start_s,g.end_s,g.work_type,g.from_run,g.outcome,
+		CASE WHEN s.appeal_decided_at IS NULL THEN 1 ELSE 2 END
+		FROM award_segments g JOIN submissions s ON s.id=g.submission WHERE g.submission=$1 ORDER BY g.start_s`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var round, current int
+		var part segment
+		if err := rows.Scan(&round, &part.StartS, &part.EndS, &part.WorkType, &part.Run, &part.Outcome, &current); err != nil {
+			return nil, nil, err
+		}
+		if round == 1 {
+			first = append(first, part)
+		}
+		if round == current {
+			latest = append(latest, part)
+		}
+	}
+	return first, latest, rows.Err()
+}
+
+func overlapsCredit(segments []segment, part rangeView) bool {
+	for _, s := range segments {
+		if creditable(s.WorkType) && s.StartS < part.EndS && s.EndS > part.StartS {
+			return true
+		}
+	}
+	return false
+}
+
+func readBounds(ctx context.Context, tx pgx.Tx, table, id string) (map[int]bounds, error) {
+	rows, err := tx.Query(ctx, `SELECT position,start_s,end_s FROM `+table+` WHERE submission=$1`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[int]bounds{}
+	for rows.Next() {
+		var position int
+		var part bounds
+		if err := rows.Scan(&position, &part.StartS, &part.EndS); err != nil {
+			return nil, err
+		}
+		result[position] = part
+	}
+	return result, rows.Err()
+}
+
+func (a *application) decide(ctx context.Context, id string, reviewer int64, input decisionInput, reason string, appealRevision int64) error {
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -593,9 +675,10 @@ func (a *application) decide(ctx context.Context, id string, reviewer int64, pos
 	update := `UPDATE submissions SET decision_at=now(),decision_reason=$3,decision_reviewer=$2 WHERE id=$1 AND reviewer=$2
 		AND grant_expires>clock_timestamp() AND revoked_at IS NULL AND decision_at IS NULL`
 	args := []any{id, reviewer, reason}
+	round := 1
 	if appeal {
-		update = `UPDATE submissions SET appeal_decided_at=now(),appeal_decision_reason=$3,initial_award_positions=ARRAY(
-			SELECT position FROM awards WHERE submission=$1 ORDER BY position) WHERE id=$1 AND appeal_reviewer=$2
+		round = 2
+		update = `UPDATE submissions SET appeal_decided_at=now(),appeal_decision_reason=$3 WHERE id=$1 AND appeal_reviewer=$2
 			AND appeal_grant_expires>clock_timestamp() AND appeal_decided_at IS NULL AND decision_at IS NOT NULL
 			AND reviewer IS DISTINCT FROM $2 AND decision_reviewer IS DISTINCT FROM $2 AND appeal_grant_revision=$4`
 		args = append(args, appealRevision)
@@ -607,33 +690,49 @@ func (a *application) decide(ctx context.Context, id string, reviewer int64, pos
 	if result.RowsAffected() != 1 {
 		return errReviewScope
 	}
-	if appeal {
-		if _, err := tx.Exec(ctx, `DELETE FROM awards WHERE submission=$1`, id); err != nil {
-			return err
+	var policy creditPolicy
+	if err := tx.QueryRow(ctx, `SELECT policy_version,rate_human,rate_directed,rate_unattended FROM submissions WHERE id=$1`, id).
+		Scan(&policy.Version, &policy.Human, &policy.Directed, &policy.Unattended); err != nil {
+		return err
+	}
+	ranges, err := readBounds(ctx, tx, "submitted_ranges", id)
+	if err != nil {
+		return err
+	}
+	runs, err := readBounds(ctx, tx, "submitted_runs", id)
+	if err != nil {
+		return err
+	}
+	segments, err := input.segments(policy, ranges, runs)
+	if err != nil {
+		return err
+	}
+	// Each instant gets at most one award, across every claim, project and device. A first decision and its
+	// appeal are the same claim, and only the decision in force counts for other claims.
+	var starts, ends []int64
+	for _, part := range segments {
+		if creditable(part.WorkType) {
+			starts, ends = append(starts, part.StartS), append(ends, part.EndS)
 		}
 	}
-	if len(positions) > 0 {
-		requested := make([]int32, 0, len(positions))
-		for position := range positions {
-			requested = append(requested, int32(position))
-		}
-		var conflicts bool
-		var count int
-		if err := tx.QueryRow(ctx, `SELECT count(*),coalesce(bool_or(EXISTS(
-			SELECT 1 FROM awards a WHERE a.owner=$3 AND a.start_s < r.end_s AND a.end_s > r.start_s)),false)
-			FROM submitted_ranges r WHERE r.submission=$1 AND r.position=ANY($2::int[])`, id, requested, owner).Scan(&count, &conflicts); err != nil {
-			return err
-		}
-		if count != len(positions) {
-			return errReviewInput
-		}
-		if conflicts {
-			return errAwardConflict
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO awards (submission,position,owner,start_s,end_s)
-			SELECT submission,position,$3,start_s,end_s FROM submitted_ranges WHERE submission=$1 AND position=ANY($2::int[])`, id, requested, owner); err != nil {
-			return err
-		}
+	var conflicts bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM unnest($3::bigint[],$4::bigint[]) AS wanted(start_s,end_s)
+		JOIN award_segments g ON g.owner=$1 AND g.submission<>$2 AND g.start_s<wanted.end_s AND g.end_s>wanted.start_s
+		AND g.work_type IN ('human','directed','unattended')
+		JOIN submissions s ON s.id=g.submission AND g.round=CASE WHEN s.appeal_decided_at IS NULL THEN 1 ELSE 2 END)`,
+		owner, id, starts, ends).Scan(&conflicts); err != nil {
+		return err
+	}
+	if conflicts {
+		return errAwardConflict
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"award_segments"},
+		[]string{"submission", "owner", "round", "start_s", "end_s", "work_type", "from_run", "outcome"},
+		pgx.CopyFromSlice(len(segments), func(i int) ([]any, error) {
+			part := segments[i]
+			return []any{id, owner, round, part.StartS, part.EndS, part.WorkType, part.Run, part.Outcome}, nil
+		})); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("persist decision: %w", err)

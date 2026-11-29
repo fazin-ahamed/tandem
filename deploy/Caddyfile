@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+{
+	# Request errors can include paths, queries or client addresses, so they are not logged. Certificate logs stay.
+	log default {
+		exclude http.log.error
+	}
+}
+
+# The landing page.
+{$SITE_HOST} {
+	root * /srv/site
+	encode gzip
+	file_server
+}
+
+# The account service, behind the rate limits.
+{$APP_HOST} {
+	reverse_proxy ingress:8080
+}

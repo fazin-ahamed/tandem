@@ -6,9 +6,12 @@ COPY server/ ./server/
 COPY Tandem_Dashboard.html LICENSE README.md ./
 COPY poc/ ./poc/
 COPY .dockerignore ./
+# Named one by one: deploy/.env holds the database password and must never reach the image or /source.
+COPY deploy/compose.yaml deploy/Caddyfile deploy/nginx.conf deploy/up.sh deploy/proxies.Dockerfile deploy/README.md ./deploy/
+COPY deploy/cloudrun/cloudbuild.yaml deploy/cloudrun/deploy.sh deploy/cloudrun/admin.sh ./deploy/cloudrun/
 COPY .github/workflows/build.yml ./.github/workflows/build.yml
 RUN cd server && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /tmp/tandem-server .
-RUN tar -czf /tmp/tandem-source.tar.gz LICENSE README.md Tandem_Dashboard.html poc server .github/workflows/build.yml .dockerignore
+RUN tar -czf /tmp/tandem-source.tar.gz LICENSE README.md Tandem_Dashboard.html poc server deploy .github/workflows/build.yml .dockerignore
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/

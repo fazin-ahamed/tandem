@@ -2,6 +2,8 @@
 
 [Back to the README](../README.md)
 
+To put the service online, start with [deploy/README.md](../deploy/README.md). It sets up everything on this page with one command. The sections below cover running it by hand.
+
 > [!IMPORTANT]
 > Use synthetic accounts and activity until the pilot's data policy, age and privacy safeguards, service capacity, and reviewer procedures are approved. Hosted deployments need a private database, monitored retention, and verified backups before accepting real submissions. [Delivery roadmap](../ROADMAP.md) · [Open work](../TODO.md)
 

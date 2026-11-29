@@ -349,5 +349,65 @@ class DashboardToolTests(unittest.TestCase):
             self.assertEqual(list(body["tools"]), ["omp"])
 
 
+
+class UnattendedRunTests(unittest.TestCase):
+    def runs(self, events, projects=("a",), start=0, end=10_000, **boundaries):
+        _, timeline = tandem.summarize(events, 10_000 * S, **boundaries)
+        return tandem.tandem_sync.unattended_runs(timeline, set(projects), start * S, end * S)
+
+    def run_events(self, start, stop, project="a", session="s"):
+        return [event("agent_start", start, project, session), event("agent_stop", stop, project, session)]
+
+    def test_a_finished_run_with_no_one_there_is_a_candidate_and_adds_no_tracked_time(self):
+        events = self.run_events(100, 700)
+        self.assertEqual(self.runs(events), [(100, 700)])
+        self.assertEqual(tandem.summarize(events, 1000 * S)[0]["a"]["tracked_ms"], 0)
+
+    def test_your_time_on_any_project_comes_first(self):
+        # Direct editor work on another project during the run takes those seconds.
+        events = self.run_events(0, 600) + [event("interaction", t, "b", "", "vscode") for t in (200, 230)]
+        self.assertEqual(self.runs(sorted(events, key=lambda e: e.observed_ms)), [(0, 200), (230, 600)])
+
+    def test_competing_runs_on_two_projects_stay_unassigned_and_same_project_runs_share_a_clock(self):
+        events = sorted(self.run_events(0, 600) + self.run_events(400, 900, "b", "t"), key=lambda e: e.observed_ms)
+        self.assertEqual(self.runs(events), [(0, 400)])
+        self.assertEqual(self.runs(events, projects=("b",)), [(600, 900)])
+        same = sorted(self.run_events(0, 600) + self.run_events(300, 900, session="u"), key=lambda e: e.observed_ms)
+        self.assertEqual(self.runs(same), [(0, 900)])
+
+    def test_runs_without_a_stop_or_across_a_pause_never_qualify(self):
+        self.assertEqual(self.runs([event("agent_start", 0)]), [])
+        self.assertEqual(self.runs(self.run_events(0, 600), pauses=(300 * S,)), [])
+
+    def test_runs_are_clipped_to_the_claim_and_rounded_inward(self):
+        events = [tandem.Event("claude", "agent_start", "a", "s", 1_500), tandem.Event("claude", "agent_stop", "a", "s", 9_999)]
+        self.assertEqual(self.runs(events), [(2, 9)])
+        self.assertEqual(self.runs(self.run_events(0, 600), start=100, end=300), [(100, 300)])
+
+    def test_the_recorder_builds_a_packet_only_for_a_paired_project(self):
+        remote = "1a2b3c4d-bcde-fedc-0123-987654321abc"
+        submission = "9f8e7d6c-1234-4321-abcd-0123456789ab"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "repo").mkdir()
+            tandem.initialize(root / "state", [("Fixture", root / "repo")])
+            with closing(tandem.connect(root / "state")) as db:
+                _, [(project, _, _)] = tandem.settings(db)
+                tandem.tandem_sync.configure(db, "https://tandem.example", "a" * 43, {project: remote})
+                base = tandem.now_ms() // 1000 - 3600
+                with db:
+                    db.executemany("INSERT INTO events VALUES (?,?,?,?,?,?)", [
+                        ("claude", kind, project, "s", (base + offset) * S, (base + offset) * S)
+                        for kind, offset in (("agent_start", 60), ("agent_stop", 660))])
+                request = {"kind": "unattended", "version": 1, "submission": submission, "project": remote,
+                           "start_s": base, "end_s": base + 3000}
+                packet = tandem.tandem_sync.evidence_packet(db, request, tandem.now_ms(), tandem.read_report)
+                self.assertEqual(packet, {"kind": "unattended", "version": 1, "submission": submission,
+                                          "runs": [{"start_s": base + 60, "end_s": base + 660}]})
+                for bad in ({**request, "project": "2a2b3c4d-bcde-fedc-0123-987654321abc"},
+                            {**request, "end_s": base + 20 * 86_400}, {**request, "extra": 1}):
+                    with self.assertRaises(tandem.tandem_sync.SyncError):
+                        tandem.tandem_sync.evidence_packet(db, bad, tandem.now_ms(), tandem.read_report)
+
 if __name__ == "__main__":
     unittest.main()

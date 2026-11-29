@@ -18,6 +18,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 DAY = 86_400
 RETENTION = 30 * DAY
+MAX_RUNS = 200  # the most runs one claim takes, as the server enforces
 KEY = re.compile(r"[A-Za-z0-9_-]{43}")
 PROJECT_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 STATUS_SCHEMA = "CREATE TABLE IF NOT EXISTS sync_status (id INTEGER PRIMARY KEY CHECK (id=1), outcome TEXT NOT NULL, last_upload INTEGER)"
@@ -344,15 +345,15 @@ def evidence_packet(db, request, now_ms, read_report=None):
     config = configuration(db)
     if config is None:
         raise SyncError("Pair this device to the project before preparing evidence.")
+    if isinstance(request, dict) and request.get("kind") == "unattended":
+        return unattended_packet(db, config, request, now_ms, read_report)
     if (not isinstance(request, dict) or set(request) != {"version", "submission", "project", "windows"}
             or type(request["version"]) is not int or request["version"] not in (1, 2)
             or not all(isinstance(request[field], str) and PROJECT_ID.fullmatch(request[field])
                        for field in ("submission", "project"))
             or not isinstance(request["windows"], list) or not 1 <= len(request["windows"]) <= 4):
         raise SyncError("Invalid evidence request.")
-    allowed = [local for local, remote in json.loads(config[2]).items() if remote == request["project"]]
-    if not allowed:
-        raise SyncError("This project is not paired on this device.")
+    allowed = paired_projects(config, request["project"])
     samples = []
     last_position = 0
     last_end = 0
@@ -388,6 +389,59 @@ def evidence_packet(db, request, now_ms, read_report=None):
             window = windows[sample["position"]]
             sample["seconds"] = sample_seconds(timeline, set(allowed), window["start_s"] * 1000, window["end_s"] * 1000)
     return {"version": request["version"], "submission": request["submission"], "samples": samples}
+
+
+def paired_projects(config, remote):
+    allowed = [local for local, paired in json.loads(config[2]).items() if paired == remote]
+    if not allowed:
+        raise SyncError("This project is not paired on this device.")
+    return allowed
+
+
+def unattended_packet(db, config, request, now_ms, read_report):
+    """Times of this project's finished agent runs that no one's time covers. The builder chooses to send them."""
+    if (set(request) != {"kind", "version", "submission", "project", "start_s", "end_s"} or request["version"] != 1
+            or not all(isinstance(request[field], str) and PROJECT_ID.fullmatch(request[field])
+                       for field in ("submission", "project"))
+            or any(type(request[field]) is not int for field in ("start_s", "end_s"))
+            or not 0 <= request["start_s"] < request["end_s"] <= request["start_s"] + 15 * DAY):
+        raise SyncError("Invalid unattended runs request.")
+    if read_report is None:
+        raise SyncError("Update the recorder to prepare unattended runs.")
+    allowed = set(paired_projects(config, request["project"]))
+    start_ms, end_ms = request["start_s"] * 1000, min(request["end_s"] * 1000, now_ms)
+    runs = unattended_runs(read_report(db, now_ms)["intervals"], allowed, start_ms, end_ms)
+    if not runs:
+        raise SyncError("No finished unattended runs for this project in that period.")
+    if len(runs) > MAX_RUNS:
+        raise SyncError("Too many separate runs. Make a claim for a shorter period.")
+    return {"kind": "unattended", "version": 1, "submission": request["submission"],
+            "runs": [{"start_s": start, "end_s": end} for start, end in runs]}
+
+
+def unattended_runs(timeline, projects, start_ms, end_ms):
+    """Whole seconds where only this project's agent was running, between an observed start and stop.
+
+    The timeline already labels these "agent_only_observed": nobody's time on any project (yours comes first), no
+    unexplained editor activity, and no run without a stop. Another project's run at the same moment leaves it
+    unassigned. Overlapping runs on this project share one clock. The recorder can't see an agent waiting for
+    permission, so the reviewer marks that as blocked.
+    """
+    merged = []
+    for part in timeline:
+        if (part["state"] != "agent_only_observed" or part["open_agent_projects"]
+                or not part["agent_projects"] or not projects.issuperset(part["agent_projects"])):
+            continue
+        left, right = max(start_ms, part["start_ms"]), min(end_ms, part["end_ms"])
+        if left >= right:
+            continue
+        if merged and merged[-1][1] == left:
+            merged[-1][1] = right
+        else:
+            merged.append([left, right])
+    # Round inward, like sync does, so a run never takes a second from tracked time.
+    whole = (((left + 999) // 1000, right // 1000) for left, right in merged)
+    return [(left, right) for left, right in whole if left < right]
 
 
 def sample_seconds(timeline, projects, start_ms, end_ms):

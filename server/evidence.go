@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -177,6 +179,151 @@ func (a *application) removeEvidence(ctx context.Context, id string, owner int64
 		return err
 	}
 	result, err := tx.Exec(ctx, `DELETE FROM sample_evidence WHERE submission=$1`, id)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE submissions SET evidence_revision=evidence_revision+1 WHERE id=$1`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// Unattended runs join a claim only when the builder asks: they download this request, preview the runs on
+// their own recorder, and paste back start and end times. Ordinary sync never sends agent time.
+const maxRuns = 200
+
+type runsPacket struct {
+	Kind       string `json:"kind"`
+	Version    int    `json:"version"`
+	Submission string `json:"submission"`
+	Runs       []struct {
+		StartS int64 `json:"start_s"`
+		EndS   int64 `json:"end_s"`
+	} `json:"runs"`
+}
+
+func (a *application) runsManifest(w http.ResponseWriter, r *http.Request) {
+	owner, ok := a.requireAccount(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if !uuidPattern.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	manifest := struct {
+		Kind       string `json:"kind"`
+		Version    int    `json:"version"`
+		Submission string `json:"submission"`
+		Project    string `json:"project"`
+		StartS     int64  `json:"start_s"`
+		EndS       int64  `json:"end_s"`
+	}{Kind: "unattended", Version: 1, Submission: id}
+	err := a.db.QueryRow(r.Context(), `SELECT project::text,start_s,end_s FROM submissions
+		WHERE id=$1 AND owner=$2 AND grant_expires IS NULL AND revoked_at IS NULL AND policy_version>0`, id, owner.ID).
+		Scan(&manifest.Project, &manifest.StartS, &manifest.EndS)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		reviewUnavailable(w)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", `attachment; filename="tandem-unattended-request.json"`)
+	_ = json.NewEncoder(w).Encode(manifest)
+}
+
+func (a *application) attachRuns(ctx context.Context, id string, owner int64, raw string) error {
+	var packet runsPacket
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if len(raw) > 12*1024 || !json.Valid([]byte(raw)) || decoder.Decode(&packet) != nil || packet.Kind != "unattended" ||
+		packet.Version != 1 || packet.Submission != id || len(packet.Runs) < 1 || len(packet.Runs) > maxRuns {
+		return fmt.Errorf("%w: paste the unattended runs packet for this submission", errReviewInput)
+	}
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var claimStart, claimEnd int64
+	err = tx.QueryRow(ctx, `SELECT start_s,end_s FROM submissions
+		WHERE id=$1 AND owner=$2 AND grant_expires IS NULL AND revoked_at IS NULL AND policy_version>0 FOR UPDATE`, id, owner).
+		Scan(&claimStart, &claimEnd)
+	if err != nil {
+		return err
+	}
+	last := claimStart
+	var wanted []bounds
+	for _, run := range packet.Runs {
+		if run.StartS < last || run.EndS <= run.StartS || run.EndS > min(claimEnd, time.Now().Unix()) {
+			return fmt.Errorf("%w: runs must be in order, apart from each other, and inside the claim", errReviewInput)
+		}
+		last = run.EndS
+		wanted = append(wanted, bounds{run.StartS, run.EndS})
+	}
+	// Your own time comes first. Tracked time from any device or project, and this claim's frozen time, is cut
+	// out of the runs. That only ever shrinks what you previewed.
+	_, synced, err := readIntervals(ctx, tx, owner, claimStart, claimEnd)
+	if err != nil {
+		return err
+	}
+	ledger, err := readBounds(ctx, tx, "submitted_ranges", id)
+	if err != nil {
+		return err
+	}
+	var taken []bounds
+	for _, interval := range synced {
+		taken = append(taken, bounds{interval.StartS, interval.EndS})
+	}
+	for _, part := range ledger {
+		taken = append(taken, part)
+	}
+	kept := without(wanted, taken)
+	if len(kept) == 0 {
+		return fmt.Errorf("%w: all of this run time is already tracked as yours", errReviewInput)
+	}
+	if len(kept) > maxRuns {
+		return fmt.Errorf("%w: too many separate runs; make a claim for a shorter period", errReviewInput)
+	}
+	var starts, ends []int64
+	for _, run := range kept {
+		starts, ends = append(starts, run.StartS), append(ends, run.EndS)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM submitted_runs WHERE submission=$1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO submitted_runs (submission,position,start_s,end_s)
+		SELECT $1, row_number() OVER (ORDER BY start_s), start_s, end_s
+		FROM unnest($2::bigint[],$3::bigint[]) AS run(start_s,end_s)`, id, starts, ends); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE submissions SET evidence_revision=evidence_revision+1 WHERE id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (a *application) removeRuns(ctx context.Context, id string, owner int64) error {
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var locked string
+	err = tx.QueryRow(ctx, `SELECT id FROM submissions WHERE id=$1 AND owner=$2 AND grant_expires IS NULL AND revoked_at IS NULL FOR UPDATE`, id, owner).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errReviewScope
+	}
+	if err != nil {
+		return err
+	}
+	result, err := tx.Exec(ctx, `DELETE FROM submitted_runs WHERE submission=$1`, id)
 	if err != nil {
 		return err
 	}

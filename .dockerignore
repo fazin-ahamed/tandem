@@ -27,3 +27,18 @@
 !Tandem_Dashboard.html
 !README.md
 !LICENSE
+!deploy/compose.yaml
+!deploy/Caddyfile
+!deploy/nginx.conf
+!deploy/up.sh
+!deploy/proxies.Dockerfile
+!deploy/cloudrun/cloudbuild.yaml
+!deploy/cloudrun/deploy.sh
+!deploy/cloudrun/admin.sh
+# the landing page, built into the web server image
+!site/
+# not parts of the page: hidden tool folders and design notes
+site/**/.*
+site/names.json
+!deploy/README.md
+deploy/.env

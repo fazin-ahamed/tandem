@@ -24,7 +24,7 @@ const sessionAge = 7 * 24 * time.Hour
 //go:embed pages.html
 var pages string
 
-var site = template.Must(template.New("site").Parse(pages))
+var site = template.Must(template.New("site").Funcs(template.FuncMap{"duration": duration}).Parse(pages))
 var repositoryPattern = regexp.MustCompile(`^https://github\.com/[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9._-]{1,100}$`)
 
 type application struct {
@@ -33,7 +33,8 @@ type application struct {
 	secure          bool
 	page, script    []byte
 	sourceArchive   string
-	deletionDir     string
+	journal         deletionJournal
+	journalID       string
 	githubTransport http.RoundTripper
 }
 
@@ -74,6 +75,7 @@ func (a *application) routes() http.Handler {
 	mux.HandleFunc("POST /submissions", a.freezeSubmission)
 	mux.HandleFunc("GET /submissions/{id}", a.viewSubmission)
 	mux.HandleFunc("GET /submissions/{id}/evidence", a.evidenceManifest)
+	mux.HandleFunc("GET /submissions/{id}/unattended", a.runsManifest)
 	mux.HandleFunc("POST /submissions/{id}", a.changeSubmission)
 	mux.HandleFunc("GET /v1/dashboard/week", a.dashboardWeek)
 	mux.HandleFunc("POST /v1/sync", a.ingest)

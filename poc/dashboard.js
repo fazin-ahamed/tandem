@@ -519,6 +519,21 @@ function enableEvidencePreview() {
       const packet = await response.json();
       if (current !== revision) return;
       if (!response.ok) throw new Error(packet.error);
+      if (packet.kind === 'unattended') {
+        for (const run of packet.runs) {
+          const row = document.createElement('li');
+          row.append(element('strong', '', `${utc.format(run.start_s * 1000)} – ${utc.format(run.end_s * 1000)} UTC`),
+            element('p', '', `${duration((run.end_s - run.start_s) * 1000)} of unattended agent run on this project`));
+          windows.append(row);
+        }
+        const total = sum(packet.runs.map(run => run.end_s - run.start_s));
+        packetField.value = JSON.stringify(packet);
+        result.hidden = false;
+        status.textContent = `${duration(total * 1000)} in ${packet.runs.length} ${packet.runs.length === 1 ? 'run' : 'runs'}. ` +
+          'The packet adds only these times. Check them, since the recorder can’t tell when an agent waited for permission. ' +
+          'Then paste the packet into your submission.';
+        return;
+      }
       const samples = new Map(packet.samples.map(sample => [sample.position, sample]));
       for (const window of JSON.parse(body).windows) {
         const row = document.createElement('li');
