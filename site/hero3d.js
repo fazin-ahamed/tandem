@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The hero mark as a ray-marched 3D object. The upper lane is you, the lower one your agent, and the lower
-// one follows. It takes the shape of the kind of minute chosen on the hero's card. A solid lane counts, a
-// hollow one doesn't. Without WebGL, or if anything here fails, the flat SVG mark stays.
+// The hero mark as a ray-marched 3D object. The upper lane is you and the lower one your agent. On load they
+// arrive as two hollow lanes, join into the solid mark once, the lower one following, and then rest.
+// Without WebGL, or if anything here fails, the flat SVG mark stays.
 
 const VERT = 'attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }';
 const FRAG = `
 precision highp float;
 uniform vec2 uRes, uCentre;
-uniform float uScale, uBlend;
+uniform float uScale, uBlend, uFade;
 uniform mat3 uRot;
 uniform vec4 uA, uB;            // lane centre x, y, half width, inner corner radius
 uniform vec2 uHoleA, uHoleB, uDepth, uHollow;
@@ -85,21 +85,16 @@ void main() {
   vec3 colour = mix(vec3(0.43, 0.55, 0.94), vec3(1.0), lit) * mix(0.84, 1.0, open);
   colour = mix(colour, vec3(0.66, 0.76, 1.0), rim * 0.45) + gloss * 0.16;
   if (material > 0.5) colour = mix(vec3(0.88, 0.55, 0.1), vec3(1.0, 0.8, 0.27), lit) * mix(0.86, 1.0, open) + gloss * 0.35;
-  gl_FragColor = vec4(min(colour, 1.0) * alpha, alpha);
+  // should the mark ever reach the hero's bottom edge, it fades out there instead of being sliced
+  gl_FragColor = vec4(min(colour, 1.0) * alpha, alpha) * smoothstep(0.0, uFade, gl_FragCoord.y);
 }`;
 
-// One pose per kind of minute. a/b = lane centre x, y, half width, inner corner. Holes are offsets from their
-// lane's centre. hollow = [you, agent]. sun = where the yellow agent puck sits (from the middle) and its size.
-export const POSES = {
-  tandem: { a: [16, 7.5, 7, 0.01], b: [8, 16.5, 7, 0.01], ha: 1.5, hb: -1.5, za: 0, zb: 0, blend: 1,
-    hollow: [0, 0], yaw: -0.42, sun: [-11.4, 4.2, -3.4, 2.1] },
-  you: { a: [14.4, 6.2, 7.8, 5.5], b: [3.4, 16.6, 5.8, 5.5], ha: 3.2, hb: -2.2, za: -1, zb: 3.4, blend: 1.4,
-    hollow: [0, 1], yaw: -0.28, sun: [-12.6, 3.5, 0, 0.9] },
-  agent: { a: [21.4, 3.8, 5.8, 5.5], b: [10.6, 15.4, 7.8, 5.5], ha: 2.2, hb: -3.2, za: 3.4, zb: -1.2, blend: 1.4,
-    hollow: [1, 1], yaw: -0.6, sun: [-10.6, 4.6, -4, 2.8] },
-  idle: { a: [24, 4.5, 5.5, 5.5], b: [0, 17.6, 5.5, 5.5], ha: 0, hb: 0, za: -1.6, zb: 1.6, blend: 3,
-    hollow: [1, 1], yaw: -0.42, sun: [-12.6, 4.5, 1, 0.7] },
-};
+// The joined mark, and the two lanes it starts from. a/b = lane centre x, y, half width, inner corner. Holes are
+// offsets from their lane's centre. hollow = [you, agent]. sun = the yellow agent puck (from the middle) and its size.
+const MARK = { a: [16, 7.5, 7, 0.01], b: [8, 16.5, 7, 0.01], ha: 1.5, hb: -1.5, za: 0, zb: 0, blend: 1,
+  hollow: [0, 0], yaw: -0.42, sun: [-11.4, 4.2, -3.4, 2.1] };
+const APART = { a: [24, 4.5, 5.5, 5.5], b: [0, 17.6, 5.5, 5.5], ha: 0, hb: 0, za: -1.6, zb: 1.6, blend: 3,
+  hollow: [1, 1], yaw: -0.42, sun: [-12.6, 4.5, 1, 0.7] };
 const FOLLOWS = new Set(['b', 'hb', 'zb']);   // the agent lane trails yours, the way a tandem's rear rider does
 const KNOBS = [[-8.4, -10.4, -3, 2], [0.2, -12, -3, 1.45]];
 // stacked layouts keep the white pucks beside the mark, clear of the text above it
@@ -109,7 +104,7 @@ const copy = pose => Object.fromEntries(Object.entries(pose).map(([key, value]) 
 const toward = (from, to, w) => Array.isArray(from) ? from.map((v, i) => v + (to[i] - v) * w) : from + (to - from) * w;
 
 // Moves a pose part of the way to its target and returns how far it still has to go.
-export function approach(now, target, seconds) {
+function approach(now, target, seconds) {
   const lead = 1 - Math.exp(-seconds * 10), follow = 1 - Math.exp(-seconds * 6.5);
   let left = 0;
   for (const key of Object.keys(target)) {
@@ -149,18 +144,16 @@ function start(hero) {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  const u = Object.fromEntries(['uRes', 'uCentre', 'uScale', 'uBlend', 'uRot', 'uA', 'uB', 'uHoleA', 'uHoleB', 'uDepth', 'uHollow', 'uKnob', 'uSpin']
+  const u = Object.fromEntries(['uRes', 'uCentre', 'uFade', 'uScale', 'uBlend', 'uRot', 'uA', 'uB', 'uHoleA', 'uHoleB', 'uDepth', 'uHollow', 'uKnob', 'uSpin']
     .map(name => [name, gl.getUniformLocation(program, name)]));
   hero.prepend(canvas);
 
   let quality = 1, scale = 1, centre = [0, 0], unit = 1;
   const stacked = matchMedia('(max-width: 1023px)');
-  let target = POSES[hero.dataset.session] || POSES.tandem;
   // it arrives from two separate lanes, once
-  const now = copy(reduced.matches ? target : POSES.idle);
+  const now = copy(reduced.matches ? MARK : APART);
   let arrive = reduced.matches ? 1 : 0, left = 1, phase = 0, last = 0, frame = 0, slow = 0, samples = 0;
   let visible = true;
-  const aim = [0, 0], look = [0, 0];
 
   // The flat mark's box is the single source of truth for size and place, so CSS keeps control of layout.
   function measure() {
@@ -180,20 +173,20 @@ function start(hero) {
     const push = Math.sin(phase) * effort, trail = Math.sin(phase - 1.9) * effort;
     const a = [now.a[0] + push * 0.77, now.a[1] - push * 0.63, now.a[2], now.a[3]];
     const b = [now.b[0] - trail * 0.77, now.b[1] + trail * 0.63, now.b[2], now.b[3]];
-    const yaw = now.yaw + look[0] * 0.6;
-    const pitch = 0.24 - look[1] * 0.36;
+    const yaw = now.yaw, pitch = 0.24;
     const cy = Math.cos(yaw), sy = Math.sin(yaw), cx = Math.cos(pitch), sx = Math.sin(pitch);
     const spread = 1 + (1 - arrive) * 0.8;
     const knobs = (stacked.matches ? KNOBS_STACKED : KNOBS)
       .flatMap(([x, y, z, r]) => [12 + x * spread, 12 + y * spread, z, r * arrive]);
     knobs.push(12 + now.sun[0] + push, 12 + now.sun[1] + push, now.sun[2], now.sun[3] * arrive);
-    const spins = [0, 1, 2].flatMap(i => [0.75 + Math.sin(phase * 0.12 - i) * 0.4 - look[1],
-      -0.35 + Math.sin(phase * 0.1 - i * 0.7) * 0.6 + look[0]]);
+    const spins = [0, 1, 2].flatMap(i => [0.75 + Math.sin(phase * 0.12 - i) * 0.4,
+      -0.35 + Math.sin(phase * 0.1 - i * 0.7) * 0.6]);
 
     gl.uniform2f(u.uRes, canvas.width, canvas.height);
     gl.uniform2f(u.uCentre, centre[0], centre[1]);
     gl.uniform1f(u.uScale, unit);
     gl.uniform1f(u.uBlend, now.blend);
+    gl.uniform1f(u.uFade, 40 * scale);
     gl.uniformMatrix3fv(u.uRot, false, [cy, 0, -sy, sy * sx, cx, cy * sx, sy * cx, -sx, cy * cx]);
     gl.uniform4fv(u.uA, a);
     gl.uniform4fv(u.uB, b);
@@ -204,8 +197,6 @@ function start(hero) {
     gl.uniform4fv(u.uKnob, knobs);
     gl.uniform2fv(u.uSpin, spins);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    hero.style.setProperty('--look-x', look[0].toFixed(3));
-    hero.style.setProperty('--look-y', look[1].toFixed(3));
   }
 
   // Frames are drawn only while something is changing, so a resting hero costs nothing.
@@ -213,19 +204,17 @@ function start(hero) {
     frame = 0;
     const step = last ? Math.min(stamp - last, 50) : 16;
     last = stamp;
-    left = approach(now, target, step / 1000);
+    left = approach(now, MARK, step / 1000);
     phase += step / 1000 * 11;
     arrive = Math.min(1, arrive + step / 900);
-    look[0] += (aim[0] - look[0]) * 0.09;
-    look[1] += (aim[1] - look[1]) * 0.09;
     draw();
     // a slow GPU drops resolution instead of frames
     slow += step;
     if (++samples === 40) {
-      if (slow / samples > 28 && quality > 0.5) { quality *= 0.8; measure(); }
+      if (slow / samples > 28 && quality > 0.5) { quality *= 0.8; measure(); draw(); }   // resizing clears the canvas
       slow = samples = 0;
     }
-    if (left > 0.03 || arrive < 1 || Math.hypot(aim[0] - look[0], aim[1] - look[1]) > 0.003) wake();
+    if (left > 0.03 || arrive < 1) wake();
     else last = 0;
   }
   function wake() {
@@ -234,7 +223,7 @@ function start(hero) {
   function settle() {
     cancelAnimationFrame(frame);
     frame = last = 0;
-    Object.assign(now, copy(target));
+    Object.assign(now, copy(MARK));
     arrive = 1;
     left = 0;
     draw();
@@ -249,18 +238,6 @@ function start(hero) {
     if (visible) wake();
     else { cancelAnimationFrame(frame); frame = last = 0; }
   }).observe(hero);
-  hero.addEventListener('session', event => {
-    target = POSES[event.detail];
-    if (reduced.matches) settle();
-    else wake();
-  });
-  hero.addEventListener('pointermove', event => {
-    if (event.pointerType !== 'mouse' || reduced.matches) return;
-    aim[0] = event.clientX / innerWidth - 0.5;
-    aim[1] = event.clientY / innerHeight - 0.5;
-    wake();
-  });
-  hero.addEventListener('pointerleave', () => { aim[0] = aim[1] = 0; if (!reduced.matches) wake(); });
   reduced.addEventListener('change', () => { if (reduced.matches) settle(); });
   canvas.addEventListener('webglcontextlost', () => {
     cancelAnimationFrame(frame);

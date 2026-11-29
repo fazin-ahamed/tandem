@@ -9,13 +9,25 @@
 <meta name="site-kind" content="software">
 <meta name="page-type" content="software">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Tandem">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://tandem.fazin.surf/">
 <meta property="og:title" content="Tandem: AI time tracking for builders">
 <meta property="og:description" content="Free time tracking for building with AI agents. Your time counts, solo agent runs don’t.">
-<meta property="og:image" content="share.jpg">
+<meta property="og:image" content="https://tandem.fazin.surf/share.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Tandem: time tracking for building with AI agents, beside the Tandem logo in 3D">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image:alt" content="Tandem: time tracking for building with AI agents, beside the Tandem logo in 3D">
 <meta name="theme-color" content="#1b46d6">
-<!-- canonical: add once the site has its domain -->
+<link rel="canonical" href="https://tandem.fazin.surf/">
+<link rel="icon" href="favicon.ico" sizes="48x48">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Tandem","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"Tandem tracks the time you spend building with AI agents. Your time counts. Runs your agent does alone are left out.","url":"https://tandem.fazin.surf/","image":"https://tandem.fazin.surf/share.jpg","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","sameAs":"https://github.com/fazin-ahamed/tandem"}</script>
 <link rel="preload" href="assets/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/moments/pinned-chapters/moment.css">
 <link rel="stylesheet" href="styles.css">
@@ -27,7 +39,6 @@
 <script>document.documentElement.classList.add('js3d');setTimeout(()=>{if(!document.querySelector('.has-3d'))document.documentElement.classList.remove('js3d')},2000)</script>
 <script type="module" src="nav.js"></script>
 <script type="module" src="hero3d.js"></script>
-<script type="module" src="modes.js"></script>
 <script type="module" src="assets/moments/moments.js"></script>
 </head>
 <body>
@@ -62,21 +73,12 @@
     <div class="wrap hero-wrap">
     <div class="hero-text hero-copy">
       <h1 id="hero-h">Time tracking for <b>building</b> with <b><i>AI agents</i></b></h1>
-      <p class="lead">Tandem logs your work and your agent’s runs side by side. The time you put into a project counts. A run your agent does alone shows up hollow and adds nothing.</p>
+      <p class="lead">Tandem logs your work and your agent’s runs side by side. The time you put into a project counts. A run your agent does alone shows up hollow and adds nothing to your time.</p>
       <div class="hero-actions">
         <a class="btn btn--light" href="#install">Install Tandem</a>
         <a class="btn btn--ghost" href="#counting">See how time counts</a>
       </div>
       <p class="fine">Built for Hack Club’s AI time tracking bounty. One command sets it up. Free under AGPLv3.</p>
-    </div>
-    <div class="readout" data-state="tandem">
-      <p class="readout-title" id="modes-title">What counts as your time</p>
-      <div class="modes" role="group" aria-labelledby="modes-title">
-        <button type="button" data-mode="you" aria-pressed="false">You</button>
-        <button type="button" data-mode="tandem" aria-pressed="true">You + agent</button>
-        <button type="button" data-mode="agent" aria-pressed="false">Agent alone</button>
-      </div>
-      <p class="readout-result">Counted. You and your agent, together.</p>
     </div>
     </div>
     <div class="giant" aria-hidden="true">
@@ -153,7 +155,7 @@
         <ol class="steps">
           <li><h3><b>1.</b> Freeze the time you claim</h3><p>Pick a project, dates and a reviewer. The ledger for that claim is fixed before review windows are drawn.</p></li>
           <li><h3><b>2.</b> Preview the time you share</h3><p>Check the ledger and any evidence you attach, such as editor and agent event counts. You can withdraw access later.</p></li>
-          <li><h3><b>3.</b> Get your time reviewed</h3><p>The reviewer records a reason. You can appeal to a second approved reviewer, who gets access for up to seven days.</p></li>
+          <li><h3><b>3.</b> Get your time reviewed</h3><p>The reviewer marks each stretch’s work type and records a reason. You can appeal to a second approved reviewer for up to seven days.</p></li>
         </ol>
         <div class="boundary">
           <div class="sent">
@@ -202,7 +204,7 @@
           <svg class="head-mark" viewBox="1 2 22 20" aria-hidden="true"><use href="#mark"/></svg>
         </div>
         <div class="faq">
-          <div><h3>Does my agent’s time count?</h3><p>Your time with it does, including up to 5 minutes from its answer to your next prompt. A run it does alone adds nothing.</p></div>
+          <div><h3>Does my agent’s time count?</h3><p>Your time with it does, including up to 5 minutes from its answer to your next prompt. A run it does alone adds nothing to your time. When you submit, you can include finished runs, and a reviewer can give them partial program credit.</p></div>
           <div><h3>Which agents and editors work with Tandem?</h3><p>Claude Code, Codex, Copilot CLI, oh-my-pi, pi, opencode and Hermes, plus VS Code and WakaTime editors. Claude Code and Codex cover T3 Code.</p></div>
           <div><h3>Is Tandem part of Hackatime?</h3><p>No. It’s a separate project built for Hack Club’s AI time tracking bounty.</p></div>
           <div><h3>How long does the service keep time?</h3><p>Synced days are deleted after 30 days. A submission is kept for 90 days at most.</p></div>

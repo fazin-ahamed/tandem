@@ -15,7 +15,7 @@ __pycache__/
 /.claude/
 /graphify-out/
 /.hallmark/
-/.taste-skill/
+.taste-skill/
 /.superdesign/
 # setup.sh installs the editor extension from this package, so a clone needs it
 !/poc/vscode/tandem-recorder.vsix

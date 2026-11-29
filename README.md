@@ -4,7 +4,7 @@
 
 <p align="center">
   Tandem tracks the time you spend building with AI agents. It logs your editor activity and your agent's runs on your own computer.<br>
-  The minutes you were there count. A run your agent does alone shows up hollow and adds nothing.
+  The minutes you were there count. A run your agent does alone shows up hollow and adds nothing to your time.
 </p>
 
 <p align="center">
@@ -32,10 +32,6 @@ Tandem is built for Hack Club's AI time tracking bounty. It is a separate projec
 
 Each minute is yours, shared with your agent, or your agent's alone. Solid counts, hollow doesn't.
 
-<p align="center">
-  <img src="docs/images/modes.webp" alt="Three views of the Tandem mark: You, counted as your own work. You plus agent, counted together. Agent alone, not counted because the agent ran without you." width="100%">
-</p>
-
 | On your dashboard | What happened | In your total |
 | --- | --- | --- |
 | Blue dot | You worked on the project yourself | Yes |
@@ -51,7 +47,7 @@ The work Tandem's plan wants counted is productive struggle: time you personally
 | Editor reports in one project arrive up to 150 seconds apart | Counts the time between them. Marking it editor-supported takes direct editor activity or recent input in a focused VS Code window |
 | You send your next prompt within 5 minutes of the agent finishing, in the same session and project | Counts the gap and marks it inferred |
 | You send two prompts within 150 seconds while steering a running agent | Counts the gap and marks it inferred |
-| Your agent runs and nothing shows you were there | Shows it as agent alone and counts zero |
+| Your agent runs and nothing shows you were there | Shows it as agent alone and adds nothing to your time |
 | You work on another project between turns | Stops the reply estimate there. It can pick up again once Tandem sees you back |
 | A new session sends its first prompt, as a one-shot script does | Gives no reply time |
 | A harness injects a message, such as a task notification | Ignores it as your prompt |
@@ -152,7 +148,7 @@ The recorder works without an account. When it's stopped, agent hooks can still 
 
 The VS Code extension sends file paths to the recorder on your computer. The recorder uses a path to find the project, then drops it.
 
-When you prepare a claim, you can choose to share more: totals for the sampled windows, your own notes and an AI-use disclosure. If you ask Tandem to check a public commit, it sends that repository and commit ID to GitHub.
+When you prepare a claim, you can choose to share more: totals for the sampled windows, your own notes, an AI-use disclosure, and the start and end times of unattended runs you pick. If you ask Tandem to check a public commit, it sends that repository and commit ID to GitHub.
 
 | Data | Kept for |
 | --- | --- |
@@ -162,11 +158,23 @@ When you prepare a claim, you can choose to share more: totals for the sampled w
 
 ## Submitting time for review
 
-1. Pick a project and a date range. The service freezes that ledger before it draws up to two random and two lower-coverage windows to check.
-2. Preview the ledger and any evidence, then share it with a named reviewer. Their access lasts seven days, and you can withdraw it sooner.
-3. The reviewer approves time and records a reason. You can appeal to a second approved reviewer, who gets access for up to seven days.
+1. Pick a project and a date range. The service freezes that ledger and the credit rates, then draws up to two random and two lower-coverage windows to check.
+2. If you want, include unattended runs. Your recorder shows each one before you copy it into the claim, and any time you were tracked is cut out.
+3. Preview the ledger and any evidence, then share it with a named reviewer. Their access lasts seven days, and you can withdraw it sooner.
+4. The reviewer gives each stretch a work type, splitting mixed ones, and records a reason. You can appeal to a second approved reviewer, who gets access for up to seven days. The first decision stays on record.
 
-[Try the review flow on your machine](docs/self-hosting.md#try-account-sync-and-review).
+Tracked time never changes. Program credit weighs what the reviewer approves, using the plan's proposed pilot rates:
+
+| Work type | Credit |
+| --- | --- |
+| Human-led research, design, building, debugging or checking | 100% |
+| AI-directed work: prompting, steering or inspecting work the AI did | 50% |
+| An eligible unattended run, with the project result it led to | 10% |
+| Idle or blocked time, or anything that still needs context | None yet |
+
+Credit is rounded down once over the whole claim, and each moment can be awarded only once across all your claims. For example, 30 minutes of your own work, 20 minutes of steering AI and a 10-minute eligible run earn 41 minutes.
+
+[Try the review flow on your machine](docs/self-hosting.md#try-account-sync-and-review), or [host it on Google Cloud Run](deploy/README.md).
 
 ## Project status
 
@@ -184,6 +192,7 @@ The [roadmap](ROADMAP.md) lists two of four phases as built, with a tested path 
 | --- | --- |
 | [Recorder guide](poc/README.md) | Capture rules, manual setup, pausing and removal |
 | [VS Code extension](poc/vscode/README.md) | What the extension sends and how to connect it by hand |
+| [Host it yourself](deploy/README.md) | One command on Google Cloud Run, or on any server with Docker |
 | [Account sync, review and hosting](docs/self-hosting.md) | Running the service, review and appeals, HTTPS and restores |
 | [Development](docs/development.md) | Tests, builds, benchmarks and packaging |
 | [Plan](Tandem_Plan.md), [roadmap](ROADMAP.md), [to-do](TODO.md) | Design decisions and open work |
@@ -195,6 +204,7 @@ The [roadmap](ROADMAP.md) lists two of four phases as built, with a tested path 
 | --- | --- |
 | `poc/` | Recorder, one-command setup, agent adapters, VS Code extension and their tests |
 | `server/` | Go and PostgreSQL service for sync, claims and review |
+| `deploy/` | Cloud Run and Docker Compose deployment of the service and landing page |
 | `Tandem_Dashboard.html` | The local and account dashboard |
 | `site/` | Landing page |
 | `docs/` | Guides and README images |

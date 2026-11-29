@@ -78,7 +78,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .btn:active { transform: translateY(1px) scale(.985); }
 
 /* hero */
-.hero { position: relative; display: flex; align-items: center; min-height: max(100svh, 700px); padding: var(--nav) 0 150px; overflow: hidden; isolation: isolate; background: url(assets/skyline.svg) repeat-x center bottom -1px / 336px 140px, radial-gradient(58vw 70svh at 80% 46%, #4673f6 0, #4673f600 70%), var(--brand); color: var(--white); }
+/* The dot wave melts into the next section: its lower dots grow until they merge, over a soft fade to that colour. */
+.hero { --melt: linear-gradient(to top, #e9efff 0 56px, #e9efffe8 78px, #e9efffad 108px, #e9efff66 148px, #e9efff30 196px, #e9efff0f 248px, #e9efff00 300px) left bottom / 100% 100% no-repeat; position: relative; display: flex; align-items: center; min-height: max(100svh, 700px); padding: var(--nav) 0 200px; overflow: hidden; isolation: isolate; background: url(assets/skyline.svg) repeat-x center bottom -1px / 336px 210px, var(--melt), radial-gradient(58vw 70svh at 80% 46%, #4673f6 0, #4673f600 70%), var(--brand); color: var(--white); }
 .hero-wrap { z-index: 1; align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
 .hero h1 { max-width: 11.5em; font-size: clamp(42px, 5.5vw, 80px); line-height: 1.04; font-weight: 400; letter-spacing: -.035em; text-wrap: balance; }
 .hero h1 b { font-weight: 800; }
@@ -94,25 +95,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .giant-gl { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; }
 .js3d .giant > svg, .has-3d .giant > svg { visibility: hidden; }
 
-/* a card floats over the mark: pick a kind of minute and the mark takes its shape. Solid counts, hollow doesn't. */
-.readout { position: absolute; z-index: 3; right: max(var(--gut), 50% - 640px); bottom: 176px; width: 356px; padding: 14px 14px 12px; border-radius: 12px; background: #fbfcff; color: var(--ink); box-shadow: 0 28px 44px -22px #060d2eb8; translate: 0 calc(var(--look-y, 0) * -18px); }
-.hero .readout :focus-visible { outline-color: var(--brand); }
-.readout-title { padding-inline: 2px; font-size: 14px; font-weight: 700; }
-.modes { display: grid; grid-template-columns: repeat(3, auto); gap: 6px; margin-top: 9px; }
-.modes button { min-height: 44px; padding: 0 8px; border: 2px solid var(--line); border-radius: var(--r-btn); background: var(--white); font-size: 14px; font-weight: 600; white-space: nowrap; transition: background-color 150ms var(--ease), border-color 150ms var(--ease), transform 150ms var(--ease); }
-.modes button:active { transform: translateY(1px) scale(.97); }
-@media (hover: hover) { .modes button:hover { border-color: var(--brand); transform: translateY(-1px); } }
-.modes [data-mode="you"][aria-pressed="true"] { border-color: var(--brand); background: var(--brand); color: var(--white); }
-.modes [data-mode="tandem"][aria-pressed="true"] { border-color: var(--agent-edge); background: var(--sun); }
-.modes [data-mode="agent"][aria-pressed="true"] { border: 2px dashed var(--brand); color: var(--brand); }
-.readout-result { margin-top: 9px; padding-inline: 2px; color: var(--muted); font-size: 14px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .m-enter [data-enter] .hero-copy > * { animation: rise 700ms var(--settle) backwards; }
   .m-enter [data-enter] .hero-copy > :nth-child(2) { animation-delay: 80ms; }
   .m-enter [data-enter] .hero-copy > :nth-child(3) { animation-delay: 160ms; }
   .m-enter [data-enter] .hero-copy > :nth-child(4) { animation-delay: 220ms; }
-  .m-enter [data-enter] .readout { animation: rise 700ms var(--settle) 500ms backwards; }
   @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
 }
 
@@ -215,8 +203,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 @media (min-width: 1024px) and (max-width: 1279px) {
   .giant { right: -16vw; width: 46vw; }
-  .readout { bottom: 124px; width: 300px; }
-  .modes button { padding: 0 6px; font-size: 13px; }
 }
 @media (max-width: 1100px) {
   .nav-track a { padding-inline: 10px; font-size: 15px; }
@@ -232,11 +218,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 @media (max-width: 1023px) {
   :root { --gut: 32px; --nav: 72px; }
-  .hero { flex-direction: column; align-items: stretch; justify-content: flex-start; min-height: 100svh; padding: calc(var(--nav) + 32px) 0 112px; background: url(assets/skyline.svg) repeat-x center bottom -1px / 336px 140px, radial-gradient(90vw 30svh at 78% 74%, #4673f6 0, #4673f600 72%), var(--brand); }
+  .hero { flex-direction: column; align-items: stretch; justify-content: flex-start; min-height: 100svh; padding: calc(var(--nav) + 32px) 0 168px; background: url(assets/skyline.svg) repeat-x center bottom -1px / 336px 210px, var(--melt), radial-gradient(90vw 30svh at 78% 74%, #4673f6 0, #4673f600 72%), var(--brand); }
   .hero-wrap { align-self: center; }
   .giant-gl { top: var(--nav); height: calc(100% - var(--nav)); }
   .giant { order: 1; position: relative; top: 0; right: auto; width: min(70vw, 34svh); margin: auto -2vw auto auto; }
-  .readout { position: relative; right: auto; bottom: auto; width: min(100%, 400px); margin-top: 24px; translate: none; }
   .head--split { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .head--split p { justify-self: start; }
   .band, .closing { padding-block: calc(var(--nav) + 40px) 56px; }
@@ -259,7 +244,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .boundary li { padding-block: 5px; }
 }
 @media (min-width: 640px) and (max-width: 1023px) {
-  .giant { width: min(70vw, 29svh); }
+  .giant { width: min(74vw, 36svh); }
   .counting:not(.is-live) .viz { height: min(18svh, 190px); min-height: 150px; }
   .counting .viz--split { gap: 12px; }
   .counting .matrix { grid-template-columns: repeat(12, 22px); gap: 7px; }
@@ -272,18 +257,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .logo-tile svg { width: 29px; height: 29px; }
   .nav-bar { padding: 6px; border-radius: 12px; }
   .nav-bar > .btn { min-height: 44px; padding-inline: 14px; font-size: 15px; }
-  .hero { padding: calc(var(--nav) + 8px) 0 92px; }
+  .hero { --melt: linear-gradient(to top, #e9efff 0 37px, #e9efffe8 52px, #e9efffad 72px, #e9efff66 99px, #e9efff30 131px, #e9efff0f 165px, #e9efff00 200px) left bottom / 100% 100% no-repeat; padding: calc(var(--nav) + 8px) 0 118px; background-size: 224px 140px, 100% 100%, auto; }
   .hero h1 { font-size: 38px; }
   .lead { margin-top: 12px; font-size: 16px; line-height: 1.42; }
   .hero-actions { flex-direction: column; gap: 8px; margin-top: 16px; }
   .hero-actions .btn { min-height: 48px; }
   .fine { margin-top: 8px; font-size: 13px; line-height: 1.45; }
-  .giant { width: min(40vw, 18svh); margin: auto 5vw auto auto; }
-  .readout { margin-top: 14px; padding: 10px 10px 8px; }
-  .readout-title { display: none; }
-  .modes { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 0; }
-  .modes button { font-size: 13px; padding: 0 2px; }
-  .readout-result { margin-top: 6px; font-size: 13px; }
+  .giant { width: min(54vw, 23svh); margin: auto 4vw auto auto; }
   .split { grid-template-columns: minmax(0, 1fr); }
   #review, #install { min-height: 200svh; }
   #review > .wrap, #install > .wrap { align-self: stretch; display: flex; flex-direction: column; }
