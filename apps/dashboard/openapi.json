@@ -1054,6 +1054,42 @@
         ]
       }
     },
+    "/api/v1/problem-loops": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "operationId": "problem_loops",
+        "parameters": [
+          {
+            "name": "edges",
+            "in": "query",
+            "description": "Instants in milliseconds, ascending, one more than the number of days: your local midnights, so each day is\nyour own day, including 23 and 25 hour ones.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemLoops"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/projects": {
       "get": {
         "tags": [
@@ -1794,6 +1830,14 @@
           }
         }
       },
+      "CheckOutcome": {
+        "type": "string",
+        "enum": [
+          "pass",
+          "fail",
+          "ran"
+        ]
+      },
       "Consent": {
         "type": "object",
         "required": [
@@ -2418,6 +2462,91 @@
         },
         "additionalProperties": false
       },
+      "ProblemLoop": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "tool",
+          "start_ms",
+          "end_ms",
+          "solved",
+          "active",
+          "runs",
+          "attempts",
+          "your_attempts",
+          "your_ms",
+          "agent_alone_ms"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Unsolved and recent."
+          },
+          "agent_alone_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            }
+          },
+          "solved": {
+            "type": "boolean"
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "your_attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "your_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ProblemLoops": {
+        "type": "object",
+        "required": [
+          "loops",
+          "your_seconds"
+        ],
+        "properties": {
+          "loops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProblemLoop"
+            },
+            "description": "Oldest first. A loop that crosses the window's edge is whole."
+          },
+          "your_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Your counted time inside the window on problems you made an attempt at. Overlaps count once. It is part\nof your total, not extra."
+          }
+        }
+      },
       "ProfileSettings": {
         "type": "object",
         "required": [
@@ -2597,6 +2726,14 @@
           }
         }
       },
+      "RanBy": {
+        "type": "string",
+        "enum": [
+          "you",
+          "agent",
+          "unclear"
+        ]
+      },
       "ReasonCount": {
         "type": "object",
         "required": [
@@ -2675,6 +2812,45 @@
           },
           "token": {
             "type": "string"
+          }
+        }
+      },
+      "Run": {
+        "type": "object",
+        "required": [
+          "at_ms",
+          "result",
+          "by",
+          "edits",
+          "prompts",
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "type": "boolean",
+            "description": "Whether your agent worked since the run before."
+          },
+          "at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "by": {
+            "$ref": "#/components/schemas/RanBy"
+          },
+          "edits": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Your hand edits since the run before.",
+            "minimum": 0
+          },
+          "prompts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Your prompts since the run before.",
+            "minimum": 0
+          },
+          "result": {
+            "$ref": "#/components/schemas/CheckOutcome"
           }
         }
       },

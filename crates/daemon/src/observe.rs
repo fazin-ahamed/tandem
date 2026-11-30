@@ -1,0 +1,1219 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Turns what tools report into events. Prompts, replies, commands, file contents and paths are read here, if at
+//! all, and only the fields of event envelope v1 are kept.
+
+use crate::checks::{self, Category};
+use crate::idle::Reading;
+use crate::store::{Draft, Project, RETENTION_MS, Store};
+use anyhow::Result;
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
+use std::path::Path;
+use tandem_events::{Actor, ActorBasis};
+
+/// Messages a harness injects on its own. Nobody typed them, so they aren't your turn.
+const AUTOMATED: [&str; 6] = [
+    "<task-notification>",
+    "<bash-notification>",
+    "<cross-session-message",
+    "<teammate-message",
+    "<<autonomous-loop",
+    "[SYSTEM NOTIFICATION",
+];
+/// Loops and scheduled tasks send the same words again and again, with nothing to mark them. From the third
+/// identical prompt in a session, nobody is assumed to have typed it.
+const TYPED_REPEATS: i64 = 2;
+/// A prompt that arrives after this long without keyboard or mouse input was sent by software.
+const PROMPT_IDLE_MS: i64 = 60_000;
+/// A focused editor with input this recent shows you are there. Scrolling needs input as it happens.
+const PRESENT_IDLE_MS: i64 = 30_000;
+const SCROLL_IDLE_MS: i64 = 2_000;
+/// A command that finished while nobody had touched the computer for a minute has no clear author.
+fn editor_source(idle: Option<Reading>) -> &'static str {
+    if idle.is_some_and(|r| r.idle_ms > PROMPT_IDLE_MS) {
+        "vscode-unclear"
+    } else {
+        "vscode"
+    }
+}
+/// An open run that has said nothing for this long ended without telling us, for example after an interrupt.
+const SILENT_RUN_MS: i64 = 15 * 60_000;
+/// Your editor activity on a file counts toward the agent task that changed it for this long.
+const LINK_MS: i64 = 86_400_000;
+/// A keypress or click shows you were there for at least this moment.
+const INTERACTION_MS: i64 = 1_000;
+/// A focus sample stays valid for 30 s, and the editor reports every 10 s.
+const FOCUS_EVERY_MS: i64 = 20_000;
+const CLOCK_TOLERANCE_MS: i64 = 120_000;
+
+/// Harnesses that report through hooks, with their own names for "your prompt" and "the agent finished".
+const HOOKED: [&str; 8] = [
+    "claude", "codex", "copilot", "droid", "qwen", "cursor", "gemini", "hermes",
+];
+/// These report through a small Tandem plugin, which sends the moments separately.
+const PLUGINS: [&str; 5] = ["pi", "omp", "opencode", "kilo", "amp"];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    /// Your prompt.
+    Prompt,
+    /// The agent started, reported by a plugin after your prompt.
+    Start,
+    Stop,
+    Interrupted,
+    /// The turn ended on an API error.
+    Failed,
+    ToolStart,
+    ToolOk,
+    ToolFailed,
+    /// The harness is waiting for you to allow something.
+    Waiting,
+}
+
+fn phase(source: &str, name: &str) -> Option<Phase> {
+    use Phase::*;
+    Some(match (source, name) {
+        ("claude" | "copilot" | "droid" | "qwen" | "codex", "UserPromptSubmit") => Prompt,
+        ("claude" | "copilot" | "droid" | "qwen" | "codex", "Stop" | "SessionEnd") => Stop,
+        ("codex", "Interrupt") => Interrupted,
+        ("claude", "StopFailure") => Failed,
+        // Only Claude Code is set up to report tools.
+        ("claude", "PreToolUse") => ToolStart,
+        ("claude", "PostToolUse") => ToolOk,
+        ("claude", "PostToolUseFailure") => ToolFailed,
+        ("claude", "PermissionRequest") => Waiting,
+        ("cursor", "beforeSubmitPrompt") => Prompt,
+        ("cursor", "stop") => Stop,
+        ("gemini", "BeforeAgent") => Prompt,
+        ("gemini", "AfterAgent" | "SessionEnd") => Stop,
+        ("hermes", "pre_llm_call") => Prompt,
+        ("hermes", "post_llm_call" | "on_session_end") => Stop,
+        _ => return None,
+    })
+}
+
+fn harness(source: &str) -> &str {
+    match source {
+        "claude" => "claude-code",
+        "copilot" => "copilot-cli",
+        "gemini" => "gemini-cli",
+        other => other,
+    }
+}
+
+struct Run {
+    id: String,
+    project: String,
+    waiting: bool,
+    seen: i64,
+}
+
+fn open_run(store: &Store, task: &str) -> rusqlite::Result<Option<Run>> {
+    store
+        .db
+        .query_row(
+            "SELECT run, project, waiting, seen_ms FROM sessions WHERE task = ?1",
+            [task],
+            |r| {
+                Ok(Run {
+                    id: r.get(0)?,
+                    project: r.get(1)?,
+                    waiting: r.get(2)?,
+                    seen: r.get(3)?,
+                })
+            },
+        )
+        .optional()
+}
+
+/// An agent's own event within a run.
+fn agent<'a>(
+    source: &'a str,
+    event_type: &'static str,
+    task: &'a str,
+    run: &'a Run,
+    at: i64,
+    payload: Value,
+) -> Draft<'a> {
+    let mut draft = Draft::new(source, event_type, Actor::Agent, at);
+    draft.project = Some(&run.project);
+    draft.task = Some(task);
+    draft.run = Some(&run.id);
+    draft.payload = payload;
+    draft
+}
+
+fn end_wait(store: &Store, source: &str, task: &str, run: &mut Run, at: i64) -> Result<()> {
+    if run.waiting {
+        run.waiting = false;
+        store.append(agent(source, "agent.wait.end", task, run, at, json!({})))?;
+        store
+            .db
+            .execute("UPDATE sessions SET waiting = 0 WHERE task = ?1", [task])?;
+    }
+    Ok(())
+}
+
+fn end_run(
+    store: &Store,
+    source: &str,
+    task: &str,
+    run: &mut Run,
+    status: &str,
+    reply_words: Option<usize>,
+    at: i64,
+) -> Result<()> {
+    end_wait(store, source, task, run, at)?;
+    let mut payload = json!({ "status": status });
+    // Only the length: it caps the estimate of the time you spend reading the reply.
+    if let Some(words) = reply_words {
+        payload["visible_words"] = json!(words.min(u32::MAX as usize));
+    }
+    store.append(agent(source, "agent.run.end", task, run, at, payload))?;
+    store
+        .db
+        .execute("DELETE FROM sessions WHERE task = ?1", [task])?;
+    Ok(())
+}
+
+fn start_run(
+    store: &Store,
+    source: &str,
+    task: &str,
+    project: &str,
+    model: Option<&str>,
+    at: i64,
+) -> Result<()> {
+    let run = Run {
+        id: format!("r-{}", uuid::Uuid::new_v4().simple()),
+        project: project.to_owned(),
+        waiting: false,
+        seen: at,
+    };
+    let mut payload = json!({ "harness": harness(source) });
+    if let Some(model) = model.and_then(tandem_events::Label::new) {
+        payload["model"] = json!(model);
+    }
+    store.append(agent(source, "agent.run.start", task, &run, at, payload))?;
+    store.db.execute(
+        "INSERT OR REPLACE INTO sessions (task, run, project, waiting, seen_ms) VALUES (?1, ?2, ?3, 0, ?4)",
+        params![task, run.id, run.project, at],
+    )?;
+    Ok(())
+}
+
+fn text<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
+    payload.get(key)?.as_str()
+}
+
+fn from_subagent(payload: &Value) -> bool {
+    let set = |v: Option<&Value>| v.is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()));
+    set(payload.get("agent_id"))
+        || set(payload.get("parent_session_id"))
+        || set(payload
+            .get("extra")
+            .and_then(|e| e.get("parent_session_id")))
+}
+
+fn tool_category(name: &str) -> &'static str {
+    match name {
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "edit",
+        "Read" | "NotebookRead" => "read",
+        "Grep" | "Glob" | "LS" => "search",
+        "Bash" => "shell",
+        "WebFetch" | "WebSearch" => "web",
+        "Task" | "Agent" => "subagent",
+        _ => "other",
+    }
+}
+
+fn file_category(inside: &Path) -> &'static str {
+    let name = inside
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let in_tests = inside
+        .components()
+        .any(|c| matches!(c.as_os_str().to_str(), Some("test" | "tests" | "__tests__")));
+    let extension = name.rsplit_once('.').map_or("", |(_, e)| e);
+    match extension {
+        "md" | "mdx" | "rst" | "txt" | "adoc" => "docs",
+        "json" | "toml" | "yaml" | "yml" | "ini" | "cfg" | "lock" | "xml" => "config",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "mp4" | "mp3" | "wav"
+        | "woff" | "woff2" => "asset",
+        "fig" | "sketch" | "psd" => "design",
+        "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "mjs" | "cjs" | "go" | "java" | "kt" | "c"
+        | "h" | "cpp" | "hpp" | "cs" | "rb" | "php" | "swift" | "scala" | "sh" | "svelte"
+        | "vue" | "html" | "css" | "scss" | "sql" | "zig" | "lua" | "ex" | "exs" | "dart" => {
+            if in_tests
+                || name.starts_with("test_")
+                || name.contains(".test.")
+                || name.contains(".spec.")
+                || name
+                    .rsplit_once('.')
+                    .is_some_and(|(stem, _)| stem.ends_with("_test"))
+            {
+                "test"
+            } else {
+                "source"
+            }
+        }
+        _ => "other",
+    }
+}
+
+/// The same file in the same project has the same ID, in any worktree.
+fn resource(store: &Store, project: &Project, inside: &Path) -> String {
+    store.hash(
+        "resource",
+        &format!("{}\0{}", project.id, inside.to_string_lossy()),
+    )
+}
+
+/// Appends a test, build or lint result, if the command was one.
+fn check(
+    store: &Store,
+    source: &str,
+    found: checks::Check,
+    project: &str,
+    task: Option<&str>,
+    run: Option<&str>,
+    actor: Actor,
+    at: i64,
+) -> Result<()> {
+    let event_type = match found.category {
+        Category::Test => "test.result",
+        Category::Build | Category::Lint => "build.result",
+    };
+    let mut draft = Draft::new(source, event_type, actor, at);
+    draft.project = Some(project);
+    draft.task = task;
+    draft.run = run;
+    draft.payload = json!({
+        "outcome": format!("{:?}", found.outcome).to_lowercase(),
+        "tool": found.tool,
+        "target": store.hash("check", &found.id),
+        "broad": found.broad,
+    });
+    store.append(draft)
+}
+
+/// Ends a tool call that is about to wait for your permission. If you deny it, no other end is ever reported, and
+/// it would look as if it ran until the agent stopped. If you allow it, the wait covers the time it then takes.
+fn close_asking(
+    store: &Store,
+    source: &str,
+    task: &str,
+    run: &Run,
+    signature: &str,
+    at: i64,
+) -> Result<()> {
+    let started: Option<String> = store
+        .db
+        .query_row(
+            "SELECT body FROM events WHERE event_type = 'agent.tool.start' AND instr(body, ?1) > 0
+             ORDER BY seq DESC LIMIT 1",
+            [signature],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(started) = started else {
+        return Ok(());
+    };
+    let mut payload = serde_json::from_str::<Value>(&started)?["payload"].take();
+    if let Some(fields) = payload.as_object_mut() {
+        fields.remove("signature");
+        fields.insert("result".into(), json!("unknown"));
+    }
+    store.append(agent(source, "agent.tool.end", task, run, at, payload))
+}
+
+/// What a Claude Code Bash call checked. A background or interrupted command has no result.
+fn shell_check(payload: &Value, failed: bool) -> Option<checks::Check> {
+    let input = payload.get("tool_input")?;
+    let command = input.get("command")?.as_str()?;
+    let code = if failed {
+        if payload.get("is_interrupt").and_then(Value::as_bool) == Some(true) {
+            return None;
+        }
+        text(payload, "error")
+            .and_then(|e| e.strip_prefix("Exit code "))
+            .and_then(|e| {
+                let digits: String = e.chars().take_while(char::is_ascii_digit).collect();
+                digits.parse().ok()
+            })
+    } else {
+        let background = input.get("run_in_background").and_then(Value::as_bool) == Some(true);
+        let interrupted = payload
+            .get("tool_response")
+            .and_then(|r| r.get("interrupted"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        if background || interrupted {
+            return None;
+        }
+        Some(0)
+    };
+    checks::observed(command, code)
+}
+
+fn tool(
+    store: &Store,
+    source: &str,
+    phase: Phase,
+    payload: &Value,
+    task: &str,
+    run: &mut Run,
+    at: i64,
+) -> Result<()> {
+    let name = text(payload, "tool_name").unwrap_or_default();
+    let category = tool_category(name);
+    // serde_json sorts object keys, so equal arguments always hash the same.
+    let arguments = payload
+        .get("tool_input")
+        .map(Value::to_string)
+        .unwrap_or_default();
+    let signature = store.hash("operation", &format!("{name}\0{arguments}"));
+    if phase == Phase::Waiting {
+        if !run.waiting {
+            close_asking(store, source, task, run, &signature, at)?;
+            store.append(agent(
+                source,
+                "agent.wait.start",
+                task,
+                run,
+                at,
+                json!({ "reason": "approval" }),
+            ))?;
+            store
+                .db
+                .execute("UPDATE sessions SET waiting = 1 WHERE task = ?1", [task])?;
+        }
+        return Ok(());
+    }
+    end_wait(store, source, task, run, at)?;
+    let operation = match text(payload, "tool_use_id") {
+        Some(id) => store.hash("operation-id", id),
+        None => signature.clone(),
+    };
+    if phase == Phase::ToolStart {
+        return store.append(agent(
+            source,
+            "agent.tool.start",
+            task,
+            run,
+            at,
+            json!({ "tool": category, "operation_id": operation, "signature": signature }),
+        ));
+    }
+    let result = if phase == Phase::ToolOk {
+        "ok"
+    } else {
+        "error"
+    };
+    store.append(agent(
+        source,
+        "agent.tool.end",
+        task,
+        run,
+        at,
+        json!({ "tool": category, "operation_id": operation, "result": result }),
+    ))?;
+    if category == "shell" {
+        if let Some(found) = shell_check(payload, phase == Phase::ToolFailed) {
+            check(
+                store,
+                source,
+                found,
+                &run.project,
+                Some(task),
+                Some(&run.id),
+                Actor::Agent,
+                at,
+            )?;
+        }
+    }
+    if category == "edit" && phase == Phase::ToolOk {
+        let file = payload
+            .get("tool_input")
+            .and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path")))
+            .and_then(Value::as_str);
+        if let Some((project, inside)) = file.map(|f| store.locate(f)).transpose()?.flatten() {
+            if project.id == run.project {
+                let id = resource(store, &project, &inside);
+                store.append(agent(
+                    source,
+                    "artifact.change",
+                    task,
+                    run,
+                    at,
+                    json!({ "category": file_category(&inside), "resource": id }),
+                ))?;
+                store.db.execute(
+                    "INSERT OR REPLACE INTO touched (resource, task, changed_ms) VALUES (?1, ?2, ?3)",
+                    params![id, task, at],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether this report says you sent a prompt, so the idle time is worth asking for.
+pub fn is_prompt(source: &str, payload: &Value) -> bool {
+    if PLUGINS.contains(&source) {
+        return text(payload, "event") == Some("prompt");
+    }
+    text(payload, "hook_event_name").and_then(|n| phase(source, n)) == Some(Phase::Prompt)
+}
+
+/// Whether a harness sent this prompt on its own. `idle_ms` is how long input has been idle, when known.
+fn automated(
+    store: &Store,
+    task: &str,
+    payload: &Value,
+    idle_ms: Option<i64>,
+    now: i64,
+) -> Result<bool> {
+    if payload.get("tandem_automated").and_then(Value::as_bool) == Some(true)
+        || idle_ms.is_some_and(|idle| idle > PROMPT_IDLE_MS)
+    {
+        return Ok(true);
+    }
+    let Some(prompt) = text(payload, "prompt") else {
+        return Ok(false);
+    };
+    if AUTOMATED.iter().any(|a| prompt.trim_start().starts_with(a)) {
+        return Ok(true);
+    }
+    // Only this computer sees the hash, and only to count repeats.
+    let digest = store.hash("prompt", prompt.trim());
+    let times: i64 = store.db.query_row(
+        "INSERT INTO prompts (task, digest, times, seen_ms) VALUES (?1, ?2, 1, ?3)
+         ON CONFLICT (task, digest) DO UPDATE SET times = times + 1, seen_ms = ?3 RETURNING times",
+        params![task, digest, now],
+        |r| r.get(0),
+    )?;
+    Ok(times > TYPED_REPEATS)
+}
+
+/// One hook call from an agent harness. Unknown shapes are ignored.
+pub fn hook(
+    store: &Store,
+    source: &str,
+    payload: &Value,
+    idle_ms: Option<i64>,
+    now: i64,
+) -> Result<()> {
+    if store.paused()? || !payload.is_object() {
+        return Ok(());
+    }
+    if source == "adapter" {
+        return adapter(store, payload, now);
+    }
+    let (found, session) = if PLUGINS.contains(&source) {
+        let found = match text(payload, "event") {
+            Some("prompt") => Phase::Prompt,
+            Some("start") => Phase::Start,
+            Some("stop") => Phase::Stop,
+            _ => return Ok(()),
+        };
+        (found, text(payload, "session_id"))
+    } else if HOOKED.contains(&source) {
+        let Some(found) = text(payload, "hook_event_name").and_then(|n| phase(source, n)) else {
+            return Ok(());
+        };
+        // Cursor names each generation; the conversation is the task.
+        let session = if source == "cursor" {
+            text(payload, "conversation_id").or_else(|| text(payload, "generation_id"))
+        } else {
+            text(payload, "session_id")
+        };
+        (found, session)
+    } else {
+        return Ok(());
+    };
+    let Some(session) = session.filter(|s| (1..=256).contains(&s.len())) else {
+        return Ok(());
+    };
+    let turn_boundary = matches!(
+        found,
+        Phase::Prompt | Phase::Start | Phase::Stop | Phase::Interrupted | Phase::Failed
+    );
+    // A subagent's prompts and stops belong to the run that spawned it. Its tool calls are that run's work.
+    if turn_boundary && from_subagent(payload) {
+        return Ok(());
+    }
+    let task = format!("t-{}", store.hash("task", &format!("{source}:{session}")));
+    let mut run = open_run(store, &task)?;
+    if let Some(open) = &run {
+        store.db.execute(
+            "UPDATE sessions SET seen_ms = ?2 WHERE task = ?1",
+            params![task, now.max(open.seen)],
+        )?;
+    }
+    match found {
+        Phase::Stop | Phase::Interrupted | Phase::Failed => {
+            if let Some(run) = &mut run {
+                let status = match found {
+                    Phase::Interrupted => "interrupted",
+                    Phase::Failed => "failed",
+                    _ => "completed",
+                };
+                let words = text(payload, "last_assistant_message")
+                    .map(|reply| reply.split_whitespace().count());
+                end_run(store, source, &task, run, status, words, now)?;
+            }
+        }
+        Phase::ToolStart | Phase::ToolOk | Phase::ToolFailed | Phase::Waiting => {
+            if let Some(run) = &mut run {
+                tool(store, source, found, payload, &task, run, now)?;
+                if found == Phase::ToolFailed
+                    && payload.get("is_interrupt").and_then(Value::as_bool) == Some(true)
+                {
+                    end_run(store, source, &task, run, "interrupted", None, now)?;
+                }
+            }
+        }
+        Phase::Prompt | Phase::Start => {
+            if let Some(open) = &mut run {
+                if now - open.seen > SILENT_RUN_MS {
+                    let last = open.seen;
+                    end_run(store, source, &task, open, "unknown", None, last)?;
+                    run = None;
+                }
+            }
+            let project = match (&run, source) {
+                (Some(run), _) => Some(run.project.clone()),
+                (None, "cursor") => single_workspace(store, payload)?,
+                (None, _) => text(payload, "cwd")
+                    .map(|cwd| store.locate(cwd))
+                    .transpose()?
+                    .flatten()
+                    .map(|(p, _)| p.id),
+            };
+            let Some(project) = project else {
+                return Ok(());
+            };
+            let automated =
+                found == Phase::Prompt && automated(store, &task, payload, idle_ms, now)?;
+            if found == Phase::Prompt && !automated {
+                let mut draft = Draft::new(source, "human.prompt.submit", Actor::Human, now);
+                draft.project = Some(&project);
+                draft.task = Some(&task);
+                draft.payload = json!({ "turn_id": uuid::Uuid::new_v4().simple().to_string() });
+                store.append(draft)?;
+            }
+            // A plugin reports the start itself, right after the prompt.
+            let starts_here = found == Phase::Start || !PLUGINS.contains(&source);
+            if run.is_none() && starts_here {
+                start_run(store, source, &task, &project, text(payload, "model"), now)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The one project all of Cursor's workspace folders belong to.
+fn single_workspace(store: &Store, payload: &Value) -> Result<Option<String>> {
+    let Some(roots) = payload.get("workspace_roots").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    if roots.is_empty() || roots.len() > 16 {
+        return Ok(None);
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for root in roots {
+        let found = root
+            .as_str()
+            .map(|r| store.locate(r))
+            .transpose()?
+            .flatten();
+        ids.insert(found.map(|(p, _)| p.id));
+    }
+    Ok(if ids.len() == 1 {
+        ids.pop_first().flatten()
+    } else {
+        None
+    })
+}
+
+/// The generic adapter: `{version: 1, source, phase: start|stop, project_path, session}`. It reports an agent
+/// only; nothing it sends counts as a person.
+fn adapter(store: &Store, payload: &Value, now: i64) -> Result<()> {
+    let fields = payload.as_object().map_or(0, |o| o.len());
+    if fields != 5 || payload.get("version").and_then(Value::as_i64) != Some(1) {
+        return Ok(());
+    }
+    let (Some(name), Some(phase), Some(path), Some(session)) = (
+        text(payload, "source"),
+        text(payload, "phase"),
+        text(payload, "project_path"),
+        text(payload, "session"),
+    ) else {
+        return Ok(());
+    };
+    let source = format!("adapter-{name}");
+    if tandem_events::Slug::new(source.as_str()).is_none() || !(1..=256).contains(&session.len()) {
+        return Ok(());
+    }
+    let task = format!("t-{}", store.hash("task", &format!("{source}:{session}")));
+    let run = open_run(store, &task)?;
+    match (phase, run) {
+        ("start", None) => {
+            if let Some((project, _)) = store.locate(path)? {
+                start_run(store, &source, &task, &project.id, None, now)?;
+            }
+        }
+        ("stop", Some(mut run)) => {
+            end_run(store, &source, &task, &mut run, "completed", None, now)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The agent task that changed this file recently, if any. This is the only way editor activity is tied to a
+/// task: by the same file, never by being close in time.
+fn linked_task(store: &Store, resource: &str, now: i64) -> rusqlite::Result<Option<String>> {
+    store
+        .db
+        .query_row(
+            "SELECT task FROM touched WHERE resource = ?1 AND changed_ms BETWEEN ?2 AND ?3",
+            params![resource, now - LINK_MS, now],
+            |r| r.get(0),
+        )
+        .optional()
+}
+
+fn file_in_project(
+    store: &Store,
+    body: &Value,
+    key: &str,
+) -> Result<Option<(Project, std::path::PathBuf)>> {
+    Ok(text(body, key)
+        .map(|f| store.locate(f))
+        .transpose()?
+        .flatten())
+}
+
+/// Input in a focused editor, ending when it happened. Activity on a file an agent changed is tied to its task.
+fn interaction(
+    store: &Store,
+    project: &Project,
+    inside: &Path,
+    activity: &str,
+    ended: i64,
+    now: i64,
+) -> Result<()> {
+    let task = linked_task(store, &resource(store, project, inside), now)?;
+    let mut draft = Draft::new(
+        "vscode",
+        "human.activity.span",
+        Actor::Human,
+        ended - INTERACTION_MS,
+    );
+    draft.duration = Some(INTERACTION_MS as u64);
+    // Looking through a file an agent changed is evaluating its work.
+    let activity = if task.is_some() {
+        draft.basis = ActorBasis::InferredCorrelation;
+        "evaluate"
+    } else {
+        activity
+    };
+    draft.payload = json!({ "surface": "editor", "activity": activity });
+    draft.project = Some(&project.id);
+    draft.task = task.as_deref();
+    store.append(draft)
+}
+
+/// What the Tandem VS Code extension sends to the local recorder. `idle` is the reading at this moment, if any.
+pub fn editor(
+    store: &Store,
+    route: &str,
+    body: &Value,
+    idle: Option<Reading>,
+    now: i64,
+) -> Result<()> {
+    if store.paused()? {
+        return Ok(());
+    }
+    match route {
+        // A keyboard or mouse selection.
+        "editor-activity" => match file_in_project(store, body, "file")? {
+            Some((project, inside)) => interaction(store, &project, &inside, "navigate", now, now),
+            None => Ok(()),
+        },
+        "hand-edit" => {
+            let Some((project, inside)) = file_in_project(store, body, "file")? else {
+                return Ok(());
+            };
+            let id = resource(store, &project, &inside);
+            let task = linked_task(store, &id, now)?;
+            let mut draft = Draft::new("vscode", "artifact.change", Actor::Human, now);
+            draft.payload = json!({ "category": file_category(&inside), "resource": id });
+            if task.is_some() {
+                draft.basis = ActorBasis::InferredCorrelation;
+            }
+            draft.project = Some(&project.id);
+            draft.task = task.as_deref();
+            store.append(draft)
+        }
+        // Sent every 10 s while the window is focused. Focus alone earns nothing; it supports the estimate of
+        // time spent reading a reply. With input measured recently, it also shows you were there.
+        "presence" => {
+            let Some((project, inside)) = file_in_project(store, body, "file")? else {
+                return Ok(());
+            };
+            let recent: bool = store.db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM events WHERE event_type = 'focus.sample' AND project = ?1
+                 AND occurred_at_ms > ?2)",
+                params![project.id, now - FOCUS_EVERY_MS],
+                |r| r.get(0),
+            )?;
+            if !recent {
+                let mut draft = Draft::new("vscode", "focus.sample", Actor::Unknown, now);
+                draft.project = Some(&project.id);
+                draft.payload = json!({ "surface": "editor", "focused": true });
+                store.append(draft)?;
+            }
+            let Some(idle) = idle.filter(|r| r.proves_input && r.idle_ms <= PRESENT_IDLE_MS) else {
+                return Ok(());
+            };
+            // The same input is reported by several samples; it is stored once.
+            let input = now - idle.idle_ms;
+            let stored: bool = store.db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM events WHERE source = 'vscode' AND project = ?1
+                 AND event_type = 'human.activity.span' AND occurred_at_ms + ?2 >= ?3)",
+                params![project.id, INTERACTION_MS * 2, input],
+                |r| r.get(0),
+            )?;
+            if stored {
+                return Ok(());
+            }
+            interaction(store, &project, &inside, "navigate", input, now)
+        }
+        // The visible lines moved. A program can scroll too, so it counts only with input at that moment.
+        "viewport" => {
+            if !idle.is_some_and(|r| r.proves_input && r.idle_ms <= SCROLL_IDLE_MS) {
+                return Ok(());
+            }
+            match file_in_project(store, body, "file")? {
+                Some((project, inside)) => interaction(store, &project, &inside, "read", now, now),
+                None => Ok(()),
+            }
+        }
+        // A command that finished in an editor terminal. An agent can run these too, so the actor is unknown.
+        "check" => {
+            let (Some(command), Some(exit)) = (
+                text(body, "command"),
+                body.get("exit").and_then(Value::as_i64),
+            ) else {
+                return Ok(());
+            };
+            let Some(found) = checks::observed(command, Some(exit)) else {
+                return Ok(());
+            };
+            if let Some((project, _)) = file_in_project(store, body, "folder")? {
+                check(
+                    store,
+                    editor_source(idle),
+                    found,
+                    &project.id,
+                    None,
+                    None,
+                    Actor::Unknown,
+                    now,
+                )?;
+            }
+            Ok(())
+        }
+        // An editor build or test task. Its name isn't sent, so one target stands for the whole group.
+        "task-outcome" => {
+            let (Some(group), Some(success)) = (
+                text(body, "group").filter(|g| matches!(*g, "build" | "test")),
+                body.get("success").and_then(Value::as_bool),
+            ) else {
+                return Ok(());
+            };
+            if let Some((project, _)) = file_in_project(store, body, "folder")? {
+                let found = checks::Check {
+                    tool: format!("{group} task"),
+                    category: if group == "test" {
+                        Category::Test
+                    } else {
+                        Category::Build
+                    },
+                    id: group.to_owned(),
+                    broad: true,
+                    outcome: if success {
+                        checks::Outcome::Pass
+                    } else {
+                        checks::Outcome::Fail
+                    },
+                };
+                check(
+                    store,
+                    editor_source(idle),
+                    found,
+                    &project.id,
+                    None,
+                    None,
+                    Actor::Unknown,
+                    now,
+                )?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The editor name from a WakaTime user agent such as `wakatime/v1.90 (linux) go1.22 vscode/1.99 vscode-wakatime/25`.
+fn waka_editor(agent: &str) -> Option<String> {
+    let name = agent
+        .split_whitespace()
+        .rev()
+        .find_map(|part| part.split('/').next()?.strip_suffix("-wakatime"))?
+        .to_ascii_lowercase();
+    tandem_events::Slug::new(name).map(|s| s.as_str().to_owned())
+}
+
+/// One heartbeat from a WakaTime plugin, sanitized before it is stored.
+pub fn wakatime(store: &Store, heartbeat: &Value, user_agent: &str, now: i64) -> Result<()> {
+    if store.paused()? || text(heartbeat, "type") != Some("file") {
+        return Ok(());
+    }
+    // wakatime-cli reads agent transcripts and reports the agent's edits as file heartbeats.
+    let ai = text(heartbeat, "category") == Some("ai coding")
+        || [
+            "ai_session",
+            "ai_line_changes",
+            "ai_input_tokens",
+            "ai_output_tokens",
+            "ai_prompt_length",
+        ]
+        .iter()
+        .any(|k| match heartbeat.get(*k) {
+            None | Some(Value::Null) => false,
+            Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+            Some(Value::String(s)) => !s.is_empty(),
+            Some(_) => true,
+        });
+    let Some(seconds) = heartbeat.get("time").and_then(Value::as_f64) else {
+        return Ok(());
+    };
+    let at = (seconds * 1000.0) as i64;
+    if ai || at > now + CLOCK_TOLERANCE_MS || at < now - RETENTION_MS {
+        return Ok(());
+    }
+    let Some((project, inside)) = file_in_project(store, heartbeat, "entity")? else {
+        return Ok(());
+    };
+    let id = resource(store, &project, &inside);
+    let source = "wakatime";
+    // A plugin keeps retrying its queue until it hears back; the same heartbeat is stored once.
+    let seen: bool = store.db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM events WHERE source = ?1 AND occurred_at_ms = ?2 AND project = ?3
+         AND instr(body, ?4) > 0)",
+        params![source, at, project.id, id],
+        |r| r.get(0),
+    )?;
+    if seen {
+        return Ok(());
+    }
+    let write = heartbeat.get("is_write").and_then(Value::as_bool) == Some(true);
+    let mut payload = json!({ "entity": id, "write": write });
+    if let Some(editor) = waka_editor(user_agent) {
+        payload["editor"] = json!(editor);
+    }
+    if let Some(language) = text(heartbeat, "language").and_then(tandem_events::Label::new) {
+        payload["language"] = json!(language);
+    }
+    let category = match text(heartbeat, "category") {
+        Some("coding") => Some("coding"),
+        Some("debugging") => Some("debugging"),
+        Some("building") => Some("building"),
+        Some("designing") => Some("designing"),
+        Some("browsing" | "researching") => Some("browsing"),
+        Some("writing docs" | "writing tests") => Some("writing"),
+        Some("code reviewing") => Some("reviewing"),
+        Some(_) => Some("other"),
+        None => None,
+    };
+    if let Some(category) = category {
+        payload["category"] = json!(category);
+    }
+    let mut draft = Draft::new(source, "editor.heartbeat", Actor::Unknown, at);
+    draft.project = Some(&project.id);
+    draft.payload = payload;
+    store.append(draft)
+}
+
+#[cfg(test)]
+mod tests {
+    //! What the recorder produces, run through the real engine on chosen timestamps.
+    use super::*;
+    use tandem_engine::{Policy, Span, Totals, compute};
+    use tandem_events::Event;
+    use uuid::Uuid;
+
+    const START: i64 = 1_795_903_200_000;
+    const SECOND: i64 = 1_000;
+    const MINUTE: i64 = 60 * SECOND;
+
+    struct Session {
+        store: Store,
+        folder: std::path::PathBuf,
+        file: String,
+    }
+
+    impl Drop for Session {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    impl Session {
+        fn new() -> Self {
+            let folder = std::env::temp_dir().join(format!("tandem-{}", Uuid::new_v4().simple()));
+            let project = folder.join("home/app");
+            std::fs::create_dir_all(project.join(".git")).unwrap();
+            let file = project.join("lib.rs").to_string_lossy().into_owned();
+            let store = Store::open(&folder.join("state"), &folder.join("home")).unwrap();
+            Session {
+                store,
+                folder,
+                file,
+            }
+        }
+
+        fn claude(&self, at: i64, event: &str, mut payload: Value) {
+            payload["hook_event_name"] = json!(event);
+            payload["session_id"] = json!("s");
+            payload["cwd"] = json!(self.folder.join("home/app"));
+            hook(&self.store, "claude", &payload, None, START + at).unwrap();
+        }
+
+        /// A tool call that takes five seconds. Each has different arguments.
+        fn tool(&self, at: i64, name: &str) {
+            let call = json!({"tool_name": name, "tool_use_id": format!("u{at}"),
+                "tool_input": {"file_path": self.file, "n": at}});
+            self.claude(at, "PreToolUse", call.clone());
+            self.claude(at + 5 * SECOND, "PostToolUse", call);
+        }
+
+        /// You, composing a prompt, then an agent working for `minutes` with a call every five.
+        fn agent_works(&self, minutes: i64) {
+            self.claude(0, "UserPromptSubmit", json!({"prompt": "build it"}));
+            for i in 0..minutes / 5 {
+                let name = if i % 2 == 0 { "Edit" } else { "Read" };
+                self.tool(i * 5 * MINUTE + MINUTE, name);
+            }
+            self.claude(minutes * MINUTE, "Stop", json!({}));
+        }
+
+        /// You reading through a file in the editor for two minutes.
+        fn you_review(&self, from: i64, file: &str) {
+            for i in 0..=12 {
+                let body = json!({ "file": file });
+                let at = START + from + i * 10 * SECOND;
+                editor(&self.store, "editor-activity", &body, None, at).unwrap();
+            }
+        }
+
+        fn totals(&self, policy: &Policy) -> Totals {
+            let mut statement = self
+                .store
+                .db
+                .prepare("SELECT seq, project, body FROM events ORDER BY seq")
+                .unwrap();
+            let events: Vec<Event> = statement
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })
+                .unwrap()
+                .map(|row| {
+                    let (seq, project, body) = row.unwrap();
+                    let project = project.and_then(|p| Uuid::parse_str(&p).ok());
+                    let envelope = Store::envelope(&body, seq, Uuid::nil(), project).unwrap();
+                    Event::check(envelope).unwrap()
+                })
+                .collect();
+            let window = Span::new(START - MINUTE, START + 300 * MINUTE);
+            compute(&events, policy, START + 300 * MINUTE).totals(None, window)
+        }
+    }
+
+    #[test]
+    fn reviewing_the_files_an_agent_changed_lets_its_run_count_under_delegated_v2() {
+        let session = Session::new();
+        session.agent_works(30);
+        let policy = Policy::diminishing();
+        // Nothing yet: nobody has looked at the work.
+        assert_eq!(session.totals(&policy).allowance_ms, 0);
+        session.you_review(40 * MINUTE, &session.file);
+        let totals = session.totals(&policy);
+        assert!(totals.allowance_ms > 0, "{totals:?}");
+        // Never more than three times your own time on the task.
+        assert!(totals.allowance_ms <= 3 * (totals.direct_ms + totals.inferred_ms));
+        // The published policy credits only your own time.
+        assert_eq!(session.totals(&Policy::strict()).allowance_ms, 0);
+    }
+
+    #[test]
+    fn working_in_an_unrelated_file_is_not_an_evaluation() {
+        let session = Session::new();
+        session.agent_works(30);
+        let unrelated = session.file.replace("lib.rs", "notes.md");
+        session.you_review(40 * MINUTE, &unrelated);
+        assert_eq!(session.totals(&Policy::diminishing()).allowance_ms, 0);
+    }
+
+    #[test]
+    fn waiting_at_a_permission_prompt_is_not_agent_runtime() {
+        let session = Session::new();
+        session.claude(0, "UserPromptSubmit", json!({"prompt": "run it"}));
+        let call = json!({"tool_name": "Bash", "tool_use_id": "u",
+            "tool_input": {"command": "./deploy.sh"}});
+        session.claude(MINUTE, "PreToolUse", call.clone());
+        session.claude(MINUTE, "PermissionRequest", call.clone());
+        // Allowed three hours later.
+        session.claude(181 * MINUTE, "PostToolUse", call);
+        session.claude(182 * MINUTE, "Stop", json!({}));
+        let wall = session.totals(&Policy::strict()).agent_wall_ms;
+        assert_eq!(wall, 2 * MINUTE);
+    }
+
+    #[test]
+    fn a_prompt_nobody_was_there_to_type_is_not_yours() {
+        let session = Session::new();
+        let mut payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s",
+            "cwd": session.folder.join("home/app"), "prompt": "nightly run"});
+        assert!(is_prompt("claude", &payload));
+        hook(&session.store, "claude", &payload, Some(10 * MINUTE), START).unwrap();
+        assert_eq!(session.totals(&Policy::strict()).credit_ms, 0);
+        // Typed a moment ago.
+        payload["session_id"] = json!("t");
+        hook(&session.store, "claude", &payload, Some(0), START + MINUTE).unwrap();
+        assert!(session.totals(&Policy::strict()).credit_ms > 0);
+    }
+
+    #[test]
+    fn a_focused_editor_counts_only_with_input_that_is_proven() {
+        let here = |idle_ms, proves_input| {
+            Some(Reading {
+                idle_ms,
+                proves_input,
+            })
+        };
+        let credit = |route: &str, reading: Option<Reading>| {
+            let session = Session::new();
+            let body = json!({ "file": session.file });
+            // Ten minutes of the extension reporting every 10 s.
+            for i in 0..60 {
+                editor(
+                    &session.store,
+                    route,
+                    &body,
+                    reading,
+                    START + i * 10 * SECOND,
+                )
+                .unwrap();
+            }
+            session.totals(&Policy::strict()).credit_ms
+        };
+        // No reading, an unproven one, or input long ago: focus and scrolling earn nothing.
+        for reading in [None, here(0, false), here(5 * MINUTE, true)] {
+            assert_eq!(credit("presence", reading), 0);
+            assert_eq!(credit("viewport", reading), 0);
+        }
+        assert!(credit("presence", here(500, true)) > 9 * MINUTE);
+        assert!(credit("viewport", here(500, true)) > 9 * MINUTE);
+        // Input 10 s ago shows presence, but not that this scroll was yours.
+        assert!(credit("presence", here(10 * SECOND, true)) > 9 * MINUTE);
+        assert_eq!(credit("viewport", here(10 * SECOND, true)), 0);
+    }
+
+    #[test]
+    fn one_input_seen_by_several_samples_is_stored_once() {
+        let session = Session::new();
+        let body = json!({ "file": session.file });
+        // One keypress, then three samples as it ages.
+        for i in 0..3 {
+            let reading = Some(Reading {
+                idle_ms: i * 10 * SECOND + 500,
+                proves_input: true,
+            });
+            let at = START + i * 10 * SECOND;
+            editor(&session.store, "presence", &body, reading, at).unwrap();
+        }
+        let spans: i64 = session
+            .store
+            .db
+            .query_row(
+                "SELECT count(*) FROM events WHERE event_type = 'human.activity.span'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(spans, 1);
+    }
+
+    #[test]
+    fn a_denied_permission_prompt_leaves_no_tool_running() {
+        let session = Session::new();
+        session.claude(0, "UserPromptSubmit", json!({"prompt": "run it"}));
+        let call = json!({"tool_name": "Bash", "tool_use_id": "u",
+            "tool_input": {"command": "./deploy.sh"}});
+        session.claude(MINUTE, "PreToolUse", call.clone());
+        // PermissionRequest carries no tool_use_id.
+        let mut asking = call;
+        asking.as_object_mut().unwrap().remove("tool_use_id");
+        session.claude(MINUTE, "PermissionRequest", asking);
+        session.claude(2 * MINUTE, "Stop", json!({}));
+        let open: i64 = session
+            .store
+            .db
+            .query_row(
+                "SELECT sum(CASE event_type WHEN 'agent.tool.start' THEN 1 WHEN 'agent.tool.end' THEN -1 END)
+                 FROM events",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(open, 0);
+    }
+
+    #[test]
+    fn a_prompt_sent_over_and_over_stops_counting_as_you() {
+        let session = Session::new();
+        for i in 0..60 {
+            session.claude(
+                i * MINUTE,
+                "UserPromptSubmit",
+                json!({"prompt": "check the build"}),
+            );
+            session.claude(i * MINUTE + 10 * SECOND, "Stop", json!({}));
+        }
+        // The first two bridge into about a minute and a half; the other 58 add nothing.
+        let credit = session.totals(&Policy::strict()).credit_ms;
+        assert!(credit <= 2 * MINUTE, "{credit}");
+    }
+
+    #[test]
+    fn a_run_that_went_silent_is_closed_where_it_was_last_heard() {
+        let session = Session::new();
+        session.claude(0, "UserPromptSubmit", json!({"prompt": "one"}));
+        session.tool(MINUTE, "Read");
+        // Interrupted without a Stop; the next prompt comes two hours later.
+        session.claude(121 * MINUTE, "UserPromptSubmit", json!({"prompt": "two"}));
+        session.claude(122 * MINUTE, "Stop", json!({}));
+        let wall = session.totals(&Policy::strict()).agent_wall_ms;
+        assert_eq!(wall, MINUTE + 5 * SECOND + MINUTE);
+    }
+}

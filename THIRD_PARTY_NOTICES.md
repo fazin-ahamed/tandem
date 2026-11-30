@@ -13,6 +13,8 @@ Tandem's own code is released under the [GNU AGPLv3](LICENSE). The files below c
 
 The dashboard also builds with these packages, each under its own license: Svelte and SvelteKit (MIT), [Bits UI](https://github.com/huntabyte/bits-ui) (MIT, Hunter Johnston), [Lucide](https://lucide.dev) (ISC), [TanStack Query](https://tanstack.com/query) (MIT), [openapi-fetch](https://github.com/openapi-ts/openapi-typescript) (MIT) and [Tailwind CSS](https://tailwindcss.com) (MIT).
 
+The Rust recorder builds [SQLite](https://sqlite.org) (public domain) into its binary through [rusqlite](https://github.com/rusqlite/rusqlite) (MIT). On Linux it reads idle time through [wayland-rs](https://github.com/Smithay/wayland-rs) (MIT) and [x11rb](https://github.com/psychon/x11rb) (MIT or Apache-2.0).
+
 ## BoardUI (MIT)
 
 ```text

@@ -28,7 +28,7 @@ pub struct Edges {
     pub edges: String,
 }
 
-fn buckets(edges: &str) -> Result<Vec<Span>> {
+pub(crate) fn buckets(edges: &str) -> Result<Vec<Span>> {
     let invalid = || {
         Problem::bad_request(
             "Give 2 to 63 ascending times in milliseconds, each day at most 26 hours.",

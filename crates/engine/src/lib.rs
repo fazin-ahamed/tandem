@@ -3,6 +3,7 @@
 //! they arrived in. The server and the recorder both use this crate, so there is one implementation of the rules.
 
 pub mod credit;
+pub mod loops;
 pub mod policy;
 pub mod reason;
 pub mod reconstruct;

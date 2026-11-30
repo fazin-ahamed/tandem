@@ -11,6 +11,7 @@ pub mod journal;
 pub mod limits;
 pub mod oauth;
 pub mod overview;
+pub mod problems;
 pub mod reconcile;
 pub mod retention;
 pub mod stream;
@@ -151,6 +152,7 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(oauth::revoke_grant))
         .routes(routes!(stream::stream))
         .routes(routes!(overview::overview))
+        .routes(routes!(problems::problem_loops))
         .routes(routes!(compat::create_key))
         .routes(routes!(compat::heartbeat))
         .routes(routes!(compat::bulk))

@@ -1,0 +1,1352 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `tandem setup`: put the recorder somewhere stable, start it, and connect every supported tool found here.
+//!
+//! It only adds entries it can later recognise and remove, backs up a file before the first change, never
+//! rewrites a file it cannot parse, and never approves its own hooks in a harness that asks you to trust them.
+
+use crate::autostart;
+use crate::json::Json;
+use crate::local::{DEFAULT_PORT, Keys};
+use crate::report;
+use crate::store::Store;
+use crate::{now_ms, write_private};
+use anyhow::{Context as _, Result, bail};
+use std::collections::BTreeSet;
+use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// Marks a file as Tandem's from first byte to last. The Python recorder uses the same words.
+const OURS: &str = "Managed by tandem setup";
+const INSTALLED: &str = ".installed-by-tandem-setup";
+const BEGIN: &str = "# tandem setup (begin)";
+const END: &str = "# tandem setup (end)";
+const EXTENSION_ID: &str = "tandem.tandem-recorder";
+const EXTENSION: &[u8] = include_bytes!("../../../poc/vscode/tandem-recorder.vsix");
+const PI_PLUGIN: &str = include_str!("../../../poc/adapters/tandem.ts");
+const OPENCODE_PLUGIN: &str = include_str!("../../../poc/adapters/opencode.js");
+const AMP_PLUGIN: &str = include_str!("../../../poc/adapters/amp.ts");
+const CLAUDE_TURNS: [&str; 3] = ["UserPromptSubmit", "Stop", "SessionEnd"];
+/// Reported in the background, so the agent never waits for Tandem.
+const CLAUDE_TOOLS: [&str; 4] = [
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionRequest",
+];
+
+pub struct Context {
+    pub home: PathBuf,
+    /// Where setup keeps the program, your journal and backups.
+    pub data: PathBuf,
+    pub state: PathBuf,
+    pub port: u16,
+    pub wakatime_key: String,
+    pub also_wakatime: bool,
+    backed_up: BTreeSet<PathBuf>,
+}
+
+/// Setup leaves the file alone and tells the person what to do instead.
+#[derive(Debug)]
+struct Manual(String);
+
+impl std::fmt::Display for Manual {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Manual {}
+
+fn manual<T>(message: String) -> Result<T> {
+    Err(Manual(message).into())
+}
+
+fn variable(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+impl Context {
+    pub fn new(home: PathBuf, data: PathBuf, state: PathBuf) -> Self {
+        Context {
+            home,
+            data,
+            state,
+            port: DEFAULT_PORT,
+            wakatime_key: String::new(),
+            also_wakatime: false,
+            backed_up: BTreeSet::new(),
+        }
+    }
+
+    fn folder(&self, name: Option<&str>, default: &str) -> PathBuf {
+        name.and_then(variable)
+            .unwrap_or_else(|| self.home.join(default))
+    }
+
+    fn config_home(&self) -> PathBuf {
+        variable("XDG_CONFIG_HOME")
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| self.home.join(".config"))
+    }
+
+    pub fn program(&self) -> PathBuf {
+        self.data.join("bin").join(if cfg!(windows) {
+            "tandem.exe"
+        } else {
+            "tandem"
+        })
+    }
+
+    fn hook_argv(&self, source: &str) -> Vec<String> {
+        [
+            &self.program().to_string_lossy(),
+            "--state",
+            &self.state.to_string_lossy(),
+            "hook",
+            source,
+            "--managed",
+        ]
+        .map(str::to_owned)
+        .into()
+    }
+
+    /// The command line a harness runs. It always succeeds: if the program is ever removed, a failing hook must
+    /// not block a prompt.
+    fn hook_command(&self, source: &str) -> String {
+        format!("{} || exit 0", command_line(&self.hook_argv(source)))
+    }
+
+    fn short(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.home) {
+            Ok(inside) => format!("~/{}", inside.display()),
+            Err(_) => path.display().to_string(),
+        }
+    }
+}
+
+pub fn command_line(argv: &[String]) -> String {
+    let plain = |a: &str| {
+        !a.is_empty()
+            && a.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./:\\=".contains(c))
+    };
+    argv.iter()
+        .map(|a| {
+            if cfg!(windows) {
+                if plain(a) {
+                    a.clone()
+                } else {
+                    format!("\"{}\"", a.replace('"', "\\\""))
+                }
+            } else if plain(a) && !a.contains('\\') {
+                a.clone()
+            } else {
+                format!("'{}'", a.replace('\'', "'\"'\"'"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn marker(source: &str) -> String {
+    format!("hook {source} --managed")
+}
+
+fn read(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("could not read {}", path.display())),
+    }
+}
+
+/// Backs up once, then replaces the file atomically. A linked dotfile stays a link and keeps its permissions.
+fn write(ctx: &mut Context, path: &Path, text: &str) -> Result<()> {
+    let target = if path.is_symlink() {
+        path.canonicalize()?
+    } else {
+        path.to_owned()
+    };
+    let previous = read(&target)?;
+    if previous.as_deref() == Some(text) {
+        return Ok(());
+    }
+    let permissions = previous
+        .is_some()
+        .then(|| target.metadata().map(|m| m.permissions()))
+        .transpose()?;
+    if let Some(previous) = &previous {
+        if !ctx.backed_up.contains(&target) {
+            let folder = ctx.data.join("backups");
+            std::fs::create_dir_all(&folder)?;
+            let parent = target
+                .parent()
+                .and_then(Path::file_name)
+                .map(|n| n.to_string_lossy().trim_start_matches('.').to_owned())
+                .unwrap_or_default();
+            let name = target.file_name().unwrap_or_default().to_string_lossy();
+            write_private(
+                &folder.join(format!("{}-{parent}-{name}", now_ms())),
+                previous,
+            )?;
+            ctx.backed_up.insert(target.clone());
+        }
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    write_private(&target, text)?;
+    if let Some(permissions) = permissions {
+        std::fs::set_permissions(&target, permissions)?;
+    }
+    Ok(())
+}
+
+/// Removes the marked block a YAML or INI file got.
+fn remove_blocks(text: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    let mut lines = text.split_inclusive('\n');
+    for line in lines.by_ref() {
+        match line.trim_end() {
+            l if l == BEGIN => inside = true,
+            l if l == END && inside => inside = false,
+            _ if inside => {}
+            _ => out.push_str(line),
+        }
+    }
+    // An unfinished block is left as it was.
+    if inside { text.to_owned() } else { out }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Style {
+    /// `{type, command, timeout}` inside a `{hooks: [..]}` group, as Claude Code does it.
+    Claude,
+    Codex,
+    Cursor,
+    Gemini,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    /// Command hooks merged into a harness's JSON settings.
+    Hooks(Style),
+    /// A plugin or hook file that is Tandem's alone.
+    Plugin,
+    Hermes,
+    VsCode,
+    WakaTime,
+}
+
+pub struct Tool {
+    pub name: &'static str,
+    pub label: &'static str,
+    /// The source its events carry.
+    pub source: &'static str,
+    kind: Kind,
+}
+
+const fn tool(name: &'static str, label: &'static str, kind: Kind) -> Tool {
+    Tool {
+        name,
+        label,
+        source: name,
+        kind,
+    }
+}
+
+const fn editor(command: &'static str, label: &'static str) -> Tool {
+    Tool {
+        name: command,
+        label,
+        source: "vscode",
+        kind: Kind::VsCode,
+    }
+}
+
+pub const TOOLS: [Tool; 23] = [
+    tool(
+        "claude",
+        "Claude Code (also in T3 Code)",
+        Kind::Hooks(Style::Claude),
+    ),
+    tool(
+        "codex",
+        "Codex (also in T3 Code)",
+        Kind::Hooks(Style::Codex),
+    ),
+    tool("omp", "oh-my-pi (omp)", Kind::Plugin),
+    tool("pi", "pi", Kind::Plugin),
+    tool("opencode", "opencode", Kind::Plugin),
+    tool("copilot", "GitHub Copilot CLI", Kind::Plugin),
+    tool("cursor", "Cursor agent", Kind::Hooks(Style::Cursor)),
+    tool("gemini", "Gemini CLI", Kind::Hooks(Style::Gemini)),
+    tool(
+        "droid",
+        "Factory Droid (untested)",
+        Kind::Hooks(Style::Claude),
+    ),
+    tool("qwen", "Qwen Code (untested)", Kind::Hooks(Style::Claude)),
+    tool("kilo", "Kilo CLI (untested)", Kind::Plugin),
+    tool("amp", "Amp (untested)", Kind::Plugin),
+    tool("hermes", "Hermes Agent", Kind::Hermes),
+    editor("code", "VS Code"),
+    editor("code-insiders", "VS Code Insiders"),
+    editor("codium", "VSCodium"),
+    Tool {
+        name: "cursor-editor",
+        label: "Cursor editor",
+        source: "vscode",
+        kind: Kind::VsCode,
+    },
+    editor("windsurf", "Windsurf"),
+    editor("antigravity", "Antigravity"),
+    editor("trae", "Trae"),
+    editor("kiro", "Kiro"),
+    editor("positron", "Positron"),
+    tool(
+        "wakatime",
+        "Other editors, through WakaTime plugins",
+        Kind::WakaTime,
+    ),
+];
+
+fn on_path(command: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    let extensions: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
+    std::env::split_paths(&paths).find_map(|folder| {
+        extensions
+            .iter()
+            .map(|e| folder.join(format!("{command}{e}")))
+            .find(|p| p.is_file())
+    })
+}
+
+impl Tool {
+    /// The editor's command-line name.
+    fn editor_command(&self) -> &str {
+        if self.name == "cursor-editor" {
+            "cursor"
+        } else {
+            self.name
+        }
+    }
+
+    fn opencode_folder(ctx: &Context) -> PathBuf {
+        variable("OPENCODE_CONFIG_DIR").unwrap_or_else(|| ctx.config_home().join("opencode"))
+    }
+
+    pub fn detect(&self, ctx: &Context) -> bool {
+        let (commands, folders): (&[&str], Vec<PathBuf>) = match self.name {
+            "claude" => (&["claude"], vec![ctx.home.join(".claude")]),
+            "codex" => (&["codex"], vec![ctx.home.join(".codex")]),
+            "omp" => (&["omp"], vec![ctx.home.join(".omp")]),
+            "pi" => (&["pi"], vec![ctx.home.join(".pi/agent")]),
+            "opencode" => (
+                &["opencode"],
+                vec![Self::opencode_folder(ctx), ctx.home.join(".opencode")],
+            ),
+            "copilot" => (&["copilot"], vec![ctx.home.join(".copilot")]),
+            "cursor" => (&["cursor-agent", "cursor"], vec![ctx.home.join(".cursor")]),
+            "gemini" => (&["gemini"], vec![]),
+            "droid" => (&["droid"], vec![ctx.home.join(".factory")]),
+            "qwen" => (&["qwen"], vec![ctx.home.join(".qwen")]),
+            "kilo" => (&["kilo", "kilocode"], vec![ctx.config_home().join("kilo")]),
+            "amp" => (&["amp"], vec![ctx.config_home().join("amp")]),
+            "hermes" => (&["hermes"], vec![]),
+            "wakatime" => return true,
+            _ => return on_path(self.editor_command()).is_some(),
+        };
+        commands.iter().any(|c| on_path(c).is_some()) || folders.iter().any(|f| f.is_dir())
+    }
+
+    /// The settings file or plugin files this tool's connection lives in.
+    fn files(&self, ctx: &Context) -> Vec<PathBuf> {
+        match self.name {
+            "claude" => vec![
+                ctx.folder(Some("CLAUDE_CONFIG_DIR"), ".claude")
+                    .join("settings.json"),
+            ],
+            "codex" => vec![ctx.folder(Some("CODEX_HOME"), ".codex").join("hooks.json")],
+            "cursor" => vec![ctx.home.join(".cursor/hooks.json")],
+            "gemini" => vec![ctx.home.join(".gemini/settings.json")],
+            "droid" => vec![ctx.home.join(".factory/settings.json")],
+            "qwen" => vec![ctx.home.join(".qwen/settings.json")],
+            "omp" => {
+                let root = ctx
+                    .home
+                    .join(variable("PI_CONFIG_DIR").unwrap_or_else(|| PathBuf::from(".omp")));
+                let mut agents = vec![root.join("agent")];
+                let mut profiles: Vec<PathBuf> = std::fs::read_dir(root.join("profiles"))
+                    .map(|entries| entries.flatten().map(|e| e.path()).collect())
+                    .unwrap_or_default();
+                profiles.sort();
+                agents.extend(
+                    profiles
+                        .iter()
+                        .filter(|p| p.is_dir())
+                        .map(|p| p.join("agent")),
+                );
+                agents
+                    .into_iter()
+                    .map(|a| a.join("extensions/tandem.ts"))
+                    .collect()
+            }
+            "pi" => vec![
+                variable("PI_CODING_AGENT_DIR")
+                    .unwrap_or_else(|| ctx.home.join(".pi/agent"))
+                    .join("extensions/tandem.ts"),
+            ],
+            "opencode" => vec![Self::opencode_folder(ctx).join("plugins/tandem.js")],
+            "copilot" => vec![
+                ctx.folder(Some("COPILOT_HOME"), ".copilot")
+                    .join("hooks/tandem.json"),
+            ],
+            "kilo" => vec![ctx.config_home().join("kilo/plugin/tandem.js")],
+            "amp" => vec![ctx.config_home().join("amp/plugins/tandem.ts")],
+            "hermes" => vec![
+                ctx.folder(Some("HERMES_HOME"), ".hermes")
+                    .join("config.yaml"),
+            ],
+            "wakatime" => vec![wakatime_file(ctx)],
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn describe(&self, ctx: &Context) -> String {
+        let names = || {
+            self.files(ctx)
+                .iter()
+                .map(|p| ctx.short(p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match self.kind {
+            Kind::Hooks(_) | Kind::Hermes => format!("add hooks to {}", names()),
+            Kind::Plugin => format!("add {}", names()),
+            Kind::VsCode => "install the Tandem extension, which connects by itself".into(),
+            Kind::WakaTime => match read(&wakatime_file(ctx)).ok().flatten() {
+                None => format!(
+                    "create {} so any WakaTime plugin reports to Tandem",
+                    names()
+                ),
+                Some(t) if t.starts_with(&format!("# {OURS}")) => format!("update {}", names()),
+                Some(_) if ctx.also_wakatime => {
+                    format!("add Tandem as a second destination in {}", names())
+                }
+                Some(_) => format!(
+                    "leave your WakaTime or Hackatime settings in {} as they are",
+                    names()
+                ),
+            },
+        }
+    }
+
+    pub fn installed(&self, ctx: &Context) -> bool {
+        let contains = |needle: &str| {
+            self.files(ctx)
+                .iter()
+                .any(|p| read(p).ok().flatten().is_some_and(|t| t.contains(needle)))
+        };
+        match self.kind {
+            Kind::Hooks(_) => contains(&marker(self.name)),
+            Kind::Plugin => contains(OURS),
+            Kind::Hermes => contains(BEGIN),
+            Kind::WakaTime => contains(BEGIN) || contains(&format!("# {OURS}")),
+            Kind::VsCode => self.run_editor(&["--list-extensions"]).is_ok_and(|out| {
+                out.to_lowercase()
+                    .split_whitespace()
+                    .any(|l| l == EXTENSION_ID)
+            }),
+        }
+    }
+
+    fn run_editor(&self, arguments: &[&str]) -> Result<String> {
+        let Some(program) = on_path(self.editor_command()) else {
+            return manual(format!(
+                "the {} command is not on your PATH",
+                self.editor_command()
+            ));
+        };
+        let done = Command::new(program)
+            .args(arguments)
+            .stdin(Stdio::null())
+            .output()?;
+        if !done.status.success() {
+            let text = String::from_utf8_lossy(if done.stderr.is_empty() {
+                &done.stdout
+            } else {
+                &done.stderr
+            });
+            bail!(
+                "{}",
+                text.trim()
+                    .lines()
+                    .last()
+                    .unwrap_or("the editor command failed")
+            );
+        }
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
+    /// Connects the tool and returns anything the person still has to do.
+    fn install(&self, ctx: &mut Context) -> Result<String> {
+        match self.kind {
+            Kind::Hooks(style) => self.install_hooks(ctx, style),
+            Kind::Plugin => {
+                let content = self.plugin(ctx);
+                for path in self.files(ctx) {
+                    if read(&path)?.is_some_and(|t| !t.contains(OURS)) {
+                        return manual(format!(
+                            "{} already exists and is not Tandem's, so it was left alone",
+                            ctx.short(&path)
+                        ));
+                    }
+                    write(ctx, &path, &content)?;
+                }
+                Ok(if self.name == "opencode" {
+                    "Before loading any plugin, opencode downloads its plugin library from npm. Offline, each \
+                     start can wait about a minute for that."
+                        .into()
+                } else {
+                    String::new()
+                })
+            }
+            Kind::Hermes => self.install_hermes(ctx),
+            Kind::VsCode => {
+                let package = ctx.data.join("tandem-recorder.vsix");
+                std::fs::create_dir_all(&ctx.data)?;
+                std::fs::write(&package, EXTENSION)?;
+                self.run_editor(&["--install-extension", &package.to_string_lossy(), "--force"])?;
+                Ok(String::new())
+            }
+            Kind::WakaTime => install_wakatime(ctx),
+        }
+    }
+
+    fn plugin(&self, ctx: &Context) -> String {
+        if self.name == "copilot" {
+            let handler = Json::object([
+                ("type", Json::text("command")),
+                ("command", Json::text(ctx.hook_command(self.name))),
+                ("timeoutSec", Json::Number(10.into())),
+            ]);
+            let hooks = CLAUDE_TURNS.map(|e| (e.to_owned(), Json::Array(vec![handler.clone()])));
+            return Json::object([
+                ("description", Json::text(OURS)),
+                ("version", Json::Number(1.into())),
+                ("hooks", Json::Object(hooks.into())),
+            ])
+            .pretty("  ");
+        }
+        let template = match self.name {
+            "opencode" | "kilo" => OPENCODE_PLUGIN,
+            "amp" => AMP_PLUGIN,
+            _ => PI_PLUGIN,
+        };
+        let argv = serde_json::to_string(&ctx.hook_argv(self.name)).expect("strings serialize");
+        template.replace("__TANDEM_COMMAND__", &argv)
+    }
+
+    /// The settings file as JSON, with the text it came from.
+    fn load(&self, ctx: &Context, path: &Path) -> Result<(Json, Option<String>)> {
+        let text = read(path)?;
+        let Some(content) = text.as_deref().filter(|t| !t.trim().is_empty()) else {
+            return Ok((Json::Object(Vec::new()), text));
+        };
+        let Ok(data) = serde_json::from_str::<Json>(content) else {
+            return manual(format!(
+                "{} is not plain JSON, so it was left alone",
+                ctx.short(path)
+            ));
+        };
+        let shaped = matches!(data, Json::Object(_))
+            && data.get("hooks").is_none_or(|h| match h {
+                Json::Object(events) => events.iter().all(|e| matches!(e.1, Json::Array(_))),
+                _ => false,
+            });
+        if !shaped {
+            return manual(format!(
+                "{} has an unexpected shape, so it was left alone",
+                ctx.short(path)
+            ));
+        }
+        Ok((data, text))
+    }
+
+    /// Removes only entries that carry our marker. Returns whether there were any.
+    fn strip(&self, data: &mut Json) -> bool {
+        let marker = marker(self.name);
+        let ours = |handler: &Json| {
+            handler
+                .get("command")
+                .and_then(Json::as_str)
+                .is_some_and(|c| c.contains(&marker))
+        };
+        let mut removed = false;
+        let Json::Object(fields) = data else {
+            return false;
+        };
+        let Some((_, Json::Object(events))) = fields.iter_mut().find(|f| f.0 == "hooks") else {
+            return false;
+        };
+        events.retain_mut(|(_, entries)| {
+            let Json::Array(entries) = entries else {
+                return true;
+            };
+            let before = entries.len();
+            let mut touched = false;
+            entries.retain_mut(|entry| {
+                if let Some(Json::Array(handlers)) = entry.get("hooks") {
+                    let kept: Vec<Json> = handlers.iter().filter(|h| !ours(h)).cloned().collect();
+                    if kept.len() == handlers.len() {
+                        return true;
+                    }
+                    touched = true;
+                    if kept.is_empty() {
+                        return false;
+                    }
+                    if let Some(slot) = entry.entry("hooks", Json::Null) {
+                        *slot = Json::Array(kept);
+                    }
+                    true
+                } else if ours(entry) {
+                    touched = true;
+                    false
+                } else {
+                    true
+                }
+            });
+            removed |= touched;
+            // An event is dropped only when removing our entries emptied it.
+            !(touched && entries.is_empty() && before > 0)
+        });
+        let empty = events.is_empty();
+        if removed && empty {
+            data.remove("hooks");
+        }
+        removed
+    }
+
+    fn save(
+        &self,
+        ctx: &mut Context,
+        path: &Path,
+        data: &Json,
+        previous: Option<&str>,
+    ) -> Result<()> {
+        // Keep the file's own indentation.
+        let indent = previous
+            .and_then(|t| {
+                t.lines().find_map(|l| {
+                    let spaces = l.len() - l.trim_start_matches([' ', '\t']).len();
+                    (spaces > 0 && !l.trim().is_empty()).then(|| &l[..spaces])
+                })
+            })
+            .unwrap_or("  ");
+        write(ctx, path, &data.pretty(indent))
+    }
+
+    fn install_hooks(&self, ctx: &mut Context, style: Style) -> Result<String> {
+        let path = self.files(ctx).remove(0);
+        let (mut data, previous) = self.load(ctx, &path)?;
+        let before = data.clone();
+        self.strip(&mut data);
+        let command = Json::text(ctx.hook_command(self.name));
+        let number = |n: u32| Json::Number(n.into());
+        let handler = match style {
+            Style::Claude => Json::object([
+                ("type", Json::text("command")),
+                ("command", command),
+                ("timeout", number(10)),
+            ]),
+            // Codex caps SessionEnd and Interrupt hooks at 3 seconds and warns about anything longer.
+            Style::Codex => Json::object([
+                ("type", Json::text("command")),
+                ("command", command),
+                ("timeout", number(3)),
+            ]),
+            Style::Cursor => Json::object([("command", command)]),
+            Style::Gemini => Json::object([
+                ("name", Json::text("tandem")),
+                ("type", Json::text("command")),
+                ("command", command),
+                ("timeout", number(10_000)),
+            ]),
+        };
+        let events: &[&str] = match style {
+            Style::Claude => &CLAUDE_TURNS,
+            Style::Codex => &["UserPromptSubmit", "Stop", "SessionEnd", "Interrupt"],
+            Style::Cursor => &["beforeSubmitPrompt", "stop"],
+            Style::Gemini => &["BeforeAgent", "AfterAgent", "SessionEnd"],
+        };
+        let hooks = data
+            .entry("hooks", Json::Object(Vec::new()))
+            .context("settings are an object")?;
+        let mut add = |event: &str, entry: Json| {
+            if let Some(Json::Array(list)) = hooks.entry(event, Json::Array(Vec::new())) {
+                list.push(entry);
+            }
+        };
+        let group = |handler: Json| Json::object([("hooks", Json::Array(vec![handler]))]);
+        for event in events {
+            // Cursor lists handlers directly; the others group them.
+            let entry = if style == Style::Cursor {
+                handler.clone()
+            } else {
+                group(handler.clone())
+            };
+            add(event, entry);
+        }
+        if self.name == "claude" {
+            // A turn that ends on an API error reports this instead of Stop.
+            add("StopFailure", group(handler.clone()));
+            let mut background = handler.clone();
+            if let Json::Object(fields) = &mut background {
+                fields.push(("async".into(), Json::Bool(true)));
+            }
+            for event in CLAUDE_TOOLS {
+                add(
+                    event,
+                    Json::object([
+                        ("matcher", Json::text("*")),
+                        ("hooks", Json::Array(vec![background.clone()])),
+                    ]),
+                );
+            }
+        }
+        if style == Style::Cursor {
+            data.entry("version", Json::Number(1.into()));
+        }
+        if data != before {
+            self.save(ctx, &path, &data, previous.as_deref())?;
+        }
+        if data.get("disableAllHooks") == Some(&Json::Bool(true)) {
+            return Ok(format!(
+                "{} turns off all hooks (disableAllHooks), so nothing reports until that changes.",
+                ctx.short(&path)
+            ));
+        }
+        Ok(match self.name {
+            "claude" => "Restart open Claude Code sessions so they pick up the hooks.".into(),
+            "codex" => "One step left: open Codex, run /hooks and approve the Tandem hooks. Codex skips new \
+                        hooks until you do."
+                .into(),
+            _ => String::new(),
+        })
+    }
+
+    fn hermes_block(&self, ctx: &Context) -> String {
+        let command = command_line(&ctx.hook_argv(self.name)).replace('\'', "''");
+        let mut lines = vec![BEGIN.to_owned(), "hooks:".to_owned()];
+        for event in ["pre_llm_call", "post_llm_call", "on_session_end"] {
+            lines.push(format!("  {event}:"));
+            lines.push(format!("    - command: '{command}'"));
+            lines.push("      timeout: 10".to_owned());
+        }
+        lines.push(END.to_owned());
+        lines.join("\n") + "\n"
+    }
+
+    /// Hermes reads hooks from YAML. Rather than rewrite YAML, setup appends its own marked block.
+    fn install_hermes(&self, ctx: &mut Context) -> Result<String> {
+        let path = self.files(ctx).remove(0);
+        let mut text = remove_blocks(&read(&path)?.unwrap_or_default());
+        if text.lines().any(|l| {
+            l.strip_prefix("hooks")
+                .is_some_and(|r| r.trim_start().starts_with(':'))
+        }) {
+            return manual(format!(
+                "{} already has a hooks section; add these under it:\n{}",
+                ctx.short(&path),
+                self.hermes_block(ctx)
+            ));
+        }
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&self.hermes_block(ctx));
+        write(ctx, &path, &text)?;
+        Ok("Hermes asks you to allow each hook the first time it runs.".into())
+    }
+
+    /// Removes this tool's connection. Returns whether there was one.
+    fn uninstall(&self, ctx: &mut Context) -> Result<bool> {
+        match self.kind {
+            Kind::Hooks(_) => {
+                let path = self.files(ctx).remove(0);
+                let (mut data, previous) = match self.load(ctx, &path) {
+                    Ok(found) => found,
+                    Err(error) => {
+                        let ours = read(&path)?.is_some_and(|t| t.contains(&marker(self.name)));
+                        return if ours { Err(error) } else { Ok(false) };
+                    }
+                };
+                if !self.strip(&mut data) {
+                    return Ok(false);
+                }
+                let nothing_left =
+                    matches!(&data, Json::Object(f) if f.iter().all(|f| f.0 == "version"));
+                if nothing_left {
+                    std::fs::remove_file(&path)?;
+                } else {
+                    self.save(ctx, &path, &data, previous.as_deref())?;
+                }
+                Ok(true)
+            }
+            Kind::Plugin => {
+                let mut removed = false;
+                for path in self.files(ctx) {
+                    if read(&path)?.is_some_and(|t| t.contains(OURS)) {
+                        std::fs::remove_file(&path)?;
+                        removed = true;
+                    }
+                }
+                Ok(removed)
+            }
+            Kind::Hermes => {
+                let path = self.files(ctx).remove(0);
+                match read(&path)? {
+                    Some(text) if text.contains(BEGIN) => {
+                        write(ctx, &path, &remove_blocks(&text))?;
+                        Ok(true)
+                    }
+                    _ => Ok(false),
+                }
+            }
+            Kind::WakaTime => {
+                let path = wakatime_file(ctx);
+                match read(&path)? {
+                    Some(text) if text.starts_with(&format!("# {OURS}")) => {
+                        std::fs::remove_file(&path)?;
+                        Ok(true)
+                    }
+                    Some(text) if text.contains(BEGIN) => {
+                        write(ctx, &path, &remove_blocks(&text))?;
+                        Ok(true)
+                    }
+                    _ => Ok(false),
+                }
+            }
+            Kind::VsCode => {
+                if !self.installed(ctx) {
+                    return Ok(false);
+                }
+                self.run_editor(&["--uninstall-extension", EXTENSION_ID])?;
+                Ok(true)
+            }
+        }
+    }
+}
+
+/// Every WakaTime plugin (JetBrains, Vim, Neovim, Sublime, Zed, Emacs and more) reads this one file.
+fn wakatime_file(ctx: &Context) -> PathBuf {
+    if let Some(folder) = variable("WAKATIME_HOME") {
+        return folder.join(".wakatime.cfg");
+    }
+    let standard = ctx.home.join(".wakatime.cfg");
+    let xdg = ctx.config_home().join("wakatime/wakatime.cfg");
+    if xdg.is_file() && !standard.exists() {
+        xdg
+    } else {
+        standard
+    }
+}
+
+fn install_wakatime(ctx: &mut Context) -> Result<String> {
+    let path = wakatime_file(ctx);
+    let url = format!("http://127.0.0.1:{}/api/v1", ctx.port);
+    let key = ctx.wakatime_key.clone();
+    let text = read(&path)?;
+    if text
+        .as_deref()
+        .is_none_or(|t| t.starts_with(&format!("# {OURS}")))
+    {
+        write(
+            ctx,
+            &path,
+            &format!(
+                "# {OURS}\n[settings]\napi_url = {url}\napi_key = {key}\nsync_ai_disabled = true\n"
+            ),
+        )?;
+        return Ok("Install any WakaTime editor plugin and it reports to Tandem.".into());
+    }
+    let mut text = text.unwrap_or_default();
+    if !ctx.also_wakatime && !text.contains(BEGIN) {
+        return manual(
+            "kept as it is, so WakaTime or Hackatime keeps working. To also send editor activity to Tandem, run \
+             setup with --also-wakatime (VS Code does not need it)"
+                .into(),
+        );
+    }
+    text = remove_blocks(&text);
+    let entry = format!(".* = {url}|{key}");
+    let mut lines: Vec<&str> = text.lines().collect();
+    match lines.iter().position(|l| l.trim_end() == "[api_urls]") {
+        Some(at) => {
+            let catch_all = lines[at + 1..]
+                .iter()
+                .take_while(|l| !l.starts_with('['))
+                .any(|l| {
+                    l.trim_start()
+                        .strip_prefix(".*")
+                        .is_some_and(|r| r.trim_start().starts_with('='))
+                });
+            if catch_all {
+                return manual(
+                    "your [api_urls] section already sends everything somewhere else, so it was left alone".into(),
+                );
+            }
+            lines.splice(at + 1..at + 1, [BEGIN, entry.as_str(), END]);
+        }
+        None => lines.extend([BEGIN, "[api_urls]", entry.as_str(), END]),
+    }
+    let text = lines.join("\n") + "\n";
+    write(ctx, &path, &text)?;
+    // wakatime-cli sends to destinations one at a time and stops at the first failure.
+    Ok("While the Tandem recorder is stopped, WakaTime holds back your other uploads until it runs again.".into())
+}
+
+// The recorder itself.
+
+async fn admin(
+    key: &str,
+    port: u16,
+    method: reqwest::Method,
+    path: &str,
+) -> Option<reqwest::Response> {
+    let client = crate::upload::client().ok()?;
+    let response = client
+        .request(method, format!("http://127.0.0.1:{port}{path}"))
+        .bearer_auth(key)
+        .timeout(Duration::from_secs(40))
+        .send()
+        .await
+        .ok()?;
+    Some(response)
+}
+
+/// The port and admin key of the recorder serving this journal.
+fn recorder(ctx: &Context) -> Option<(u16, String)> {
+    let store = Store::open(&ctx.state, &ctx.home).ok()?;
+    // The daemon writes its port beside the extension's key.
+    let code = std::fs::read_to_string(ctx.state.join("editor.code")).ok()?;
+    let port = code.split(':').next()?.parse().ok()?;
+    Some((port, Keys::of(&store).admin))
+}
+
+pub async fn alive(ctx: &Context) -> bool {
+    let Some((port, key)) = recorder(ctx) else {
+        return false;
+    };
+    admin(&key, port, reqwest::Method::GET, "/admin/health")
+        .await
+        .is_some_and(|r| r.status().is_success())
+}
+
+/// Asks the running recorder to upload now. `None` when none is running.
+pub async fn ask_to_sync(ctx: &Context) -> Option<Result<u64>> {
+    if !alive(ctx).await {
+        return None;
+    }
+    let (port, key) = recorder(ctx)?;
+    let response = admin(&key, port, reqwest::Method::POST, "/admin/sync").await?;
+    let value: serde_json::Value = match response.bytes().await {
+        Ok(body) => serde_json::from_slice(&body).unwrap_or_default(),
+        Err(error) => return Some(Err(error.into())),
+    };
+    Some(match value["error"].as_str() {
+        Some(error) => Err(anyhow::anyhow!("{error}")),
+        None => Ok(value["sent"].as_u64().unwrap_or(0)),
+    })
+}
+
+/// What the running recorder says about its idle reading.
+async fn idle_status(ctx: &Context) -> Option<String> {
+    let (port, key) = recorder(ctx)?;
+    let response = admin(&key, port, reqwest::Method::GET, "/admin/idle").await?;
+    let value: serde_json::Value = serde_json::from_slice(&response.bytes().await.ok()?).ok()?;
+    Some(match value["source"].as_str() {
+        Some(source) => format!("on ({source})"),
+        None => format!(
+            "not available: {}. Unmarked automated prompts are harder to spot, and scrolling isn't counted",
+            value["unavailable"].as_str().unwrap_or("no reading")
+        ),
+    })
+}
+
+/// Stops only a recorder that proves it serves this journal.
+async fn stop(ctx: &Context) -> bool {
+    if !alive(ctx).await {
+        return true;
+    }
+    if let Some((port, key)) = recorder(ctx) {
+        admin(&key, port, reqwest::Method::POST, "/admin/stop").await;
+    }
+    for _ in 0..50 {
+        if !alive(ctx).await {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    false
+}
+
+async fn start(ctx: &Context) -> Result<bool> {
+    let log = std::fs::File::create(ctx.state.join("recorder.log"))?;
+    let mut command = Command::new(ctx.program());
+    command
+        .arg("--state")
+        .arg(&ctx.state)
+        .arg("daemon")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log);
+    // Its own process group, so closing this terminal doesn't take it along.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0008 | 0x0000_0200);
+    command.spawn()?;
+    for _ in 0..80 {
+        if alive(ctx).await {
+            return Ok(true);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(false)
+}
+
+fn free_port(preferred: u16) -> Result<u16> {
+    std::iter::once(preferred)
+        .chain(DEFAULT_PORT..DEFAULT_PORT + 20)
+        .find(|&port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok())
+        .context("no free local port between 8765 and 8784")
+}
+
+/// Copies this program somewhere stable, so hooks keep working if the download is deleted.
+fn install_program(ctx: &Context) -> Result<()> {
+    let current = std::env::current_exe()?;
+    let target = ctx.program();
+    let folder = target.parent().expect("the program has a folder");
+    std::fs::create_dir_all(folder)?;
+    if target.canonicalize().ok() != current.canonicalize().ok() {
+        let new = target.with_extension("new");
+        std::fs::copy(&current, &new)?;
+        std::fs::rename(&new, &target)?;
+        write_private(&folder.join(INSTALLED), &format!("{OURS}\n"))?;
+    }
+    Ok(())
+}
+
+/// A `tandem` command in `~/.local/bin`, when that folder is on PATH and nothing else owns the name.
+fn launcher(ctx: &Context) -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    let folder = ctx.home.join(".local/bin");
+    if !std::env::split_paths(&std::env::var_os("PATH")?).any(|p| p == folder) {
+        return None;
+    }
+    let path = folder.join("tandem");
+    match read(&path) {
+        Ok(None) if !path.exists() => Some(path),
+        Ok(Some(text)) if text.contains(OURS) => Some(path),
+        _ => None,
+    }
+}
+
+pub struct Options {
+    pub yes: bool,
+    pub dry_run: bool,
+    pub only: Vec<String>,
+    pub skip: Vec<String>,
+    pub auto_projects: bool,
+    pub idle_check: bool,
+}
+
+fn selected(ctx: &Context, options: &Options) -> Result<Vec<&'static Tool>> {
+    let known: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
+    if let Some(unknown) = options
+        .only
+        .iter()
+        .chain(&options.skip)
+        .find(|n| !known.contains(&n.as_str()))
+    {
+        bail!("unknown tool {unknown}; choose from {}", known.join(", "));
+    }
+    Ok(TOOLS
+        .iter()
+        .filter(|t| {
+            t.detect(ctx)
+                && !options.skip.iter().any(|s| s == t.name)
+                && (options.only.is_empty() || options.only.iter().any(|o| o == t.name))
+        })
+        .collect())
+}
+
+fn confirmed(yes: bool, question: &str) -> Result<bool> {
+    if yes {
+        return Ok(true);
+    }
+    if !std::io::stdin().is_terminal() {
+        println!("Run again with --yes to apply these changes without a prompt.");
+        return Ok(false);
+    }
+    print!("\n{question} [Y/n] ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(
+        answer.trim().to_lowercase().as_str(),
+        "" | "y" | "yes"
+    ))
+}
+
+pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
+    let found = selected(ctx, &options)?;
+    println!("Tandem setup\n");
+    println!(
+        "  recorder   copy to {}, start it now and at every sign-in",
+        ctx.short(&ctx.program())
+    );
+    println!(
+        "  journal    {} (paths stay on this computer)",
+        ctx.short(&ctx.state)
+    );
+    println!(
+        "  projects   {}",
+        if options.auto_projects {
+            "git projects appear by themselves the first time a tool reports from them"
+        } else {
+            "only folders you add with `tandem add`"
+        }
+    );
+    println!(
+        "  idle check {}",
+        if options.idle_check {
+            "reads only how long your keyboard and mouse have been idle"
+        } else {
+            "off, because you work on this machine from another one"
+        }
+    );
+    println!("\nFound on this computer:");
+    for tool in &found {
+        println!("  {:40} {}", tool.label, tool.describe(ctx));
+    }
+    if options.dry_run {
+        println!("\nDry run: nothing was changed.");
+        return Ok(true);
+    }
+    if !confirmed(options.yes, "Go ahead?")? {
+        return Ok(false);
+    }
+
+    // A running recorder keeps its port and program file; stop it so the new copy takes over.
+    if !stop(ctx).await {
+        println!("\n  An older recorder is still running. Stop it, then run setup again.");
+        return Ok(false);
+    }
+    install_program(ctx)?;
+    {
+        let store = Store::open(&ctx.state, &ctx.home)?;
+        let preferred = store
+            .meta("port")?
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(DEFAULT_PORT);
+        ctx.port = free_port(preferred)?;
+        ctx.wakatime_key = Keys::of(&store).wakatime;
+        store.set_meta("port", Some(&ctx.port.to_string()))?;
+        store.set_meta(
+            "auto_projects",
+            Some(if options.auto_projects { "on" } else { "off" }),
+        )?;
+        store.set_meta(
+            "presence_check",
+            Some(if options.idle_check { "on" } else { "off" }),
+        )?;
+    }
+
+    println!();
+    let mut next_steps = Vec::new();
+    for tool in &found {
+        match tool.install(ctx) {
+            Err(error) if error.is::<Manual>() => println!("  [skipped] {}: {error}", tool.label),
+            Err(error) => println!("  [failed]  {}: {error:#}", tool.label),
+            Ok(note) => {
+                println!("  [ok]      {}", tool.label);
+                if !note.is_empty() {
+                    next_steps.push(format!("{}: {note}", tool.label));
+                }
+            }
+        }
+    }
+    if let Some(path) = launcher(ctx) {
+        let argv = command_line(&[ctx.program().to_string_lossy().into_owned()]);
+        write(
+            ctx,
+            &path,
+            &format!("#!/bin/sh\n# {OURS}\nexec {argv} \"$@\"\n"),
+        )?;
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    }
+    if let Err(error) = autostart::set(&ctx.home, &ctx.program(), &ctx.state, true) {
+        println!("  [failed]  start at sign-in: {error:#}");
+    }
+    if !start(ctx).await? {
+        println!(
+            "\nThe recorder did not start. See {}.",
+            ctx.short(&ctx.state.join("recorder.log"))
+        );
+        return Ok(false);
+    }
+    if !next_steps.is_empty() {
+        println!("\nWorth knowing:");
+        for step in next_steps {
+            println!("  - {step}");
+        }
+    }
+    println!("\nDone. Open a git project and work as usual.");
+    let paired = Store::open(&ctx.state, &ctx.home)?
+        .meta("server")?
+        .is_some();
+    if !paired {
+        println!(
+            "To see your time online, get a pairing code under Settings in your dashboard, then run:"
+        );
+        println!("  tandem pair CODE --server https://your-tandem-server");
+    }
+    println!("Check connections any time with: tandem doctor");
+    Ok(true)
+}
+
+pub async fn uninstall(ctx: &mut Context, yes: bool, purge: bool) -> Result<bool> {
+    println!(
+        "This removes Tandem's hooks, plugins, editor extension and sign-in entry, and stops the recorder."
+    );
+    if purge {
+        println!(
+            "It also deletes your journal and backups in {}.",
+            ctx.short(&ctx.data)
+        );
+    }
+    if !confirmed(yes, "Remove Tandem?")? {
+        return Ok(false);
+    }
+    let mut failures = 0;
+    for tool in &TOOLS {
+        match tool.uninstall(ctx) {
+            Ok(true) => println!("  [removed] {}", tool.label),
+            Ok(false) => {}
+            Err(error) => {
+                failures += 1;
+                println!("  [failed]  {}: {error:#}", tool.label);
+            }
+        }
+    }
+    let command = ctx.home.join(".local/bin/tandem");
+    if read(&command)?.is_some_and(|t| t.contains(OURS)) {
+        std::fs::remove_file(&command)?;
+    }
+    if let Err(error) = autostart::set(&ctx.home, &ctx.program(), &ctx.state, false) {
+        failures += 1;
+        println!("  [failed]  sign-in entry: {error:#}");
+    }
+    if !stop(ctx).await {
+        failures += 1;
+        println!("  [failed]  the recorder is still running");
+    }
+    if failures > 0 {
+        return Ok(false);
+    }
+    // Only files setup made are deleted. TANDEM_HOME can point anywhere, so no folder is removed whole.
+    let folder = ctx.data.join("bin");
+    if folder.join(INSTALLED).is_file() {
+        std::fs::remove_file(folder.join(INSTALLED))?;
+        std::fs::remove_file(ctx.program())?;
+        let _ = std::fs::remove_dir(&folder);
+    }
+    let _ = std::fs::remove_file(ctx.data.join("tandem-recorder.vsix"));
+    if purge {
+        for name in [
+            "recorder.sqlite3",
+            "recorder.sqlite3-wal",
+            "recorder.sqlite3-shm",
+            "editor.code",
+            "recorder.log",
+        ] {
+            let _ = std::fs::remove_file(ctx.state.join(name));
+        }
+        let backups = ctx.data.join("backups");
+        for entry in std::fs::read_dir(&backups).into_iter().flatten().flatten() {
+            // Backups are named with the time first.
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.split_once('-').is_some_and(|(time, _)| {
+                time.len() >= 13 && time.bytes().all(|b| b.is_ascii_digit())
+            }) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        for folder in [&backups, &ctx.state, &ctx.data] {
+            // Only empty folders go.
+            let _ = std::fs::remove_dir(folder);
+        }
+        println!("  [removed] journal and backups");
+    } else {
+        println!(
+            "\nYour journal is kept in {}. Use --purge-data to delete it.",
+            ctx.short(&ctx.state)
+        );
+    }
+    Ok(true)
+}
+
+pub async fn doctor(ctx: &Context) -> Result<bool> {
+    let running = alive(ctx).await;
+    println!("Tandem doctor\n");
+    println!(
+        "  recorder   {}",
+        if running {
+            "running"
+        } else {
+            "not running: run `tandem setup` again, or `tandem daemon`"
+        }
+    );
+    let store = Store::open(&ctx.state, &ctx.home)?;
+    crate::print_status(&store)?;
+    if let Some(reading) = idle_status(ctx).await {
+        println!("  idle check {reading}");
+    }
+    println!();
+    for tool in &TOOLS {
+        if !tool.detect(ctx) {
+            continue;
+        }
+        let last: Option<i64> = store.db.query_row(
+            "SELECT max(occurred_at_ms) FROM events WHERE source = ?1",
+            [tool.source],
+            |r| r.get(0),
+        )?;
+        let last = last.map_or_else(
+            || "no reports yet".to_owned(),
+            |at| format!("last report {}", report::ago(at, now_ms())),
+        );
+        let state = if tool.installed(ctx) {
+            "connected"
+        } else {
+            "not connected"
+        };
+        println!("  {:40} {state:14} {last}", tool.label);
+    }
+    Ok(running)
+}

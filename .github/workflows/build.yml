@@ -93,3 +93,46 @@ jobs:
       - run: go vet ./...
         working-directory: server
       - run: docker build -f server/Dockerfile -t tandem-test .
+
+  v3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 2s
+          --health-retries 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo test --locked
+        env:
+          DATABASE_URL: postgres://postgres:fixture@127.0.0.1:5432/postgres
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm build
+        working-directory: apps/dashboard
+      - run: docker build -f deploy/v3/Dockerfile -t tandem-v3-test .
+
+  v3-recorder:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo build --locked -p tandem-recorder
+      - run: cargo test --locked -p tandem-recorder --bin tandem

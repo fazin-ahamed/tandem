@@ -1655,6 +1655,90 @@ async fn the_overview_separates_work_with_your_agent_from_agent_alone(db: PgPool
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn a_failing_check_worked_through_is_shown_only_to_its_owner(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("builder-ten").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Cart").await;
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    // A failure, then two minutes of your editing, then the same check passes.
+    let start = recent(60);
+    let check = |outcome: &str| json!({"outcome": outcome, "tool": "npm test", "target": "t1", "broad": true});
+    let mut batch = vec![
+        events.event(start, "test.result", "unknown", project, check("fail")),
+        events.typing(start + M, 2 * M, project),
+        events.event(
+            start + 2 * M,
+            "artifact.change",
+            "human",
+            project,
+            json!({"category": "source"}),
+        ),
+        events.event(
+            start + 4 * M,
+            "test.result",
+            "unknown",
+            project,
+            check("pass"),
+        ),
+    ];
+    // An ID that arrives twice with different contents is trusted in neither copy.
+    let mut forged = events.event(
+        start + 5 * M,
+        "test.result",
+        "unknown",
+        project,
+        check("fail"),
+    );
+    forged["payload"]["tool"] = json!("tsc");
+    batch.push(forged.clone());
+    forged["payload"]["outcome"] = json!("ran");
+    batch.push(forged);
+    let sent = h
+        .post("/api/v1/events/batch", &device, json!({"events": batch}))
+        .await;
+    assert_eq!(
+        statuses(&sent)[4..],
+        ["accepted", "conflict"],
+        "{}",
+        sent.body
+    );
+    h.drain().await;
+
+    let path = format!(
+        "/api/v1/problem-loops?edges={},{}",
+        recent(120),
+        chrono::Utc::now().timestamp_millis()
+    );
+    let reply = h.get(&path, &member).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let loops = reply.body["loops"].as_array().unwrap();
+    assert_eq!(loops.len(), 1, "{}", reply.body);
+    assert_eq!(loops[0]["tool"], "npm test");
+    assert_eq!(loops[0]["solved"], true);
+    assert_eq!(loops[0]["your_attempts"], 1);
+    assert_eq!(loops[0]["runs"][1]["edits"], 1);
+    assert_eq!(loops[0]["runs"][1]["by"], "you");
+    // Your time inside the loop is what the ledger counted there, never more than the loop lasted.
+    let yours = reply.body["your_seconds"].as_i64().unwrap();
+    assert!((120..=240).contains(&yours), "{}", reply.body);
+    assert_eq!(loops[0]["your_ms"].as_i64().unwrap() / 1000, yours);
+
+    // It changes no figure, and no app or device can read it.
+    let total = h.get(&format!("/api/v1/time?{}", window()), &member).await;
+    assert!(total.body["total_seconds"].as_i64().unwrap() >= yours);
+    let (access, ..) = authorize(&h, &member, "time:read analytics:read", None).await;
+    for auth in [bearer(&access), device] {
+        assert_eq!(h.get(&path, &auth).await.status, 403);
+    }
+    let other = h.sign_in("builder-eleven").await;
+    assert_eq!(h.get(&path, &other).await.body["loops"], json!([]));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn the_dashboard_is_served_beside_the_api(db: PgPool) {
     let dir = std::env::temp_dir().join(format!("tandem-dash-{}", Uuid::new_v4()));
     std::fs::create_dir_all(dir.join("_app/immutable")).unwrap();

@@ -1,0 +1,53 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Problems you worked through: the recorder dashboard's card. A loop shows how a failing check was worked on.
+     It adds no time. -->
+<script lang="ts">
+  import type { Schemas } from '#lib/api/client.ts';
+  import { clockTime, duration, weekdayShort } from '#lib/format.ts';
+  import { loopFacts, loopState, loopSummary, runStory } from '#lib/loops.ts';
+
+  type Loop = Schemas['ProblemLoop'];
+  let { loops, seconds, names }: { loops: Loop[]; seconds: number | null; names: Map<string, string> } = $props();
+
+  // Newest first, as on the recorder's dashboard.
+  const shown = $derived([...loops].reverse());
+  const mark = { fail: '✕', pass: '✓', ran: '?' };
+  const mine = (run: Loop['runs'][number], index: number) =>
+    index > 0 && (run.edits > 0 || run.prompts > 0 || (run.agent && run.by === 'you'));
+</script>
+
+<section class="card problems" aria-labelledby="problems-title">
+  <div class="card-head">
+    <h2 id="problems-title">Problems you worked through</h2>
+    <p class="loop-key"><span class="pip is-ran is-mine"><span class="pip-mark" aria-hidden="true"></span></span> Ringed runs end an attempt of yours</p>
+  </div>
+  <p class="problem-summary">{loopSummary(shown, seconds)}</p>
+  <ul class="loops">
+    {#each shown as loop (`${loop.project_id}:${loop.tool}:${loop.start_ms}`)}
+      {@const state = loopState(loop)}
+      <li class="loop">
+        <div class="loop-head">
+          <strong>{loop.tool} · {names.get(loop.project_id) ?? 'Removed project'}</strong>
+          <span class="badge is-{state.tone}">{state.text}</span>
+        </div>
+        <p class="loop-facts">{[`${weekdayShort.format(loop.start_ms)} ${clockTime.format(loop.start_ms)}`, ...loopFacts(loop, duration)].join(' · ')}</p>
+        <ol class="trail" aria-label="Check runs in order">
+          {#each loop.runs as run, index (index)}
+            {@const story = `${clockTime.format(run.at_ms)} · ${runStory(run, index === 0)}`}
+            <li class="pip is-{run.result}" class:is-mine={mine(run, index)} title={story}>
+              <span class="sr-only">{story}</span><span class="pip-mark" aria-hidden="true">{mark[run.result]}</span>
+            </li>
+          {/each}
+        </ol>
+        <details class="loop-detail">
+          <summary>Step by step</summary>
+          <ol class="loop-steps">
+            {#each loop.runs as run, index (index)}
+              <li>{clockTime.format(run.at_ms)} · {runStory(run, index === 0)}</li>
+            {/each}
+          </ol>
+        </details>
+      </li>
+    {/each}
+  </ul>
+</section>

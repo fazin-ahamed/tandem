@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Recognises test, build and lint commands, and whether their exit status shows that the check passed or failed.
+//! A port of `poc/checks.py`, held to the same answers by `tests/checks-parity.json`.
+//!
+//! The command text stays with the caller. What comes out is a tool name from a fixed list, a hash that tells one
+//! target from another, and pass, fail or ran.
+
+use sha2::{Digest, Sha256};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    Test,
+    Build,
+    Lint,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Pass,
+    Fail,
+    Ran,
+}
+
+#[derive(Debug)]
+pub struct Check {
+    pub tool: String,
+    pub category: Category,
+    /// Tells one target from another. Hash it with a device key before it leaves the machine.
+    pub id: String,
+    /// It ran the whole suite.
+    pub broad: bool,
+    pub outcome: Outcome,
+}
+
+use Category::{Build, Lint, Test};
+
+/// Programs that are a check on their own.
+fn program_check(program: &str) -> Option<Category> {
+    Some(match program {
+        "pytest" | "jest" | "vitest" | "mocha" | "rspec" | "phpunit" | "ctest" | "tox" | "nox" => {
+            Test
+        }
+        "tsc" => Build,
+        "eslint" | "ruff" | "flake8" | "pylint" | "mypy" | "pyright" | "rubocop"
+        | "golangci-lint" => Lint,
+        _ => return None,
+    })
+}
+
+/// Programs where the next word decides.
+fn subcommands(program: &str) -> Option<&'static [(&'static str, Category)]> {
+    Some(match program {
+        "go" => &[("test", Test), ("build", Build), ("vet", Lint)],
+        "cargo" => &[
+            ("test", Test),
+            ("nextest", Test),
+            ("build", Build),
+            ("check", Build),
+            ("clippy", Lint),
+        ],
+        "deno" => &[("test", Test), ("check", Build), ("lint", Lint)],
+        "dotnet" | "swift" | "zig" => &[("test", Test), ("build", Build)],
+        "mix" => &[("test", Test), ("compile", Build)],
+        "mvn" => &[
+            ("test", Test),
+            ("verify", Test),
+            ("compile", Build),
+            ("package", Build),
+        ],
+        "gradle" => &[("test", Test), ("check", Test), ("build", Build)],
+        "flutter" => &[("test", Test), ("build", Build), ("analyze", Lint)],
+        "make" | "just" => &[
+            ("test", Test),
+            ("check", Test),
+            ("build", Build),
+            ("lint", Lint),
+        ],
+        "rake" | "playwright" => &[("test", Test)],
+        "cypress" => &[("run", Test)],
+        "next" => &[("build", Build), ("lint", Lint)],
+        "vite" => &[("build", Build)],
+        _ => return None,
+    })
+}
+
+const PACKAGE_MANAGERS: [&str; 4] = ["npm", "pnpm", "yarn", "bun"];
+
+fn script(name: &str) -> Option<Category> {
+    Some(match name {
+        "test" => Test,
+        "build" => Build,
+        "lint" | "typecheck" | "type-check" => Lint,
+        _ => return None,
+    })
+}
+
+const PYTHON_MODULES: [&str; 6] = ["pytest", "unittest", "mypy", "ruff", "flake8", "pylint"];
+/// Words that run another command.
+const WRAPPERS: [&[&str]; 13] = [
+    &["npx"],
+    &["bunx"],
+    &["pnpm", "exec"],
+    &["npm", "exec"],
+    &["yarn", "exec"],
+    &["poetry", "run"],
+    &["uv", "run"],
+    &["pipenv", "run"],
+    &["bundle", "exec"],
+    &["time"],
+    &["nice"],
+    &["env"],
+    &["sudo"],
+];
+/// Commands whose failure would not be mistaken for the check failing.
+const QUIET: [&str; 8] = ["cd", "export", "set", "echo", "source", ".", "pwd", "true"];
+/// Shells report these when the check never ran or was stopped, which says nothing about the code.
+const NOT_A_RESULT: [i64; 5] = [126, 127, 130, 137, 143];
+
+struct Found {
+    tool: String,
+    category: Category,
+    targets: Vec<String>,
+}
+
+fn found(tool: impl Into<String>, category: Category, targets: &[String]) -> Option<Found> {
+    Some(Found {
+        tool: tool.into(),
+        category,
+        targets: targets.to_vec(),
+    })
+}
+
+fn is_assignment(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn assignments(mut words: &[String]) -> &[String] {
+    while words.first().is_some_and(|w| is_assignment(w)) {
+        words = &words[1..];
+    }
+    words
+}
+
+/// One simple command.
+fn recognise(words: &[String]) -> Option<Found> {
+    let mut words = assignments(words);
+    let mut unwrapped = true;
+    while !words.is_empty() && unwrapped {
+        unwrapped = false;
+        if words[0] == "timeout" && words.len() > 2 {
+            words = &words[2..];
+            unwrapped = true;
+        }
+        for wrapper in WRAPPERS {
+            if words.len() >= wrapper.len() && wrapper.iter().zip(words).all(|(a, b)| a == b) {
+                words = &words[wrapper.len()..];
+                unwrapped = true;
+            }
+        }
+        words = assignments(words);
+    }
+    let first = words.first()?;
+    let mut rest = &words[1..];
+    let mut program = first.rsplit('/').next().unwrap_or(first);
+    program = match program {
+        "gradlew" => "gradle",
+        "mvnw" => "mvn",
+        "py.test" => "pytest",
+        other => other,
+    };
+    let word = |at: usize| rest.get(at).map(String::as_str);
+    if program
+        .strip_prefix("python")
+        .is_some_and(|v| v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+    {
+        return match (word(0), word(1)) {
+            (Some("-m"), Some(module)) if PYTHON_MODULES.contains(&module) => {
+                let after = &rest[2..];
+                if module == "unittest" {
+                    let skip = usize::from(after.first().is_some_and(|w| w == "discover"));
+                    found("unittest", Test, &after[skip..])
+                } else {
+                    let mut command = vec![module.to_owned()];
+                    command.extend_from_slice(after);
+                    program_command(&command)
+                }
+            }
+            (Some(file), Some("test")) if file.ends_with("manage.py") => {
+                found("django test", Test, &rest[2..])
+            }
+            _ => None,
+        };
+    }
+    if program == "node" {
+        if !rest.iter().any(|w| w == "--test") {
+            return None;
+        }
+        let targets: Vec<String> = rest.iter().filter(|w| *w != "--test").cloned().collect();
+        return found("node test", Test, &targets);
+    }
+    if PACKAGE_MANAGERS.contains(&program) {
+        if rest.first().is_some_and(|w| w == "run") {
+            rest = &rest[1..];
+        }
+        let name = rest.first()?;
+        let (base, variant) = name.split_once(':').unwrap_or((name, ""));
+        if let Some(category) = script(base) {
+            let mut targets: Vec<String> = Vec::new();
+            if !variant.is_empty() {
+                targets.push(variant.to_owned());
+            }
+            targets.extend_from_slice(&rest[1..]);
+            return found(format!("{program} {base}"), category, &targets);
+        }
+        return (program_check(name).is_some() || subcommands(name).is_some())
+            .then(|| recognise(rest))
+            .flatten();
+    }
+    let mut command = vec![program.to_owned()];
+    command.extend_from_slice(rest);
+    program_command(&command)
+}
+
+/// A command whose first word is the bare program name.
+fn program_command(command: &[String]) -> Option<Found> {
+    let program = command.first()?.as_str();
+    let rest = &command[1..];
+    let first = rest.first().map(String::as_str);
+    if program == "ruff" && matches!(first, Some("check" | "format")) {
+        return (first == Some("check"))
+            .then(|| found("ruff", Lint, &rest[1..]))
+            .flatten();
+    }
+    if let Some(category) = program_check(program) {
+        let skip = usize::from(program == "vitest" && first == Some("run"));
+        return found(program, category, &rest[skip..]);
+    }
+    let words = subcommands(program)?;
+    for (index, word) in rest.iter().enumerate() {
+        if let Some((name, category)) = words.iter().find(|(name, _)| name == word) {
+            return found(format!("{program} {name}"), *category, &rest[index + 1..]);
+        }
+        if !word.starts_with(['-', '+']) {
+            return None;
+        }
+    }
+    (program == "make")
+        .then(|| found("make", Build, &[]))
+        .flatten()
+}
+
+const PUNCTUATION: &str = "();<>&|";
+
+/// Splits like Python's `shlex(posix=True, punctuation_chars=True)` with `whitespace_split`.
+fn tokens(text: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut chars = text.chars().peekable();
+    let mut word: Option<String> = None;
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\r' | '\n' => out.extend(word.take()),
+            '#' => {
+                out.extend(word.take());
+                for skipped in chars.by_ref() {
+                    if skipped == '\n' {
+                        break;
+                    }
+                }
+            }
+            '\'' => {
+                let word = word.get_or_insert_default();
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        c => word.push(c),
+                    }
+                }
+            }
+            '"' => {
+                let word = word.get_or_insert_default();
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => {
+                            let next = chars.next()?;
+                            if next != '"' && next != '\\' {
+                                word.push('\\');
+                            }
+                            word.push(next);
+                        }
+                        c => word.push(c),
+                    }
+                }
+            }
+            '\\' => word.get_or_insert_default().push(chars.next()?),
+            c if PUNCTUATION.contains(c) => {
+                out.extend(word.take());
+                let mut run = c.to_string();
+                while let Some(next) = chars.next_if(|n| PUNCTUATION.contains(*n)) {
+                    run.push(next);
+                }
+                out.push(run);
+            }
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    out.extend(word);
+    Some(out)
+}
+
+/// `(words, operator after them)` for a command line, or `None` when it is too complex to read.
+fn segments(command: &str) -> Option<Vec<(Vec<String>, String)>> {
+    if command.chars().count() > 8192
+        || command.contains("<<")
+        || command.contains('`')
+        || command.contains("$(")
+    {
+        return None;
+    }
+    let flat = command.replace("\\\n", " ").replace('\n', " ; ");
+    let mut segments = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut skip = false;
+    for token in tokens(&flat)? {
+        let only = |set: &str| token.chars().all(|c| set.contains(c));
+        if skip {
+            skip = false;
+        } else if token.contains(['<', '>']) && only("<>&|") {
+            // A redirection: drop it, the file it names and the stream number before it.
+            if words
+                .last()
+                .is_some_and(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()))
+            {
+                words.pop();
+            }
+            skip = true;
+        } else if only("();&|") {
+            let operator = token.trim_matches(['(', ')']);
+            if !operator.is_empty() && !words.is_empty() {
+                segments.push((std::mem::take(&mut words), operator.to_owned()));
+            }
+        } else {
+            words.push(token);
+        }
+    }
+    if !words.is_empty() {
+        segments.push((words, String::new()));
+    }
+    Some(segments)
+}
+
+/// The only record of a command that Tandem keeps, or `None` when it isn't a check.
+pub fn observed(command: &str, exit_code: Option<i64>) -> Option<Check> {
+    let segments = segments(command)?;
+    let (index, check) = segments
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, (words, _))| recognise(words).map(|check| (index, check)))?;
+    let mut targets: Vec<String> = check
+        .targets
+        .into_iter()
+        .filter(|w| {
+            !w.starts_with('-')
+                && !matches!(w.as_str(), "." | "./..." | "...")
+                && !(!w.is_empty() && w.chars().all(|c| c.is_ascii_digit()))
+        })
+        .collect();
+    targets.sort();
+
+    let pipefail = segments.iter().any(|(words, _)| {
+        words.first().is_some_and(|w| w == "set") && words.iter().any(|w| w == "pipefail")
+    });
+    let mut operators: Vec<&str> = segments.iter().map(|(_, o)| o.as_str()).collect();
+    // With pipefail, "check | tail" exits with the check's status, so the rest of that pipe changes nothing.
+    let mut end = index;
+    if pipefail {
+        while end < segments.len() - 1 && operators[end] == "|" {
+            end += 1;
+        }
+        operators[index] = operators[end];
+    }
+    let tail = |position: usize| position > index && position <= end;
+    let pass_shows = !operators.iter().any(|o| matches!(*o, "||" | "&" | "|&"))
+        && operators
+            .iter()
+            .enumerate()
+            .all(|(position, o)| position < index || tail(position) || matches!(*o, "&&" | ""));
+    let fail_shows = pass_shows
+        && segments.iter().enumerate().all(|(position, (words, _))| {
+            position == index || tail(position) || QUIET.contains(&words[0].as_str())
+        });
+
+    let outcome = match exit_code {
+        Some(0) if pass_shows => Outcome::Pass,
+        Some(code)
+            if code != 0
+                && fail_shows
+                && !NOT_A_RESULT.contains(&code)
+                // pytest exits 5 when it found no tests.
+                && !(code == 5 && check.tool == "pytest") =>
+        {
+            Outcome::Fail
+        }
+        _ => Outcome::Ran,
+    };
+    let broad = targets.is_empty();
+    let mut identity = check.tool.clone();
+    for target in &targets {
+        identity.push('\0');
+        identity.push_str(target);
+    }
+    let id = Sha256::digest(identity.as_bytes())[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Some(Check {
+        tool: check.tool,
+        category: check.category,
+        id,
+        broad,
+        outcome,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cases answered by `poc/checks.py`, so both recorders read a command the same way.
+    #[test]
+    fn answers_match_the_python_recorder() {
+        let cases: Vec<(
+            String,
+            Option<i64>,
+            Option<(String, String, String, bool, String)>,
+        )> = serde_json::from_str(include_str!("../tests/checks-parity.json")).unwrap();
+        assert!(cases.len() > 1000);
+        for (command, code, expected) in cases {
+            let got = observed(&command, code).map(|c| {
+                let category = format!("{:?}", c.category).to_lowercase();
+                let outcome = format!("{:?}", c.outcome).to_lowercase();
+                (c.tool, category, c.id, c.broad, outcome)
+            });
+            assert_eq!(got, expected, "command {command:?} exit {code:?}");
+        }
+    }
+}

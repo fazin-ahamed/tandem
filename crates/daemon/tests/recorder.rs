@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Runs the real `tandem` binary against a throwaway home folder, so no real tool settings are touched.
+
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, SystemTime};
+
+struct Machine {
+    root: PathBuf,
+    home: PathBuf,
+    project: PathBuf,
+}
+
+impl Machine {
+    fn new(name: &str) -> Self {
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("{name}-{}", uuid::Uuid::new_v4().simple()));
+        let home = root.join("home");
+        let project = home.join("code/secret-client-app");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        Machine {
+            home: home.canonicalize().unwrap(),
+            project: project.canonicalize().unwrap(),
+            root,
+        }
+    }
+
+    fn state(&self) -> PathBuf {
+        self.home.join(".local/share/tandem/state")
+    }
+
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tandem"));
+        // Nothing from the real environment, so no real tool is found or changed.
+        command
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("TANDEM_HOME", self.home.join(".local/share/tandem"))
+            .env("PATH", self.root.join("bin"))
+            .args(arguments);
+        command
+    }
+
+    fn run(&self, arguments: &[&str]) -> Output {
+        self.command(arguments).output().unwrap()
+    }
+
+    fn ok(&self, arguments: &[&str]) -> String {
+        let done = self.run(arguments);
+        let text = String::from_utf8_lossy(&done.stdout).into_owned()
+            + &String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success(), "{arguments:?}: {text}");
+        text
+    }
+
+    fn hook(&self, source: &str, payload: Value) -> Output {
+        let mut child = self
+            .command(&["hook", source, "--managed"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.to_string().as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    fn claude(&self, event: &str, mut payload: Value) {
+        payload["hook_event_name"] = json!(event);
+        payload["session_id"] = json!("session-1");
+        payload["cwd"] = json!(self.project);
+        let done = self.hook("claude", payload);
+        assert!(done.status.success());
+        assert!(done.stdout.is_empty() && done.stderr.is_empty(), "{done:?}");
+    }
+
+    fn events(&self) -> Vec<Value> {
+        let db = Connection::open(self.state().join("recorder.sqlite3")).unwrap();
+        let mut statement = db.prepare("SELECT body FROM events ORDER BY seq").unwrap();
+        statement
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|body| serde_json::from_str(&body.unwrap()).unwrap())
+            .collect()
+    }
+
+    fn types(&self) -> Vec<String> {
+        self.events()
+            .iter()
+            .map(|e| e["event_type"].as_str().unwrap().to_owned())
+            .collect()
+    }
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn a_claude_session_becomes_events_without_its_contents() {
+    let machine = Machine::new("claude");
+    let file = machine.project.join("src/billing_rules.rs");
+    std::fs::write(&file, "fn a() {}").unwrap();
+    machine.claude(
+        "UserPromptSubmit",
+        json!({"prompt": "rewrite PROMPT-SECRET please"}),
+    );
+    let edit = json!({"tool_name": "Edit", "tool_use_id": "toolu_1",
+        "tool_input": {"file_path": file, "new_string": "FILE-SECRET"}});
+    machine.claude("PreToolUse", edit.clone());
+    // The permission prompt: time spent waiting for it must not look like the tool running.
+    machine.claude("PermissionRequest", edit.clone());
+    machine.claude("PostToolUse", edit);
+    let shell = json!({"tool_name": "Bash", "tool_use_id": "toolu_2",
+        "tool_input": {"command": "API_KEY=COMMAND-SECRET cargo test billing"}});
+    machine.claude("PreToolUse", shell.clone());
+    let mut failed = shell;
+    failed["error"] = json!("Exit code 101\nOUTPUT-SECRET");
+    machine.claude("PostToolUseFailure", failed);
+    // A subagent finishing doesn't end your run.
+    machine.claude("Stop", json!({"agent_id": "sub-1"}));
+    machine.claude("Stop", json!({"last_assistant_message": "REPLY-SECRET"}));
+
+    assert_eq!(
+        machine.types(),
+        [
+            "human.prompt.submit",
+            "agent.run.start",
+            "agent.tool.start",
+            // Asking for permission closes the call, so a denial leaves nothing running.
+            "agent.tool.end",
+            "agent.wait.start",
+            "agent.wait.end",
+            "agent.tool.end",
+            "artifact.change",
+            "agent.tool.start",
+            "agent.tool.end",
+            "test.result",
+            "agent.run.end",
+        ]
+    );
+    let events = machine.events();
+    let task = &events[0]["root_task_id"];
+    assert!(task.is_string());
+    for event in &events {
+        assert_eq!(&event["root_task_id"], task);
+        // Each one passes the same check the server applies.
+        let mut sent = event.clone();
+        sent["project_id"] = json!(uuid::Uuid::new_v4());
+        tandem_events::Event::parse(&sent).unwrap();
+    }
+    assert_eq!(events[10]["actor"], "agent");
+    assert_eq!(events[10]["payload"]["outcome"], "fail");
+    assert_eq!(events[10]["payload"]["tool"], "cargo test");
+    // The reply is kept only as its length.
+    assert_eq!(events[11]["payload"]["visible_words"], 1);
+    let everything = serde_json::to_string(&events).unwrap();
+    for secret in [
+        "SECRET",
+        "billing",
+        "secret-client-app",
+        machine.home.to_str().unwrap(),
+        "session-1",
+        "toolu_1",
+    ] {
+        assert!(!everything.contains(secret), "{secret} was stored");
+    }
+
+    // Your editor opening the file the agent changed is tied to that task. Another file isn't.
+    let status = machine.ok(&["status"]);
+    assert!(status.contains("not paired"), "{status}");
+}
+
+#[test]
+fn hooks_never_fail_or_speak_and_pause_stops_recording() {
+    let machine = Machine::new("hooks");
+    for payload in [json!([]), json!({"hook_event_name": "Stop"}), json!("x")] {
+        let done = machine.hook("claude", payload);
+        assert!(done.status.success() && done.stdout.is_empty() && done.stderr.is_empty());
+    }
+    let done = machine.hook(
+        "cursor",
+        json!({"hook_event_name": "beforeSubmitPrompt", "conversation_id": "c",
+               "workspace_roots": [machine.project]}),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&done.stdout),
+        "{\"continue\": true}\n"
+    );
+    assert_eq!(machine.types(), ["human.prompt.submit", "agent.run.start"]);
+
+    machine.ok(&["pause"]);
+    machine.claude("UserPromptSubmit", json!({"prompt": "x"}));
+    machine.ok(&["resume"]);
+    assert_eq!(machine.types()[2..], ["presence.change", "presence.change"]);
+
+    // A prompt a harness injected on its own isn't your turn.
+    machine.claude(
+        "UserPromptSubmit",
+        json!({"prompt": "<task-notification>done"}),
+    );
+    assert_eq!(machine.types()[4..], ["agent.run.start"]);
+    // Folders that aren't git projects, and ignored ones, record nothing.
+    machine.ok(&["ignore", machine.project.to_str().unwrap()]);
+    machine.claude("UserPromptSubmit", json!({"prompt": "again"}));
+    assert!(machine.types().iter().all(|t| t == "presence.change"));
+}
+
+fn http(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (u16, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut request = format!(
+        "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    if !headers.iter().any(|h| h.0 == "Host") {
+        request.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+    }
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    stream
+        .write_all(format!("{request}\r\n{body}").as_bytes())
+        .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let status = answer[9..12].parse().unwrap();
+    let body = answer.split_once("\r\n\r\n").map_or("", |p| p.1).to_owned();
+    (status, body)
+}
+
+const SETTINGS: &str = r#"{
+  "theme": "dark",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "say done"
+          }
+        ]
+      }
+    ]
+  },
+  "alwaysThinkingEnabled": true
+}
+"#;
+
+// The sign-in entry and shell it checks are Linux's.
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_connects_tools_serves_editors_and_uninstall_puts_everything_back() {
+    let machine = Machine::new("setup");
+    let claude = machine.home.join(".claude/settings.json");
+    let codex = machine.home.join(".codex/hooks.json");
+    let waka = machine.home.join(".wakatime.cfg");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    std::fs::write(&claude, SETTINGS).unwrap();
+    let hackatime = "[settings]\napi_url = https://hackatime.hackclub.com/api/hackatime/v1\napi_key = keep-me\n";
+    std::fs::write(&waka, hackatime).unwrap();
+
+    let plan = machine.ok(&["setup", "--dry-run"]);
+    assert!(plan.contains("Claude Code"), "{plan}");
+    assert_eq!(std::fs::read_to_string(&claude).unwrap(), SETTINGS);
+    assert!(!machine.state().join("editor.code").exists());
+
+    let report = machine.ok(&["setup", "--yes"]);
+    // Whatever happens next, don't leave a recorder running.
+    let _stop = Stop(&machine);
+    assert!(report.contains("[skipped] Other editors"), "{report}");
+    assert_eq!(std::fs::read_to_string(&waka).unwrap(), hackatime);
+    let installed = std::fs::read_to_string(&claude).unwrap();
+    // The person's keys stay in order and their hook stays.
+    assert!(installed.find("\"theme\"").unwrap() < installed.find("\"hooks\"").unwrap());
+    assert!(installed.find("\"hooks\"").unwrap() < installed.find("alwaysThinking").unwrap());
+    assert!(installed.contains("say done"));
+    for event in ["UserPromptSubmit", "PreToolUse", "PermissionRequest"] {
+        assert!(installed.contains(event), "{event}");
+    }
+    assert!(installed.contains("hook claude --managed || exit 0"));
+    assert!(codex.exists());
+    let entry = machine
+        .home
+        .join(".config/autostart/org.tandem.recorder.desktop");
+    assert!(
+        std::fs::read_to_string(&entry)
+            .unwrap()
+            .contains("\"daemon\"")
+    );
+
+    // The installed command line works as a harness would run it.
+    let config: Value = serde_json::from_str(&installed).unwrap();
+    let line = config["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    let mut shell = Command::new("/bin/sh")
+        .env_clear()
+        .env("HOME", &machine.home)
+        .env("TANDEM_HOME", machine.home.join(".local/share/tandem"))
+        .args(["-c", line])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let file = machine.project.join("src/app.ts");
+    std::fs::write(&file, "x").unwrap();
+    let prompt = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": machine.project, "prompt": "go"});
+    shell
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(prompt.to_string().as_bytes())
+        .unwrap();
+    assert!(shell.wait().unwrap().success());
+    machine.hook(
+        "claude",
+        json!({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": machine.project,
+               "tool_name": "Write", "tool_use_id": "w", "tool_input": {"file_path": file}}),
+    );
+    machine.hook(
+        "claude",
+        json!({"hook_event_name": "PostToolUse", "session_id": "s", "cwd": machine.project,
+               "tool_name": "Write", "tool_use_id": "w", "tool_input": {"file_path": file}}),
+    );
+
+    let code = std::fs::read_to_string(machine.state().join("editor.code")).unwrap();
+    let (port, key) = code.split_once(':').unwrap();
+    let port: u16 = port.parse().unwrap();
+    // The shape the VS Code extension expects.
+    assert_eq!(key.len(), 64);
+    let bearer = format!("Bearer {key}");
+    let auth = [("Authorization", bearer.as_str())];
+    assert_eq!(http(port, "GET", "/v1/editor-activity", &auth, "").0, 200);
+    assert_eq!(http(port, "GET", "/v1/editor-activity", &[], "").0, 401);
+    let rebound = [("Authorization", bearer.as_str()), ("Host", "evil.example")];
+    assert_eq!(
+        http(port, "GET", "/v1/editor-activity", &rebound, "").0,
+        421
+    );
+    // The editor key doesn't stop the recorder or pose as a WakaTime plugin.
+    assert_eq!(http(port, "POST", "/admin/stop", &auth, "").0, 401);
+    assert_eq!(
+        http(
+            port,
+            "POST",
+            "/api/v1/users/current/heartbeats",
+            &auth,
+            "{}"
+        )
+        .0,
+        401
+    );
+
+    let opened = json!({"file": file}).to_string();
+    let other = machine.project.join("src/other.ts");
+    let elsewhere = json!({"file": other}).to_string();
+    for body in [&opened, &elsewhere] {
+        assert_eq!(
+            http(port, "POST", "/v1/editor-activity", &auth, body).0,
+            204
+        );
+    }
+    assert_eq!(http(port, "POST", "/v1/presence", &auth, &opened).0, 204);
+    assert_eq!(http(port, "POST", "/v1/presence", &auth, &opened).0, 204);
+    let check = json!({"folder": machine.project, "command": "npm test", "exit": 0}).to_string();
+    assert_eq!(http(port, "POST", "/v1/check", &auth, &check).0, 204);
+
+    // WakaTime: the plugin's own key comes from the config setup would write.
+    std::fs::remove_file(&waka).unwrap();
+    machine.ok(&["setup", "--yes", "--only", "wakatime"]);
+    let config = std::fs::read_to_string(&waka).unwrap();
+    let value = |name: &str| {
+        config
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{name} = ")))
+            .unwrap()
+            .to_owned()
+    };
+    uuid::Uuid::parse_str(&value("api_key")).unwrap();
+    let port: u16 = value("api_url")
+        .trim_start_matches("http://127.0.0.1:")
+        .split('/')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let basic = format!(
+        "Basic {}",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, value("api_key"))
+    );
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let beats = json!([{"type": "file", "entity": file, "time": now, "language": "TypeScript", "branch": "BRANCH-SECRET"},
+                       {"type": "file", "entity": file, "time": now - 5.0, "category": "ai coding"}])
+    .to_string();
+    let waka_auth = [
+        ("Authorization", basic.as_str()),
+        ("User-Agent", "wakatime/v1 (linux) vim/9 vim-wakatime/11"),
+    ];
+    let path = "/api/v1/users/current/heartbeats.bulk";
+    let (status, answer) = http(port, "POST", path, &waka_auth, &beats);
+    assert_eq!(status, 201, "{answer}");
+    // A resent queue adds nothing.
+    assert_eq!(http(port, "POST", path, &waka_auth, &beats).0, 201);
+
+    let events = machine.events();
+    let by = |source: &str, kind: &str| -> Vec<&Value> {
+        events
+            .iter()
+            .filter(|e| e["source_id"] == source && e["event_type"] == kind)
+            .collect()
+    };
+    let task = &by("claude", "human.prompt.submit")[0]["root_task_id"];
+    let spans = by("vscode", "human.activity.span");
+    assert_eq!(spans.len(), 2);
+    assert_eq!(&spans[0]["root_task_id"], task);
+    assert_eq!(spans[0]["payload"]["activity"], "evaluate");
+    assert_eq!(spans[0]["actor_basis"], "inferred_correlation");
+    assert!(spans[1].get("root_task_id").is_none());
+    assert_eq!(spans[1]["payload"]["activity"], "navigate");
+    assert_eq!(by("vscode", "focus.sample").len(), 1);
+    assert_eq!(by("vscode", "test.result")[0]["actor"], "unknown");
+    let heartbeat = by("wakatime", "editor.heartbeat");
+    assert_eq!(heartbeat.len(), 1);
+    assert_eq!(heartbeat[0]["payload"]["editor"], "vim");
+    let everything = serde_json::to_string(&events).unwrap();
+    assert!(!everything.contains("SECRET") && !everything.contains("app.ts"));
+
+    let doctor = machine.ok(&["doctor"]);
+    assert!(doctor.contains("running"), "{doctor}");
+
+    machine.ok(&["uninstall", "--yes"]);
+    assert_eq!(std::fs::read_to_string(&claude).unwrap(), SETTINGS);
+    assert!(!codex.exists() && !waka.exists() && !entry.exists());
+    assert!(!machine.home.join(".local/share/tandem/bin").exists());
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    assert!(machine.state().join("recorder.sqlite3").exists());
+    machine.ok(&["uninstall", "--yes", "--purge-data"]);
+    assert!(!machine.state().exists());
+}
+
+struct Stop<'a>(&'a Machine);
+
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.run(&["uninstall", "--yes"]);
+        }
+    }
+}
+
+/// A stand-in for GNOME's idle service, so the whole path runs: hook, daemon, idle source.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hook_asks_the_daemon_how_long_input_has_been_idle() {
+    use std::os::unix::fs::PermissionsExt;
+    let machine = Machine::new("idle");
+    let idle_file = machine.root.join("idle-ms");
+    let gdbus = machine.root.join("bin/gdbus");
+    std::fs::write(
+        &gdbus,
+        format!(
+            "#!/bin/sh\nread -r ms < '{}'\necho \"(uint64 $ms,)\"\n",
+            idle_file.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gdbus, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(&idle_file, "600000\n").unwrap();
+    let mut daemon = machine
+        .command(&["daemon"])
+        // No compositor answers here, so the recorder falls back to asking GNOME.
+        .env("WAYLAND_DISPLAY", "tandem-test-none")
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if machine.state().join("editor.code").exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    machine.claude("UserPromptSubmit", json!({"prompt": "sent by a timer"}));
+    machine.claude("Stop", json!({}));
+    let unattended = machine.types();
+    std::fs::write(&idle_file, "0\n").unwrap();
+    machine.claude("UserPromptSubmit", json!({"prompt": "typed just now"}));
+    let typed = machine.types();
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    assert_eq!(unattended, ["agent.run.start", "agent.run.end"]);
+    assert_eq!(typed[2..], ["human.prompt.submit", "agent.run.start"]);
+}
+
+#[test]
+fn only_https_or_this_computer_can_be_paired_with() {
+    let machine = Machine::new("pair");
+    for server in ["http://example.com", "https://user:pw@example.com", "nope"] {
+        let done = machine.run(&["pair", "code", "--server", server]);
+        assert!(!done.status.success(), "{server}");
+    }
+    let done = machine.run(&["sync"]);
+    assert!(String::from_utf8_lossy(&done.stderr).contains("isn't paired"));
+    assert!(Path::new(env!("CARGO_BIN_EXE_tandem")).exists());
+}

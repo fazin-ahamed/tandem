@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Problem loops: how a failing check got worked through. A port of `poc/struggle.py`.
+//!
+//! A loop opens when a test, build or lint check fails. An attempt is a change followed by another run of that
+//! check. It is yours when you did part of it: edited by hand, sent your agent a prompt, or ran the check
+//! yourself. A loop is solved when what failed passes, and left open when the check hasn't run for
+//! [`LOOP_GAP_MS`].
+//!
+//! Loops add no time and change no credit. They say what happened during time a ledger already counted.
+
+use crate::span::{Span, measure, subtract, union};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use tandem_events::payload::{CheckResult, Outcome};
+use tandem_events::{Actor, Event, Payload};
+use uuid::Uuid;
+
+pub const LOOP_GAP_MS: i64 = 30 * 60_000;
+/// A recorder's name for an editor command run while nobody had touched the computer.
+const UNATTENDED_EDITOR: &str = "vscode-unclear";
+const EDITOR: &str = "vscode";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    You,
+    Agent,
+    /// An editor command that either of you could have run.
+    Unclear,
+}
+
+/// One run of the check, with what changed since the run before it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CheckRun {
+    pub at_ms: i64,
+    pub result: Outcome,
+    pub by: By,
+    pub edits: u32,
+    pub prompts: u32,
+    pub agent: bool,
+}
+
+impl CheckRun {
+    pub fn attempted(&self) -> bool {
+        self.edits > 0 || self.prompts > 0 || self.agent
+    }
+
+    pub fn yours(&self) -> bool {
+        self.attempted() && (self.edits > 0 || self.prompts > 0 || self.by == By::You)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Loop {
+    pub project: Uuid,
+    /// A tool name from the recorder's list, such as "cargo test".
+    pub tool: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub solved: bool,
+    /// Unsolved, and recent enough that someone may still be on it.
+    pub active: bool,
+    pub runs: Vec<CheckRun>,
+    pub attempts: u32,
+    pub your_attempts: u32,
+    /// Counted time on this project between the first failure and the last run.
+    pub your_ms: i64,
+    /// This project's agent runtime inside the loop while no time of yours was counted anywhere.
+    pub agent_alone_ms: i64,
+}
+
+#[derive(Default)]
+struct Changes {
+    edits: u32,
+    prompts: u32,
+    agent: bool,
+}
+
+struct Open {
+    loop_: Loop,
+    failing: BTreeSet<String>,
+    since: Changes,
+}
+
+enum Seen<'a> {
+    AgentStopped,
+    AgentStarted,
+    Edited,
+    Prompted,
+    Checked(&'a CheckResult),
+}
+
+fn close(mut open: Open, solved: bool, until: i64, out: &mut Vec<Loop>) {
+    open.loop_.solved = solved;
+    open.loop_.active = !solved && until - open.loop_.end_ms <= LOOP_GAP_MS;
+    // One failed run with nothing after it isn't a loop yet, unless you may still be on it.
+    if open.loop_.runs.len() > 1 || open.loop_.active {
+        out.push(open.loop_);
+    }
+}
+
+/// The loops in `events`, which must already be free of conflicting copies. `credit` is counted time from a
+/// ledger, with no two spans overlapping; `agent_wall` is each project's agent runtime.
+pub fn problem_loops(
+    events: &[Event],
+    credit: &[(Uuid, Span)],
+    agent_wall: &BTreeMap<Uuid, Vec<Span>>,
+    until: i64,
+) -> Vec<Loop> {
+    let mut wanted: Vec<(i64, u8, &Event, Uuid, Seen)> = events
+        .iter()
+        .filter(|e| e.envelope.occurred_at_ms <= until)
+        .filter_map(|event| {
+            let seen = match &event.payload {
+                Payload::RunEnd(_) => Seen::AgentStopped,
+                Payload::RunStart(_) => Seen::AgentStarted,
+                // An agent's own edits are part of its run.
+                Payload::ArtifactChange(_) if event.envelope.actor == Actor::Human => Seen::Edited,
+                Payload::Prompt(_) if event.envelope.actor == Actor::Human => Seen::Prompted,
+                Payload::Test(check) | Payload::Build(check) => Seen::Checked(check),
+                _ => return None,
+            };
+            // At one moment: a finished turn first, then changes, then the check that saw them.
+            let order = match seen {
+                Seen::AgentStopped => 0,
+                Seen::Checked(_) => 2,
+                _ => 1,
+            };
+            let at = event.envelope.occurred_at_ms;
+            Some((at, order, event, event.envelope.project_id?, seen))
+        })
+        .collect();
+    wanted.sort_by_key(|(at, order, event, ..)| {
+        (
+            *at,
+            *order,
+            event.envelope.device_id,
+            event.envelope.sequence,
+        )
+    });
+    // A delivery repeated exactly is one observation.
+    let mut delivered = BTreeSet::new();
+
+    let mut current: BTreeMap<(Uuid, String), Open> = BTreeMap::new();
+    let mut running: BTreeMap<Uuid, BTreeMap<(Uuid, String), i64>> = BTreeMap::new();
+    let mut loops = Vec::new();
+    for (now, _, event, project, seen) in wanted {
+        let envelope = &event.envelope;
+        if !delivered.insert((envelope.device_id, envelope.event_id)) {
+            continue;
+        }
+        let turns = running.entry(project).or_default();
+        let run = || {
+            let id = envelope.run_id.as_ref().map_or("", |r| r.as_str());
+            (envelope.device_id, id.to_owned())
+        };
+        let check = match seen {
+            Seen::AgentStopped => {
+                turns.remove(&run());
+                continue;
+            }
+            Seen::AgentStarted => {
+                turns.insert(run(), now);
+                for open in current.iter_mut().filter(|(k, _)| k.0 == project) {
+                    open.1.since.agent = true;
+                }
+                continue;
+            }
+            Seen::Edited | Seen::Prompted => {
+                for (_, open) in current.iter_mut().filter(|(k, _)| k.0 == project) {
+                    if matches!(seen, Seen::Edited) {
+                        open.since.edits += 1;
+                    } else {
+                        open.since.prompts += 1;
+                    }
+                }
+                continue;
+            }
+            Seen::Checked(check) => check,
+        };
+        let busy = turns.values().any(|&started| now - started <= LOOP_GAP_MS);
+        let by = match (envelope.actor, envelope.source_id.as_str()) {
+            (Actor::Agent, _) => By::Agent,
+            (_, UNATTENDED_EDITOR) => By::Unclear,
+            // Agents also run commands in editor terminals.
+            (Actor::Human, _) | (_, EDITOR) if !busy => By::You,
+            _ => By::Unclear,
+        };
+        let tool = check
+            .tool
+            .as_ref()
+            .map_or("check", |t| t.as_str())
+            .to_owned();
+        let target = check.target.as_ref().map_or("", |t| t.as_str()).to_owned();
+        let key = (project, tool.clone());
+        if current
+            .get(&key)
+            .is_some_and(|open| now - open.loop_.end_ms > LOOP_GAP_MS)
+        {
+            let stale = current.remove(&key).expect("just found");
+            close(stale, false, until, &mut loops);
+        }
+        let known = current.contains_key(&key);
+        if !known && check.outcome != Outcome::Fail {
+            continue;
+        }
+        let open = current.entry(key.clone()).or_insert_with(|| Open {
+            loop_: Loop {
+                project,
+                tool,
+                start_ms: now,
+                end_ms: now,
+                solved: false,
+                active: false,
+                runs: Vec::new(),
+                attempts: 0,
+                your_attempts: 0,
+                your_ms: 0,
+                agent_alone_ms: 0,
+            },
+            failing: BTreeSet::new(),
+            since: Changes::default(),
+        });
+        let changes = std::mem::take(&mut open.since);
+        open.loop_.runs.push(CheckRun {
+            at_ms: now,
+            result: check.outcome,
+            by,
+            edits: changes.edits,
+            prompts: changes.prompts,
+            agent: changes.agent || (known && busy),
+        });
+        open.loop_.end_ms = now;
+        match check.outcome {
+            Outcome::Fail => {
+                open.failing.insert(target);
+            }
+            Outcome::Pass => {
+                // A pass of the whole suite clears everything. A narrower one clears only its own target.
+                if check.broad {
+                    open.failing.clear();
+                } else {
+                    open.failing.remove(&target);
+                }
+                if open.failing.is_empty() {
+                    let done = current.remove(&key).expect("it is open");
+                    close(done, true, until, &mut loops);
+                }
+            }
+            Outcome::Ran => {}
+        }
+    }
+    for (_, open) in current {
+        close(open, false, until, &mut loops);
+    }
+
+    let counted = union(credit.iter().map(|c| c.1));
+    for found in &mut loops {
+        let inside = Span::new(found.start_ms, found.end_ms);
+        // The first run found the problem; the ones after it can be attempts.
+        let after = found.runs.iter().skip(1);
+        found.attempts = after.clone().filter(|r| r.attempted()).count() as u32;
+        found.your_attempts = after.filter(|r| r.yours()).count() as u32;
+        found.your_ms = credit
+            .iter()
+            .filter(|c| c.0 == found.project)
+            .filter_map(|c| c.1.clip(inside))
+            .map(|s| s.len())
+            .sum();
+        found.agent_alone_ms = union(
+            agent_wall
+                .get(&found.project)
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.clip(inside)),
+        )
+        .into_iter()
+        .map(|s| measure(&subtract(s, &counted)))
+        .sum();
+    }
+    loops.sort_by(|a, b| (a.start_ms, a.project, &a.tool).cmp(&(b.start_ms, b.project, &b.tool)));
+    loops
+}
+
+/// Your counted time inside loops where at least one attempt was yours, per project, within `window`. Loops that
+/// overlap share it, so no second counts twice.
+pub fn struggle_ms(loops: &[Loop], credit: &[(Uuid, Span)], window: Span) -> BTreeMap<Uuid, i64> {
+    let mut worked: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
+    for found in loops.iter().filter(|l| l.your_attempts > 0) {
+        if let Some(inside) = Span::new(found.start_ms, found.end_ms).clip(window) {
+            worked.entry(found.project).or_default().push(inside);
+        }
+    }
+    worked
+        .into_iter()
+        .map(|(project, spans)| {
+            let spans = union(spans);
+            let ms = credit
+                .iter()
+                .filter(|c| c.0 == project)
+                .flat_map(|c| spans.iter().filter_map(|s| c.1.clip(*s)))
+                .map(|s| s.len())
+                .sum();
+            (project, ms)
+        })
+        .filter(|(_, ms)| *ms > 0)
+        .collect()
+}

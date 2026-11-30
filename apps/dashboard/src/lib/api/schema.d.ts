@@ -444,6 +444,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/problem-loops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["problem_loops"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -686,6 +702,8 @@ export interface components {
         BatchResult: {
             results: components["schemas"]["EventResult"][];
         };
+        /** @enum {string} */
+        CheckOutcome: "pass" | "fail" | "ran";
         Consent: {
             app_name: string;
             redirect_host: string;
@@ -857,6 +875,37 @@ export interface components {
         PairingRequest: {
             label: string;
         };
+        ProblemLoop: {
+            /** @description Unsolved and recent. */
+            active: boolean;
+            /** Format: int64 */
+            agent_alone_ms: number;
+            /** Format: int32 */
+            attempts: number;
+            /** Format: int64 */
+            end_ms: number;
+            /** Format: uuid */
+            project_id: string;
+            runs: components["schemas"]["Run"][];
+            solved: boolean;
+            /** Format: int64 */
+            start_ms: number;
+            tool: string;
+            /** Format: int32 */
+            your_attempts: number;
+            /** Format: int64 */
+            your_ms: number;
+        };
+        ProblemLoops: {
+            /** @description Oldest first. A loop that crosses the window's edge is whole. */
+            loops: components["schemas"]["ProblemLoop"][];
+            /**
+             * Format: int64
+             * @description Your counted time inside the window on problems you made an attempt at. Overlaps count once. It is part
+             *     of your total, not extra.
+             */
+            your_seconds: number;
+        };
         ProfileSettings: {
             public: boolean;
             share_total: boolean;
@@ -925,6 +974,8 @@ export interface components {
              */
             total_hours?: number | null;
         };
+        /** @enum {string} */
+        RanBy: "you" | "agent" | "unclear";
         ReasonCount: {
             code: string;
             explanation: string;
@@ -952,6 +1003,24 @@ export interface components {
             /** Format: uuid */
             client_id: string;
             token: string;
+        };
+        Run: {
+            /** @description Whether your agent worked since the run before. */
+            agent: boolean;
+            /** Format: int64 */
+            at_ms: number;
+            by: components["schemas"]["RanBy"];
+            /**
+             * Format: int32
+             * @description Your hand edits since the run before.
+             */
+            edits: number;
+            /**
+             * Format: int32
+             * @description Your prompts since the run before.
+             */
+            prompts: number;
+            result: components["schemas"]["CheckOutcome"];
         };
         ScopeInfo: {
             description: string;
@@ -1668,6 +1737,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overview"];
+                };
+            };
+        };
+    };
+    problem_loops: {
+        parameters: {
+            query: {
+                /**
+                 * @description Instants in milliseconds, ascending, one more than the number of days: your local midnights, so each day is
+                 *     your own day, including 23 and 25 hour ones.
+                 */
+                edges: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemLoops"];
                 };
             };
         };

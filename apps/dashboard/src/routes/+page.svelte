@@ -4,6 +4,7 @@
   import { createQuery } from '@tanstack/svelte-query';
   import { ChevronRight, Code, KeyRound, ShieldCheck } from '@lucide/svelte';
   import { api, unwrap } from '#lib/api/client.ts';
+  import ProblemLoops from '#lib/components/ProblemLoops.svelte';
   import ProjectGrid from '#lib/components/ProjectGrid.svelte';
   import WeekChart from '#lib/components/WeekChart.svelte';
   import { dayLong, duration, monthDay, sourceName, when } from '#lib/format.ts';
@@ -24,6 +25,19 @@
     queryFn: () => unwrap(api.GET('/api/v1/overview', { params: { query: { edges } } })),
     refetchInterval: 60_000,
   }));
+
+  const problems = createQuery(() => ({
+    queryKey: ['overview', 'problems', edges],
+    queryFn: () => unwrap(api.GET('/api/v1/problem-loops', { params: { query: { edges } } })),
+    refetchInterval: 60_000,
+  }));
+  // The week's loops, or only those that ran on the chosen day.
+  const loops = $derived.by(() => {
+    const found = problems.data?.loops ?? [];
+    if (selected < 0) return found;
+    const [from, to] = [dates[selected].getTime(), dates[selected + 1].getTime()];
+    return found.filter((loop) => loop.end_ms >= from && loop.start_ms < to);
+  });
 
   const view = $derived.by(() => {
     // Read both before testing either: the query library only reports changes to fields it saw being read.
@@ -131,6 +145,16 @@
         <p class="empty">No recorded time for this week.</p>
       {/if}
     </section>
+
+    {#if problems.data}
+      <ProblemLoops
+        {loops}
+        seconds={selected < 0 ? problems.data.your_seconds : null}
+        names={new Map((projects.data ?? []).map((p) => [p.id, p.name]))}
+      />
+    {:else if problems.error}
+      <Problem error={problems.error} retry={() => problems.refetch()} />
+    {/if}
   </div>
 
   <aside class="col-side">

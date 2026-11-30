@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The loop cases from `poc/test_struggle.py`, on envelope v1 events.
+
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use tandem_engine::Span;
+use tandem_engine::loops::{By, Loop, problem_loops, struggle_ms};
+use tandem_events::Event;
+use tandem_events::payload::Outcome;
+use uuid::Uuid;
+
+const M: i64 = 60_000;
+const A: Uuid = Uuid::from_u128(0xa);
+const B: Uuid = Uuid::from_u128(0xb);
+
+#[derive(Default)]
+struct Trace(Vec<Event>);
+
+impl Trace {
+    fn push(
+        &mut self,
+        minute: i64,
+        project: Uuid,
+        source: &str,
+        kind: &str,
+        actor: &str,
+        payload: Value,
+    ) -> &mut Self {
+        let n = self.0.len() as u128 + 1;
+        let event = json!({
+            "schema_version": 1, "event_id": Uuid::from_u128(n), "device_id": Uuid::from_u128(7),
+            "boot_id": Uuid::from_u128(8), "source_id": source, "source_version": "test",
+            "sequence": n, "event_type": kind, "actor": actor, "actor_basis": "unknown",
+            "project_id": project, "project_basis": "local_root", "run_id": format!("run-{source}"),
+            "occurred_at_ms": minute * M, "payload": payload,
+        });
+        self.0.push(Event::parse(&event).unwrap());
+        self
+    }
+
+    /// A check of the whole "npm test" suite, run in the editor's terminal.
+    fn check(&mut self, minute: i64, outcome: &str) -> &mut Self {
+        self.tool(minute, outcome, "npm test", "all", true)
+    }
+
+    fn tool(
+        &mut self,
+        minute: i64,
+        outcome: &str,
+        tool: &str,
+        target: &str,
+        broad: bool,
+    ) -> &mut Self {
+        let payload = json!({"outcome": outcome, "tool": tool, "target": target, "broad": broad});
+        self.push(minute, A, "vscode", "test.result", "unknown", payload)
+    }
+
+    fn agent_check(&mut self, minute: i64, outcome: &str) -> &mut Self {
+        let payload =
+            json!({"outcome": outcome, "tool": "npm test", "target": "all", "broad": true});
+        self.push(minute, A, "claude", "test.result", "agent", payload)
+    }
+
+    fn edit(&mut self, minute: i64) -> &mut Self {
+        self.push(
+            minute,
+            A,
+            "vscode",
+            "artifact.change",
+            "human",
+            json!({"category": "source"}),
+        )
+    }
+
+    fn prompt(&mut self, minute: i64) -> &mut Self {
+        self.push(
+            minute,
+            A,
+            "claude",
+            "human.prompt.submit",
+            "human",
+            json!({"turn_id": "t"}),
+        )
+    }
+
+    fn start(&mut self, minute: i64) -> &mut Self {
+        self.push(
+            minute,
+            A,
+            "claude",
+            "agent.run.start",
+            "agent",
+            json!({"harness": "claude-code"}),
+        )
+    }
+
+    fn stop(&mut self, minute: i64) -> &mut Self {
+        self.push(
+            minute,
+            A,
+            "claude",
+            "agent.run.end",
+            "agent",
+            json!({"status": "completed"}),
+        )
+    }
+
+    fn loops(&self, credit: &[(Uuid, Span)], wall: &[(Uuid, Span)]) -> Vec<Loop> {
+        let mut runtime: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
+        for (project, span) in wall {
+            runtime.entry(*project).or_default().push(*span);
+        }
+        problem_loops(&self.0, credit, &runtime, 600 * M)
+    }
+}
+
+fn span(from: i64, to: i64) -> Span {
+    Span::new(from * M, to * M)
+}
+
+#[test]
+fn fail_change_rerun_pass_is_one_solved_loop_with_your_attempts() {
+    let mut trace = Trace::default();
+    trace
+        .check(0, "fail")
+        .edit(2)
+        .check(3, "fail")
+        .prompt(4)
+        .start(4)
+        .stop(7)
+        .check(8, "pass");
+    let credit = [(A, span(0, 5)), (A, span(7, 20))];
+    let loops = trace.loops(&credit, &[(A, span(5, 7))]);
+    let [found] = loops.as_slice() else {
+        panic!("{loops:?}")
+    };
+    assert_eq!(
+        (found.solved, found.start_ms, found.end_ms),
+        (true, 0, 8 * M)
+    );
+    let runs: Vec<_> = found
+        .runs
+        .iter()
+        .map(|r| (r.result, r.by, r.edits, r.prompts, r.agent))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            (Outcome::Fail, By::You, 0, 0, false),
+            (Outcome::Fail, By::You, 1, 0, false),
+            (Outcome::Pass, By::You, 0, 1, true),
+        ]
+    );
+    assert_eq!(
+        (
+            found.attempts,
+            found.your_attempts,
+            found.your_ms,
+            found.agent_alone_ms
+        ),
+        (2, 2, 6 * M, 2 * M)
+    );
+    assert_eq!(
+        struggle_ms(&loops, &credit, span(0, 600)),
+        BTreeMap::from([(A, 6 * M)])
+    );
+}
+
+#[test]
+fn an_agent_looping_alone_is_not_your_struggle() {
+    let mut trace = Trace::default();
+    trace
+        .prompt(0)
+        .start(0)
+        .agent_check(1, "fail")
+        .agent_check(2, "fail")
+        .agent_check(3, "pass")
+        .stop(4);
+    let loops = trace.loops(&[], &[(A, span(0, 4))]);
+    assert!(loops[0].solved);
+    assert_eq!(
+        (
+            loops[0].attempts,
+            loops[0].your_attempts,
+            loops[0].agent_alone_ms
+        ),
+        (2, 0, 2 * M)
+    );
+    assert!(struggle_ms(&loops, &[], span(0, 600)).is_empty());
+}
+
+#[test]
+fn checking_what_the_agent_did_yourself_is_your_attempt() {
+    let mut trace = Trace::default();
+    trace.check(0, "fail").start(1).stop(2).check(3, "pass");
+    let loops = trace.loops(&[], &[]);
+    let last = &loops[0].runs[1];
+    assert_eq!(
+        (last.agent, last.by, loops[0].your_attempts),
+        (true, By::You, 1)
+    );
+}
+
+#[test]
+fn a_rerun_with_nothing_changed_is_not_an_attempt() {
+    let mut trace = Trace::default();
+    trace.check(0, "fail").check(1, "fail").check(2, "fail");
+    let loops = trace.loops(&[], &[]);
+    assert_eq!(
+        (loops[0].attempts, loops[0].your_attempts, loops[0].solved),
+        (0, 0, false)
+    );
+}
+
+#[test]
+fn an_editor_command_during_an_agent_turn_or_while_away_has_no_clear_author() {
+    let mut trace = Trace::default();
+    trace.check(0, "fail").start(1).check(2, "fail").stop(3);
+    let payload = json!({"outcome": "fail", "tool": "npm test", "target": "all", "broad": true});
+    trace.push(4, A, "vscode-unclear", "test.result", "unknown", payload);
+    let loops = trace.loops(&[], &[]);
+    let by: Vec<By> = loops[0].runs.iter().map(|r| r.by).collect();
+    assert_eq!(by, [By::You, By::Unclear, By::Unclear]);
+}
+
+#[test]
+fn a_targeted_pass_clears_only_its_target() {
+    let mut trace = Trace::default();
+    trace
+        .check(0, "fail")
+        .edit(1)
+        .tool(2, "fail", "npm test", "one", false)
+        .edit(3)
+        .tool(4, "pass", "npm test", "one", false);
+    assert!(!trace.loops(&[], &[])[0].solved);
+    trace.edit(5).check(6, "pass");
+    assert!(trace.loops(&[], &[])[0].solved);
+}
+
+#[test]
+fn a_long_break_ends_a_loop_and_other_tools_and_projects_stay_apart() {
+    let mut trace = Trace::default();
+    trace
+        .check(0, "fail")
+        .edit(1)
+        .check(2, "fail")
+        .tool(3, "fail", "tsc", "all", true)
+        .push(
+            4,
+            B,
+            "vscode",
+            "artifact.change",
+            "human",
+            json!({"category": "source"}),
+        )
+        .tool(5, "pass", "tsc", "all", true)
+        .check(40, "pass")
+        .check(50, "fail")
+        .edit(51)
+        .check(52, "pass");
+    let loops = trace.loops(&[], &[]);
+    let found: Vec<_> = loops
+        .iter()
+        .map(|l| (l.tool.as_str(), l.solved, l.runs.len()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("npm test", false, 2),
+            ("tsc", true, 2),
+            ("npm test", true, 2)
+        ]
+    );
+    // The other project's edit changed nothing here.
+    assert_eq!(loops[1].runs[1].edits, 0);
+}
+
+#[test]
+fn a_single_failure_shows_only_while_it_may_still_be_worked_on() {
+    let mut trace = Trace::default();
+    trace.check(590, "fail");
+    assert!(trace.loops(&[], &[])[0].active);
+    let mut old = Trace::default();
+    old.check(100, "fail");
+    assert!(old.loops(&[], &[]).is_empty());
+}
+
+#[test]
+fn overlapping_loops_never_count_a_second_twice_and_repeats_change_nothing() {
+    let mut trace = Trace::default();
+    trace
+        .check(0, "fail")
+        .tool(1, "fail", "tsc", "all", true)
+        .edit(2)
+        .check(6, "pass")
+        .tool(8, "pass", "tsc", "all", true);
+    let credit = [(A, span(0, 10))];
+    let loops = trace.loops(&credit, &[]);
+    assert_eq!(struggle_ms(&loops, &credit, span(0, 600))[&A], 8 * M);
+    // Only the part inside the window.
+    assert_eq!(struggle_ms(&loops, &credit, span(4, 600))[&A], 4 * M);
+    let mut twice = Trace(trace.0.clone());
+    twice.0.extend(trace.0.clone());
+    twice.0.reverse();
+    assert_eq!(twice.loops(&credit, &[]), loops);
+}

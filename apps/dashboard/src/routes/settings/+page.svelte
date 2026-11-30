@@ -125,7 +125,7 @@
 
   <section class="card panel" id="devices" aria-labelledby="devices-title">
     <h2 id="devices-title">Devices and keys</h2>
-    <p>A recorder or other client sends activity with a device key. Get one by exchanging a pairing code at <span class="code">POST /api/v1/devices/register</span>. A new Tandem recorder that does this for you is still being built.</p>
+    <p>The Tandem recorder follows your editors and coding agents, and sends times and project names, never code, prompts or file paths. It isn’t packaged yet, so build it from the source with <span class="code">cargo install --path crates/daemon</span>. Run <span class="code">tandem setup</span>, then pair it with a code from here.</p>
     <form
       class="inline-form"
       onsubmit={(event) => {
@@ -138,8 +138,8 @@
     </form>
     <Problem error={pairing.error} />
     {#if pairing.data}
-      <Copy label="pairing code" text={pairing.data.code} />
-      <p>It works once, within 10 minutes.</p>
+      <Copy label="pairing command" text={`tandem pair ${pairing.data.code} --server ${location.origin}`} />
+      <p>Run this on that computer. The code works once, within 10 minutes. Other clients can exchange it at <span class="code">POST /api/v1/devices/register</span>.</p>
     {/if}
     {#if devices.data}
       <ul class="rows">
