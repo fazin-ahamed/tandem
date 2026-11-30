@@ -8,10 +8,13 @@ export const keys = {
   devices: ['devices'] as const,
   grants: ['grants'] as const,
   apps: ['apps'] as const,
+  methods: ['methods'] as const,
+  leaderboard: ['leaderboard'] as const,
 };
 
 export const me = () => ({ queryKey: keys.me, queryFn: () => unwrap(api.GET('/api/v1/me')) });
 export const projects = () => ({ queryKey: keys.projects, queryFn: () => unwrap(api.GET('/api/v1/projects')) });
+export const methods = () => ({ queryKey: keys.methods, queryFn: () => unwrap(api.GET('/api/v1/auth/methods')) });
 
 /** Only a path on this site, so a crafted link can't send a signed-in member elsewhere. */
 export function safeNext(next: string | null): string {

@@ -25,6 +25,7 @@ pub enum Prefix {
     Refresh,
     Code,
     ClientSecret,
+    SignIn,
 }
 
 impl Prefix {
@@ -38,6 +39,7 @@ impl Prefix {
             Prefix::Refresh => "tdr_",
             Prefix::Code => "tdc_",
             Prefix::ClientSecret => "tdk_",
+            Prefix::SignIn => "tdh_",
         }
     }
 }
@@ -144,14 +146,18 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 }
 
 pub fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    cookie_value(headers, SESSION_COOKIE)
+}
+
+pub fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .find_map(|pair| {
-            let (name, value) = pair.trim().split_once('=')?;
-            (name == SESSION_COOKIE).then_some(value)
+            let (found, value) = pair.trim().split_once('=')?;
+            (found == name).then_some(value)
         })
 }
 

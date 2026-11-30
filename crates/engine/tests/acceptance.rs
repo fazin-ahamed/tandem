@@ -437,6 +437,41 @@ fn short_two_sided_gaps_bridge_and_sleep_or_another_project_stop_them() {
 }
 
 #[test]
+fn a_bare_approval_never_closes_a_quiet_gap_and_never_breaks_one() {
+    let click = |t: &mut Trace, at: i64| {
+        t.push(
+            1,
+            at,
+            "human.intervention",
+            "human",
+            Some(a()),
+            json!({"kind": "approve"}),
+        );
+    };
+    let strict = |t: &Trace| {
+        compute(&t.events, &Policy::strict(), T0 + 60 * M)
+            .totals(None, everything())
+            .credit_ms
+    };
+    // An edit, then an approval 100 s later: each counts for its own 20 s. The wait between them doesn't.
+    let mut waited = Trace::default();
+    waited.edit(T0, a());
+    click(&mut waited, T0 + 100 * S);
+    assert_eq!(strict(&waited), 40 * S);
+    // The same before an edit.
+    let mut after = Trace::default();
+    click(&mut after, T0);
+    after.edit(T0 + 100 * S, a());
+    assert_eq!(strict(&after), 40 * S);
+    // Two edits that would bridge still do, with an approval between them: from the first to the end of the second.
+    let mut between = Trace::default();
+    between.edit(T0, a());
+    click(&mut between, T0 + 50 * S);
+    between.edit(T0 + 100 * S, a());
+    assert_eq!(strict(&between), 120 * S);
+}
+
+#[test]
 fn wakatime_heartbeats_bridge_two_minutes_at_most_and_stay_labelled() {
     let mut t = Trace::default();
     t.heartbeat(T0, a(), "unknown");

@@ -24,6 +24,7 @@
 
   const tabs = [
     { href: '/', label: 'My week', active: (p: string) => p === '/' || p.startsWith('/projects') },
+    { href: '/leaderboard', label: 'Leaderboard', active: (p: string) => p === '/leaderboard' },
     { href: '/settings', label: 'Settings', active: (p: string) => p === '/settings' },
     { href: '/developers', label: 'Developers', active: (p: string) => p === '/developers' },
   ];

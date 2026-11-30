@@ -57,9 +57,8 @@ impl Monitor {
     }
 }
 
-/// Asks the running daemon how long input has been idle. A hook can't measure this itself: it exits too soon.
-/// `None` when no daemon answers quickly or it has no reading.
-pub fn ask_daemon(port: u16, key: &str) -> Option<i64> {
+/// The daemon's full reading, including whether it proves input. A short-lived process can't measure this itself.
+pub fn ask_daemon_reading(port: u16, key: &str) -> Option<Reading> {
     let address = ([127, 0, 0, 1], port).into();
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(100)).ok()?;
     stream
@@ -79,7 +78,11 @@ pub fn ask_daemon(port: u16, key: &str) -> Option<i64> {
         return None;
     }
     let body = answer.split_once("\r\n\r\n")?.1;
-    serde_json::from_str::<serde_json::Value>(body).ok()?["idle_ms"].as_i64()
+    let value = serde_json::from_str::<serde_json::Value>(body).ok()?;
+    Some(Reading {
+        idle_ms: value["idle_ms"].as_i64()?,
+        proves_input: value["proves_input"].as_bool() == Some(true),
+    })
 }
 
 #[cfg(windows)]

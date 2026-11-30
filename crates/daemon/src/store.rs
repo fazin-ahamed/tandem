@@ -3,10 +3,11 @@
 //! Folder paths live only in the `projects` table here and are never sent.
 
 use crate::projects;
+use crate::secrets::Keeping;
 use anyhow::{Context, Result};
 use hmac::{Hmac, Mac};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::Sha256;
 use std::path::{Path, PathBuf};
 use tandem_events::{Actor, ActorBasis, Envelope, Event, Label, Opaque, ProjectBasis, Slug};
@@ -15,8 +16,8 @@ use uuid::Uuid;
 pub const DAY_MS: i64 = 86_400_000;
 /// The server accepts events this old, so older ones are dropped.
 pub const RETENTION_MS: i64 = 30 * DAY_MS;
-/// About 100 MB of events (PRD §14.3).
-const MAX_EVENTS: i64 = 200_000;
+/// The queue's size limit (PRD §14.3, 100 MB), measured in the bytes of stored events.
+const MAX_BYTES: i64 = 100 * 1024 * 1024;
 const MAX_PROJECTS: i64 = 200;
 
 const SCHEMA: &str = "
@@ -84,6 +85,10 @@ pub struct Store {
     pub home: PathBuf,
     /// A random secret that never leaves this computer. It keys every hash and the local API.
     pub secret: String,
+    /// Where the device key is kept. See `secrets`.
+    pub keep: Keeping,
+    /// The device key already read from the system store, with the device it belongs to.
+    pub key: std::cell::RefCell<Option<(String, String)>>,
     boot: Uuid,
 }
 
@@ -96,12 +101,51 @@ fn private_folder(path: &Path) -> std::io::Result<()> {
 }
 
 /// Creates a file only this user can read, unless it exists.
-fn private_file(path: &Path) -> std::io::Result<()> {
+pub fn private_file(path: &Path) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path).map(drop)
+}
+
+/// Brings the schema up to version 3. Each step runs once, under a lock, however many hooks open the journal.
+fn migrate(db: &mut Connection) -> Result<()> {
+    // Hooks open the journal on every call, so a current schema is read without taking the write lock.
+    let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if current >= 3 {
+        return Ok(());
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 1 {
+        tx.execute_batch(SCHEMA)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO meta VALUES ('secret', ?1), ('boot', ?2)",
+            params![Uuid::new_v4().to_string(), Uuid::new_v4().to_string()],
+        )?;
+    }
+    if version < 2 {
+        // Repository links (PRD §14.3 and the project link rules): what this computer reads, what the server holds,
+        // a link the owner refused, and when the link was last read.
+        tx.execute_batch(
+            "ALTER TABLE projects ADD COLUMN repo TEXT;
+             ALTER TABLE projects ADD COLUMN repo_on_server TEXT;
+             ALTER TABLE projects ADD COLUMN repo_refused TEXT;
+             ALTER TABLE projects ADD COLUMN repo_checked_ms INTEGER;",
+        )?;
+        tx.pragma_update(None, "user_version", 2)?;
+    }
+    if version < 3 {
+        // The permission prompt a run is waiting on: when it appeared, and which tool call it was for.
+        tx.execute_batch(
+            "ALTER TABLE sessions ADD COLUMN asked_ms INTEGER;
+             ALTER TABLE sessions ADD COLUMN asked_op TEXT;",
+        )?;
+        tx.pragma_update(None, "user_version", 3)?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 impl Store {
@@ -113,18 +157,10 @@ impl Store {
         // Several short-lived hook processes write at once.
         db.busy_timeout(std::time::Duration::from_millis(1_500))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
+        // A queued event survives a power cut once its write returns.
+        db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "secure_delete", true)?;
-        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version == 0 {
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            tx.execute_batch(SCHEMA)?;
-            tx.execute(
-                "INSERT OR IGNORE INTO meta VALUES ('secret', ?1), ('boot', ?2)",
-                params![Uuid::new_v4().to_string(), Uuid::new_v4().to_string()],
-            )?;
-            tx.pragma_update(None, "user_version", 1)?;
-            tx.commit()?;
-        }
+        migrate(&mut db)?;
         let read = |key: &str| {
             db.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| {
                 r.get::<_, String>(0)
@@ -137,10 +173,14 @@ impl Store {
             .and_then(|s| Uuid::parse_str(s.trim()).ok())
             .map_or_else(|| read("boot"), |id| Ok(id.to_string()))?;
         let boot = Uuid::parse_str(&boot)?;
+        // The journal's own folder is compared as the caller gave it, the same way the CLI derives it.
+        let keep = crate::secrets::choose(state, home);
         let home = home.canonicalize().unwrap_or_else(|_| home.to_owned());
         Ok(Store {
             db,
             state: state.to_owned(),
+            keep,
+            key: Default::default(),
             home,
             secret,
             boot,
@@ -312,6 +352,10 @@ impl Store {
     /// Checks an event against the shared schema and appends it. The device and server project IDs are filled in
     /// at upload.
     pub fn append(&self, draft: Draft) -> Result<()> {
+        // A person's activity can't happen on a locked screen, so it ends any lock that was never seen to end.
+        if draft.actor == Actor::Human {
+            crate::lock::heal(self, draft.at)?;
+        }
         let envelope = Envelope {
             schema_version: tandem_events::SCHEMA_VERSION,
             event_id: Uuid::new_v4(),
@@ -363,16 +407,11 @@ impl Store {
         Ok(envelope)
     }
 
-    /// Drops what is too old to send or to count, and the oldest events if the journal grows too large.
-    pub fn prune(&self, now: i64) -> rusqlite::Result<()> {
-        self.db.execute(
-            "DELETE FROM events WHERE occurred_at_ms < ?1",
-            [now - RETENTION_MS],
-        )?;
-        self.db.execute(
-            "DELETE FROM events WHERE seq <= (SELECT max(seq) FROM events) - ?1",
-            [MAX_EVENTS],
-        )?;
+    /// Keeps the journal within its limits. Events older than the server accepts go, and then the oldest sent events
+    /// until the journal fits. Unsent events are dropped only as a last resort: each drop is counted and recorded as a
+    /// gap, so the loss is never silent.
+    pub fn prune(&self, now: i64) -> Result<()> {
+        self.drop_old(now, MAX_BYTES)?;
         self.db
             .execute("DELETE FROM sessions WHERE seen_ms < ?1", [now - DAY_MS])?;
         self.db
@@ -382,5 +421,249 @@ impl Store {
             [now - 2 * DAY_MS],
         )?;
         Ok(())
+    }
+
+    fn drop_old(&self, now: i64, limit: i64) -> Result<()> {
+        let cutoff = now - RETENTION_MS;
+        self.lose_unsent(
+            now,
+            "age",
+            "sent < 1 AND occurred_at_ms < ?1",
+            [cutoff],
+            |tx| {
+                tx.execute("DELETE FROM events WHERE occurred_at_ms < ?1", [cutoff])?;
+                Ok(())
+            },
+        )?;
+        self.shrink(now, limit)
+    }
+
+    /// Deletes the oldest sent events, then, only if that isn't enough, the oldest unsent ones.
+    fn shrink(&self, now: i64, limit: i64) -> Result<()> {
+        let total: i64 = self.db.query_row(
+            "SELECT coalesce(sum(length(body)), 0) FROM events",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut excess = total - limit;
+        if excess <= 0 {
+            return Ok(());
+        }
+        let sent_upto = Self::cut(&self.db, "sent = 1", &mut excess)?;
+        let unsent_upto = if excess > 0 {
+            Self::cut(&self.db, "sent = 0", &mut excess)?
+        } else {
+            None
+        };
+        if let Some(seq) = sent_upto {
+            self.db
+                .execute("DELETE FROM events WHERE sent = 1 AND seq <= ?1", [seq])?;
+        }
+        if let Some(seq) = unsent_upto {
+            self.lose_unsent(now, "size", "sent < 1 AND seq <= ?1", [seq], |tx| {
+                tx.execute("DELETE FROM events WHERE sent = 0 AND seq <= ?1", [seq])?;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Walks the oldest rows matching `filter` until `excess` bytes are covered. Returns the last sequence number
+    /// needed, or `None` when those rows can't cover it.
+    fn cut(db: &Connection, filter: &str, excess: &mut i64) -> rusqlite::Result<Option<i64>> {
+        let mut statement = db.prepare(&format!(
+            "SELECT seq, length(body) FROM events WHERE {filter} ORDER BY seq"
+        ))?;
+        let mut rows = statement.query([])?;
+        let mut upto = None;
+        while let Some(row) = rows.next()? {
+            let (seq, bytes): (i64, i64) = (row.get(0)?, row.get(1)?);
+            *excess -= bytes;
+            upto = Some(seq);
+            if *excess <= 0 {
+                break;
+            }
+        }
+        Ok(upto)
+    }
+
+    /// Counts and records the unsent events that a delete is about to drop, then runs the delete. `filter` selects
+    /// them, with `params` for its placeholders.
+    fn lose_unsent<P: rusqlite::Params>(
+        &self,
+        now: i64,
+        reason: &str,
+        filter: &str,
+        params: P,
+        delete: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+    ) -> Result<()> {
+        // A savepoint rather than a transaction, because the daemon may already be inside one.
+        self.db.execute_batch("SAVEPOINT lost")?;
+        let counted = (|| -> rusqlite::Result<(i64, Option<i64>, Option<i64>)> {
+            let found: (i64, Option<i64>, Option<i64>) = self.db.query_row(
+                &format!(
+                    "SELECT count(*), min(occurred_at_ms), max(occurred_at_ms) FROM events WHERE {filter}"
+                ),
+                params,
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            delete(&self.db)?;
+            if found.0 > 0 {
+                let key = format!("dropped.{reason}");
+                let before: i64 = self
+                    .db
+                    .query_row("SELECT value FROM meta WHERE key = ?1", [&key], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .optional()?
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                self.db.execute(
+                    "INSERT INTO meta VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2",
+                    params![key, (before + found.0).to_string()],
+                )?;
+            }
+            Ok(found)
+        })();
+        let (count, first, last) = match counted {
+            Ok(found) => {
+                self.db.execute_batch("RELEASE lost")?;
+                found
+            }
+            Err(error) => {
+                self.db.execute_batch("ROLLBACK TO lost; RELEASE lost")?;
+                return Err(error.into());
+            }
+        };
+        if count == 0 {
+            return Ok(());
+        }
+        // The gap is recorded where it happened, with its span: the time the dropped events covered.
+        let mut gap = Draft::new("recorder", "source.health", Actor::Unknown, now);
+        gap.payload = json!({
+            "code": format!("dropped-{reason}"),
+            "gap_ms": (last.unwrap_or(0) - first.unwrap_or(0)).max(0),
+        });
+        self.append(gap)
+    }
+
+    /// Events lost before the server got them, by reason: `(too old, over the size limit)`.
+    pub fn dropped(&self) -> rusqlite::Result<(i64, i64)> {
+        let read = |key: &str| -> rusqlite::Result<i64> {
+            Ok(self.meta(key)?.and_then(|v| v.parse().ok()).unwrap_or(0))
+        };
+        Ok((read("dropped.age")?, read("dropped.size")?))
+    }
+
+    /// Records why sending failed. The last one stays, so status can show it after sending recovers.
+    pub fn problem(&self, text: &str) -> rusqlite::Result<()> {
+        self.set_meta("problem", Some(text))?;
+        self.set_meta("problem_ms", Some(&crate::now_ms().to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn journal() -> (PathBuf, Store) {
+        let root = std::env::temp_dir().join(format!("tandem-store-{}", Uuid::new_v4().simple()));
+        let store = Store::open(&root.join("state"), &root.join("home")).unwrap();
+        (root, store)
+    }
+
+    /// Records a pause, and marks it sent when asked.
+    fn put(store: &Store, at: i64, sent: bool) {
+        let mut draft = Draft::new("recorder", "presence.change", Actor::Unknown, at);
+        draft.payload = json!({ "state": "pause" });
+        store.append(draft).unwrap();
+        if sent {
+            let seq = store.db.last_insert_rowid();
+            store
+                .db
+                .execute("UPDATE events SET sent = 1 WHERE seq = ?1", [seq])
+                .unwrap();
+        }
+    }
+
+    fn count(store: &Store, filter: &str) -> i64 {
+        store
+            .db
+            .query_row(
+                &format!("SELECT count(*) FROM events WHERE {filter}"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn events_too_old_to_send_go_and_unsent_ones_leave_a_counted_gap() {
+        let (root, store) = journal();
+        let old = NOW - RETENTION_MS - DAY_MS;
+        put(&store, old, true);
+        put(&store, old + 1, false);
+        put(&store, NOW - DAY_MS, false);
+        store.prune(NOW).unwrap();
+        // One unsent event was lost to age, and the recent one and the gap record remain.
+        assert_eq!(store.dropped().unwrap(), (1, 0));
+        assert_eq!(
+            count(&store, "sent = 0 AND event_type = 'presence.change'"),
+            1
+        );
+        let gap: String = store
+            .db
+            .query_row(
+                "SELECT body FROM events WHERE event_type = 'source.health'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(gap.contains("dropped-age"), "{gap}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The daemon runs retention inside its own transaction (`local::journal`). Retention must still work there.
+    #[test]
+    fn retention_works_inside_the_daemons_transaction() {
+        let (root, store) = journal();
+        put(&store, NOW - RETENTION_MS - DAY_MS, false);
+        let tx = rusqlite::Transaction::new_unchecked(&store.db, TransactionBehavior::Immediate)
+            .unwrap();
+        store.prune(NOW).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(store.dropped().unwrap(), (1, 0));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn under_size_pressure_sent_events_go_first_and_unsent_ones_are_counted() {
+        let (root, store) = journal();
+        for _ in 0..3 {
+            put(&store, NOW - 5, true);
+        }
+        put(&store, NOW - 4, false);
+        put(&store, NOW - 3, false);
+        let unsent: i64 = store
+            .db
+            .query_row(
+                "SELECT sum(length(body)) FROM events WHERE sent = 0",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        // Room for the waiting events only: the sent ones go, and nothing waiting is lost.
+        store.shrink(NOW, unsent + 10).unwrap();
+        assert_eq!(count(&store, "sent = 1"), 0);
+        assert_eq!(count(&store, "event_type = 'presence.change'"), 2);
+        assert_eq!(store.dropped().unwrap(), (0, 0));
+        // No room even for those: they go, counted and recorded as a gap.
+        store.shrink(NOW, 1).unwrap();
+        assert_eq!(store.dropped().unwrap(), (0, 2));
+        assert_eq!(count(&store, "event_type = 'presence.change'"), 0);
+        assert_eq!(count(&store, "event_type = 'source.health'"), 1);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

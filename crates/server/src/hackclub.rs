@@ -1,0 +1,765 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Sign in with Hack Club (OpenID Connect, authorization code flow). Off unless the server has a client ID and secret.
+//! Only the subject, issuer, verification fields and times are stored; the ID token is checked and then dropped.
+//!
+//! The attempt is bound to the browser that started it by a cookie whose digest is stored with the state, so a link
+//! planted by someone else can't sign this browser into their account. Every failure is a redirect carrying a short
+//! code and nothing about the provider.
+
+use crate::AppState;
+use crate::accounts;
+use crate::auth::{self, Caller, Prefix};
+use crate::error::{Problem, Result};
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, Postgres, Row, Transaction};
+use std::collections::HashMap;
+use std::fmt;
+use std::time::Duration;
+use tokio::sync::{OnceCell, RwLock};
+use url::Url;
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+/// The only scopes asked for. No email, Slack ID, name, address or birthdate is requested or stored.
+const SCOPE: &str = "openid profile verification_status";
+const BINDING: &str = "tandem_hackclub";
+const BINDING_PATH: &str = "/api/v1/auth/hackclub";
+const LOGIN: &str = "/login";
+const SETTINGS: &str = "/settings";
+const STATUSES: [&str; 4] = ["needs_submission", "pending", "verified", "ineligible"];
+/// Provider responses are read up to this size and no further.
+const MAX_BODY: usize = 64 * 1024;
+
+/// Why a sign-in didn't finish: a short code the sign-in page turns into a sentence.
+type Outcome<T> = std::result::Result<T, &'static str>;
+
+/// The Hack Club Auth app this server signs members in with.
+#[derive(Clone)]
+pub struct Settings {
+    /// No trailing slash, such as https://auth.hackclub.com.
+    pub issuer: String,
+    pub client_id: String,
+    client_secret: String,
+}
+
+impl fmt::Debug for Settings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Settings")
+            .field("issuer", &self.issuer)
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"<redacted>")
+            .finish()
+    }
+}
+
+/// https, or plain http to this computer (tests and local development only).
+fn allowed(url: &Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => matches!(url.host_str(), Some("127.0.0.1" | "localhost")),
+        _ => false,
+    }
+}
+
+impl Settings {
+    /// Off when neither the client ID nor the secret is set. Setting only one is a mistake, so it fails at start.
+    pub fn from_options(
+        issuer: &str,
+        client_id: Option<String>,
+        client_secret: Option<String>,
+    ) -> anyhow::Result<Option<Settings>> {
+        match (client_id, client_secret) {
+            (None, None) => Ok(None),
+            (Some(id), Some(secret)) => Settings::new(issuer, id, secret).map(Some),
+            _ => anyhow::bail!(
+                "set both TANDEM_HACKCLUB_CLIENT_ID and TANDEM_HACKCLUB_CLIENT_SECRET, or neither"
+            ),
+        }
+    }
+
+    pub fn new(issuer: &str, client_id: String, client_secret: String) -> anyhow::Result<Settings> {
+        let parsed = Url::parse(issuer).ok().filter(|u| {
+            allowed(u)
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+        });
+        let Some(url) = parsed else {
+            anyhow::bail!(
+                "TANDEM_HACKCLUB_ISSUER must be an https URL such as https://auth.hackclub.com"
+            );
+        };
+        anyhow::ensure!(
+            !client_id.is_empty() && !client_secret.is_empty(),
+            "the Hack Club client ID and secret can't be empty"
+        );
+        Ok(Settings {
+            issuer: url.as_str().trim_end_matches('/').to_owned(),
+            client_id,
+            client_secret,
+        })
+    }
+}
+
+struct Endpoints {
+    authorize: Url,
+    token: Url,
+    jwks: Url,
+}
+
+/// Talks to the provider. The discovery document is read once; keys are read again only when a token names a key
+/// that isn't cached (a rotation).
+pub struct Provider {
+    pub settings: Settings,
+    http: reqwest::Client,
+    endpoints: OnceCell<Endpoints>,
+    keys: RwLock<HashMap<String, DecodingKey>>,
+}
+
+/// The claims read from the ID token. Everything else in it is ignored.
+#[derive(Deserialize)]
+pub struct Claims {
+    pub sub: String,
+    /// A string, or a list when the token has several audiences.
+    aud: serde_json::Value,
+    azp: Option<String>,
+    exp: i64,
+    iat: i64,
+    pub nonce: Option<String>,
+    pub verification_status: Option<String>,
+    pub ysws_eligible: Option<bool>,
+}
+
+impl Provider {
+    pub fn new(settings: Settings) -> Self {
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(5))
+            .no_proxy()
+            .build()
+            .expect("the HTTP client builds");
+        Provider {
+            settings,
+            http,
+            endpoints: OnceCell::new(),
+            keys: RwLock::new(HashMap::new()),
+        }
+    }
+
+    async fn endpoints(&self) -> Outcome<&Endpoints> {
+        self.endpoints.get_or_try_init(|| self.discover()).await
+    }
+
+    async fn discover(&self) -> Outcome<Endpoints> {
+        #[derive(Deserialize)]
+        struct Document {
+            issuer: String,
+            authorization_endpoint: String,
+            token_endpoint: String,
+            jwks_uri: String,
+        }
+        let url = format!("{}/.well-known/openid-configuration", self.settings.issuer);
+        let document: Document = self.fetch(self.http.get(url)).await?;
+        if document.issuer != self.settings.issuer {
+            return Err("provider");
+        }
+        Ok(Endpoints {
+            authorize: endpoint(&document.authorization_endpoint)?,
+            token: endpoint(&document.token_endpoint)?,
+            jwks: endpoint(&document.jwks_uri)?,
+        })
+    }
+
+    /// Sends a request and reads a JSON body of at most `MAX_BODY` bytes. Redirects are never followed.
+    async fn fetch<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Outcome<T> {
+        let mut response = request.send().await.map_err(|error| {
+            tracing::warn!(%error, "Hack Club didn't answer");
+            "provider"
+        })?;
+        if !response.status().is_success() {
+            tracing::warn!(status = %response.status(), "Hack Club refused a request");
+            return Err("provider");
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| "provider")? {
+            if body.len() + chunk.len() > MAX_BODY {
+                return Err("provider");
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body).map_err(|_| "provider")
+    }
+
+    /// Trades the one-time code for an ID token. The access and refresh tokens aren't wanted and are dropped.
+    async fn exchange(&self, code: &str, redirect_uri: &str) -> Outcome<String> {
+        #[derive(Deserialize)]
+        struct Tokens {
+            id_token: String,
+        }
+        let token = self.endpoints().await?.token.clone();
+        // client_secret_basic: the secret goes in a header, never in a URL or a log line.
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("grant_type", "authorization_code")
+            .append_pair("code", code)
+            .append_pair("redirect_uri", redirect_uri)
+            .finish();
+        let request = self
+            .http
+            .post(token)
+            .basic_auth(&self.settings.client_id, Some(&self.settings.client_secret))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(form);
+        let tokens: Tokens = self.fetch(request).await?;
+        Ok(tokens.id_token)
+    }
+
+    /// Checks the whole ID token: RS256 only, a cached key named by its kid, issuer, audience, expiry and issue time,
+    /// a subject, and azp when there are several audiences. The nonce is checked by the caller.
+    async fn verify(&self, token: &str) -> Outcome<Claims> {
+        let header = jsonwebtoken::decode_header(token).map_err(|_| "identity")?;
+        if header.alg != Algorithm::RS256 {
+            return Err("identity");
+        }
+        let kid = header.kid.ok_or("identity")?;
+        let key = self.key(&kid).await?;
+        let mut validation = Validation::new(Algorithm::RS256);
+        validation.set_issuer(&[self.settings.issuer.as_str()]);
+        validation.set_audience(&[self.settings.client_id.as_str()]);
+        validation.set_required_spec_claims(&["exp", "iat", "iss", "aud", "sub"]);
+        let claims = jsonwebtoken::decode::<Claims>(token, &key, &validation)
+            .map_err(|error| {
+                tracing::info!(%error, "ID token refused");
+                "identity"
+            })?
+            .claims;
+        let now = Utc::now().timestamp();
+        let several = claims.aud.as_array().is_some_and(|all| all.len() > 1);
+        let for_us = !several || claims.azp.as_deref() == Some(self.settings.client_id.as_str());
+        let issued = claims.iat <= now + 60 && claims.exp > claims.iat;
+        if for_us && issued && (1..=200).contains(&claims.sub.len()) {
+            Ok(claims)
+        } else {
+            Err("identity")
+        }
+    }
+
+    async fn key(&self, kid: &str) -> Outcome<DecodingKey> {
+        if let Some(key) = self.keys.read().await.get(kid) {
+            return Ok(key.clone());
+        }
+        // Not cached: the provider may have rotated, so read the set once more.
+        #[derive(Deserialize)]
+        struct Set {
+            keys: Vec<Jwk>,
+        }
+        #[derive(Deserialize)]
+        struct Jwk {
+            kty: String,
+            kid: Option<String>,
+            #[serde(default)]
+            n: String,
+            #[serde(default)]
+            e: String,
+        }
+        let jwks = self.endpoints().await?.jwks.clone();
+        let set: Set = self.fetch(self.http.get(jwks)).await?;
+        let fresh: HashMap<String, DecodingKey> = set
+            .keys
+            .into_iter()
+            .filter(|k| k.kty == "RSA")
+            .filter_map(|k| Some((k.kid?, DecodingKey::from_rsa_components(&k.n, &k.e).ok()?)))
+            .collect();
+        let found = fresh.get(kid).cloned();
+        *self.keys.write().await = fresh;
+        found.ok_or("identity")
+    }
+}
+
+fn endpoint(text: &str) -> Outcome<Url> {
+    let url = Url::parse(text).map_err(|_| "provider")?;
+    if allowed(&url) {
+        Ok(url)
+    } else {
+        Err("provider")
+    }
+}
+
+fn db(error: sqlx::Error) -> &'static str {
+    tracing::error!(%error, "database error during Hack Club sign-in");
+    "unavailable"
+}
+
+/// A path on this site: one leading slash, ASCII, no backslash or control characters, and it stays on this origin.
+fn safe_next(next: Option<&str>, origin: &str) -> Option<String> {
+    let next = next.unwrap_or("/");
+    let plain = next.len() <= 1024
+        && next.is_ascii()
+        && next.starts_with('/')
+        && !next.starts_with("//")
+        && !next.contains('\\')
+        && !next.chars().any(char::is_control);
+    if !plain {
+        return None;
+    }
+    let base = Url::parse(origin).ok()?;
+    (base.join(next).ok()?.origin() == base.origin()).then(|| next.to_owned())
+}
+
+fn redirect_uri(state: &AppState) -> String {
+    format!("{}/api/v1/auth/hackclub/callback", state.config.origin)
+}
+
+fn binding_cookie(state: &AppState, value: &str, max_age: i64) -> String {
+    let secure = if state.config.origin.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!(
+        "{BINDING}={value}; Path={BINDING_PATH}; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+    )
+}
+
+/// A redirect that also sets cookies. Locations are always paths on this site or Hack Club's authorize endpoint.
+fn redirect(location: &str, cookies: &[String]) -> Response {
+    let mut response = (
+        StatusCode::SEE_OTHER,
+        [(header::LOCATION, location.to_owned())],
+    )
+        .into_response();
+    for cookie in cookies {
+        let value = HeaderValue::from_str(cookie).expect("cookies are ASCII");
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
+}
+
+/// The member signed in on this browser, if any.
+async fn session_user(db: &PgPool, headers: &HeaderMap) -> sqlx::Result<Option<Uuid>> {
+    let Some(session) = auth::session_cookie(headers) else {
+        return Ok(None);
+    };
+    sqlx::query_scalar("SELECT user_id FROM sessions WHERE digest = $1 AND expires_at > now()")
+        .bind(auth::digest(session))
+        .fetch_optional(db)
+        .await
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Start {
+    /// Where to go after signing in: a path on this site. Defaults to /.
+    pub next: Option<String>,
+    /// Connect Hack Club to the member signed in on this browser, instead of signing in.
+    #[serde(default)]
+    pub link: bool,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Callback {
+    pub code: Option<String>,
+    pub state: Option<String>,
+    /// Set by Hack Club when the member doesn't approve.
+    pub error: Option<String>,
+}
+
+/// One sign-in attempt, consumed by the callback.
+struct Flow {
+    next: String,
+    /// Set when a signed-in member is connecting their account.
+    user: Option<Uuid>,
+    nonce: Vec<u8>,
+}
+
+struct Landing {
+    to: String,
+    session: Option<String>,
+}
+
+/// Starts a sign-in, or connects the signed-in member's account, and sends the browser to Hack Club.
+#[utoipa::path(get, path = "/api/v1/auth/hackclub/start", tag = "account", params(Start),
+    responses((status = 303, description = "To Hack Club, with a cookie that binds the attempt to this browser."),
+        (status = 400, description = "next isn't a path on this site."),
+        (status = 404, description = "Sign in with Hack Club is off.")))]
+pub async fn start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<Start>,
+) -> Response {
+    let Some(provider) = state.hackclub.clone() else {
+        return Problem::not_found().into_response();
+    };
+    let (next, user) = if query.link {
+        match session_user(&state.db, &headers).await {
+            Ok(Some(user)) => (SETTINGS.to_owned(), Some(user)),
+            Ok(None) => return redirect(&format!("{LOGIN}?error=signed_out"), &[]),
+            Err(error) => {
+                tracing::error!(%error, "database error during Hack Club sign-in");
+                return redirect(&format!("{LOGIN}?error=unavailable"), &[]);
+            }
+        }
+    } else {
+        match safe_next(query.next.as_deref(), &state.config.origin) {
+            Some(next) => (next, None),
+            None => {
+                return Problem::bad_request("Use a path on this site, such as /, for next.")
+                    .into_response();
+            }
+        }
+    };
+    let back = if user.is_some() { SETTINGS } else { LOGIN };
+    match begin(&state, &provider, next, user).await {
+        Ok((location, binding)) => redirect(&location, &[binding]),
+        Err(code) => redirect(&format!("{back}?error={code}"), &[]),
+    }
+}
+
+async fn begin(
+    state: &AppState,
+    provider: &Provider,
+    next: String,
+    user: Option<Uuid>,
+) -> Outcome<(String, String)> {
+    let mut url = provider.endpoints().await?.authorize.clone();
+    let secret = auth::new_secret(Prefix::SignIn);
+    let binding = auth::new_secret(Prefix::SignIn);
+    let nonce = auth::new_secret(Prefix::SignIn);
+    sqlx::query(
+        "INSERT INTO sign_in_states (digest, binding_digest, nonce_digest, next, user_id, expires_at)
+         VALUES ($1, $2, $3, $4, $5, now() + interval '10 minutes')",
+    )
+    .bind(auth::digest(&secret))
+    .bind(auth::digest(&binding))
+    .bind(auth::digest(&nonce))
+    .bind(next)
+    .bind(user)
+    .execute(&state.db)
+    .await
+    .map_err(db)?;
+    url.query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", &provider.settings.client_id)
+        .append_pair("redirect_uri", &redirect_uri(state))
+        .append_pair("scope", SCOPE)
+        .append_pair("state", &secret)
+        .append_pair("nonce", &nonce);
+    Ok((url.to_string(), binding_cookie(state, &binding, 600)))
+}
+
+/// Where Hack Club sends the member back. Every outcome is a redirect; a failure carries only a short code.
+#[utoipa::path(get, path = "/api/v1/auth/hackclub/callback", tag = "account", params(Callback),
+    responses((status = 303, description = "Signed in, or back to the sign-in page or Settings with ?error=<code>."),
+        (status = 404, description = "Sign in with Hack Club is off.")))]
+pub async fn callback(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<Callback>,
+) -> Response {
+    let Some(provider) = state.hackclub.clone() else {
+        return Problem::not_found().into_response();
+    };
+    let (back, outcome) = match take_flow(&state, &headers, query.state.as_deref()).await {
+        Ok(flow) => {
+            let back = if flow.user.is_some() { SETTINGS } else { LOGIN };
+            (
+                back,
+                complete(&state, &provider, &headers, &query, &flow).await,
+            )
+        }
+        Err(code) => (
+            LOGIN,
+            Err(if query.error.is_some() {
+                "denied"
+            } else {
+                code
+            }),
+        ),
+    };
+    // The binding is spent with the attempt, whatever the outcome.
+    let mut cookies = vec![binding_cookie(&state, "", 0)];
+    match outcome {
+        Ok(landing) => {
+            let max_age = accounts::SESSION_DAYS * 86_400;
+            cookies.extend(
+                landing
+                    .session
+                    .map(|session| accounts::cookie(&state, &session, max_age)),
+            );
+            redirect(&landing.to, &cookies)
+        }
+        Err(code) => {
+            tracing::info!(reason = code, "Hack Club sign-in didn't finish");
+            redirect(&format!("{back}?error={code}"), &cookies)
+        }
+    }
+}
+
+/// Uses the state once, and only in the browser that started it.
+async fn take_flow(state: &AppState, headers: &HeaderMap, secret: Option<&str>) -> Outcome<Flow> {
+    let secret = secret.filter(|s| !s.is_empty()).ok_or("state")?;
+    let row = sqlx::query(
+        "DELETE FROM sign_in_states WHERE digest = $1 AND expires_at > now()
+         RETURNING binding_digest, nonce_digest, next, user_id",
+    )
+    .bind(auth::digest(secret))
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db)?
+    .ok_or("state")?;
+    let binding = auth::cookie_value(headers, BINDING).ok_or("state")?;
+    if auth::digest(binding) != row.get::<Vec<u8>, _>("binding_digest") {
+        return Err("state");
+    }
+    // Checked again here, so a tampered row can't redirect anywhere off this site.
+    let next = row.get::<String, _>("next");
+    Ok(Flow {
+        next: safe_next(Some(&next), &state.config.origin).unwrap_or_else(|| "/".to_owned()),
+        user: row.get("user_id"),
+        nonce: row.get("nonce_digest"),
+    })
+}
+
+async fn complete(
+    state: &AppState,
+    provider: &Provider,
+    headers: &HeaderMap,
+    query: &Callback,
+    flow: &Flow,
+) -> Outcome<Landing> {
+    if query.error.is_some() {
+        return Err("denied");
+    }
+    let code = query
+        .code
+        .as_deref()
+        .filter(|c| !c.is_empty())
+        .ok_or("provider")?;
+    if let Some(user) = flow.user {
+        match session_user(&state.db, headers).await.map_err(db)? {
+            Some(current) if current == user => {}
+            Some(_) => return Err("wrong_account"),
+            None => return Err("signed_out"),
+        }
+    }
+    let token = provider.exchange(code, &redirect_uri(state)).await?;
+    let claims = provider.verify(&token).await?;
+    if claims.nonce.as_deref().map(auth::digest) != Some(flow.nonce.clone()) {
+        return Err("identity");
+    }
+    land(state, provider, flow, &claims).await
+}
+
+/// Signs the member in, or connects the account, in one transaction. The subject is locked while it's handled, so two
+/// first sign-ins can't each create a member.
+async fn land(
+    state: &AppState,
+    provider: &Provider,
+    flow: &Flow,
+    claims: &Claims,
+) -> Outcome<Landing> {
+    let mut tx = state.db.begin().await.map_err(db)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("tandem:hackclub:{}", claims.sub))
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    let status = claims
+        .verification_status
+        .as_deref()
+        .and_then(|s| STATUSES.into_iter().find(|known| *known == s));
+    let issuer = provider.settings.issuer.as_str();
+    let landing = match flow.user {
+        Some(user) => {
+            let own: Option<String> =
+                sqlx::query_scalar("SELECT subject FROM identities WHERE user_id = $1")
+                    .bind(user)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            if own.is_some_and(|subject| subject != claims.sub) {
+                return Err("already_linked");
+            }
+            if !record(&mut tx, issuer, claims, status, user)
+                .await
+                .map_err(db)?
+            {
+                return Err("linked_elsewhere");
+            }
+            Landing {
+                to: format!("{SETTINGS}?hackclub=connected"),
+                session: None,
+            }
+        }
+        None => {
+            let existing: Option<Uuid> = sqlx::query_scalar(
+                "SELECT user_id FROM identities WHERE issuer = $1 AND subject = $2",
+            )
+            .bind(issuer)
+            .bind(&claims.sub)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?;
+            let user = match existing {
+                Some(user) => user,
+                None => new_member(&mut tx).await?,
+            };
+            if !record(&mut tx, issuer, claims, status, user)
+                .await
+                .map_err(db)?
+            {
+                return Err("linked_elsewhere");
+            }
+            let session = accounts::start_session(&mut tx, user).await.map_err(db)?;
+            Landing {
+                to: flow.next.clone(),
+                session: Some(session),
+            }
+        }
+    };
+    tx.commit().await.map_err(db)?;
+    Ok(landing)
+}
+
+/// Saves what the provider said about the subject. False when the subject already belongs to another member.
+async fn record(
+    tx: &mut Transaction<'_, Postgres>,
+    issuer: &str,
+    claims: &Claims,
+    status: Option<&str>,
+    user: Uuid,
+) -> sqlx::Result<bool> {
+    let owner: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO identities (issuer, subject, user_id, verification_status, ysws_eligible)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (issuer, subject) DO UPDATE SET verification_status = excluded.verification_status,
+           ysws_eligible = excluded.ysws_eligible, checked_at = now()
+         WHERE identities.user_id = excluded.user_id
+         RETURNING user_id",
+    )
+    .bind(issuer)
+    .bind(&claims.sub)
+    .bind(user)
+    .bind(status)
+    .bind(claims.ysws_eligible)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(owner.is_some())
+}
+
+/// A member for a first sign-in. The handle is random, like builder-1a2b3c4d, and never comes from the name.
+async fn new_member(tx: &mut Transaction<'_, Postgres>) -> Outcome<Uuid> {
+    let id = Uuid::new_v4();
+    for _ in 0..8 {
+        let handle = format!("builder-{:08x}", rand::random::<u32>());
+        let created: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO users (id, handle) VALUES ($1, $2) ON CONFLICT (handle) DO NOTHING RETURNING id",
+        )
+        .bind(id)
+        .bind(handle)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db)?;
+        if created.is_some() {
+            return Ok(id);
+        }
+    }
+    Err("unavailable")
+}
+
+/// The Hack Club account linked to a member, for the member's own settings.
+#[derive(Serialize, ToSchema)]
+pub struct Link {
+    /// needs_submission, pending, verified or ineligible. Null when the provider didn't say.
+    pub verification_status: Option<String>,
+    pub ysws_eligible: Option<bool>,
+    pub linked_at: DateTime<Utc>,
+}
+
+pub async fn linked(db: &PgPool, user: Uuid) -> sqlx::Result<Option<Link>> {
+    let row = sqlx::query(
+        "SELECT verification_status, ysws_eligible, linked_at FROM identities WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|row| Link {
+        verification_status: row.get("verification_status"),
+        ysws_eligible: row.get("ysws_eligible"),
+        linked_at: row.get("linked_at"),
+    }))
+}
+
+/// Disconnects Hack Club from the member. The account stays, and signing in then needs an invite code.
+#[utoipa::path(delete, path = "/api/v1/auth/hackclub", tag = "account",
+    responses((status = 204), (status = 404)), security(("session" = [])))]
+pub async fn unlink(State(state): State<AppState>, caller: Caller) -> Result<StatusCode> {
+    let user = caller.member()?;
+    let done = sqlx::query("DELETE FROM identities WHERE user_id = $1")
+        .bind(user)
+        .execute(&state.db)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(Problem::not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_stays_on_this_site() {
+        let origin = "https://tandem.test";
+        for ok in [
+            "/",
+            "/settings",
+            "/oauth/authorize?client_id=x&redirect_uri=https%3A%2F%2Fa.test",
+        ] {
+            assert_eq!(safe_next(Some(ok), origin).as_deref(), Some(ok), "{ok}");
+        }
+        for bad in [
+            "//evil.test",
+            "/\\evil.test",
+            "\\\\evil.test",
+            "https://evil.test/",
+            "javascript:alert(1)",
+            "evil.test",
+            "/ok\r\nLocation: https://evil.test",
+            "/\u{e9}",
+            "",
+        ] {
+            assert_eq!(safe_next(Some(bad), origin), None, "{bad:?}");
+        }
+        assert_eq!(safe_next(None, origin).as_deref(), Some("/"));
+    }
+
+    #[test]
+    fn only_https_or_this_computer() {
+        assert!(Settings::new("https://auth.hackclub.com/", "id".into(), "s".into()).is_ok());
+        assert!(Settings::new("http://127.0.0.1:9000", "id".into(), "s".into()).is_ok());
+        for bad in [
+            "http://auth.hackclub.com",
+            "ftp://auth.hackclub.com",
+            "https://u:p@auth.hackclub.com",
+            "https://auth.hackclub.com/?x=1",
+        ] {
+            assert!(
+                Settings::new(bad, "id".into(), "s".into()).is_err(),
+                "{bad}"
+            );
+        }
+        let settings =
+            Settings::new("https://auth.hackclub.com", "id".into(), "topsecret".into()).unwrap();
+        assert!(!format!("{settings:?}").contains("topsecret"));
+    }
+}

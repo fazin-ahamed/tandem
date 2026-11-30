@@ -16,10 +16,12 @@ tandem-engine.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
+chrono.workspace = true
 clap.workspace = true
 hmac.workspace = true
+keyring = "4"
 reqwest.workspace = true
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -27,6 +29,14 @@ sha2.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+# The Secret Service keyring in pure Rust (zbus, no libdbus). The crypto feature encrypts the session.
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
+
+# Screen lock from systemd-logind over D-Bus. zbus is already in the tree (Secret Service); no C library.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
 
 # Idle time on Linux, without a C library: Wayland's idle protocol, or the X11 screen saver extension.
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]

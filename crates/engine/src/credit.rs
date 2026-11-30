@@ -39,6 +39,9 @@ pub struct Candidate {
     pub role: Role,
     /// An unqualified observation still shows the person was busy, so it blocks credit elsewhere.
     pub qualified: bool,
+    /// A bare approval, rejection or interruption. It can be the act of evaluating, but its own time never counts
+    /// toward the minimum an evaluation needs.
+    pub click: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -227,6 +230,8 @@ struct Involvement {
     evaluated: BTreeMap<TaskKey, Vec<i64>>,
     /// The credited human stretches linked to each task.
     time: BTreeMap<TaskKey, Vec<Span>>,
+    /// What each task's observations other than bare clicks cover.
+    worked: BTreeMap<TaskKey, Vec<Span>>,
 }
 
 impl Involvement {
@@ -260,10 +265,23 @@ impl Involvement {
                     .push(c.span.start);
             }
         }
+        let mut worked: BTreeMap<TaskKey, Vec<Span>> = BTreeMap::new();
+        for c in candidates.iter().filter(|c| c.qualified && !c.click) {
+            if let Some(task) = &c.task {
+                worked
+                    .entry((c.project, task.clone()))
+                    .or_default()
+                    .push(c.span);
+            }
+        }
+        for spans in worked.values_mut() {
+            *spans = crate::span::union(spans.drain(..));
+        }
         Involvement {
             directed,
             evaluated,
             time,
+            worked,
         }
     }
 
@@ -274,7 +292,8 @@ impl Involvement {
     }
 
     /// A direction before the run started, and an evaluation after it finished, both within the horizon. The
-    /// evaluation also needs a minimum of your credited time on the task after the run, so one click isn't enough.
+    /// evaluation also needs a minimum of your credited time on the task after the run, not counting bare clicks, so
+    /// clicks alone or with a short follow-up aren't enough.
     fn judge(
         &self,
         key: &TaskKey,
@@ -290,10 +309,12 @@ impl Involvement {
             at <= run_start && run_start - at <= horizon
         });
         let after = Span::new(run_end, run_end + horizon);
+        let worked = self.worked.get(key).map_or(&[][..], Vec::as_slice);
         let looked: i64 = self.time.get(key).map_or(0, |spans| {
             spans
                 .iter()
                 .filter_map(|s| s.clip(after))
+                .flat_map(|s| worked.iter().filter_map(move |w| s.clip(*w)))
                 .map(|s| s.len())
                 .sum()
         });

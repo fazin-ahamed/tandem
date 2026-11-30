@@ -54,6 +54,14 @@ struct Anchor {
     project: Uuid,
     strong: Option<(Reason, Role)>,
     task: Option<String>,
+    /// A bare decision on something the agent asked or is doing. It counts for its own moment only: it can't close a
+    /// quiet gap or a reading estimate, because the time before it is usually the agent's (PRD 8.1).
+    click: bool,
+}
+
+fn is_click(payload: &Payload) -> bool {
+    use InterventionKind::*;
+    matches!(payload, Payload::Intervention(i) if matches!(i.kind, Approve | Reject | Interrupt))
 }
 
 #[derive(Default)]
@@ -196,6 +204,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                         project,
                         strong: None,
                         task: None,
+                        click: false,
                     });
                 }
             }
@@ -216,6 +225,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                     project,
                     strong: Some((reason, role)),
                     task: task_of(event),
+                    click: is_click(&event.payload),
                 });
             }
         }
@@ -240,7 +250,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
         focus_seen.extend(device.focus.iter().map(|f| f.1));
     }
     for device in devices.values() {
-        let mut push = |span: Span, project, tier, reason, task, role| {
+        let mut push = |span: Span, project, tier, reason, task, role, click| {
             let span = Span::new(span.start, span.end.min(cutoff));
             for part in subtract(span, &device.absent) {
                 candidates.push(Candidate {
@@ -251,6 +261,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                     task: Clone::clone(&task),
                     role,
                     qualified: true,
+                    click,
                 });
             }
         };
@@ -278,6 +289,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                 reason,
                 anchor.task.clone(),
                 role,
+                anchor.click,
             );
         }
         bridges(device, rules, &mut push);
@@ -308,10 +320,10 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
 fn bridges(
     device: &Device,
     rules: &Evidence,
-    push: &mut impl FnMut(Span, Uuid, Tier, Reason, Option<String>, Role),
+    push: &mut impl FnMut(Span, Uuid, Tier, Reason, Option<String>, Role, bool),
 ) {
     let mut last: Option<&Anchor> = None;
-    for anchor in &device.anchors {
+    for anchor in device.anchors.iter().filter(|a| !a.click) {
         if let Some(prev) = last.filter(|p| p.project == anchor.project) {
             let (from, to) = (prev.span.end, anchor.span.start);
             let both_strong = prev.strong.is_some() && anchor.strong.is_some();
@@ -340,6 +352,7 @@ fn bridges(
                     reason,
                     task,
                     Role::Other,
+                    false,
                 );
             }
         }
@@ -377,10 +390,9 @@ fn reading(
         let next = devices
             .values()
             .filter_map(|device| {
-                let action = device
-                    .anchors
-                    .iter()
-                    .find(|a| a.span.start > at && a.project == project && a.strong.is_some())?;
+                let action = device.anchors.iter().find(|a| {
+                    a.span.start > at && a.project == project && a.strong.is_some() && !a.click
+                })?;
                 (action.span.start - at <= window).then_some((action.span.start, device))
             })
             .min_by_key(|(start, _)| *start);
@@ -402,6 +414,7 @@ fn reading(
                 task: task_of(event),
                 role: Role::Evaluation,
                 qualified: true,
+                click: false,
             });
         }
     }

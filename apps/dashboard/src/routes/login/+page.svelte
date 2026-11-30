@@ -2,18 +2,22 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { createMutation, useQueryClient } from '@tanstack/svelte-query';
+  import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
-  import { safeNext } from '#lib/queries.ts';
+  import { hackClubError } from '#lib/hackclub.ts';
+  import { methods as methodsQuery, safeNext } from '#lib/queries.ts';
   import Problem from '#lib/ui/Problem.svelte';
 
   let code = $state('');
   const client = useQueryClient();
+  const methods = createQuery(methodsQuery);
+  const next = $derived(safeNext(page.url.searchParams.get('next')));
+  const failure = $derived(hackClubError(page.url.searchParams.get('error')));
   const signIn = createMutation(() => ({
     mutationFn: () => unwrap(api.POST('/api/v1/auth/login', { body: { code: code.trim() } })),
     onSuccess: async () => {
       client.clear();
-      await goto(safeNext(page.url.searchParams.get('next')), { replaceState: true });
+      await goto(next, { replaceState: true });
     },
   }));
 </script>
@@ -22,7 +26,14 @@
 
 <main class="center" id="main">
   <h1>Sign in</h1>
-  <p class="text-muted">Paste your one-time sign-in code. Each code works once and lasts 15 minutes.</p>
+  <Problem error={failure} />
+  {#if methods.data?.hackclub}
+    <p class="text-muted">Sign in with the Hack Club account you use for Tandem.</p>
+    <a class="pill pill--primary" href="/api/v1/auth/hackclub/start?next={encodeURIComponent(next)}">Sign in with Hack Club</a>
+    <p class="text-muted">Or paste a one-time sign-in code.</p>
+  {:else}
+    <p class="text-muted">Paste your one-time sign-in code. Each code works once and lasts 15 minutes.</p>
+  {/if}
   <form
     class="card panel stack-form"
     onsubmit={(event) => {

@@ -1,0 +1,23 @@
+{
+  "name": "tandem-browser-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tandem browser companion: tells the local recorder about active localhost previews and reading of development docs.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "dev:firefox": "wxt -b firefox",
+    "build": "pnpm build:chrome && pnpm build:firefox",
+    "build:chrome": "wxt build",
+    "build:firefox": "wxt build -b firefox",
+    "typecheck": "wxt prepare && tsc --noEmit",
+    "test": "vitest run"
+  },
+  "packageManager": "pnpm@11.7.0",
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "vitest": "5.1.2",
+    "wxt": "0.21.5"
+  }
+}

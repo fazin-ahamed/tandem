@@ -23,7 +23,7 @@ use tandem_events::Event;
 use uuid::Uuid;
 
 /// Bump on any change that can alter a ledger. It is part of every ledger digest.
-pub const ENGINE_VERSION: &str = "1.2.0";
+pub const ENGINE_VERSION: &str = "1.3.0";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {

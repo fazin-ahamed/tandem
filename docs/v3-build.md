@@ -19,7 +19,7 @@ The Python recorder and Go service keep running until each replacement passes th
 | 2. Server (Axum, SQLx, PostgreSQL job queue, OAuth, SSE, measurements) | **Built and tested.** Gaps below |
 | 3. Dashboard (SvelteKit, Bits UI, same look) | **Built and checked in a browser.** Gaps below |
 | 4. Recorder daemon and CLI (Rust, `crates/daemon`) | **Built and tested on Linux with simulated input.** Gaps below. The live product still uses the Python recorder |
-| 5. TypeScript SDK, research loop (addendum phases A and B), landing copy, removing the Go and Python code | Not started. Docker and Compose deployment files exist |
+| 5. TypeScript SDK, installers, research loop (addendum phases A and B), landing copy, removing the Go and Python code | **SDK built** ([sdk/typescript](../sdk/typescript/README.md), not published). **Installers and release builds written** ([packaging](../packaging/README.md)); only the Linux installer has run, and nothing is released. The rest is not started |
 
 ## Stage 1: what exists
 
@@ -36,8 +36,8 @@ The Python recorder and Go service keep running until each replacement passes th
 | The engine's allocator against 200 traces the PRD reference answered, including task and daily limits | All identical |
 | The reference's 22 named checks, ported | Pass |
 | Four deliberate bugs put into the allocator | Each one made these tests fail |
-| Cases A07, A09–A11, A18, A19, A22–A28, A40, A43; addendum I01, I02, I10, I11, I14 | Pass on synthetic events |
-| `delegated-v2`: every row of the proposal's table and the developer A/B example, the 3x cap, the rolling window across tasks and midnight, parallel agents, human overlap, direction and evaluation timing, failed experiments, no-progress runs, repeat loops, strict still crediting no agent time (A67–A73) | 13 tests pass |
+| Cases A07, A09-A11, A18, A19, A22-A28, A40, A43; addendum I01, I02, I10, I11, I14 | Pass on synthetic events |
+| `delegated-v2`: every row of the proposal's table and the developer A/B example, the 3x cap, the rolling window across tasks and midnight, parallel agents, human overlap, direction and evaluation timing, failed experiments, no-progress runs, repeat loops, strict still crediting no agent time (A67-A73) | 13 tests pass |
 | Problem loops: the Python recorder's loop cases, plus repeated deliveries | 9 tests pass |
 | Four deliberate bugs in the `delegated-v2` allocator | Each one made these tests fail |
 | 300 random traces: no moment credited twice, the shadow policy keeps all strict time, allowance at most a quarter of human time, upload order and repeats change nothing (A44, I13) | Pass |
@@ -69,7 +69,7 @@ The PRD leaves these open or marks them experimental. Each is one line in a poli
 | Area | Built |
 | --- | --- |
 | Accounts | One-time invite codes, 30-day sessions with `HttpOnly; SameSite=Lax` cookies, origin checks on every cookie change, host check, security headers |
-| Devices | 10-minute pairing codes, device keys that can only send events and create or list projects, revocation |
+| Devices | 10-minute pairing codes, device keys that can only send events, create or list projects and link a repository once (`PUT /api/v1/projects/{id}/repo`), revocation |
 | Intake | Batches of up to 200 envelope v1 events, per-event accepted, duplicate, conflict or rejected. Rejects unknown fields, other devices' IDs, other members' projects, future times and anything older than 30 days |
 | Computing | A PostgreSQL queue with a 3 s debounce, `SKIP LOCKED` and a per-member lock. A new revision only when the result changes. Revisions that measurements pin are kept. The database itself rejects overlapping credit |
 | Hours | Project and total time, daily totals, evidence with reason codes, and analytics with agent runtime. The `delegated-v2` figure appears only to the signed-in owner, never to apps |
@@ -81,12 +81,13 @@ The PRD leaves these open or marks them experimental. Each is one line in a poli
 | Webhooks | `project.time.updated` (only projects in the grant), `project.mapping.updated`, `measurement.superseded`, `grant.revoked` and `ping`. HMAC-SHA256 over timestamp and body, retries for about a day, then a dead letter that can be resent. https only, public addresses only, checked again at send time with the connection pinned, no redirects |
 | Deletion journal | `TANDEM_DELETION_JOURNAL`: each deletion is written outside the database before it commits and replayed on start, so an older backup can't bring accounts back. A missing, foreign or older database is refused |
 | Problem loops | Brought over from the recorder dashboard (`crates/engine/src/loops.rs`). Worked out from raw events when asked, for the signed-in owner only. They add no time and change no stored figure |
+| Hack Club sign-in | Optional (see [setup](#hack-club-sign-in-operator-setup)). OpenID Connect with the authorization code flow, the ID token fully checked, the sign-in bound to the browser that started it, linking for signed-in members, disconnect, random pseudonymous handles that members can change |
 | Other | Live `revision.changed` events across processes (PostgreSQL notify), public profile (handle only unless shared), export, account deletion, an owner-only week overview, the built dashboard served beside the API, OpenAPI 3.1 from the route list |
 
-16 tests run against PostgreSQL 17 (A43, A46, A50–A53, A57, A60, A74, cross-account checks, WakaTime, retention, webhooks to a real receiver, problem loops, and static serving), plus unit tests for the limiter, address checks and retention boundary. All pass. In a smoke test with the built server and a separate worker, an uploaded event reached the live stream in 3.5 s.
+16 tests run against PostgreSQL 17 (A43, A46, A50-A53, A57, A60, A74, cross-account checks, WakaTime, retention, webhooks to a real receiver, problem loops, and static serving), plus unit tests for the limiter, address checks and retention boundary. All pass. In a smoke test with the built server and a separate worker, an uploaded event reached the live stream in 3.5 s.
 
 **Not built yet in stage 2:**
-- Auditor evidence requests, the integrations health route and Hack Club sign-in (needs credentials).
+- Auditor evidence requests and the integrations health route.
 - The rest of the Hackatime read API; only today's status bar is served.
 - A Scalar docs page (the OpenAPI document itself is served), Cloud Run files for the new server (its deletion journal needs a storage adapter there), load tests.
 - Credit is copied into each new revision; store it in per-day chunks (PRD section 15) before long histories make that slow.
@@ -97,9 +98,9 @@ The PRD leaves these open or marks them experimental. Each is one line in a poli
 
 - **My week:** the four figures, the dot chart (your time, with your agent, agent alone), the project grid, what reported, where time went, and setup links.
 - **Project:** total, per-day bars, why it counts and what limits it, agent runtime, the owner-only `delegated-v2` figure, saving a fixed figure, rename, repository link, public and archive switches.
-- **Settings:** public profile, WakaTime keys with the exact config file, devices, app access, export, account deletion.
+- **Settings:** public profile, handle, Hack Club connection, WakaTime keys with the exact config file, devices, app access, export, account deletion.
 - **Problems you worked through:** on My week, with the recorder dashboard's card. Picking a day narrows it.
-- **Developers:** OAuth apps and webhooks with delivery history, ping and resend. Plus sign-in, app consent and the public profile.
+- **Developers:** OAuth apps and webhooks with delivery history, ping and resend. Plus sign-in (invite code or Hack Club), app consent and the public profile.
 
 Checks: `pnpm check` (no errors or warnings), `pnpm test` (dot chart, formatting and week boundaries), and a Chromium run against the real server with seeded activity at 1440 and 390 px: no console errors beyond the expected signed-out 401s, no CSP violations, no horizontal scrolling. It found and led to fixes for a week page that never finished loading, query parameters published as path parameters in the OpenAPI document, and phone reordering rules leaking onto other pages. ECharts, TanStack Table and Superforms from the stack list weren't needed.
 
@@ -115,9 +116,12 @@ Gaps: no screen reader or keyboard-only audit yet and no browser tests in CI. Pr
 | Claude Code | Prompts, runs, tool calls with keyed signatures, files the agent changed, permission waits, API failures, reply length, and test, build and lint results |
 | Other sources | The same harnesses, plugins and generic adapter as the Python recorder, for prompts and runs |
 | Editors | A loopback server that speaks the existing VS Code extension's protocol, and a WakaTime endpoint that drops paths and branches. Each has its own local key; other Host headers are refused |
-| Setup | Connects the tools found, keeps your JSON keys in order, backs files up, leaves unreadable files alone, and `uninstall` removes only its own entries |
+| Setup | Connects the tools found, keeps your JSON keys in order, backs files up, leaves unreadable files alone, and `uninstall` removes only its own entries. `setup --server` also pairs through the browser, in the same command |
 | Idle check | One number, time since your last input, from Wayland, GNOME, X11, Windows or macOS. It marks prompts sent while you were away as software, and lets focus and scrolling in VS Code count only when input is proven recent. Held in memory by the daemon; hooks ask it |
-| Upload | Pairing (https only, except this computer), batches of 200, retry with backoff and `Retry-After`; a repeated batch adds nothing |
+| Upload | Pairing through the browser or a typed code (https only, except this computer), batches of 200, retry with backoff and `Retry-After`; a repeated batch adds nothing |
+| Browser pairing | `tandem login`: a loopback callback with PKCE, one callback carrying its own state, 10 minutes to answer, and a code that only the matching verifier can exchange. See [below](#browser-pairing-and-tools-that-connect-themselves) |
+| Browser host, approvals and screen lock | A native messaging host for previews and documentation, per-browser manifests, approvals and interruptions from Claude Code, and the Linux screen lock. See [below](#browser-activity-approvals-and-the-screen-lock). Not run in a real browser; macOS and Windows lock and Windows browser hosts not built |
+| Tools installed later | Asked once at setup, and off with `--yes`. When on, checked at start and about hourly. A tool skipped, left out, disconnected or left alone is never connected by itself. `status` and `doctor` say what was connected, with `disconnect` and `auto-connect` to undo |
 | Other | Pause, ignore, sleep detection, 30-day and 200,000-event limits, local totals from the same engine as the server |
 
 Checks:
@@ -132,8 +136,129 @@ Checks:
 **Gaps:**
 
 - The idle check's Windows, macOS and X11 readings have never run. A script with changing prompts that runs while you use the computer still counts as you.
-- Not yet run against live Claude Code, VS Code or `wakatime-cli`; never run on Windows or macOS. No installers.
+- Not yet run against live Claude Code, VS Code or `wakatime-cli`; never run on Windows or macOS. Installers exist, but there is no signed or published release.
 - Tool calls come only from Claude Code, so only its runs can qualify under `delegated-v2`, and a review is linked only through VS Code (PRD 8.2 forbids linking by timing alone). Include this when proposing the policy.
+
+## Hack Club sign-in: operator setup
+
+Sign-in with Hack Club is off until the server has both a client ID and a client secret. Invite codes keep working either way.
+
+1. In your Hack Club account settings, turn on developer mode. Then open the developer apps page in Hack Club Auth and create an app.
+2. Register the redirect URI `https://<your host>/api/v1/auth/hackclub/callback`, which is `TANDEM_ORIGIN` plus that path. The server sends exactly this value, so the app must list it exactly, scheme included.
+3. Give the server these settings (`deploy/v3/compose.yaml` passes them through, so set them on the host, never in the file):
+
+| Variable | Value |
+| --- | --- |
+| `TANDEM_HACKCLUB_CLIENT_ID` | The app's client ID |
+| `TANDEM_HACKCLUB_CLIENT_SECRET` | The app's client secret. It's never printed, logged or sent to a browser |
+| `TANDEM_HACKCLUB_ISSUER` | Optional. Defaults to `https://auth.hackclub.com`. Must be https |
+
+Set both the ID and the secret, or neither. Setting one alone stops the server at start. Restart the server after changing them.
+
+What the server asks for and keeps:
+
+- Scopes: `openid profile verification_status`, and nothing else. No email, Slack ID, name, phone, address or birthdate is requested or stored.
+- It keeps the subject, the issuer, the verification status and whether the provider says the member is eligible, with the times they were linked and checked. Access, refresh and ID tokens are never stored.
+- The endpoints come from `{issuer}/.well-known/openid-configuration`, read once per server process. The ID token must be RS256 and signed by a key from the issuer's keys (fetched again once when a token names a key it doesn't have). Its issuer, audience, expiry, issue time, subject and nonce are all checked. Where there are several audiences, `azp` must be this client.
+- Sign-in is refused unless the state, the nonce and the browser's cookie all match, and each state works once for 10 minutes.
+
+Behaviour:
+
+- A first sign-in creates a member whose handle is random, like `builder-1a2b3c4d`, and never comes from the person's name. The member can change it in Settings. The old handle is kept nowhere.
+- A signed-in member connects Hack Club from Settings. Each Hack Club account belongs to one member, and each member has one Hack Club account.
+- Disconnecting keeps the account and its hours. Signing in then needs an invite code from whoever runs this Tandem. It's always allowed, because every account can be given an invite code (`tandem-server invite --existing HANDLE`). `invite` without `--existing` only creates new members: members choose their own handles, so a name alone doesn't show who owns an account.
+- Deleting the account removes the link. The deletion journal still applies, so restoring an older backup deletes the account and its link again, and a later Hack Club sign-in makes a new member rather than bringing the old one back.
+- The sign-in routes share the sign-in rate limit.
+
+Tests: `crates/server/tests/hackclub.rs` runs 26 cases against a mock provider on 127.0.0.1. Its RSA key is generated when the tests run, so no key is committed. They cover each refusal above, open redirects, linking, deletion, export, handles and retention.
+
+## Leaderboard and repository links
+
+- **Repository link:** `PUT /api/v1/projects/{id}/repo` (a device key or the web session) sets a project's link. It returns 200 when the link is set now or is already equal. It returns 409 with a stable code: `repo_differs` (another link is set), `repo_by_owner` (the owner set or cleared the link by hand, or sent `repo_url` in a PATCH) or `repo_public` (the project is public). Other members' projects are 404, apps are 403, and empty, http, credentialed or over-long links are 400. The dashboard sends `repo_url` only when the owner changes it. Public profiles show project names, not links. The public refusal stays because the contract lists it.
+- **Leaderboard:** off until a member joins, from Settings or the Leaderboard page (`PUT /api/v1/me/leaderboard`). `GET /api/v1/leaderboard?period=week|month` is for signed-in members only: no apps, device keys or anonymous access. It ranks each joined member's counted time under the published policy (strict-v1), from the current revision of their ledger, never a shadow figure. The week runs from Monday 00:00 UTC to today 00:00 UTC, so it's empty on a Monday. The month is the 30 complete UTC days before today. The top 100 are listed, ties share a rank and are ordered by handle, and the viewer's own place is added even below 100. The response has no projects, daily figures, timestamps, IDs or verification status. Leaving or deleting the account removes the member at once, since nothing is cached.
+- **Schema:** `migrations/0003_leaderboard_repo.sql` adds `users.leaderboard` and `projects.repo_managed`. The ranking is one query over the current credit spans. At 2,000 members with 200,000 spans it took about 86 ms in a test run, so no index was added.
+- **Tests:** `crates/server/tests/leaderboard.rs`, 12 cases.
+
+The totals come from each member's own computer and can't be fully verified. The page says so, and nothing on it decides a reward.
+
+## Browser pairing and tools that connect themselves
+
+- **Server:** `POST /api/v1/devices/browser-codes` (a session, same origin, in the sensitive rate-limit class with registration) makes a one-time code valid for 2 minutes, bound to a 43-character S256 challenge. `POST /api/v1/devices/register` accepts `code_verifier`. A browser code needs the matching verifier, and a wrong or missing one uses the code up. A typed code takes no verifier, and one sent with it is refused without using the code. Migration `0004_pairing.sql` adds the nullable `challenge` column. Device and app tokens can't make codes.
+- **Dashboard:** `/pair` needs a sign-in, and the layout sends a signed-out visitor to `/login` and back (Hack Club sign-in included). It checks the request first: port an integer from 1024 to 65535, a 43-character challenge, a bounded state and platform. Nothing is sent until Approve or Deny. The code and the state only ever go to `http://127.0.0.1:{port}/callback`. The device name defaults to the system (never a hostname or user name).
+- **Recorder:** `crates/daemon/src/login.rs`. Auto-connect lives in `setup.rs` (`due`, `connect_by_itself`, `disconnect`), and the daemon calls it from `local.rs`. Each tool's setup decision is kept in the journal as `tool.NAME`. Only "no decision" and "absent" may be connected by itself.
+- **Tests:** `crates/server/tests/pairing.rs` (8 cases: the right verifier, a wrong verifier burning the code, a missing verifier, a verifier sent for a typed code, reuse, expiry, the rules for who may make codes, challenge format, the rate limit). `crates/daemon/src/login.rs` (6 unit cases against the stand-in: right state, wrong state, wrong Host, missing state, denial, timeout). `crates/daemon/tests/login.rs` (6 cases on the real binary, with a fake opener on PATH that records its argument). `crates/daemon/tests/automatic.rs` (8 cases in throwaway homes: consent off, a new tool connected once, disconnected and skipped tools never added again, pause, the on/off command, uninstall turning it off, and unknown names). `apps/dashboard/src/lib/pair.test.ts` (8 cases for the request checks and the callback addresses).
+- **End to end, run by hand:** a real `tandem-server` on 127.0.0.1 and the real `tandem` binary in two throwaway homes. `tandem login` printed the address, the approval was made with the same API calls the page makes, the callback paired the computer, the device key sent a hook's events, and `setup --server` finished from one command, the browser approval handled the same way. A typed code from Settings still paired, once. A session-less request and a cross-site request were refused. The script isn't in the repository.
+
+Not run: a real browser on any desktop. The Windows and macOS openers (`rundll32`, `open`) have never run.
+
+## Browser activity, approvals and the screen lock
+
+Built in `crates/daemon` (see its [README](../crates/daemon/README.md#what-counts-and-what-doesnt) for what counts and what doesn't):
+
+- **Browser host** (`src/native.rs`): `surf.fazin.tandem`, framed JSON on stdio as browsers do it. Chrome's origin and Firefox's manifest-path-and-ID starts are recognised only for the two extension IDs in the contract, before any command parsing. Requests are capped at 4 KiB and refused when they have unknown fields, another version, or a value out of range. Nothing but framed replies reaches stdout. A request carries only a port or a category, a slice length and a tab's input age; no URL, title or host.
+- **Attribution** (`src/attribution.rs`): a preview belongs to the folder of the process listening on its port. On Linux it's read from `/proc/net/tcp*`, `/proc/<pid>/fd` and `cwd`, with no external command. On macOS it uses `lsof` with fixed arguments and is not run here. Windows says unsupported. A research tab belongs to the one project with your own editor or typed-prompt activity in the last five minutes. Research is never linked to a task.
+- **Manifests** (`src/browser.rs`, `setup`): Chrome, Chromium, Edge, Brave and Firefox, each only where its profile folder exists, naming only our two IDs. Setup backs up what it replaces. Uninstall removes ours. The tool is `browser` for `--only` and `--skip`. Windows writes nothing.
+- **Approvals and interruptions** (`src/observe.rs`, `human.intervention`): an approval is recorded only when a prompt you decide (`permission_mode` `default` or `acceptEdits`) was followed by its tool running and the desktop showing input after the prompt. The approval is placed at that last input. An interruption is an aborted tool with input in the last five seconds. Tools allowed by rules or policy, classifier and bypass modes, and rejections record nothing. Store migration 3 adds the pending prompt's time and tool signature to `sessions`.
+- **Screen lock** (`src/lock.rs`, `src/local.rs`): on Linux the session's `LockedHint` is read through systemd-logind over the system bus with `zbus`, every two seconds, without caching. Changes are recorded as `presence.change`. A person's activity ends an open lock at its own time, so a missed unlock can't outlast the next activity. A failing read is recorded as `source.health` only after ten minutes, with `gap_ms`. A session that never shows a lock is `lock-unconfirmed` and is never called covered. macOS and Windows aren't built.
+
+### What the engine credits
+
+Checked through the real engine (`tandem_engine::compute`, strict-v1 unless named):
+
+| Record | Credit | Limits |
+| --- | --- | --- |
+| Preview or docs or AI chat slice | A measured span from the slice's start, up to 15 s, in the direct tier. Reason `HUMAN_PREVIEW`, `RESEARCH_LINKED` or `HUMAN_ACTIVITY` (AI chat, see below) | Counted as your time. No task, so it can't qualify delegated work. The two-sided bridge can also join it to the same project's neighbouring observation across up to 120 s |
+| Approval | A point, held 20 s forward, as evaluation with a task | A bare click: see below |
+| Interruption | A point, held 20 s forward, with a task | As for approvals |
+| Prompt, typed | Unchanged | Unchanged |
+| Screen lock | Time from lock to unlock is absent | Unchanged from the engine's rule |
+
+AI chat is credited as `HUMAN_ACTIVITY`, not `RESEARCH_LINKED`, because the engine labels only the research surface as research. The recorder sends the surface the PRD names.
+
+### Extension and host together
+
+The built extension in a throwaway Chromium, talking to the recorder that `tandem setup --only browser` installed, recorded an actively used preview of a test project as that project. It recorded nothing while the desktop was idle, for a server outside any project, or while paused, and kept no address, port or title. The desktop's idle time was stood in.
+
+### Bare clicks (engine 1.3.0)
+
+Building this found that the engine counted the wait before an approval as your time: a prompt, then an approval 100 seconds later, gave 120 seconds under `strict-v1`, 80 of them spent waiting for the agent. PRD 8.1 says bare approvals can't vouch for the time before them, so the engine now treats an approval, rejection or interruption as a bare click:
+
+- It counts only its own 20-second hold. It can't open or close a quiet gap, and it doesn't break a gap between two other observations.
+- It doesn't end a reading estimate.
+- Under `delegated-v2` it can be the act of evaluating, but its time doesn't count toward the 60-second minimum, so "continue" and two approvals are not an evaluation.
+
+Tests: `a_bare_approval_never_closes_a_quiet_gap_and_never_breaks_one` (engine) and three recorder tests. Each fails with the rule removed.
+
+Still true, and part of the proposal to put to Hack Club:
+
+- Typed prompts, previews and research slices still bridge to the same project's next observation across up to 120 seconds, as the PRD's two-sided gap rule says. That can include waiting.
+- A browser preview has no task. It counts as your time, but it can't yet be the check that unlocks delegated time: nothing strong links a browser tab to one task (PRD 8.2).
+
+### Judgment calls
+
+- Preview slices are 15 s at most and must have input within the slice. The desktop must show input within the slice plus two seconds. This is stricter than the presence rule (30 s), because the credit is the slice, not a 20-second hold.
+- A research tab needs one project with typing in the last five minutes. More than one, or none, records nothing.
+- Research and preview go through `human.activity.span` with measured durations, so their credit starts at the slice's start rather than with a forward hold.
+- The approval time is the desktop's last input after the prompt, not the moment of the click. Later typing during a long tool run can move it later, still after the prompt.
+- Permission modes other than `default` and `acceptEdits`, and a missing `permission_mode`, record nothing. This follows the hooks reference as far as it could be read.
+- The lock is polled every two seconds. A failing lock read is recorded only after ten minutes. Human activity heals an open lock at its own time, and a `status` request the journal can't serve answers `ok:false`, `reason: "unsupported"`, the one reason the contract doesn't list for errors.
+- The host's `ms` and `interaction_age_ms` are validated against the contract. Interruptions use a 5 s input window, shorter than the 30 s presence rule, because one keypress is the evidence.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| Framing and validation: oversized, truncated, junk, wrong version, extra fields, bad values, other extension IDs | Unit and binary tests pass |
+| Port to folder on Linux, with a real child listener in a throwaway project | Pass. No listener, outside a project, the recorder's own port and two projects (v4 and v6 listeners) each name nothing. Two sockets from one project name it once |
+| Research through the engine | Pass. Research with nothing typed records nothing and earns nothing. With typing a minute earlier it credits the slice as research, and it has no task |
+| Idle and stale input | Pass. A tab with no input for 60 s, and a desktop idle for 60 s, each record nothing |
+| Interventions | Pass. An approval after a prompt the person decided, an allowed tool, a policy or classifier decision, a missing mode, a denial, input before the prompt, and no reading each behave as specified |
+| Lock with a fake source | Pass. A lock and its unlock cut credit. A missed unlock ends at the next human activity. Earlier activity doesn't end a lock. A failing read keeps an open lock, and is recorded after ten minutes |
+| End to end, release binary, throwaway home, framed stdio | Pass. Status, a preview against a real `python3 -m http.server` in a project, refused and idle requests, research before and after a typed prompt, the recorder's own port, and the journal rows (surface and activity only) |
+| `cargo test -p tandem-recorder -p tandem-engine` | See the final run below |
+| `cargo build --release -p tandem-recorder` | 12.55 MB. `ldd`: only libc, libm, libgcc and the dynamic loader |
+
+Not run here: macOS and Windows (code, `lsof` parsing and manifests are untested there; the Windows lock is unbuilt); a real browser, with any extension; a Claude Code session through a real permission prompt; a desktop with a real logind session and screen lock; Edge, Brave and Firefox locations on a real machine; Firefox's argument order against a real Firefox.
 
 ## CI
 
@@ -144,8 +269,11 @@ Checks:
 These stay open until someone outside this repository acts or measures:
 
 - Hack Club's approval of the productive-time definition and any allowance, and the weighted-project counting rule.
-- Hack Club sign-in credentials.
-- Real Windows, macOS and old low-spec hardware tests (A01–A03, A62). Signed and notarized installers.
+- Hack Club sign-in credentials, and a sign-in against Hack Club's live servers. The tests use a mock provider.
+- Real Windows, macOS and old low-spec hardware tests (A01-A03, A62). Signed and notarized installers.
+- Browser pairing in a real browser on a desktop (run so far with a fake opener and the page's API calls).
 - Reviewer-labelled accuracy data and paired reviewer studies (A63, A64, I46).
 - Load tests and real invoices against the $500 monthly limit (A61, I42).
 - 1,000 organizer-confirmed weighted projects (A66).
+- The browser extension ([apps/browser-extension](../apps/browser-extension/README.md)) isn't in any browser store. Granting a docs or AI chat site, Firefox and Edge haven't been run.
+- Windows browser hosts (registry keys), and screen lock detection on macOS and Windows.

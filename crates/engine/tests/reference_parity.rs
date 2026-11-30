@@ -28,6 +28,7 @@ fn human(span: Span, name: &str, task: &str, role: &str, qualified: bool) -> Can
             _ => Role::Other,
         },
         qualified,
+        click: false,
     }
 }
 

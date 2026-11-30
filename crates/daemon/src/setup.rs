@@ -5,20 +5,24 @@
 //! rewrites a file it cannot parse, and never approves its own hooks in a harness that asks you to trust them.
 
 use crate::autostart;
+use crate::browser;
 use crate::json::Json;
 use crate::local::{DEFAULT_PORT, Keys};
+use crate::login;
 use crate::report;
 use crate::store::Store;
+use crate::upload::{self, lock};
 use crate::{now_ms, write_private};
 use anyhow::{Context as _, Result, bail};
 use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Marks a file as Tandem's from first byte to last. The Python recorder uses the same words.
-const OURS: &str = "Managed by tandem setup";
+pub const OURS: &str = "Managed by tandem setup";
 const INSTALLED: &str = ".installed-by-tandem-setup";
 const BEGIN: &str = "# tandem setup (begin)";
 const END: &str = "# tandem setup (end)";
@@ -36,6 +40,7 @@ const CLAUDE_TOOLS: [&str; 4] = [
     "PermissionRequest",
 ];
 
+#[derive(Clone)]
 pub struct Context {
     pub home: PathBuf,
     /// Where setup keeps the program, your journal and backups.
@@ -241,6 +246,8 @@ enum Kind {
     Hermes,
     VsCode,
     WakaTime,
+    /// A native messaging host manifest for each installed browser.
+    Browser,
 }
 
 pub struct Tool {
@@ -269,7 +276,7 @@ const fn editor(command: &'static str, label: &'static str) -> Tool {
     }
 }
 
-pub const TOOLS: [Tool; 23] = [
+pub static TOOLS: [Tool; 24] = [
     tool(
         "claude",
         "Claude Code (also in T3 Code)",
@@ -309,6 +316,11 @@ pub const TOOLS: [Tool; 23] = [
     editor("trae", "Trae"),
     editor("kiro", "Kiro"),
     editor("positron", "Positron"),
+    tool(
+        "browser",
+        "Chrome, Chromium, Edge, Brave and Firefox (activity in previews and research)",
+        Kind::Browser,
+    ),
     tool(
         "wakatime",
         "Other editors, through WakaTime plugins",
@@ -364,6 +376,11 @@ impl Tool {
             "amp" => (&["amp"], vec![ctx.config_home().join("amp")]),
             "hermes" => (&["hermes"], vec![]),
             "wakatime" => return true,
+            "browser" => {
+                return browser::BROWSERS
+                    .iter()
+                    .any(|b| browser::present(&ctx.home, b));
+            }
             _ => return on_path(self.editor_command()).is_some(),
         };
         commands.iter().any(|c| on_path(c).is_some()) || folders.iter().any(|f| f.is_dir())
@@ -418,6 +435,11 @@ impl Tool {
                     .join("config.yaml"),
             ],
             "wakatime" => vec![wakatime_file(ctx)],
+            "browser" => browser::BROWSERS
+                .iter()
+                .filter(|b| browser::present(&ctx.home, b))
+                .map(|b| browser::manifest_path(&ctx.home, b))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -434,6 +456,21 @@ impl Tool {
             Kind::Hooks(_) | Kind::Hermes => format!("add hooks to {}", names()),
             Kind::Plugin => format!("add {}", names()),
             Kind::VsCode => "install the Tandem extension, which connects by itself".into(),
+            Kind::Browser => {
+                let found: Vec<&str> = browser::BROWSERS
+                    .iter()
+                    .filter(|b| browser::present(&ctx.home, b))
+                    .map(|b| b.name)
+                    .collect();
+                if found.is_empty() {
+                    "no supported browser found".into()
+                } else {
+                    format!(
+                        "add a native messaging host for {} (the extension's native connection)",
+                        found.join(", ")
+                    )
+                }
+            }
             Kind::WakaTime => match read(&wakatime_file(ctx)).ok().flatten() {
                 None => format!(
                     "create {} so any WakaTime plugin reports to Tandem",
@@ -460,6 +497,12 @@ impl Tool {
         match self.kind {
             Kind::Hooks(_) => contains(&marker(self.name)),
             Kind::Plugin => contains(OURS),
+            Kind::Browser => browser::BROWSERS.iter().any(|b| {
+                read(&browser::manifest_path(&ctx.home, b))
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| t.contains(OURS))
+            }),
             Kind::Hermes => contains(BEGIN),
             Kind::WakaTime => contains(BEGIN) || contains(&format!("# {OURS}")),
             Kind::VsCode => self.run_editor(&["--list-extensions"]).is_ok_and(|out| {
@@ -530,7 +573,37 @@ impl Tool {
                 Ok(String::new())
             }
             Kind::WakaTime => install_wakatime(ctx),
+            Kind::Browser => self.install_browsers(ctx),
         }
+    }
+
+    /// One manifest per installed browser. A manifest someone else wrote is left alone and named in the note.
+    fn install_browsers(&self, ctx: &mut Context) -> Result<String> {
+        if browser::BROWSERS.is_empty() {
+            return manual(
+                "Windows finds browser hosts through registry keys, which Tandem doesn't write yet"
+                    .into(),
+            );
+        }
+        let program = ctx.program();
+        let mut left = Vec::new();
+        let targets: Vec<&browser::Browser> = browser::BROWSERS
+            .iter()
+            .filter(|b| browser::present(&ctx.home, b))
+            .collect();
+        for found in targets {
+            let path = browser::manifest_path(&ctx.home, found);
+            if read(&path)?.is_some_and(|t| !t.contains(OURS)) {
+                left.push(format!(
+                    "{} already has a host named {}",
+                    ctx.short(&path),
+                    browser::HOST
+                ));
+                continue;
+            }
+            write(ctx, &path, &browser::manifest(&program, found.family))?;
+        }
+        Ok(left.join("; "))
     }
 
     fn plugin(&self, ctx: &Context) -> String {
@@ -844,6 +917,18 @@ impl Tool {
                 self.run_editor(&["--uninstall-extension", EXTENSION_ID])?;
                 Ok(true)
             }
+            Kind::Browser => {
+                // Every browser's manifest, installed or not, so none is left behind.
+                let mut removed = false;
+                for found in browser::BROWSERS {
+                    let path = browser::manifest_path(&ctx.home, found);
+                    if read(&path)?.is_some_and(|t| t.contains(OURS)) {
+                        std::fs::remove_file(&path)?;
+                        removed = true;
+                    }
+                }
+                Ok(removed)
+            }
         }
     }
 }
@@ -1071,7 +1156,14 @@ pub struct Options {
     pub only: Vec<String>,
     pub skip: Vec<String>,
     pub auto_projects: bool,
+    /// Off sends no repository links. Setup leaves the setting alone when this is on, so re-running it can't
+    /// quietly turn links back on after `tandem repo-links off`.
+    pub repo_links: bool,
     pub idle_check: bool,
+    /// Pairs this computer through the browser with this server once the recorder runs.
+    pub server: Option<String>,
+    /// Whether tools installed later are connected by themselves. `None` asks once, or keeps the earlier answer.
+    pub auto_connect: Option<bool>,
 }
 
 fn selected(ctx: &Context, options: &Options) -> Result<Vec<&'static Tool>> {
@@ -1114,6 +1206,8 @@ fn confirmed(yes: bool, question: &str) -> Result<bool> {
 
 pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     let found = selected(ctx, &options)?;
+    // Checked before anything changes, so a bad address costs nothing.
+    let server = options.server.as_deref().map(upload::origin).transpose()?;
     println!("Tandem setup\n");
     println!(
         "  recorder   copy to {}, start it now and at every sign-in",
@@ -1132,6 +1226,14 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
         }
     );
     println!(
+        "  repo links {}",
+        if options.repo_links {
+            "a project's git remote is sent, only for GitHub, GitLab, Codeberg and Bitbucket"
+        } else {
+            "off, so no repository links are sent"
+        }
+    );
+    println!(
         "  idle check {}",
         if options.idle_check {
             "reads only how long your keyboard and mouse have been idle"
@@ -1139,6 +1241,17 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
             "off, because you work on this machine from another one"
         }
     );
+    println!(
+        "  auto-connect {}",
+        match options.auto_connect {
+            Some(true) => "on: tools installed later are connected within an hour",
+            Some(false) => "off: tools installed later are left alone",
+            None => "asked once, after you confirm. With --yes it stays off",
+        }
+    );
+    if let Some(server) = &server {
+        println!("  pairing    in your browser, with {server}, once the recorder runs");
+    }
     println!("\nFound on this computer:");
     for tool in &found {
         println!("  {:40} {}", tool.label, tool.describe(ctx));
@@ -1150,6 +1263,8 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     if !confirmed(options.yes, "Go ahead?")? {
         return Ok(false);
     }
+    // Asked only now, so a dry run or a refusal records no answer.
+    let auto = auto_connect_choice(ctx, &options)?;
 
     // A running recorder keeps its port and program file; stop it so the new copy takes over.
     if !stop(ctx).await {
@@ -1170,16 +1285,43 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
             "auto_projects",
             Some(if options.auto_projects { "on" } else { "off" }),
         )?;
+        if !options.repo_links {
+            store.set_meta("repo_links", Some("off"))?;
+        }
         store.set_meta(
             "presence_check",
             Some(if options.idle_check { "on" } else { "off" }),
         )?;
+        store.set_meta("auto_connect", Some(if auto { "on" } else { "off" }))?;
+    }
+
+    // Every tool ends with a decision. Only a tool with no decision, or one setup found missing, may be connected
+    // later by itself. A skipped or excluded tool never is, and neither is one setup has already connected.
+    let store = Store::open(&ctx.state, &ctx.home)?;
+    for tool in &TOOLS {
+        let skipped = options.skip.iter().any(|s| s == tool.name);
+        let excluded = !options.only.is_empty() && !options.only.iter().any(|o| o == tool.name);
+        if skipped {
+            decide(&store, tool, "skipped")?;
+        } else if excluded {
+            decide(&store, tool, "excluded")?;
+        } else if !found.iter().any(|f| f.name == tool.name)
+            && store.meta(&decision_key(tool))?.is_none()
+        {
+            decide(&store, tool, "absent")?;
+        }
     }
 
     println!();
     let mut next_steps = Vec::new();
     for tool in &found {
-        match tool.install(ctx) {
+        let result = tool.install(ctx);
+        decide(
+            &store,
+            tool,
+            if result.is_ok() { "connected" } else { "left" },
+        )?;
+        match result {
             Err(error) if error.is::<Manual>() => println!("  [skipped] {}: {error}", tool.label),
             Err(error) => println!("  [failed]  {}: {error:#}", tool.label),
             Ok(note) => {
@@ -1217,17 +1359,169 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
         }
     }
     println!("\nDone. Open a git project and work as usual.");
-    let paired = Store::open(&ctx.state, &ctx.home)?
-        .meta("server")?
-        .is_some();
-    if !paired {
-        println!(
-            "To see your time online, get a pairing code under Settings in your dashboard, then run:"
-        );
-        println!("  tandem pair CODE --server https://your-tandem-server");
+    let journal = Mutex::new(store);
+    let paired_to = lock(&journal).meta("server")?;
+    let mut paired = true;
+    match server {
+        Some(server) if paired_to.as_deref() != Some(server.as_str()) => {
+            match login::login(
+                &journal,
+                &server,
+                login::WAIT,
+                login::browser_wanted(),
+                login::show,
+            )
+            .await
+            {
+                Ok(kept) => {
+                    println!("\nPaired. The device key is kept in {kept}.");
+                    println!("Activity from the last 30 days on this computer will be sent too.");
+                }
+                Err(error) => {
+                    println!("\n  {error:#}");
+                    println!("  Run `tandem login` to pair this computer.");
+                    paired = false;
+                }
+            }
+        }
+        Some(_) => println!("\nThis computer is already paired with that server."),
+        None if paired_to.is_none() => {
+            println!(
+                "To see your time online, pair this computer. Run `tandem login --server https://your-tandem-server`, or use a pairing code from Settings where there's no browser (`tandem pair CODE --server URL`)."
+            );
+        }
+        None => {}
     }
     println!("Check connections any time with: tandem doctor");
-    Ok(true)
+    Ok(paired)
+}
+
+fn decision_key(tool: &Tool) -> String {
+    format!("tool.{}", tool.name)
+}
+
+/// Setup's decision for a tool, kept in the journal. See `setup` for what each one allows.
+fn decide(store: &Store, tool: &Tool, decision: &str) -> Result<()> {
+    store.set_meta(&decision_key(tool), Some(decision))?;
+    Ok(())
+}
+
+/// Only a tool setup never decided about, or found missing, may be connected by itself later.
+fn may_connect_by_itself(decision: Option<&str>) -> bool {
+    matches!(decision, None | Some("absent"))
+}
+
+/// Whether tools installed later are connected by themselves. Asked once, unless `--auto-connect` or
+/// `--no-auto-connect` answers it, or an earlier setup did. With `--yes` it's off.
+fn auto_connect_choice(ctx: &Context, options: &Options) -> Result<bool> {
+    if let Some(answer) = options.auto_connect {
+        return Ok(answer);
+    }
+    let store = Store::open(&ctx.state, &ctx.home)?;
+    if let Some(earlier) = store.meta("auto_connect")? {
+        return Ok(earlier == "on");
+    }
+    if options.yes || !std::io::stdin().is_terminal() {
+        return Ok(false);
+    }
+    print!("\nConnect tools you install later by yourself, within an hour? [y/N] ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+/// The tools the daemon may connect now: the person agreed, the recorder isn't paused, and the tool turned up since
+/// setup. Cheap enough to ask about once an hour.
+pub fn due(store: &Store, ctx: &Context) -> Result<Vec<&'static Tool>> {
+    if store.meta("auto_connect")?.as_deref() != Some("on") || store.paused()? {
+        return Ok(Vec::new());
+    }
+    let mut due = Vec::new();
+    for tool in &TOOLS {
+        if may_connect_by_itself(store.meta(&decision_key(tool))?.as_deref()) && tool.detect(ctx) {
+            due.push(tool);
+        }
+    }
+    Ok(due)
+}
+
+/// Connects one tool exactly as setup does, and returns the decision to keep for it.
+pub fn connect_by_itself(ctx: &mut Context, tool: &Tool) -> String {
+    match tool.install(ctx) {
+        Ok(note) => {
+            eprintln!("tandem: connected {} by itself", tool.label);
+            if !note.is_empty() {
+                eprintln!("tandem: {}: {note}", tool.label);
+            }
+            format!("auto:{}", now_ms())
+        }
+        Err(error) => {
+            eprintln!(
+                "tandem: could not connect {} by itself: {error:#}",
+                tool.label
+            );
+            "left".to_owned()
+        }
+    }
+}
+
+/// Makes the daemon's decision for a tool, after `connect_by_itself`.
+pub fn record(store: &Store, tool: &Tool, decision: &str) -> Result<()> {
+    decide(store, tool, decision)
+}
+
+/// Removes one tool's connection, and keeps Tandem from connecting it by itself again.
+pub fn disconnect(ctx: &mut Context, store: &Store, name: &str) -> Result<String> {
+    let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
+        let known: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
+        bail!("unknown tool {name}; choose from {}", known.join(", "));
+    };
+    let removed = tool.uninstall(ctx)?;
+    decide(store, tool, "disconnected")?;
+    Ok(if removed {
+        format!(
+            "Disconnected {}. Tandem won't connect it by itself again. `tandem setup --only {name}` connects it.",
+            tool.label
+        )
+    } else {
+        format!("{} wasn't connected.", tool.label)
+    })
+}
+
+/// What `tandem status` and `tandem doctor` say about connecting tools by themselves.
+pub fn describe_automatic(store: &Store, now: i64) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
+    lines.push(
+        if store.meta("auto_connect")?.as_deref() == Some("on") {
+            "  auto       on: tools installed later are connected within an hour. `tandem auto-connect off` stops it"
+        } else {
+            "  auto       off: tools installed later are left alone. `tandem auto-connect on` turns it on"
+        }
+        .to_owned(),
+    );
+    for tool in &TOOLS {
+        let at = store
+            .meta(&decision_key(tool))?
+            .and_then(|d| d.strip_prefix("auto:").and_then(|t| t.parse::<i64>().ok()));
+        if let Some(at) = at {
+            lines.push(format!(
+                "  auto       {} connected itself {}. `tandem disconnect {}` undoes it",
+                tool.label,
+                report::ago(at, now),
+                tool.name
+            ));
+        }
+    }
+    Ok(lines)
+}
+
+/// Forgets this computer's pairing. Returns whether there was one.
+fn unpair_for_uninstall(ctx: &Context) -> Result<bool> {
+    let store = Store::open(&ctx.state, &ctx.home)?;
+    let paired = store.meta("server")?.is_some();
+    crate::upload::unpair(&store)?;
+    Ok(paired)
 }
 
 pub async fn uninstall(ctx: &mut Context, yes: bool, purge: bool) -> Result<bool> {
@@ -1242,6 +1536,10 @@ pub async fn uninstall(ctx: &mut Context, yes: bool, purge: bool) -> Result<bool
     }
     if !confirmed(yes, "Remove Tandem?")? {
         return Ok(false);
+    }
+    // Before anything is removed, so a later start of the recorder can't connect a tool again.
+    if ctx.state.join("recorder.sqlite3").is_file() {
+        Store::open(&ctx.state, &ctx.home)?.set_meta("auto_connect", Some("off"))?;
     }
     let mut failures = 0;
     for tool in &TOOLS {
@@ -1269,6 +1567,21 @@ pub async fn uninstall(ctx: &mut Context, yes: bool, purge: bool) -> Result<bool
     if failures > 0 {
         return Ok(false);
     }
+    // The device key leaves the system store, or the journal, with the pairing. Stopped first, so no upload is
+    // using it.
+    if ctx.state.join("recorder.sqlite3").is_file() {
+        match unpair_for_uninstall(ctx) {
+            Ok(true) => println!("  [removed] this computer's pairing and device key"),
+            Ok(false) => {}
+            Err(error) => {
+                failures += 1;
+                println!("  [failed]  device key: {error:#}");
+            }
+        }
+    }
+    if failures > 0 {
+        return Ok(false);
+    }
     // Only files setup made are deleted. TANDEM_HOME can point anywhere, so no folder is removed whole.
     let folder = ctx.data.join("bin");
     if folder.join(INSTALLED).is_file() {
@@ -1284,6 +1597,7 @@ pub async fn uninstall(ctx: &mut Context, yes: bool, purge: bool) -> Result<bool
             "recorder.sqlite3-shm",
             "editor.code",
             "recorder.log",
+            "upload.lock",
         ] {
             let _ = std::fs::remove_file(ctx.state.join(name));
         }
@@ -1324,6 +1638,14 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
     );
     let store = Store::open(&ctx.state, &ctx.home)?;
     crate::print_status(&store)?;
+    println!("  device key {}", crate::secrets::describe(&store));
+    println!("  screen lock {}", crate::lock::describe(&store));
+    let links = if store.meta("repo_links")?.as_deref() == Some("off") {
+        "off: no project's git remote is sent"
+    } else {
+        "on: only GitHub, GitLab, Codeberg and Bitbucket remotes are sent, never their credentials"
+    };
+    println!("  repo links {links}");
     if let Some(reading) = idle_status(ctx).await {
         println!("  idle check {reading}");
     }
@@ -1341,10 +1663,13 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
             || "no reports yet".to_owned(),
             |at| format!("last report {}", report::ago(at, now_ms())),
         );
-        let state = if tool.installed(ctx) {
-            "connected"
-        } else {
-            "not connected"
+        let by_itself = store
+            .meta(&decision_key(tool))?
+            .is_some_and(|d| d.starts_with("auto:"));
+        let state = match (tool.installed(ctx), by_itself) {
+            (true, true) => "auto-connected",
+            (true, false) => "connected",
+            (false, _) => "not connected",
         };
         println!("  {:40} {state:14} {last}", tool.label);
     }

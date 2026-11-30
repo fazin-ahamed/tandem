@@ -202,7 +202,9 @@
     class="stack-form"
     onsubmit={(event) => {
       event.preventDefault();
-      update.mutate({ name, repo_url: repo.trim() });
+      // Only a changed link is sent: a link the owner sends counts as managed by hand, even when unchanged.
+      const link = repo.trim();
+      update.mutate({ name, ...(link !== (project.data?.repo_url ?? '') ? { repo_url: link } : {}) });
     }}
   >
     <label class="field">Name<input class="input" bind:value={name} required maxlength="80" /></label>

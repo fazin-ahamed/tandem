@@ -45,6 +45,10 @@ const INTERACTION_MS: i64 = 1_000;
 /// A focus sample stays valid for 30 s, and the editor reports every 10 s.
 const FOCUS_EVERY_MS: i64 = 20_000;
 const CLOCK_TOLERANCE_MS: i64 = 120_000;
+/// An aborted tool counts as your interruption only with input this recent, placed at the input's own time.
+const INTERRUPT_IDLE_MS: i64 = 5_000;
+/// Permission modes in which a person decides each prompt. In the others a classifier or a fixed policy does.
+const DECIDED_BY_YOU: [&str; 2] = ["default", "acceptEdits"];
 
 /// Harnesses that report through hooks, with their own names for "your prompt" and "the agent finished".
 const HOOKED: [&str; 8] = [
@@ -106,20 +110,25 @@ struct Run {
     project: String,
     waiting: bool,
     seen: i64,
+    /// The permission prompt the run is waiting on, if a person decides it: when it appeared, and which tool call.
+    asked: Option<(i64, String)>,
 }
 
 fn open_run(store: &Store, task: &str) -> rusqlite::Result<Option<Run>> {
     store
         .db
         .query_row(
-            "SELECT run, project, waiting, seen_ms FROM sessions WHERE task = ?1",
+            "SELECT run, project, waiting, seen_ms, asked_ms, asked_op FROM sessions WHERE task = ?1",
             [task],
             |r| {
+                let asked: Option<i64> = r.get(4)?;
+                let op: Option<String> = r.get(5)?;
                 Ok(Run {
                     id: r.get(0)?,
                     project: r.get(1)?,
                     waiting: r.get(2)?,
                     seen: r.get(3)?,
+                    asked: asked.zip(op),
                 })
             },
         )
@@ -146,10 +155,12 @@ fn agent<'a>(
 fn end_wait(store: &Store, source: &str, task: &str, run: &mut Run, at: i64) -> Result<()> {
     if run.waiting {
         run.waiting = false;
+        run.asked = None;
         store.append(agent(source, "agent.wait.end", task, run, at, json!({})))?;
-        store
-            .db
-            .execute("UPDATE sessions SET waiting = 0 WHERE task = ?1", [task])?;
+        store.db.execute(
+            "UPDATE sessions SET waiting = 0, asked_ms = NULL, asked_op = NULL WHERE task = ?1",
+            [task],
+        )?;
     }
     Ok(())
 }
@@ -189,6 +200,7 @@ fn start_run(
         project: project.to_owned(),
         waiting: false,
         seen: at,
+        asked: None,
     };
     let mut payload = json!({ "harness": harness(source) });
     if let Some(model) = model.and_then(tandem_events::Label::new) {
@@ -365,6 +377,7 @@ fn tool(
     task: &str,
     run: &mut Run,
     at: i64,
+    idle: Option<Reading>,
 ) -> Result<()> {
     let name = text(payload, "tool_name").unwrap_or_default();
     let category = tool_category(name);
@@ -385,12 +398,26 @@ fn tool(
                 at,
                 json!({ "reason": "approval" }),
             ))?;
-            store
-                .db
-                .execute("UPDATE sessions SET waiting = 1 WHERE task = ?1", [task])?;
+            // Only a prompt that a person decides can later show their approval.
+            let decided = payload
+                .get("permission_mode")
+                .and_then(Value::as_str)
+                .is_some_and(|mode| DECIDED_BY_YOU.contains(&mode));
+            let asked = decided.then(|| (at, signature.clone()));
+            run.waiting = true;
+            run.asked = asked.clone();
+            store.db.execute(
+                "UPDATE sessions SET waiting = 1, asked_ms = ?2, asked_op = ?3 WHERE task = ?1",
+                params![
+                    task,
+                    asked.as_ref().map(|a| a.0),
+                    asked.as_ref().map(|a| a.1.as_str())
+                ],
+            )?;
         }
         return Ok(());
     }
+    let asked = run.asked.take();
     end_wait(store, source, task, run, at)?;
     let operation = match text(payload, "tool_use_id") {
         Some(id) => store.hash("operation-id", id),
@@ -419,6 +446,23 @@ fn tool(
         at,
         json!({ "tool": category, "operation_id": operation, "result": result }),
     ))?;
+    // The tool ran after its permission prompt, so a person allowed it: the latest input the desktop saw is the
+    // approval, when it came after the prompt. A tool that never asked (allowed by policy) records nothing.
+    if let Some(approved) = asked
+        .filter(|(_, op)| *op == signature)
+        .filter(|_| phase == Phase::ToolOk)
+        .and_then(|(asked_at, _)| approval_at(asked_at, at, idle))
+    {
+        intervene(store, source, task, run, "approve", approved)?;
+    }
+    // An aborted tool was stopped by someone only when input was seen just before it.
+    if phase == Phase::ToolFailed
+        && payload.get("is_interrupt").and_then(Value::as_bool) == Some(true)
+    {
+        if let Some(stopped) = interrupt_at(at, idle) {
+            intervene(store, source, task, run, "interrupt", stopped)?;
+        }
+    }
     if category == "shell" {
         if let Some(found) = shell_check(payload, phase == Phase::ToolFailed) {
             check(
@@ -467,16 +511,81 @@ pub fn is_prompt(source: &str, payload: &Value) -> bool {
     text(payload, "hook_event_name").and_then(|n| phase(source, n)) == Some(Phase::Prompt)
 }
 
+/// Whether this report needs the desktop's input reading: your prompts, and a tool that finished after a permission
+/// prompt or was aborted. Asked for only then, so most hooks never wait on the daemon.
+pub fn wants_input(store: &Store, source: &str, payload: &Value) -> bool {
+    if is_prompt(source, payload) {
+        return true;
+    }
+    let Some(found) = text(payload, "hook_event_name").and_then(|n| phase(source, n)) else {
+        return false;
+    };
+    let pending = || -> bool {
+        let Some(session) = text(payload, "session_id") else {
+            return false;
+        };
+        let task = format!("t-{}", store.hash("task", &format!("{source}:{session}")));
+        store
+            .db
+            .query_row(
+                "SELECT asked_ms IS NOT NULL FROM sessions WHERE task = ?1",
+                [task],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .unwrap_or(false)
+    };
+    match found {
+        Phase::ToolOk => pending(),
+        Phase::ToolFailed => {
+            pending() || payload.get("is_interrupt").and_then(Value::as_bool) == Some(true)
+        }
+        _ => false,
+    }
+}
+
+/// When a person approved a prompt that has since let its tool run. Their latest input is that approval, provided it
+/// came after the prompt appeared. The desktop must prove the input is real.
+fn approval_at(asked: i64, now: i64, idle: Option<Reading>) -> Option<i64> {
+    let idle = idle.filter(|r| r.proves_input)?;
+    let at = now - idle.idle_ms;
+    (at > asked && at <= now).then_some(at)
+}
+
+/// When a person stopped an aborted tool: their latest input, when it came just before the abort.
+fn interrupt_at(now: i64, idle: Option<Reading>) -> Option<i64> {
+    let idle = idle.filter(|r| r.proves_input && r.idle_ms <= INTERRUPT_IDLE_MS)?;
+    Some(now - idle.idle_ms)
+}
+
+/// Records a decision a person made, against the run's task. A point, held as input is.
+fn intervene(
+    store: &Store,
+    source: &str,
+    task: &str,
+    run: &Run,
+    kind: &str,
+    at: i64,
+) -> Result<()> {
+    let mut draft = Draft::new(source, "human.intervention", Actor::Human, at);
+    draft.project = Some(&run.project);
+    draft.task = Some(task);
+    draft.payload = json!({ "kind": kind });
+    store.append(draft)
+}
+
 /// Whether a harness sent this prompt on its own. `idle_ms` is how long input has been idle, when known.
 fn automated(
     store: &Store,
     task: &str,
     payload: &Value,
-    idle_ms: Option<i64>,
+    idle: Option<Reading>,
     now: i64,
 ) -> Result<bool> {
     if payload.get("tandem_automated").and_then(Value::as_bool) == Some(true)
-        || idle_ms.is_some_and(|idle| idle > PROMPT_IDLE_MS)
+        || idle.is_some_and(|reading| reading.idle_ms > PROMPT_IDLE_MS)
     {
         return Ok(true);
     }
@@ -502,7 +611,7 @@ pub fn hook(
     store: &Store,
     source: &str,
     payload: &Value,
-    idle_ms: Option<i64>,
+    idle: Option<Reading>,
     now: i64,
 ) -> Result<()> {
     if store.paused()? || !payload.is_object() {
@@ -567,7 +676,7 @@ pub fn hook(
         }
         Phase::ToolStart | Phase::ToolOk | Phase::ToolFailed | Phase::Waiting => {
             if let Some(run) = &mut run {
-                tool(store, source, found, payload, &task, run, now)?;
+                tool(store, source, found, payload, &task, run, now, idle)?;
                 if found == Phase::ToolFailed
                     && payload.get("is_interrupt").and_then(Value::as_bool) == Some(true)
                 {
@@ -595,8 +704,7 @@ pub fn hook(
             let Some(project) = project else {
                 return Ok(());
             };
-            let automated =
-                found == Phase::Prompt && automated(store, &task, payload, idle_ms, now)?;
+            let automated = found == Phase::Prompt && automated(store, &task, payload, idle, now)?;
             if found == Phase::Prompt && !automated {
                 let mut draft = Draft::new(source, "human.prompt.submit", Actor::Human, now);
                 draft.project = Some(&project);
@@ -954,7 +1062,7 @@ pub fn wakatime(store: &Store, heartbeat: &Value, user_agent: &str, now: i64) ->
 mod tests {
     //! What the recorder produces, run through the real engine on chosen timestamps.
     use super::*;
-    use tandem_engine::{Policy, Span, Totals, compute};
+    use tandem_engine::{Ledger, Policy, Reason, Span, Totals, compute};
     use tandem_events::Event;
     use uuid::Uuid;
 
@@ -988,11 +1096,16 @@ mod tests {
             }
         }
 
-        fn claude(&self, at: i64, event: &str, mut payload: Value) {
+        fn claude(&self, at: i64, event: &str, payload: Value) {
+            self.claude_idle(at, event, payload, None);
+        }
+
+        /// A report with the desktop's input reading at that moment.
+        fn claude_idle(&self, at: i64, event: &str, mut payload: Value, idle: Option<Reading>) {
             payload["hook_event_name"] = json!(event);
             payload["session_id"] = json!("s");
             payload["cwd"] = json!(self.folder.join("home/app"));
-            hook(&self.store, "claude", &payload, None, START + at).unwrap();
+            hook(&self.store, "claude", &payload, idle, START + at).unwrap();
         }
 
         /// A tool call that takes five seconds. Each has different arguments.
@@ -1023,6 +1136,11 @@ mod tests {
         }
 
         fn totals(&self, policy: &Policy) -> Totals {
+            let window = Span::new(START - MINUTE, START + 300 * MINUTE);
+            self.ledger(policy).totals(None, window)
+        }
+
+        fn ledger(&self, policy: &Policy) -> Ledger {
             let mut statement = self
                 .store
                 .db
@@ -1044,8 +1162,7 @@ mod tests {
                     Event::check(envelope).unwrap()
                 })
                 .collect();
-            let window = Span::new(START - MINUTE, START + 300 * MINUTE);
-            compute(&events, policy, START + 300 * MINUTE).totals(None, window)
+            compute(&events, policy, START + 300 * MINUTE)
         }
     }
 
@@ -1095,11 +1212,17 @@ mod tests {
         let mut payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s",
             "cwd": session.folder.join("home/app"), "prompt": "nightly run"});
         assert!(is_prompt("claude", &payload));
-        hook(&session.store, "claude", &payload, Some(10 * MINUTE), START).unwrap();
+        let idle = |idle_ms| {
+            Some(Reading {
+                idle_ms,
+                proves_input: true,
+            })
+        };
+        hook(&session.store, "claude", &payload, idle(10 * MINUTE), START).unwrap();
         assert_eq!(session.totals(&Policy::strict()).credit_ms, 0);
         // Typed a moment ago.
         payload["session_id"] = json!("t");
-        hook(&session.store, "claude", &payload, Some(0), START + MINUTE).unwrap();
+        hook(&session.store, "claude", &payload, idle(0), START + MINUTE).unwrap();
         assert!(session.totals(&Policy::strict()).credit_ms > 0);
     }
 
@@ -1215,5 +1338,252 @@ mod tests {
         session.claude(122 * MINUTE, "Stop", json!({}));
         let wall = session.totals(&Policy::strict()).agent_wall_ms;
         assert_eq!(wall, MINUTE + 5 * SECOND + MINUTE);
+    }
+
+    fn call() -> Value {
+        json!({"tool_name": "Bash", "tool_use_id": "u", "tool_input": {"command": "./deploy.sh"}})
+    }
+
+    fn live(idle_ms: i64) -> Option<Reading> {
+        Some(Reading {
+            idle_ms,
+            proves_input: true,
+        })
+    }
+
+    /// The permission prompt for a call, as the default mode shows it.
+    fn asks(session: &Session, at: i64, call: &Value) {
+        let mut asking = call.clone();
+        asking["permission_mode"] = json!("default");
+        session.claude(at, "PermissionRequest", asking);
+    }
+
+    /// The human decisions in the journal: when each was recorded and what it was.
+    fn decisions(session: &Session) -> Vec<(i64, String)> {
+        let mut statement = session
+            .store
+            .db
+            .prepare("SELECT occurred_at_ms, body FROM events WHERE event_type = 'human.intervention' ORDER BY seq")
+            .unwrap();
+        statement
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .map(|row| {
+                let (at, body) = row.unwrap();
+                let value: Value = serde_json::from_str(&body).unwrap();
+                (at, value["payload"]["kind"].as_str().unwrap().to_owned())
+            })
+            .collect()
+    }
+
+    fn prompt(session: &Session) {
+        session.claude(0, "UserPromptSubmit", json!({"prompt": "deploy it"}));
+    }
+
+    #[test]
+    fn a_prompt_you_allow_is_your_approval_at_your_last_input_after_it() {
+        let session = Session::new();
+        prompt(&session);
+        session.claude(MINUTE, "PreToolUse", call());
+        asks(&session, MINUTE, &call());
+        // You clicked Allow 10 s after the prompt. The command ran for three minutes, so the last input the desktop
+        // saw is that click.
+        session.claude_idle(
+            4 * MINUTE,
+            "PostToolUse",
+            call(),
+            live(3 * MINUTE - 10 * SECOND),
+        );
+        session.claude(5 * MINUTE, "Stop", json!({}));
+        assert_eq!(
+            decisions(&session),
+            [(START + MINUTE + 10 * SECOND, "approve".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_tool_that_ran_without_asking_is_nobodys_decision() {
+        let session = Session::new();
+        prompt(&session);
+        session.claude(MINUTE, "PreToolUse", call());
+        // Allowed by a rule, so no prompt came: the input seen afterwards decided nothing.
+        session.claude_idle(2 * MINUTE, "PostToolUse", call(), live(5 * SECOND));
+        session.claude(3 * MINUTE, "Stop", json!({}));
+        assert!(decisions(&session).is_empty());
+    }
+
+    #[test]
+    fn a_prompt_decided_by_a_policy_or_classifier_is_not_yours() {
+        for mode in [
+            json!("auto"),
+            json!("bypassPermissions"),
+            json!("dontAsk"),
+            json!("plan"),
+            Value::Null,
+        ] {
+            let session = Session::new();
+            prompt(&session);
+            session.claude(MINUTE, "PreToolUse", call());
+            let mut asking = call();
+            asking["permission_mode"] = mode.clone();
+            session.claude(MINUTE, "PermissionRequest", asking);
+            session.claude_idle(2 * MINUTE, "PostToolUse", call(), live(5 * SECOND));
+            session.claude(3 * MINUTE, "Stop", json!({}));
+            assert!(decisions(&session).is_empty(), "{mode}");
+        }
+    }
+
+    #[test]
+    fn input_that_came_before_the_prompt_or_cannot_be_proven_records_nothing() {
+        // The last input was before the prompt appeared.
+        let before = Session::new();
+        prompt(&before);
+        before.claude(MINUTE, "PreToolUse", call());
+        asks(&before, MINUTE, &call());
+        before.claude_idle(2 * MINUTE, "PostToolUse", call(), live(2 * MINUTE));
+        before.claude(3 * MINUTE, "Stop", json!({}));
+        assert!(decisions(&before).is_empty());
+
+        // A reading that doesn't prove input (an older Wayland protocol, say).
+        let unproven = Session::new();
+        prompt(&unproven);
+        unproven.claude(MINUTE, "PreToolUse", call());
+        asks(&unproven, MINUTE, &call());
+        let unproven_reading = Some(Reading {
+            idle_ms: 10 * SECOND,
+            proves_input: false,
+        });
+        unproven.claude_idle(2 * MINUTE, "PostToolUse", call(), unproven_reading);
+        unproven.claude(3 * MINUTE, "Stop", json!({}));
+        assert!(decisions(&unproven).is_empty());
+
+        // No daemon answered, so there is no reading at all.
+        let unknown = Session::new();
+        prompt(&unknown);
+        unknown.claude(MINUTE, "PreToolUse", call());
+        asks(&unknown, MINUTE, &call());
+        unknown.claude_idle(2 * MINUTE, "PostToolUse", call(), None);
+        unknown.claude(3 * MINUTE, "Stop", json!({}));
+        assert!(decisions(&unknown).is_empty());
+    }
+
+    #[test]
+    fn a_prompt_you_deny_records_no_decision_it_cannot_show() {
+        let session = Session::new();
+        prompt(&session);
+        session.claude(MINUTE, "PreToolUse", call());
+        asks(&session, MINUTE, &call());
+        // Nothing ran, and the hooks don't say whether the denial was yours, so nothing is recorded.
+        session.claude(2 * MINUTE, "Stop", json!({}));
+        assert!(decisions(&session).is_empty());
+    }
+
+    #[test]
+    fn an_aborted_tool_is_your_interrupt_only_with_input_just_before_it() {
+        let aborted = json!({"tool_name": "Bash", "tool_use_id": "u", "is_interrupt": true,
+            "tool_input": {"command": "./deploy.sh"}});
+        let session = Session::new();
+        prompt(&session);
+        session.claude(MINUTE, "PreToolUse", call());
+        session.claude_idle(
+            MINUTE + 10 * SECOND,
+            "PostToolUseFailure",
+            aborted.clone(),
+            live(2 * SECOND),
+        );
+        assert_eq!(
+            decisions(&session),
+            [(START + MINUTE + 8 * SECOND, "interrupt".to_owned())]
+        );
+
+        let idle = Session::new();
+        prompt(&idle);
+        idle.claude(MINUTE, "PreToolUse", call());
+        idle.claude_idle(
+            MINUTE + 10 * SECOND,
+            "PostToolUseFailure",
+            aborted,
+            live(60 * SECOND),
+        );
+        assert!(decisions(&idle).is_empty());
+    }
+
+    #[test]
+    fn a_single_approval_does_not_satisfy_delegated_v2_evaluation() {
+        let session = Session::new();
+        session.agent_works(10);
+        // A follow-up prompt starts a second run in the same session. Its one command asks two minutes later and is
+        // allowed. The approval is more than two minutes after the prompt, so no bridge joins them: the only task time
+        // after the first run is the prompt's own 20 s and the approval's 20 s, under the 60 s minimum.
+        session.claude(
+            12 * MINUTE,
+            "UserPromptSubmit",
+            json!({"prompt": "now deploy"}),
+        );
+        session.claude(14 * MINUTE, "PreToolUse", call());
+        asks(&session, 14 * MINUTE, &call());
+        session.claude_idle(15 * MINUTE, "PostToolUse", call(), live(30 * SECOND));
+        session.claude(16 * MINUTE, "Stop", json!({}));
+        assert_eq!(decisions(&session).len(), 1);
+        assert_eq!(session.totals(&Policy::diminishing()).allowance_ms, 0);
+        let ledger = session.ledger(&Policy::diminishing());
+        assert!(
+            ledger
+                .findings
+                .iter()
+                .any(|f| f.reason == Reason::TaskPendingEval)
+        );
+    }
+
+    #[test]
+    fn a_prompt_and_an_approval_within_two_minutes_leave_the_agent_wait_uncredited() {
+        let session = Session::new();
+        session.agent_works(10);
+        session.claude(
+            12 * MINUTE,
+            "UserPromptSubmit",
+            json!({"prompt": "now deploy"}),
+        );
+        session.claude(13 * MINUTE, "PreToolUse", call());
+        asks(&session, 13 * MINUTE, &call());
+        session.claude_idle(14 * MINUTE, "PostToolUse", call(), live(30 * SECOND));
+        session.claude(15 * MINUTE, "Stop", json!({}));
+        assert_eq!(decisions(&session).len(), 1);
+        assert_eq!(session.totals(&Policy::diminishing()).allowance_ms, 0);
+    }
+
+    /// The wait between a prompt and an approval is the agent's: only the two moments of yours count.
+    #[test]
+    fn strict_credits_only_the_prompt_and_the_approval_themselves() {
+        let session = Session::new();
+        prompt(&session);
+        session.claude(10 * SECOND, "PreToolUse", call());
+        asks(&session, 10 * SECOND, &call());
+        session.claude_idle(110 * SECOND, "PostToolUse", call(), live(10 * SECOND));
+        session.claude(200 * SECOND, "Stop", json!({}));
+        assert_eq!(decisions(&session).len(), 1);
+        // 20 s from the prompt and 20 s from the approval.
+        assert_eq!(session.totals(&Policy::strict()).credit_ms, 40 * SECOND);
+    }
+
+    /// "Continue" and two approvals add up to 60 s, but bare clicks don't count toward an evaluation (PRD 8.1).
+    #[test]
+    fn a_follow_up_prompt_and_two_approvals_are_not_an_evaluation() {
+        let session = Session::new();
+        session.agent_works(10);
+        session.claude(
+            12 * MINUTE,
+            "UserPromptSubmit",
+            json!({"prompt": "now deploy"}),
+        );
+        session.claude(13 * MINUTE, "PreToolUse", call());
+        asks(&session, 13 * MINUTE, &call());
+        session.claude_idle(14 * MINUTE, "PostToolUse", call(), live(30 * SECOND));
+        session.claude(15 * MINUTE, "PreToolUse", call());
+        asks(&session, 15 * MINUTE, &call());
+        session.claude_idle(16 * MINUTE, "PostToolUse", call(), live(30 * SECOND));
+        session.claude(17 * MINUTE, "Stop", json!({}));
+        assert_eq!(decisions(&session).len(), 2);
+        assert_eq!(session.totals(&Policy::diminishing()).allowance_ms, 0);
     }
 }

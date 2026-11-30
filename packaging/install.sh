@@ -1,0 +1,161 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Installs the Tandem recorder, `tandem`, for the current user on Linux and macOS.
+#
+#   sh install.sh
+#   TANDEM_VERSION=v3.1.0 sh install.sh      pin a release (default: the latest release)
+#   TANDEM_RELEASE_BASE=URL sh install.sh    read the archive and SHA256SUMS from URL instead
+#                                            (https, or http on localhost or 127.0.0.1 only; for tests)
+#
+# It downloads the archive for this system and SHA256SUMS, checks the archive's SHA-256
+# against SHA256SUMS, and only then unpacks it and installs `tandem` into $HOME/.local/bin.
+# It needs no sudo, edits no shell profile and does not run `tandem setup`.
+# The binaries are not code-signed or notarized.
+#
+# Everything is inside main, which runs on the last line. A download cut short before that
+# line runs nothing.
+
+REPO="fazin-ahamed/tandem"
+
+fail() {
+  printf 'install.sh: %s\n' "$1" >&2
+  exit 1
+}
+
+# Prints the SHA-256 of a file as lowercase hex.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{ print $1 }'
+  else
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  fi
+}
+
+# fetch URL FILE: downloads with the scheme chosen by PROTO only. Redirects must keep it too.
+fetch() {
+  if ! curl --proto "=$PROTO" --proto-redir "=$PROTO" --tlsv1.2 -fsSL \
+      --connect-timeout 20 --max-time 900 --retry 2 -o "$2" "$1"; then
+    fail "could not download $1. If this release is not published yet, see packaging/README.md."
+  fi
+}
+
+main() {
+  set -eu
+
+  if [ "$(id -u)" = 0 ]; then
+    fail "run this as your own user, not as root. It needs no sudo."
+  fi
+  for tool in curl tar awk grep uname mkdir cp chmod mv rm mktemp; do
+    command -v "$tool" >/dev/null 2>&1 || fail "needs $tool, which was not found"
+  done
+  if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+    fail "needs sha256sum or shasum to check the download"
+  fi
+  case "${HOME:-}" in
+    /*) ;;
+    *) fail "HOME must be set to an absolute folder" ;;
+  esac
+
+  case "$(uname -s)" in
+    Linux) os=unknown-linux-gnu ;;
+    Darwin) os=apple-darwin ;;
+    *) fail "unsupported system: $(uname -s). This installer covers Linux and macOS; on Windows use install.ps1." ;;
+  esac
+  case "$(uname -m)" in
+    x86_64 | amd64) arch=x86_64 ;;
+    aarch64 | arm64) arch=aarch64 ;;
+    *) fail "unsupported CPU: $(uname -m). Supported: x86_64 and aarch64 (arm64)." ;;
+  esac
+  target="$arch-$os"
+  asset="tandem-recorder-$target.tar.gz"
+
+  version="${TANDEM_VERSION:-latest}"
+  if [ "$version" != latest ] && ! printf '%s\n' "$version" | grep -Eq '^v3\.[0-9A-Za-z][0-9A-Za-z.-]*$'; then
+    fail "TANDEM_VERSION must look like v3.1.0, or be left unset (got: $version)"
+  fi
+
+  if [ -n "${TANDEM_RELEASE_BASE:-}" ]; then
+    base="${TANDEM_RELEASE_BASE%/}"
+    case "$base" in
+      *[[:space:]]* | *@* | *\"* | *\'*) fail "TANDEM_RELEASE_BASE contains characters that are not allowed" ;;
+      https://?*) PROTO=https ;;
+      http://localhost | http://localhost[:/]* | http://127.0.0.1 | http://127.0.0.1[:/]*) PROTO=http ;;
+      *) fail "TANDEM_RELEASE_BASE must be https://, or http:// on localhost or 127.0.0.1" ;;
+    esac
+  else
+    PROTO=https
+    if [ "$version" = latest ]; then
+      base="https://github.com/$REPO/releases/latest/download"
+    else
+      base="https://github.com/$REPO/releases/download/$version"
+    fi
+  fi
+
+  work=$(mktemp -d "${TMPDIR:-/tmp}/tandem-install.XXXXXX")
+  bin_dir="$HOME/.local/bin"
+  doc_dir="$HOME/.local/share/doc/tandem-recorder"
+  staging="$bin_dir/.tandem.$$"
+  trap 'rm -rf "$work"; rm -f "$staging"' EXIT
+
+  printf 'Downloading the Tandem recorder for %s from %s\n' "$target" "$base"
+  fetch "$base/SHA256SUMS" "$work/SHA256SUMS"
+  expected=$(awk -v name="$asset" '($2 == name || $2 == ("*" name)) { count++; sum = $1 } END { if (count == 1) print sum }' "$work/SHA256SUMS")
+  if ! printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$'; then
+    fail "SHA256SUMS has no single entry for $asset. Nothing was installed."
+  fi
+
+  fetch "$base/$asset" "$work/$asset"
+  actual=$(sha256_of "$work/$asset")
+  if [ "$actual" != "$expected" ]; then
+    fail "checksum mismatch for $asset: expected $expected, got ${actual:-nothing}. Nothing was installed."
+  fi
+  printf 'Checksum OK\n'
+
+  tar -tzf "$work/$asset" >"$work/listing" || fail "the archive could not be read. Nothing was installed."
+  while IFS= read -r entry; do
+    case "$entry" in
+      tandem | LICENSE | THIRD_PARTY_NOTICES.md | README.md) ;;
+      *) fail "the archive has an unexpected entry, $entry. Nothing was installed." ;;
+    esac
+  done <"$work/listing"
+  grep -qx tandem "$work/listing" || fail "the archive has no tandem program. Nothing was installed."
+
+  mkdir "$work/unpack"
+  tar -xzf "$work/$asset" -C "$work/unpack"
+  chmod 755 "$work/unpack/tandem"
+  if ! version_line=$("$work/unpack/tandem" --version 2>/dev/null); then
+    fail "the downloaded tandem does not run on this system. Nothing was installed."
+  fi
+
+  mkdir -p "$bin_dir" "$doc_dir"
+  if [ -e "$bin_dir/tandem" ]; then
+    printf 'Replacing the existing %s\n' "$bin_dir/tandem"
+  fi
+  cp "$work/unpack/tandem" "$staging"
+  chmod 755 "$staging"
+  mv -f "$staging" "$bin_dir/tandem"
+  for file in LICENSE THIRD_PARTY_NOTICES.md README.md; do
+    cp "$work/unpack/$file" "$doc_dir/$file"
+  done
+
+  printf '\nInstalled %s to %s\n' "$version_line" "$bin_dir/tandem"
+  printf 'Documents: %s\n' "$doc_dir"
+  case ":$PATH:" in
+    *":$bin_dir:"*) ;;
+    *)
+      printf '\n%s is not on your PATH. The installer does not edit shell profiles, so add this line to yours:\n' "$bin_dir"
+      # The $PATH in the line printed for the user must stay literal.
+      # shellcheck disable=SC2016
+      printf '  export PATH="%s:$PATH"\n' "$bin_dir"
+      printf 'fish: fish_add_path %s\n' "$bin_dir"
+      ;;
+  esac
+  printf '\nNext, see what setup would change, then run it:\n'
+  printf '  tandem setup --dry-run\n'
+  printf '  tandem setup\n'
+  printf 'The installer did not run setup. If the Python recorder is installed, run its uninstall first.\n'
+  printf 'The binary is not code-signed or notarized. See packaging/README.md for how to verify it.\n'
+}
+
+main "$@"

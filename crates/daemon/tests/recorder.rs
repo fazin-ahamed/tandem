@@ -526,3 +526,21 @@ fn only_https_or_this_computer_can_be_paired_with() {
     assert!(String::from_utf8_lossy(&done.stderr).contains("isn't paired"));
     assert!(Path::new(env!("CARGO_BIN_EXE_tandem")).exists());
 }
+
+#[test]
+fn repo_links_can_be_turned_off_and_doctor_says_so() {
+    let machine = Machine::new("links");
+    let plan = machine.ok(&["setup", "--dry-run", "--no-repo-links"]);
+    assert!(plan.contains("repo links off"), "{plan}");
+    let doctor = |machine: &Machine| {
+        let done = machine.run(&["doctor"]);
+        String::from_utf8_lossy(&done.stdout).into_owned()
+    };
+    machine.ok(&["repo-links", "off"]);
+    let text = doctor(&machine);
+    assert!(text.contains("repo links off"), "{text}");
+    // Under TANDEM_HOME the system credential store is never used, and the journal says why.
+    assert!(text.contains("not stored"), "{text}");
+    machine.ok(&["repo-links", "on"]);
+    assert!(doctor(&machine).contains("repo links on"));
+}

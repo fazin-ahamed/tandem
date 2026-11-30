@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Builds the Tandem recorder (`tandem`) for Linux, macOS and Windows, and on a tag drafts a
+# GitHub release. Read packaging/README.md for how to cut a release and verify it.
+#
+# - A tag matching v3.* builds, writes SHA256SUMS, attests the files and creates a DRAFT release.
+#   Nothing is public until a person publishes the draft.
+# - A manual run builds and uploads workflow artifacts only. It creates no release and no
+#   attestation.
+# - The binaries are NOT code-signed and NOT notarized. macOS Gatekeeper and Windows SmartScreen
+#   will warn. The release notes say so.
+# - Linux binaries are built on ubuntu-22.04 (glibc 2.35), so they run on glibc 2.35 and newer.
+#   A static musl build, which would also run on older systems, has not been tried. The recorder
+#   speaks Wayland in Rust and loads no system Wayland library, so nothing known rules it out.
+#   The build fails if the binary needs a newer glibc symbol or a shared library other than the
+#   C runtime.
+# - Permissions are per job. No secret is used except the automatic GITHUB_TOKEN.
+# - Each third-party action is pinned to the full commit SHA of its tag (the tag is in the comment).
+#   Tools that are not actions are downloaded at a pinned version and checked against a SHA-256.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v3.*'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # Only used for the provenance attestation, which runs on tags only.
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            archive: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+            archive: tar.gz
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            archive: tar.gz
+          - target: aarch64-apple-darwin
+            os: macos-15
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            archive: zip
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        shell: bash
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Build the recorder (locked)
+        shell: bash
+        run: cargo build --release --locked -p tandem-recorder
+
+      - name: Check the binary runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=target/release/tandem
+          [ "$RUNNER_OS" = Windows ] && exe=target/release/tandem.exe
+          "$exe" --version
+
+      - name: Check the glibc floor and shared libraries (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          floor=2.35
+          newest=$(objdump -T target/release/tandem | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -1)
+          if [ "$(printf '%s\n' "$floor" "$newest" | sort -V | tail -1)" != "$floor" ]; then
+            echo "::error::the binary needs glibc $newest, above the $floor floor"
+            exit 1
+          fi
+          echo "newest glibc symbol: $newest"
+          for lib in $(readelf -d target/release/tandem | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
+            case "$lib" in
+              libc.so.6 | libm.so.6 | libgcc_s.so.1 | libdl.so.2 | libpthread.so.0 | ld-linux-x86-64.so.2 | ld-linux-aarch64.so.1) ;;
+              *) echo "::error::unexpected shared library $lib"; exit 1 ;;
+            esac
+          done
+
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          # Stops macOS tar from adding AppleDouble "._" entries; install.sh refuses unexpected entries.
+          COPYFILE_DISABLE: '1'
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage" dist
+          cp target/release/tandem "$stage/tandem"
+          cp LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+          cp crates/daemon/README.md "$stage/README.md"
+          tar -C "$stage" -czf "dist/tandem-recorder-$TARGET.tar.gz" tandem LICENSE THIRD_PARTY_NOTICES.md README.md
+          tar -tzf "dist/tandem-recorder-$TARGET.tar.gz"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          New-Item -ItemType Directory -Force -Path $stage, 'dist' | Out-Null
+          Copy-Item target/release/tandem.exe (Join-Path $stage 'tandem.exe')
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md $stage
+          Copy-Item crates/daemon/README.md (Join-Path $stage 'README.md')
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath "dist/tandem-recorder-$env:TARGET.zip"
+
+      - name: Attest the archive
+        if: startsWith(github.ref, 'refs/tags/v3.')
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/tandem-recorder-${{ matrix.target }}.${{ matrix.archive }}
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tandem-recorder-${{ matrix.target }}
+          path: dist/tandem-recorder-${{ matrix.target }}.${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Checksums and draft release
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      # contents: write creates the draft release on a tag. The other two are for its attestation.
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: tandem-recorder-*
+          path: dist
+          merge-multiple: true
+
+      - name: Write SHA256SUMS
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          cp ../packaging/install.sh ../packaging/install.ps1 .
+          set -- tandem-recorder-*
+          if [ "$#" -ne 5 ]; then echo "::error::expected 5 archives, found $#"; exit 1; fi
+          sha256sum tandem-recorder-* install.sh install.ps1 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest SHA256SUMS and the installers
+        if: startsWith(github.ref, 'refs/tags/v3.')
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/SHA256SUMS
+            dist/install.sh
+            dist/install.ps1
+
+      - name: Keep the release files as a workflow artifact (manual runs)
+        if: "!startsWith(github.ref, 'refs/tags/v3.')"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            dist/SHA256SUMS
+            dist/install.sh
+            dist/install.ps1
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create the DRAFT release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v3.')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Tandem recorder, first build for this tag. This is a DRAFT: check the assets, then publish.
+
+          **The binaries are not code-signed and not notarized.** macOS Gatekeeper and Windows SmartScreen will warn about them.
+
+          Verify before you run anything:
+
+          - `sha256sum -c SHA256SUMS` (or `Get-FileHash` on Windows) against the archive you downloaded.
+          - `gh attestation verify <archive> --repo fazin-ahamed/tandem` proves which workflow built it.
+
+          Install: see `packaging/README.md` in the repository.
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Tandem recorder $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+            dist/tandem-recorder-* dist/SHA256SUMS dist/install.sh dist/install.ps1

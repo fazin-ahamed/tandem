@@ -26,6 +26,10 @@ services:
       TANDEM_ORIGIN: https://${TANDEM_HOST:?set the public host name}
       TANDEM_CLIENT_ADDRESS: forwarded
       TANDEM_DELETION_JOURNAL: /var/lib/tandem/journal
+      # Sign in with Hack Club (optional). Set these in the host's environment or an env file, never here.
+      TANDEM_HACKCLUB_CLIENT_ID:
+      TANDEM_HACKCLUB_CLIENT_SECRET:
+      TANDEM_HACKCLUB_ISSUER:
     # Keep this volume out of database backups, so a restore can't undo deletions.
     volumes: [journal:/var/lib/tandem/journal]
     depends_on:

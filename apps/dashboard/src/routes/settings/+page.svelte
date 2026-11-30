@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap, type Schemas } from '#lib/api/client.ts';
+  import { hackClubError, verificationLabel } from '#lib/hackclub.ts';
   import { monthDay, when } from '#lib/format.ts';
-  import { keys, me as meQuery } from '#lib/queries.ts';
+  import { keys, me as meQuery, methods as methodsQuery } from '#lib/queries.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
   import Problem from '#lib/ui/Problem.svelte';
@@ -16,6 +18,16 @@
   const member = createQuery(meQuery);
   const devices = createQuery(() => ({ queryKey: keys.devices, queryFn: () => unwrap(api.GET('/api/v1/devices')) }));
   const grants = createQuery(() => ({ queryKey: keys.grants, queryFn: () => unwrap(api.GET('/api/v1/grants')) }));
+  const methods = createQuery(methodsQuery);
+
+  // Back from connecting Hack Club: say so once, then drop the parameter.
+  $effect(() => {
+    if (page.url.searchParams.get('hackclub') === 'connected') {
+      toast('Connected to Hack Club');
+      goto('/settings', { replaceState: true });
+    }
+  });
+  const linkFailure = $derived(hackClubError(page.url.searchParams.get('error')));
 
   const profile = createMutation(() => ({
     mutationFn: (body: Schemas['ProfileSettings']) => unwrap(api.PATCH('/api/v1/me', { body })),
@@ -24,8 +36,35 @@
       toast('Saved');
     },
   }));
+  const board = createMutation(() => ({
+    mutationFn: (joined: boolean) => unwrap(api.PUT('/api/v1/me/leaderboard', { body: { joined } })),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: keys.me });
+      client.invalidateQueries({ queryKey: keys.leaderboard });
+      toast('Saved');
+    },
+  }));
   const change = (patch: Partial<Schemas['ProfileSettings']>) =>
     profile.mutate({ public: member.data?.public ?? true, share_total: member.data?.share_total ?? false, ...patch });
+
+  let handleDraft = $state<string | undefined>();
+  const newHandle = () => (handleDraft ?? member.data?.handle ?? '').trim();
+  const changeHandle = createMutation(() => ({
+    mutationFn: () => unwrap(api.PUT('/api/v1/me/handle', { body: { handle: newHandle() } })),
+    onSuccess: () => {
+      handleDraft = undefined;
+      client.invalidateQueries({ queryKey: keys.me });
+      toast('Handle changed');
+    },
+  }));
+
+  const unlink = createMutation(() => ({
+    mutationFn: () => unwrap(api.DELETE('/api/v1/auth/hackclub')),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: keys.me });
+      toast('Hack Club disconnected');
+    },
+  }));
 
   let editorLabel = $state('My editors');
   const editorKey = createMutation(() => ({
@@ -89,14 +128,48 @@
     <h2 id="account-title">Profile</h2>
     {#if member.data}
       <p>Your handle is <strong>{member.data.handle}</strong>.</p>
+      <form
+        class="inline-form"
+        onsubmit={(event) => {
+          event.preventDefault();
+          changeHandle.mutate();
+        }}
+      >
+        <label class="field">New handle<input class="input" value={newHandle()} oninput={(event) => (handleDraft = event.currentTarget.value)} required minlength="3" maxlength="32" pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]" autocomplete="off" spellcheck="false" /></label>
+        <button class="pill" type="submit" disabled={changeHandle.isPending || newHandle() === member.data.handle}>Change handle</button>
+      </form>
+      <p class="text-muted">Lowercase letters, digits and hyphens. Your old handle stops working at once and isn’t kept anywhere.</p>
+      <Problem error={changeHandle.error} />
       <Switch label="Public profile" hint="Shows your handle and the projects you mark public." checked={member.data.public ?? true} disabled={profile.isPending} onchange={(value) => change({ public: value })} />
       <Switch label="Show total hours" hint="Whole hours over the last year, up to yesterday. Never dates or live activity." checked={member.data.share_total ?? false} disabled={profile.isPending || !member.data.public} onchange={(value) => change({ share_total: value })} />
+      <Switch label="Leaderboard" hint="Ranks your counted hours against other members who joined, for fun. Off until you turn it on. Turning it off removes you at once." checked={member.data.leaderboard ?? false} disabled={board.isPending} onchange={(value) => board.mutate(value)} />
       {#if member.data.public}<p><a href="/u/{member.data.handle}">See your public profile</a></p>{/if}
       <Problem error={profile.error} />
+      <Problem error={board.error} />
     {:else}
       <Skeleton height="6rem" />
     {/if}
   </section>
+
+  {#if methods.data?.hackclub || member.data?.hackclub}
+    <section class="card panel" id="hackclub" aria-labelledby="hackclub-title">
+      <h2 id="hackclub-title">Hack Club</h2>
+      <Problem error={linkFailure} />
+      {#if member.data?.hackclub}
+        <p>Connected. You can sign in with your Hack Club account. Verification: <strong>{verificationLabel(member.data.hackclub.verification_status)}</strong></p>
+        <p>Disconnecting keeps this account and its hours. You’ll then need an invite code from whoever runs this Tandem to sign in.</p>
+        <div class="actions" style="justify-content: flex-start">
+          <button type="button" class="pill pill--danger" disabled={unlink.isPending} onclick={() => unlink.mutate()}>Disconnect Hack Club</button>
+        </div>
+        <Problem error={unlink.error} />
+      {:else}
+        <p>Connect your Hack Club account to sign in with it. Tandem keeps only the account’s ID and its verification status.</p>
+        <div class="actions" style="justify-content: flex-start">
+          <a class="pill" href="/api/v1/auth/hackclub/start?link=true">Connect Hack Club</a>
+        </div>
+      {/if}
+    </section>
+  {/if}
 
   <section class="card panel" id="editors" aria-labelledby="editors-title">
     <h2 id="editors-title">Connect your editors</h2>
@@ -125,7 +198,9 @@
 
   <section class="card panel" id="devices" aria-labelledby="devices-title">
     <h2 id="devices-title">Devices and keys</h2>
-    <p>The Tandem recorder follows your editors and coding agents, and sends times and project names, never code, prompts or file paths. It isn’t packaged yet, so build it from the source with <span class="code">cargo install --path crates/daemon</span>. Run <span class="code">tandem setup</span>, then pair it with a code from here.</p>
+    <p>The Tandem recorder follows your editors and coding agents, and sends times and project names, never code, prompts or file paths. It isn’t packaged yet, so build it from the source with <span class="code">cargo install --path crates/daemon</span>, then run this on your computer:</p>
+    <Copy label="setup command" text={`tandem setup --server ${location.origin}`} />
+    <p>Setup connects the tools it finds and opens your browser to approve this computer. Where there’s no browser, such as a computer you reach over SSH, make a pairing code below and run <span class="code">tandem pair CODE --server …</span> on it instead.</p>
     <form
       class="inline-form"
       onsubmit={(event) => {
@@ -139,7 +214,7 @@
     <Problem error={pairing.error} />
     {#if pairing.data}
       <Copy label="pairing command" text={`tandem pair ${pairing.data.code} --server ${location.origin}`} />
-      <p>Run this on that computer. The code works once, within 10 minutes. Other clients can exchange it at <span class="code">POST /api/v1/devices/register</span>.</p>
+      <p>Run this on that computer, the one without a browser. The code works once, within 10 minutes. Other clients can exchange it at <span class="code">POST /api/v1/devices/register</span>.</p>
     {/if}
     {#if devices.data}
       <ul class="rows">

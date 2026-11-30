@@ -296,6 +296,112 @@
         ]
       }
     },
+    "/api/v1/auth/hackclub": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Disconnects Hack Club from the member. The account stays, and signing in then needs an invite code.",
+        "operationId": "unlink",
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/hackclub/callback": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Where Hack Club sends the member back. Every outcome is a redirect; a failure carries only a short code.",
+        "operationId": "callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "Set by Hack Club when the member doesn't approve.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Signed in, or back to the sign-in page or Settings with ?error=<code>."
+          },
+          "404": {
+            "description": "Sign in with Hack Club is off."
+          }
+        }
+      }
+    },
+    "/api/v1/auth/hackclub/start": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Starts a sign-in, or connects the signed-in member's account, and sends the browser to Hack Club.",
+        "operationId": "start",
+        "parameters": [
+          {
+            "name": "next",
+            "in": "query",
+            "description": "Where to go after signing in: a path on this site. Defaults to /.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "link",
+            "in": "query",
+            "description": "Connect Hack Club to the member signed in on this browser, instead of signing in.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To Hack Club, with a cookie that binds the attempt to this browser."
+          },
+          "400": {
+            "description": "next isn't a path on this site."
+          },
+          "404": {
+            "description": "Sign in with Hack Club is off."
+          }
+        }
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "tags": [
@@ -335,6 +441,26 @@
             "session": []
           }
         ]
+      }
+    },
+    "/api/v1/auth/methods": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "operationId": "methods",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Methods"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/days": {
@@ -406,6 +532,42 @@
                   "items": {
                     "$ref": "#/components/schemas/Device"
                   }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/devices/browser-codes": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "A code for a computer that signed in through the browser. It needs the verifier whose challenge is given here,\nand expires in two minutes: the computer exchanges it as soon as the browser hands it over.",
+        "operationId": "browser_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserPairing"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingCode"
                 }
               }
             }
@@ -667,6 +829,41 @@
         ]
       }
     },
+    "/api/v1/leaderboard": {
+      "get": {
+        "tags": [
+          "leaderboard"
+        ],
+        "operationId": "board",
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Period"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Board"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "tags": [
@@ -706,6 +903,67 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ProfileSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/handle": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Changes the member's handle. The old one stops working at once and is kept nowhere.",
+        "operationId": "change_handle",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "409": {
+            "description": "The handle is taken."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/leaderboard": {
+      "put": {
+        "tags": [
+          "leaderboard"
+        ],
+        "summary": "Joins or leaves the leaderboard. Leaving removes the member from every board at once.",
+        "operationId": "join",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Join"
               }
             }
           },
@@ -1427,6 +1685,59 @@
         ]
       }
     },
+    "/api/v1/projects/{id}/repo": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Lets the recorder link a repository it found. It never replaces a link, never overrides one the owner set or\ncleared, and never adds one to a public project. Apps can't call it.",
+        "operationId": "link_repo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepoLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "repo_differs: another link is set. repo_by_owner: the owner set or cleared it by hand. repo_public: the project is public."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "device": []
+          }
+        ]
+      }
+    },
     "/api/v1/projects/{id}/time": {
       "get": {
         "tags": [
@@ -1830,6 +2141,53 @@
           }
         }
       },
+      "Board": {
+        "type": "object",
+        "required": [
+          "period",
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "description": "The top 100 by counted time, best first. Equal totals share a rank and are ordered by handle."
+          },
+          "me": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Standing",
+                "description": "The viewer's own standing. Null unless the viewer has joined."
+              }
+            ]
+          },
+          "period": {
+            "$ref": "#/components/schemas/Period"
+          }
+        }
+      },
+      "BrowserPairing": {
+        "type": "object",
+        "required": [
+          "label",
+          "challenge"
+        ],
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "description": "base64url of the SHA-256 of the computer's PKCE verifier: 43 characters."
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "CheckOutcome": {
         "type": "string",
         "enum": [
@@ -2070,6 +2428,32 @@
           }
         }
       },
+      "Entry": {
+        "type": "object",
+        "required": [
+          "rank",
+          "handle",
+          "public",
+          "seconds"
+        ],
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "True when the member made their public profile public, so the handle can link to it."
+          },
+          "rank": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "EventResult": {
         "type": "object",
         "required": [
@@ -2171,6 +2555,18 @@
           }
         }
       },
+      "HandleChange": {
+        "type": "object",
+        "required": [
+          "handle"
+        ],
+        "properties": {
+          "handle": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "HarnessRuntime": {
         "type": "object",
         "required": [
@@ -2197,6 +2593,18 @@
             "format": "int64"
           }
         }
+      },
+      "Join": {
+        "type": "object",
+        "required": [
+          "joined"
+        ],
+        "properties": {
+          "joined": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "Key": {
         "type": "object",
@@ -2232,6 +2640,32 @@
         },
         "additionalProperties": false
       },
+      "Link": {
+        "type": "object",
+        "description": "The Hack Club account linked to a member, for the member's own settings.",
+        "required": [
+          "linked_at"
+        ],
+        "properties": {
+          "linked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "verification_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "needs_submission, pending, verified or ineligible. Null when the provider didn't say."
+          },
+          "ysws_eligible": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
       "Login": {
         "type": "object",
         "required": [
@@ -2251,12 +2685,30 @@
           "handle"
         ],
         "properties": {
+          "hackclub": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Link",
+                "description": "The linked Hack Club account, shown to the signed-in member only."
+              }
+            ]
+          },
           "handle": {
             "type": "string"
           },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "leaderboard": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the member is on the leaderboard, shown to the signed-in member only."
           },
           "public": {
             "type": [
@@ -2329,6 +2781,23 @@
           }
         },
         "additionalProperties": false
+      },
+      "Methods": {
+        "type": "object",
+        "required": [
+          "invite_code",
+          "hackclub"
+        ],
+        "properties": {
+          "hackclub": {
+            "type": "boolean",
+            "description": "Sign in with Hack Club. On only when the server has its client ID and secret."
+          },
+          "invite_code": {
+            "type": "boolean",
+            "description": "Always on: a one-time code from whoever runs this Tandem."
+          }
+        }
       },
       "NewApp": {
         "type": "object",
@@ -2461,6 +2930,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "Period": {
+        "type": "string",
+        "enum": [
+          "week",
+          "month"
+        ]
       },
       "ProblemLoop": {
         "type": "object",
@@ -2774,6 +3250,13 @@
           "code": {
             "type": "string"
           },
+          "code_verifier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The PKCE verifier. Required for a code from the browser, and refused for one typed in by hand."
+          },
           "platform": {
             "type": "string",
             "description": "Such as \"linux-x86_64\"."
@@ -2798,6 +3281,18 @@
             "description": "Shown once. It can only send events and create projects."
           }
         }
+      },
+      "RepoLink": {
+        "type": "object",
+        "required": [
+          "repo_url"
+        ],
+        "properties": {
+          "repo_url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "RevokeRequest": {
         "type": "object",
@@ -2881,6 +3376,26 @@
           },
           "source_id": {
             "type": "string"
+          }
+        }
+      },
+      "Standing": {
+        "type": "object",
+        "required": [
+          "seconds"
+        ],
+        "properties": {
+          "rank": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Null when the member has no counted time in the period. Members with none aren't ranked."
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

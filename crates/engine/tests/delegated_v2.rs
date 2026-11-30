@@ -23,6 +23,7 @@ fn human(from: i64, to: i64, p: u128, task: &str, role: Role) -> Candidate {
         task: (!task.is_empty()).then(|| task.to_owned()),
         role,
         qualified: true,
+        click: false,
     }
 }
 

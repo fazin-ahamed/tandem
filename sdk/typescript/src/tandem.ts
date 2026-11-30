@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { TandemError } from './errors.js';
+import { OAuth } from './oauth.js';
+import { type FetchLike, type TransportOptions, Transport } from './transport.js';
+import { webhooks } from './webhooks.js';
+import type {
+  Analytics,
+  CallOptions,
+  Days,
+  Evidence,
+  Measurement,
+  Me,
+  Project,
+  TimeResult,
+  Window,
+} from './types.js';
+
+export interface TandemOptions extends Omit<TransportOptions, 'fetch'> {
+  /** The user's access token from the OAuth flow. Not needed for oauth.* calls. */
+  accessToken?: string;
+  /** Replace fetch, for tests or a custom agent. It receives the same redirect and timeout rules. */
+  fetch?: FetchLike;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
+const MAX_WINDOW_MS = 400 * 86_400_000;
+
+function assertUuid(value: string, name: string): string {
+  if (!UUID.test(value)) throw new TandemError({ code: 'invalid_argument', message: `${name} must be a UUID.` });
+  return value;
+}
+
+/** Returns the RFC 3339 form the server expects, or throws. Date-only strings are refused, not guessed. */
+function rfc3339(value: Date | string, name: string): string {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) throw new TandemError({ code: 'invalid_argument', message: `${name} is not a valid date.` });
+    return value.toISOString();
+  }
+  if (!RFC3339.test(value) || Number.isNaN(Date.parse(value))) {
+    throw new TandemError({ code: 'invalid_argument', message: `${name} must be RFC 3339 with a time and offset, such as 2026-11-01T00:00:00Z.` });
+  }
+  return value;
+}
+
+/** Checks the window the way the server does (to after from, at most 400 days) so mistakes fail before a request. */
+function windowQuery(window: Window): Record<string, string> {
+  const from = rfc3339(window.from, 'from');
+  const to = rfc3339(window.to, 'to');
+  const span = Date.parse(to) - Date.parse(from);
+  if (span <= 0 || span > MAX_WINDOW_MS) {
+    throw new TandemError({ code: 'invalid_argument', message: '`to` must be after `from`, at most 400 days later.' });
+  }
+  return { from, to };
+}
+
+export interface MeasurementInput {
+  projectId: string;
+  from: Date | string;
+  to: Date | string;
+  /** Refuses to pin with a 409 `revision_changed` if the figure moved since you read it. */
+  expectedRevision?: string;
+  /**
+   * Makes the create idempotent for this grant (1 to 200 characters). Omit it and the SDK sends a fresh random key,
+   * which protects retries inside one call only. Pass your own to survive a crash and retry the same request.
+   */
+  idempotencyKey?: string;
+}
+
+/**
+ * Entry point. Every method maps to one server route in apps/dashboard/openapi.json. Responses keep the server's
+ * snake_case field names. Only `total_seconds` (`number | null`) needs a null check.
+ */
+export class Tandem {
+  readonly oauth: OAuth;
+  readonly webhooks = webhooks;
+  readonly me: { get(call?: CallOptions): Promise<Me> };
+  readonly projects: {
+    list(call?: CallOptions): Promise<Project[]>;
+    get(id: string, call?: CallOptions): Promise<Project>;
+    time(id: string, window: Window, call?: CallOptions): Promise<TimeResult>;
+    days(id: string, window: Window, call?: CallOptions): Promise<Days>;
+    analytics(id: string, window: Window, call?: CallOptions): Promise<Analytics>;
+  };
+  readonly time: { get(window: Window, call?: CallOptions): Promise<TimeResult> };
+  readonly days: { get(window: Window, call?: CallOptions): Promise<Days> };
+  readonly measurements: {
+    create(input: MeasurementInput, call?: CallOptions): Promise<Measurement>;
+    get(id: string, call?: CallOptions): Promise<Measurement>;
+  };
+  readonly evidence: {
+    summary(
+      target: { measurementId: string } | { projectId: string; from: Date | string; to: Date | string },
+      call?: CallOptions,
+    ): Promise<Evidence>;
+  };
+
+  readonly #transport: Transport;
+  #accessToken: string | undefined;
+
+  constructor(options: TandemOptions) {
+    this.#accessToken = options.accessToken;
+    const { accessToken: _ignored, ...transportOptions } = options;
+    this.#transport = new Transport(transportOptions, () => this.#accessToken);
+    this.oauth = new OAuth(this.#transport);
+
+    // GETs are safe to retry. Each route's response type is checked against the OpenAPI document by the caller's types.
+    const get = <T>(path: string, query?: Record<string, string>, call?: CallOptions): Promise<T> =>
+      this.#transport.send({ method: 'GET', path, ...(query ? { query } : {}), retryable: true }, call) as Promise<T>;
+
+    this.me = { get: async (call) => get<Me>('/api/v1/me', undefined, call) };
+    this.projects = {
+      list: async (call) => get<Project[]>('/api/v1/projects', undefined, call),
+      get: async (id, call) => get<Project>(`/api/v1/projects/${assertUuid(id, 'project id')}`, undefined, call),
+      time: async (id, window, call) => get<TimeResult>(`/api/v1/projects/${assertUuid(id, 'project id')}/time`, windowQuery(window), call),
+      days: async (id, window, call) => get<Days>(`/api/v1/projects/${assertUuid(id, 'project id')}/days`, windowQuery(window), call),
+      analytics: async (id, window, call) => get<Analytics>(`/api/v1/projects/${assertUuid(id, 'project id')}/analytics`, windowQuery(window), call),
+    };
+    this.time = { get: async (window, call) => get<TimeResult>('/api/v1/time', windowQuery(window), call) };
+    this.days = { get: async (window, call) => get<Days>('/api/v1/days', windowQuery(window), call) };
+    this.measurements = {
+      create: async (input, call) => {
+        const body: Record<string, unknown> = {
+          project_id: assertUuid(input.projectId, 'projectId'),
+          from: rfc3339(input.from, 'from'),
+          to: rfc3339(input.to, 'to'),
+        };
+        if (input.expectedRevision !== undefined) body['expected_revision'] = input.expectedRevision;
+        const key = input.idempotencyKey ?? globalThis.crypto.randomUUID();
+        if (key.length < 1 || key.length > 200) {
+          throw new TandemError({ code: 'invalid_argument', message: 'idempotencyKey is 1 to 200 characters.' });
+        }
+        // Retried only because the key makes a replay return the same measurement instead of a second one.
+        return this.#transport.send(
+          { method: 'POST', path: '/api/v1/measurements', json: body, idempotencyKey: key, retryable: true },
+          call,
+        ) as Promise<Measurement>;
+      },
+      get: async (id, call) => get<Measurement>(`/api/v1/measurements/${assertUuid(id, 'measurement id')}`, undefined, call),
+    };
+    this.evidence = {
+      summary: async (target, call) => {
+        if ('measurementId' in target) {
+          return get<Evidence>(`/api/v1/measurements/${assertUuid(target.measurementId, 'measurement id')}/evidence`, undefined, call);
+        }
+        return get<Evidence>(
+          `/api/v1/projects/${assertUuid(target.projectId, 'project id')}/evidence`,
+          windowQuery({ from: target.from, to: target.to }),
+          call,
+        );
+      },
+    };
+  }
+
+  /** Replace the token after a refresh. The SDK keeps it in memory only and never logs it. */
+  setAccessToken(token: string | undefined): void {
+    this.#accessToken = token;
+  }
+}

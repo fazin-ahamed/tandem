@@ -4,8 +4,11 @@
 //! server, and there is no CORS.
 
 use crate::idle::{Monitor, Reading};
+use crate::lock;
+use crate::secrets;
+use crate::setup;
 use crate::store::Store;
-use crate::upload::{self, Sent, lock};
+use crate::upload::{self, lock};
 use crate::{now_ms, observe, report};
 use anyhow::{Context, Result};
 use axum::Router;
@@ -28,6 +31,10 @@ const UPLOAD_EVERY: Duration = Duration::from_secs(10);
 const LONGEST_BACKOFF: Duration = Duration::from_secs(300);
 /// The wall clock running this far ahead of the awake clock means the computer slept.
 const SLEPT: Duration = Duration::from_secs(30);
+/// How often tools that appeared since setup are looked for, when the person agreed to that.
+const AUTO_CONNECT_EVERY: Duration = Duration::from_secs(3600);
+/// How often the desktop is asked whether the screen is locked.
+const LOCK_EVERY: Duration = Duration::from_secs(2);
 
 pub struct App {
     pub store: Mutex<Store>,
@@ -66,7 +73,7 @@ impl Keys {
 }
 
 /// Compares without stopping at the first difference.
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len()
         && a.bytes()
             .zip(b.bytes())
@@ -262,17 +269,10 @@ async fn stop(State(app): State<Arc<App>>) -> StatusCode {
     StatusCode::ACCEPTED
 }
 
-/// Sends everything waiting, and reports how many events the server answered for.
+/// Sends everything waiting. Only one drain runs at a time.
 async fn drain(app: &App, client: &reqwest::Client) -> Result<(usize, Option<Duration>)> {
     let _only = app.uploading.lock().await;
-    let mut total = 0;
-    loop {
-        match upload::once(&app.store, client).await? {
-            Sent::Idle | Sent::Events(0) => return Ok((total, None)),
-            Sent::Events(count) => total += count,
-            Sent::Wait(time) => return Ok((total, Some(time))),
-        }
-    }
+    upload::drain(&app.store, client).await
 }
 
 async fn sync(State(app): State<Arc<App>>) -> Response {
@@ -325,8 +325,16 @@ impl App {
 }
 
 /// Uploads, notes when the computer slept, and prunes the journal, until the daemon stops.
-async fn background(app: Arc<App>) -> Result<()> {
+async fn background(app: Arc<App>, context: setup::Context) -> Result<()> {
+    // A key from before the system credential store moves into it now, not on the first upload. Not inside
+    // `journal`, because moving the key clears the journal's free pages, which SQLite won't do in a transaction.
+    let keyed = app.clone();
+    let _ =
+        tokio::task::spawn_blocking(move || secrets::load(&upload::lock(&keyed.store)).map(drop))
+            .await;
     let client = upload::client()?;
+    connect_new_tools(&app, &context).await;
+    let mut auto_at = Instant::now() + AUTO_CONNECT_EVERY;
     let mut wall = SystemTime::now();
     let mut awake = Instant::now();
     let mut upload_at = Instant::now();
@@ -352,6 +360,10 @@ async fn background(app: Arc<App>) -> Result<()> {
             })
             .await;
         }
+        if Instant::now() >= auto_at {
+            auto_at = Instant::now() + AUTO_CONNECT_EVERY;
+            connect_new_tools(&app, &context).await;
+        }
         if Instant::now() >= prune_at {
             prune_at = Instant::now() + Duration::from_secs(3600);
             let _ = journal(&app, |store| Ok(store.prune(now_ms())?)).await;
@@ -372,8 +384,57 @@ async fn background(app: Arc<App>) -> Result<()> {
     }
 }
 
+/// Connects tools that turned up since setup, if the person agreed. Journal reads and writes happen in short steps, so
+/// an install that takes a while never holds up a hook.
+async fn connect_new_tools(app: &Arc<App>, context: &setup::Context) {
+    let ask = context.clone();
+    let Ok(due) = journal(app, move |store| setup::due(store, &ask)).await else {
+        return;
+    };
+    for tool in due {
+        let mut work = context.clone();
+        let decision =
+            tokio::task::spawn_blocking(move || setup::connect_by_itself(&mut work, tool))
+                .await
+                .unwrap_or_else(|_| "left".to_owned());
+        let _ = journal(app, move |store| {
+            setup::record(store, tool, &decision)?;
+            Ok(())
+        })
+        .await;
+    }
+}
+
+/// Asks the desktop whether the screen is locked, every two seconds, and records each change. A missed change is
+/// corrected by the next answer, and a person's activity ends a lock that was never seen to end.
+async fn watch_lock(app: Arc<App>) {
+    let mut session: Option<lock::Session> = None;
+    let mut every = tokio::time::interval(LOCK_EVERY);
+    loop {
+        every.tick().await;
+        let taken = session.take();
+        let (kept, reading) = tokio::task::spawn_blocking(move || {
+            let mut session = match taken {
+                Some(session) => session,
+                None => match lock::Session::open() {
+                    Ok(session) => session,
+                    Err(why) => return (None, Err(why)),
+                },
+            };
+            let reading = session.locked();
+            // A failed session is opened again next time, so a bus that comes back is used.
+            (reading.is_ok().then_some(session), reading)
+        })
+        .await
+        .unwrap_or((None, Err("the lock check stopped".into())));
+        session = kept;
+        let at = now_ms();
+        let _ = journal(&app, move |store| lock::observe(store, reading, at)).await;
+    }
+}
+
 /// Runs the daemon until asked to stop.
-pub async fn serve(store: Store) -> Result<()> {
+pub async fn serve(store: Store, mut context: setup::Context) -> Result<()> {
     let wanted = store
         .meta("port")?
         .and_then(|p| p.parse().ok())
@@ -382,6 +443,7 @@ pub async fn serve(store: Store) -> Result<()> {
         .await
         .with_context(|| format!("port {wanted} is in use. Is a recorder already running?"))?;
     let port = listener.local_addr()?.port();
+    context.port = port;
     let state = store.state.clone();
     let app = App::new(store, port);
     // The VS Code extension reads this, so there's no code to copy.
@@ -391,7 +453,8 @@ pub async fn serve(store: Store) -> Result<()> {
     )?;
     // Start watching now: some sources only report changes, so they learn nothing until they have run a while.
     let _ = idle_reading(&app).await;
-    let worker = tokio::spawn(background(app.clone()));
+    let worker = tokio::spawn(background(app.clone(), context));
+    let locks = tokio::spawn(watch_lock(app.clone()));
     let stopping = app.clone();
     axum::serve(listener, router(app))
         .with_graceful_shutdown(async move {
@@ -402,5 +465,6 @@ pub async fn serve(store: Store) -> Result<()> {
         })
         .await?;
     worker.abort();
+    locks.abort();
     Ok(())
 }

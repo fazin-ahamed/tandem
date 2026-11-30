@@ -19,6 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 hmac.workspace = true
+jsonwebtoken.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 sqlx.workspace = true
@@ -37,5 +38,8 @@ uuid.workspace = true
 [dev-dependencies]
 base64.workspace = true
 chrono.workspace = true
+getrandom = { version = "0.4", features = ["sys_rng"] }
+rsa = "0.10"
+rand_core = "0.10"
 tower.workspace = true
 url.workspace = true

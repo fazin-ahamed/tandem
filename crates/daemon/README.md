@@ -6,42 +6,111 @@ The live product still uses the [Python recorder](../../poc/README.md). Don't ru
 
 ## Set up
 
-It isn't packaged yet, so build it with Rust 1.90 or later:
+There's no v3 release yet. [The installers](../../packaging/README.md) will work once one is published. Until then, build it with Rust 1.90 or later:
 
 ```sh
 cargo install --path crates/daemon
 tandem setup --dry-run   # shows every file it would change
-tandem setup
+tandem setup --server https://your-tandem-server
 ```
 
-To send your time to a server, get a pairing code under Settings in its dashboard:
+One command does everything: `setup` connects every tool it finds, starts the recorder, and opens your browser so you can approve this computer. Leave out `--server` to set up without pairing, and pair later with `tandem login --server URL`.
+
+Without pairing, nothing leaves your computer. Pairing also sends what was recorded in the last 30 days.
+
+The device key goes into your system's credential store: Windows Credential Manager, the macOS Keychain, or the Secret Service on Linux (GNOME Keyring, KWallet and other implementations). Without one, as on a headless server, the key stays in the journal's private file. `tandem doctor` says where it is. Keys already in the journal move into the store the next time the recorder starts.
+
+To keep the server from learning where your code lives, add `--no-repo-links` to `tandem setup`. See [repository links](#repository-links).
+
+On a computer with no browser, such as one you reach over SSH, make a pairing code under Settings in the dashboard and run it on that computer:
 
 ```sh
 tandem pair CODE --server https://your-tandem-server
 ```
 
-Without pairing, nothing leaves your computer. Pairing also sends what was recorded in the last 30 days.
+## Browsers
+
+`setup` writes a native messaging host manifest, `surf.fazin.tandem`, for each of Chrome, Chromium, Edge, Brave and Firefox whose profile folder exists. It names only Tandem's two extensions (Chrome ID `mckigbklgahfapgccbfcojpppngappjd`, Firefox ID `tandem@fazin.surf`). The browser then starts `tandem` itself, and that process answers the extension over stdin and stdout. Nothing listens on a network port for it.
+
+- `tandem setup --only browser` or `--skip browser` picks it like any other tool. `tandem setup --dry-run` lists the browsers it would connect, and `tandem uninstall` removes every manifest it wrote.
+- Linux and macOS only. Windows finds hosts through registry keys, which this build doesn't write yet, so setup says so.
+- The extension is built separately. Until it is installed, the host is connected but nothing reaches it.
+
+## Screen lock
+
+On Linux the recorder asks systemd-logind for the session's `LockedHint` every two seconds, over the system bus through `zbus`. A change becomes a `presence.change` record, so locked time is never credited. A lock whose unlock was missed can't outlast your next activity: that activity ends it at its own time. `tandem doctor` says whether the desktop's lock can be read here and whether a lock has been seen. A desktop that never reports a lock stays unconfirmed, and the recorder doesn't call its time covered. macOS and Windows don't detect the lock yet.
+
+## Pairing through the browser
+
+`tandem login` (also run by `setup --server`) pairs this computer without copying a code:
+
+1. The recorder listens on `127.0.0.1` on a random port. It makes a random state and a PKCE verifier, keeps the verifier to itself, and sends only the verifier's SHA-256 challenge.
+2. It opens `https://your-tandem-server/pair?…` in your browser, and prints the same address in case no browser opens.
+3. You sign in if you need to, name the device and approve. Approval asks the server for a one-time code bound to that challenge. The page hands the code back to `127.0.0.1` on the port the recorder named.
+4. The recorder exchanges the code, with the verifier, for the device key. A code without the matching verifier is refused, and the first wrong answer uses the code up.
+
+A link someone else sends you can't get the device key, because it never holds the verifier. The recorder accepts exactly one callback, the one carrying its own state, from `127.0.0.1` or `localhost` on its own port. Other requests get a 400 and don't end the wait. Then it closes the listener, so a second callback is refused. It waits 10 minutes. A denial, a timeout or a refused callback pairs nothing. `TANDEM_NO_BROWSER=1` stops the recorder from opening a browser, which is how the tests run.
+
+The browser opens with the address as one argument, never through a shell: `xdg-open` on Linux, `open` on macOS, and `rundll32` on Windows.
+
+Setup and `tandem login` remember the server once paired. `tandem login` without `--server` uses it again.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `tandem doctor` | Shows what's connected and when each tool last reported |
-| `tandem status` | Today's time on this computer, and what's waiting to be sent |
-| `tandem sync` | Sends everything waiting now |
+| `tandem doctor` | Shows what's connected (browsers included), when each tool last reported, where the device key is kept, whether repository links are sent, and whether the screen lock can be read |
+| `tandem status` | Today's time on this computer, what's waiting and how old the oldest is, the last successful send and problem, and what the server rejected or the recorder had to drop |
+| `tandem sync` | Sends everything waiting now, and says what is still waiting and why |
+| `tandem login [--server URL]` | Pairs this computer through your browser. Without `--server`, uses the server it was last paired with |
+| `tandem pair CODE --server URL` | Pairs with a code from Settings, for a computer with no browser, such as one you reach over SSH |
+| `tandem auto-connect on`, `tandem auto-connect off` | Connects tools installed later by themselves, about once an hour, or stops doing so. See [tools installed later](#tools-installed-later) |
+| `tandem disconnect TOOL` | Removes one tool's connection, and keeps Tandem from connecting it by itself again |
+| `tandem repo-links on`, `tandem repo-links off` | Sends or stops sending each project's repository link |
 | `tandem pause`, `tandem resume` | Stops and restarts recording |
 | `tandem add FOLDER`, `tandem ignore FOLDER` | Adds a project, or forgets one on this computer and never adds it again |
 | `tandem idle` | Shows the idle reading for a few seconds, to check it follows your keyboard and mouse |
-| `tandem unpair` | Stops sending |
-| `tandem uninstall` | Removes what setup added. `--purge-data` also deletes the journal |
+| `tandem unpair` | Stops sending, and removes the device key from the credential store |
+| `tandem uninstall` | Removes what setup added, and the device key. `--purge-data` also deletes the journal |
 
 If you work on a machine from another one, over SSH or a remote desktop, run `tandem setup --remote`. That machine's own keyboard and mouse say nothing about you, so the idle check is turned off.
 
 ## What's stored and sent
 
-An event carries a time, a type, a project, and a few short labels such as `claude-code`, `edit` or `cargo test`. The server gets each project's folder name. Prompts, replies, commands, file contents and file paths are never written to the journal or sent. Files, tool calls and check targets are told apart by hashes keyed with a secret that stays on your computer. For an agent's final reply, only the number of words is kept.
+An event carries a time, a type, a project, and a few short labels such as `claude-code`, `edit` or `cargo test`. The server gets each project's folder name. Prompts, replies, commands, file contents, file paths, web addresses and page titles are never written to the journal or sent. Files, tool calls and check targets are told apart by hashes keyed with a secret that stays on your computer. For an agent's final reply, only the number of words is kept.
 
 Folder paths are kept in the local journal, in the `projects` table, so activity can be matched to a project.
+
+## Repository links
+
+A project's git remote can identify it across folders, computers and renames. For a remote on GitHub, GitLab, Codeberg or Bitbucket, the recorder sends the plain link, `https://host/owner/repo`, as the project's `repo_url`. It reads the remote straight from git's config files, so no `git` program runs, and it handles worktrees and submodules. It uses `origin`, or the only remote if there's no `origin`.
+
+- A remote on any other host, a local path or a self-hosted server is never sent.
+- A username, password or token in a remote is dropped before anything is stored. It never reaches the journal, the logs or the server.
+- A folder joins the server project that already has its repository, even if the folder has another name or another project already uses it. Two different repositories never share a project because their folders share a name. Folders without a link on either side still match by name, as before.
+- Links are read about once an hour. A remote added or changed later is sent then. The server may refuse a link that its owner set differently, and the recorder then stops trying for that link.
+- `tandem setup --no-repo-links`, or `tandem repo-links off` later, sends no links at all. Turning links off leaves any link the server already has in place.
+
+## Tools installed later
+
+Setup asks once whether tools you install later may be connected by themselves. Answer with `--auto-connect` or `--no-auto-connect`. With `--yes` and no answer, it stays off. When it's on, the recorder checks when it starts and about once an hour after that, and connects each supported tool that's now present but not connected. It uses the same code as setup: backups, your JSON keys kept in order, and unreadable files left alone.
+
+- Never connected by themselves: a tool you skipped with `--skip`, left out with `--only`, disconnected, or that setup couldn't connect. Only a tool setup found missing can be connected later.
+- Nothing is connected while the recorder is paused, and `tandem uninstall` turns the setting off before it removes anything.
+- `tandem status` and `tandem doctor` list each tool connected this way, with when it happened. `tandem disconnect TOOL` undoes one and keeps it from coming back. `tandem auto-connect off` turns the feature off, and `tandem auto-connect on` turns it back on.
+- Tools are found by their command on the recorder's PATH, or by their settings folder (such as `~/.codex`). The recorder starts with the PATH it was given at sign-in, so a tool found only on PATH may not be seen until setup runs again.
+- A tool that was already open may need a restart before it uses its new connection. The recorder writes what setup would have said to `recorder.log`.
+
+## Offline and retries
+
+Hooks write to the local journal and never wait for the network, so recording works with no daemon and no connection. Events stay in the journal through restarts and reboots until the server has answered for them.
+
+- An event is marked sent only once the server answers for it. Network errors, timeouts, server errors, malformed or truncated answers and partial answers leave events waiting. A rate limit waits as long as `Retry-After` asks, up to 15 minutes. The server counts a repeated event once, so nothing is stored twice.
+- Retries after an error back off to at most 5 minutes, so sending resumes within about 5 minutes of the connection returning. Once a batch succeeds, the backlog is sent straight away, 200 events at a time.
+- An event the server refuses on its own, for example one dated more than 30 days back, is kept and marked rejected with the server's reason. A batch the server refuses as a whole is split in halves until the event at fault is found, so one bad event never holds up the rest. Nothing is settled as rejected unless the server accepted other events in the same round, in case the fault is the server's.
+- Events for a project the server doesn't know yet wait, and the project is created when the connection returns.
+- The journal keeps events for 30 days and at most about 100 MB. Under size pressure, events already sent go first. An unsent event is dropped only once it's 30 days old or nothing else fits. Each drop is counted, and a `source.health` gap record says how long the dropped events covered. `tandem status` shows the counts.
+- `tandem status` warns when the oldest waiting event is 23 days old, because the server accepts events for 30 days.
 
 ## Problem loops
 
@@ -66,27 +135,42 @@ It uses the number three ways:
 
 On Wayland, a short idle time is trusted only after the recorder has seen your input return at least once, and never on a compositor with only the older protocol, which reports you as active while an app keeps the screen awake. Without a trusted reading, focus and scrolling earn nothing.
 
-## What each source reports
+## What counts and what doesn't
 
-| Source | Your prompts | Agent runs | Tool calls and file changes |
-| --- | --- | --- | --- |
-| Claude Code | Yes | Yes | Yes, including test, build and lint results |
-| Codex, Cursor agent, Gemini CLI, Copilot CLI, Hermes, pi, oh-my-pi, opencode | Yes | Yes | No |
-| Droid, Qwen Code, Kilo, Amp (untested) | Yes | Yes | No |
-| VS Code and its forks, through the Tandem extension | Your selections, typed edits and check results | | |
-| Other editors, through WakaTime plugins | Heartbeats | | |
+The recorder sends facts, and the server's engine decides the credit. The rules below are the ones the recorder applies before it records anything. A source that doesn't count is recorded as nothing at all, so it can't be credited later.
 
-Under the proposed delegated-time rules, a run counts only if it shows progress and you then evaluate it. In practice that means:
+| Source | What counts | What doesn't count |
+| --- | --- | --- |
+| Your prompt, Claude Code (and Codex, Cursor, Gemini CLI, Copilot CLI, Hermes, pi, oh-my-pi, opencode) | Each prompt you type, as your time from when you sent it | Prompts the harness sends on its own (task notifications, loops, scheduled runs), a prompt repeated word for word a third time in one session, and any prompt sent when the desktop shows no input |
+| Agent runs and tool calls (Claude Code) | The agent's runtime, recorded as agent time. Test, build and lint results | Agent time is never your time in `strict-v1`. Under the proposed `delegated-v2` it can count only when you directed and evaluated it |
+| Approvals (Claude Code) | A permission prompt that you decided (permission mode `default` or `acceptEdits`), followed by its tool running, with the desktop showing input after the prompt. The approval is placed at that last input | Tools a rule or a mode allowed, classifier or policy decisions (`auto`, `bypassPermissions`, `dontAsk`, `plan`), any prompt whose mode is missing, rejections (the hooks don't say they were yours), and approvals with no input seen |
+| Interruptions (Claude Code) | An aborted tool, when the desktop showed input within the last 5 seconds. The interruption is placed at that input | An abort with no recent input |
+| VS Code and forks, through the Tandem extension | Your selections, typed edits and scrolling, when the desktop shows input at that moment. Focus with input in the last 30 seconds shows you were there | Focus alone, scrolling with no input, and an editor left open |
+| Other editors, through WakaTime plugins | Heartbeats, as an estimate the server labels as legacy | Anything it can't say was typed by you |
+| Localhost preview in a browser (`surf.fazin.tandem`) | A slice of up to 15 seconds in which the tab saw input and the desktop saw real input too. The slice is credited to the project whose process serves the port, when exactly one project does | A preview left open with no recent input, a port with no listener, a listener outside any project, a port served by two projects, the recorder's own port, a paused recorder, and any project you ignored or whose folder is excluded. No URL, title or host is ever sent |
+| Documentation in a browser | A slice with input in which exactly one project had your own editor or typed-prompt activity in the last 5 minutes. Credited as research, never linked to a task | Research with no project activity nearby, research while two projects were active, and any site's address or title (never read) |
+| AI chat in a browser | The same rule as documentation. The engine labels it as ordinary project work (`HUMAN_ACTIVITY`), not as research | The same as documentation |
+| Screen lock (Linux, systemd-logind) | Nothing is credited for a lock. Time from the lock until the unlock is removed from your time | Anything while locked. A session that can't be read, or never shows a lock, is not called covered: `tandem doctor` and a `source.health` record say so |
+| Sleep, pause and idle | Sleep and pause remove time. Idle time is never time by itself | A reading that doesn't prove input |
 
-- Only Claude Code runs can qualify today, because it's the only source that reports progress.
-- The recorder links your review to a run in two ways. You open or edit a file the agent changed in VS Code, or you read its reply with the project's VS Code window focused and then act. It never links by timing alone.
-- If you only use a terminal, delegated time stays pending. Your own time still counts.
-
-These rules are a proposal. The published `strict-v1` figure counts only your own time, whichever tools you use.
+Folder paths stay in the local journal. Prompts, replies, commands, file contents, URLs, titles and window names are never stored or sent. The browser host reads one port number and two durations, nothing else.
 
 ## Known limits
+
+- **Short waits can still count.** Typed prompts, previews and research slices bridge to the same project's next observation across up to 120 seconds, so some waiting for an agent can count as your time. Approvals, rejections and interruptions never fill that gap: each counts for its own moment only. See [docs/v3-build.md](../../docs/v3-build.md).
+- **Approvals rest on the hooks reference, read in parts.** `PermissionRequest` carries `tool_name` and `tool_input` but no `tool_use_id`, so a prompt is matched to its tool by name and input. The field list gives `permission_mode`, and a prompt without it records nothing. Rejections have no hook signal, so none are recorded. No real Claude Code session has been run through this path.
+- **Browser testing doesn't unlock delegated time yet.** A preview counts as your own time, but nothing strong links a tab to one task, so it can't be the check that a delegated run needs.
+- **Browser host, tested in Chromium only.** The extension and this host were run together in a throwaway Chromium, with the desktop's idle time stood in. Edge, Brave and Firefox haven't run, and their manifest folders follow the browsers' usual locations. Firefox's argument order (manifest path, then ID) comes from its documentation.
+- **macOS preview attribution is untested.** It asks `lsof` with fixed arguments. Nothing was run on macOS.
+- **Screen lock on Linux only.** It needs a session that systemd-logind knows about. A remote session or a desktop that never reports `LockedHint` is reported as unconfirmed.
 
 - **Automated prompts.** Besides the idle check, the recorder skips the harnesses' marked messages and anything sent word for word a third time in one session. A script that changes its wording and runs while you use the computer would still be counted as you. So would any such script without a working idle check, for example with `--remote` or with the daemon stopped.
 - **The idle check on real hardware.** On Hyprland the reading connected and counted up while there was no input. The reset when input returns hasn't been watched on a real desktop: run `tandem idle`, wait a few seconds, then move the mouse.
 - **Tested with simulated input.** The tests replay hook, editor and WakaTime requests. It hasn't run against live Claude Code, VS Code or `wakatime-cli`.
 - **Linux only so far.** Windows and macOS code is there and CI is set up to build it, but it has never run.
+- **Credential store on real desktops.** The Secret Service path has been run against an unreachable bus only, where it fails at once and the key stays in the journal. It hasn't stored a key on a real desktop, and the Windows and macOS stores have never run.
+- **Repository links need the server's route.** `PUT /api/v1/projects/{id}/repo` is answered by the server only once it's deployed. Until then the recorder sees a 404 or 405 and tries again hourly, without an error.
+- **A project deleted on the server.** Its waiting events go to a new project. A copy the server already stored under the old project reaches the server as a second copy with the same event ID, which it reports as a conflict, and is kept marked rejected.
+- **Browser pairing needs the browser on this computer.** Its address is `127.0.0.1` here, so a browser on another machine can't reach it. On a computer you reach over SSH, the recorder says so, and `tandem pair CODE` is the way to pair.
+- **Re-pairing leaves the old device on the server.** `tandem login` or `tandem pair` makes a new device key and replaces the local one. The earlier device stays registered until you remove it under Settings.
+- **Browser pairing has run on Linux only with a fake browser opener.** The tests drive the same API calls the page makes, and a real browser on a desktop hasn't been tried. The Windows and macOS openers have never run.

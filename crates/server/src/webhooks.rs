@@ -270,7 +270,8 @@ pub(crate) async fn time_updated(
            WHERE g.project_ids IS NULL OR p = ANY(g.project_ids)) x
          WHERE g.user_id = $1 AND 'time:read' = ANY(g.scopes) AND x.allowed IS NOT NULL AND {LIVE}"
     );
-    sqlx::query(&sql)
+    // Only the constant LIVE is put into the text; every value is bound.
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(user)
         .bind(projects)
         .bind(policy)
@@ -318,7 +319,8 @@ pub(crate) async fn mapping_updated(
          FROM grants g JOIN webhooks w ON w.app_id = g.app_id
          WHERE g.user_id = $1 AND 'projects:read' = ANY(g.scopes) AND (g.project_ids IS NULL OR $2 = ANY(g.project_ids)) AND {LIVE}"
     );
-    sqlx::query(&sql)
+    // Only the constant LIVE is put into the text; every value is bound.
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(user)
         .bind(project)
         .execute(&mut **tx)

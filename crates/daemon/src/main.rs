@@ -2,22 +2,33 @@
 //! `tandem`: the recorder. Agent hooks write straight to a local journal; a small daemon takes reports from
 //! editors and uploads to the server you pair with.
 
+mod attribution;
 mod autostart;
+mod browser;
 mod checks;
 mod idle;
 mod json;
 mod local;
+mod lock;
+mod login;
+mod native;
 mod observe;
 mod projects;
+mod repo;
 mod report;
+mod secrets;
 mod setup;
+#[cfg(test)]
+mod standin;
 mod store;
 mod upload;
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use idle::Reading;
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::{Value, json};
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -60,9 +71,21 @@ enum Do {
         /// Record only folders you add yourself.
         #[arg(long)]
         no_auto_projects: bool,
+        /// Don't send a project's git repository link, so the server never learns where its code lives.
+        #[arg(long)]
+        no_repo_links: bool,
         /// You work on this machine from another one, so its keyboard and mouse say nothing about you.
         #[arg(long)]
         remote: bool,
+        /// Pair this computer through your browser with this server, once setup has connected the tools.
+        #[arg(long, value_name = "URL")]
+        server: Option<String>,
+        /// Connect tools installed later by themselves, about once an hour.
+        #[arg(long, conflicts_with = "no_auto_connect")]
+        auto_connect: bool,
+        /// Don't connect tools installed later by themselves.
+        #[arg(long)]
+        no_auto_connect: bool,
     },
     /// Remove everything setup added.
     Uninstall {
@@ -74,7 +97,14 @@ enum Do {
     },
     /// Check what's connected and when it last reported.
     Doctor,
-    /// Pair this computer with your Tandem account.
+    /// Pair this computer through your browser. Remembers the server once paired.
+    Login {
+        /// The server to pair with. Left out, the server this computer was last paired with is used.
+        #[arg(long, value_name = "URL")]
+        server: Option<String>,
+    },
+    /// Pair this computer with a one-time code from your dashboard's settings. For a computer with no browser, such
+    /// as one you reach over SSH. Otherwise use `tandem login`.
     Pair {
         /// The one-time code from your dashboard's settings.
         code: String,
@@ -87,6 +117,22 @@ enum Do {
     Status,
     /// Send everything waiting now.
     Sync,
+    /// Whether a project's git repository link is sent to the server, so it can be matched across folders and
+    /// computers. Off sends no links at all.
+    RepoLinks {
+        #[arg(value_enum)]
+        setting: Switch,
+    },
+    /// Whether tools installed later are connected by themselves, about once an hour.
+    AutoConnect {
+        #[arg(value_enum)]
+        setting: Switch,
+    },
+    /// Remove one tool's connection, and keep Tandem from connecting it by itself again.
+    Disconnect {
+        /// The tool's name, as `tandem doctor` lists it: claude, codex, code and so on.
+        tool: String,
+    },
     /// Stop recording until you resume.
     Pause,
     Resume,
@@ -112,6 +158,12 @@ enum Do {
         #[arg(long)]
         managed: bool,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Switch {
+    On,
+    Off,
 }
 
 pub fn now_ms() -> i64 {
@@ -159,7 +211,7 @@ fn user_home() -> Result<PathBuf> {
 }
 
 /// Where setup keeps the program and your data, unless `TANDEM_HOME` says otherwise.
-fn data_folder(home: &Path) -> PathBuf {
+pub fn data_folder(home: &Path) -> PathBuf {
     let set = |name: &str| {
         std::env::var_os(name)
             .map(PathBuf::from)
@@ -181,56 +233,102 @@ fn data_folder(home: &Path) -> PathBuf {
     }
 }
 
+/// The server takes events this old at most (PRD §14.3).
+const BACKFILL_DAYS: i64 = 30;
+/// From this age on, `tandem status` warns that the waiting events are close to the server's limit.
+const WARN_DAYS: i64 = 23;
+
 pub fn print_status(store: &Store) -> Result<()> {
     let now = now_ms();
     let totals = report::today(store, now)?;
-    let count = |sql: &str| store.db.query_row(sql, [], |r| r.get::<_, i64>(0));
     println!(
         "  today      {} your time, {} agent runtime (this computer, UTC day)",
         report::hours(totals.credit_ms),
         report::hours(totals.agent_wall_ms)
     );
     println!("  projects   {} tracked", store.projects()?.len());
+    let sent_at: Option<i64> = store.meta("sent_ms")?.and_then(|s| s.parse().ok());
     match store.meta("server")? {
         None => println!("  server     not paired, so nothing leaves this computer"),
-        Some(server) => {
-            let sent = store
-                .meta("sent_ms")?
-                .and_then(|s| s.parse().ok())
-                .map_or_else(
-                    || "nothing sent yet".to_owned(),
-                    |at| format!("last sent {}", report::ago(at, now)),
-                );
-            println!("  server     {server}, {sent}");
+        Some(server) => println!(
+            "  server     {server}, {}",
+            sent_at.map_or_else(
+                || "nothing sent yet".to_owned(),
+                |at| format!("last sent {}", report::ago(at, now))
+            )
+        ),
+    }
+    let (waiting, oldest): (i64, Option<i64>) = store.db.query_row(
+        "SELECT count(*), min(occurred_at_ms) FROM events WHERE sent = 0",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    match oldest {
+        None => println!("  waiting    nothing"),
+        Some(oldest) => {
+            let age_days = (now - oldest).max(0) / store::DAY_MS;
             println!(
-                "  waiting    {} events to send",
-                count("SELECT count(*) FROM events WHERE sent = 0")?
+                "  waiting    {waiting} events, the oldest from {}",
+                report::ago(oldest, now)
             );
+            if age_days >= WARN_DAYS {
+                println!(
+                    "  warning    the oldest waiting event is {age_days} days old. The server accepts events for \
+                     {BACKFILL_DAYS} days, so sync within {} days or they are lost",
+                    (BACKFILL_DAYS - age_days).max(0)
+                );
+            }
         }
     }
-    let rejected = count("SELECT count(*) FROM events WHERE rejected IS NOT NULL")?;
-    if rejected > 0 {
-        let reason: String = store.db.query_row(
-            "SELECT rejected FROM events WHERE rejected IS NOT NULL ORDER BY seq DESC LIMIT 1",
-            [],
-            |r| r.get(0),
-        )?;
-        println!("  rejected   {rejected} events; the latest because {reason}");
-    }
     if let Some(problem) = store.meta("problem")? {
-        println!("  problem    {problem}");
+        let when: i64 = store
+            .meta("problem_ms")?
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(now);
+        let note = if sent_at.is_some_and(|at| at > when) {
+            ", sending has worked since"
+        } else {
+            ""
+        };
+        println!("  problem    {problem} ({}{note})", report::ago(when, now));
+    }
+    let mut reasons = store.db.prepare(
+        "SELECT rejected, count(*) FROM events WHERE rejected IS NOT NULL
+         GROUP BY rejected ORDER BY count(*) DESC, rejected LIMIT 5",
+    )?;
+    let reasons: Vec<(String, i64)> = reasons
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    if !reasons.is_empty() {
+        let total: i64 = reasons.iter().map(|(_, n)| n).sum();
+        let listed: Vec<String> = reasons
+            .iter()
+            .map(|(reason, n)| format!("{n} \"{reason}\""))
+            .collect();
+        println!("  rejected   {total} by the server: {}", listed.join(", "));
+    }
+    let (aged, sized) = store.dropped()?;
+    if aged + sized > 0 {
+        println!(
+            "  dropped    {} unsent events deleted before they were sent: {aged} older than {BACKFILL_DAYS} \
+             days, {sized} over the size limit. Each deletion left a gap record",
+            aged + sized
+        );
     }
     if store.paused()? {
         println!("  paused     nothing is recorded until `tandem resume`");
     }
+    for line in setup::describe_automatic(store, now)? {
+        println!("{line}");
+    }
     Ok(())
 }
 
-/// How long input has been idle, from the running daemon.
-fn daemon_idle(store: &Store) -> Option<i64> {
+/// The desktop's input reading, from the running daemon. None when no daemon answers or it has no reading.
+pub fn daemon_reading(store: &Store) -> Option<Reading> {
     let code = std::fs::read_to_string(store.state.join("editor.code")).ok()?;
     let port = code.split(':').next()?.parse().ok()?;
-    idle::ask_daemon(port, &local::Keys::of(store).admin)
+    idle::ask_daemon_reading(port, &local::Keys::of(store).admin)
 }
 
 /// A hook must never slow down, change or block the harness that calls it, whatever goes wrong here.
@@ -252,11 +350,11 @@ fn hook(state: Option<PathBuf>, source: &str) {
         let store = Store::open(&state, &home)?;
         let now = now_ms();
         // Asked before taking the journal, so a slow answer doesn't hold up other hooks.
-        let idle_ms = observe::is_prompt(source, &payload)
-            .then(|| daemon_idle(&store))
+        let idle = observe::wants_input(&store, source, &payload)
+            .then(|| daemon_reading(&store))
             .flatten();
         atomically(&store, || {
-            observe::hook(&store, source, &payload, idle_ms, now)
+            observe::hook(&store, source, &payload, idle, now)
         })
     }));
     // Cursor and Gemini read a JSON answer. Everyone else must get no output at all.
@@ -291,7 +389,11 @@ fn run(cli: Cli) -> Result<bool> {
             skip,
             also_wakatime,
             no_auto_projects,
+            no_repo_links,
             remote,
+            server,
+            auto_connect,
+            no_auto_connect,
         } => {
             let mut context = context();
             context.also_wakatime = also_wakatime;
@@ -301,7 +403,14 @@ fn run(cli: Cli) -> Result<bool> {
                 only,
                 skip,
                 auto_projects: !no_auto_projects,
+                repo_links: !no_repo_links,
                 idle_check: !remote,
+                server,
+                auto_connect: match (auto_connect, no_auto_connect) {
+                    (true, _) => Some(true),
+                    (_, true) => Some(false),
+                    _ => None,
+                },
             };
             return runtime()?.block_on(setup::setup(&mut context, options));
         }
@@ -309,10 +418,30 @@ fn run(cli: Cli) -> Result<bool> {
             return runtime()?.block_on(setup::uninstall(&mut context(), yes, purge_data));
         }
         Do::Doctor => return runtime()?.block_on(setup::doctor(&context())),
+        Do::Login { server } => {
+            let store = Mutex::new(open()?);
+            let server = match server {
+                Some(server) => server,
+                None => upload::lock(&store).meta("server")?.context(
+                    "this computer isn't paired yet. Run `tandem login --server https://your-tandem-server`",
+                )?,
+            };
+            let kept = runtime()?.block_on(login::login(
+                &store,
+                &server,
+                login::WAIT,
+                login::browser_wanted(),
+                login::show,
+            ))?;
+            println!("Paired. The device key is kept in {kept}.");
+            println!("Activity from the last 30 days on this computer will be sent too.");
+            println!("Run `tandem sync` to send it now.");
+        }
         Do::Pair { code, server } => {
             let store = Mutex::new(open()?);
-            runtime()?.block_on(upload::pair(&store, &server, &code))?;
-            println!("Paired. Activity from the last 30 days on this computer will be sent too.");
+            let kept = runtime()?.block_on(upload::pair(&store, &server, &code))?;
+            println!("Paired. The device key is kept in {kept}.");
+            println!("Activity from the last 30 days on this computer will be sent too.");
             println!("Run `tandem sync` to send it now.");
         }
         Do::Unpair => {
@@ -331,21 +460,56 @@ fn run(cli: Cli) -> Result<bool> {
                 }
                 let store = Mutex::new(open()?);
                 let client = upload::client()?;
-                let mut total = 0;
-                loop {
-                    match upload::once(&store, &client).await? {
-                        upload::Sent::Idle | upload::Sent::Events(0) => return Ok(total),
-                        upload::Sent::Events(count) => total += count as u64,
-                        upload::Sent::Wait(time) => {
-                            bail!(
-                                "sent {total}; the server asked to wait {} s",
-                                time.as_secs()
-                            )
-                        }
-                    }
+                let (total, wait) = upload::drain(&store, &client).await?;
+                if let Some(time) = wait {
+                    bail!(
+                        "sent {total}; the server asked to wait {} s",
+                        time.as_secs()
+                    );
                 }
+                Ok(total as u64)
             })?;
+            let waiting: i64 =
+                open()?
+                    .db
+                    .query_row("SELECT count(*) FROM events WHERE sent = 0", [], |r| {
+                        r.get(0)
+                    })?;
             println!("Sent {sent} events.");
+            if waiting > 0 {
+                println!("{waiting} are still waiting. `tandem status` says why.");
+            }
+        }
+        Do::AutoConnect { setting } => {
+            let store = open()?;
+            let on = matches!(setting, Switch::On);
+            store.set_meta("auto_connect", Some(if on { "on" } else { "off" }))?;
+            println!(
+                "{}",
+                if on {
+                    "Tools installed later are connected by themselves, about once an hour, when they are found."
+                } else {
+                    "Tools installed later are left alone. Connected tools stay connected."
+                }
+            );
+        }
+        Do::Disconnect { tool } => {
+            let mut context = context();
+            let store = open()?;
+            println!("{}", setup::disconnect(&mut context, &store, &tool)?);
+        }
+        Do::RepoLinks { setting } => {
+            let store = open()?;
+            let on = matches!(setting, Switch::On);
+            store.set_meta("repo_links", Some(if on { "on" } else { "off" }))?;
+            println!(
+                "{}",
+                if on {
+                    "Repository links are sent. Each project's git remote is matched to a project on the server."
+                } else {
+                    "Repository links are not sent. Projects are matched by name, as before."
+                }
+            );
         }
         Do::Pause => {
             let store = open()?;
@@ -414,13 +578,18 @@ fn run(cli: Cli) -> Result<bool> {
                 }
             }
         }
-        Do::Daemon => runtime()?.block_on(local::serve(open()?))?,
+        Do::Daemon => runtime()?.block_on(local::serve(open()?, context()))?,
         Do::Hook { source, .. } => hook(Some(state), &source),
     }
     Ok(true)
 }
 
 fn main() -> ExitCode {
+    // A browser starts us this way. Nothing else may run first, and the arguments aren't commands.
+    let args: Vec<OsString> = std::env::args_os().collect();
+    if native::invoked(&args) {
+        return native::serve();
+    }
     let cli = Cli::parse();
     if let Do::Hook { source, .. } = &cli.command {
         hook(cli.state.clone(), source);

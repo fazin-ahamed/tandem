@@ -4,20 +4,22 @@
 use crate::AppState;
 use crate::auth::{self, Caller, Credential, Prefix, SESSION_COOKIE};
 use crate::error::{Problem, Result};
-use crate::time;
-use crate::webhooks;
+use crate::{hackclub, time, webhooks};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Row, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-const SESSION_DAYS: i64 = 30;
+pub(crate) const SESSION_DAYS: i64 = 30;
 
 pub fn valid_handle(handle: &str) -> bool {
     let bytes = handle.as_bytes();
@@ -36,6 +38,13 @@ pub(crate) fn name(value: &str, what: &str) -> Result<String> {
         )));
     }
     Ok(value.to_owned())
+}
+
+pub async fn exists(db: &sqlx::PgPool, handle: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE handle = $1)")
+        .bind(handle)
+        .fetch_one(db)
+        .await
 }
 
 /// Creates the member if new, and a one-time sign-in code valid for 15 minutes.
@@ -60,7 +69,22 @@ pub async fn invite(db: &sqlx::PgPool, handle: &str) -> anyhow::Result<String> {
     Ok(code)
 }
 
-fn cookie(state: &AppState, value: &str, max_age: i64) -> String {
+/// A new browser session for the member, created in the caller's transaction.
+pub(crate) async fn start_session(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+) -> sqlx::Result<String> {
+    let session = auth::new_secret(Prefix::Session);
+    sqlx::query("INSERT INTO sessions (digest, user_id, expires_at) VALUES ($1, $2, now() + $3 * interval '1 day')")
+        .bind(auth::digest(&session))
+        .bind(user)
+        .bind(SESSION_DAYS)
+        .execute(&mut **tx)
+        .await?;
+    Ok(session)
+}
+
+pub(crate) fn cookie(state: &AppState, value: &str, max_age: i64) -> String {
     let secure = if state.config.origin.starts_with("https://") {
         "; Secure"
     } else {
@@ -97,13 +121,7 @@ pub async fn login(
             "That code is wrong, used or expired.",
         )
     })?;
-    let session = auth::new_secret(Prefix::Session);
-    sqlx::query("INSERT INTO sessions (digest, user_id, expires_at) VALUES ($1, $2, now() + $3 * interval '1 day')")
-        .bind(auth::digest(&session))
-        .bind(user)
-        .bind(SESSION_DAYS)
-        .execute(&mut *tx)
-        .await?;
+    let session = start_session(&mut tx, user).await?;
     tx.commit().await?;
     Ok((
         StatusCode::NO_CONTENT,
@@ -113,6 +131,22 @@ pub async fn login(
         )],
     )
         .into_response())
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Methods {
+    /// Always on: a one-time code from whoever runs this Tandem.
+    pub invite_code: bool,
+    /// Sign in with Hack Club. On only when the server has its client ID and secret.
+    pub hackclub: bool,
+}
+
+#[utoipa::path(get, path = "/api/v1/auth/methods", tag = "account", responses((status = 200, body = Methods)))]
+pub async fn methods(State(state): State<AppState>) -> Json<Methods> {
+    Json(Methods {
+        invite_code: true,
+        hackclub: state.hackclub.is_some(),
+    })
 }
 
 #[utoipa::path(post, path = "/api/v1/auth/logout", tag = "account", responses((status = 204)), security(("session" = [])))]
@@ -143,23 +177,71 @@ pub struct Me {
     pub public: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_total: Option<bool>,
+    /// Whether the member is on the leaderboard, shown to the signed-in member only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leaderboard: Option<bool>,
+    /// The linked Hack Club account, shown to the signed-in member only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hackclub: Option<hackclub::Link>,
 }
 
 #[utoipa::path(get, path = "/api/v1/me", tag = "account", responses((status = 200, body = Me)),
     security(("session" = []), ("oauth" = ["profile:read"])))]
 pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me>> {
     let user = caller.reader("profile:read")?;
-    let row = sqlx::query("SELECT handle, public, share_total FROM users WHERE id = $1")
-        .bind(user)
-        .fetch_one(&state.db)
-        .await?;
+    let row =
+        sqlx::query("SELECT handle, public, share_total, leaderboard FROM users WHERE id = $1")
+            .bind(user)
+            .fetch_one(&state.db)
+            .await?;
     let member = matches!(caller.credential, Credential::Session);
+    let hackclub = match member {
+        true => hackclub::linked(&state.db, user).await?,
+        false => None,
+    };
     Ok(Json(Me {
         id: user,
         handle: row.get("handle"),
         public: member.then(|| row.get("public")),
         share_total: member.then(|| row.get("share_total")),
+        leaderboard: member.then(|| row.get("leaderboard")),
+        hackclub,
     }))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HandleChange {
+    pub handle: String,
+}
+
+/// Changes the member's handle. The old one stops working at once and is kept nowhere.
+#[utoipa::path(put, path = "/api/v1/me/handle", tag = "account", request_body = HandleChange,
+    responses((status = 204), (status = 409, description = "The handle is taken.")), security(("session" = [])))]
+pub async fn change_handle(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(change): Json<HandleChange>,
+) -> Result<StatusCode> {
+    let user = caller.member()?;
+    if !valid_handle(&change.handle) {
+        return Err(Problem::bad_request(
+            "Use 3 to 32 lowercase letters, digits or hyphens, starting and ending with a letter or digit.",
+        ));
+    }
+    match sqlx::query("UPDATE users SET handle = $2 WHERE id = $1")
+        .bind(user)
+        .bind(&change.handle)
+        .execute(&state.db)
+        .await
+    {
+        Ok(_) => Ok(StatusCode::NO_CONTENT),
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Err(Problem::conflict(
+            "handle_taken",
+            "That handle is taken. Choose another.",
+        )),
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -270,11 +352,68 @@ pub async fn pairing_code(
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct BrowserPairing {
+    pub label: String,
+    /// base64url of the SHA-256 of the computer's PKCE verifier: 43 characters.
+    pub challenge: String,
+}
+
+fn bad_code() -> Problem {
+    Problem::new(
+        StatusCode::UNAUTHORIZED,
+        "bad_code",
+        "That pairing code is wrong, used or expired.",
+    )
+}
+
+/// A code for a computer that signed in through the browser. It needs the verifier whose challenge is given here,
+/// and expires in two minutes: the computer exchanges it as soon as the browser hands it over.
+#[utoipa::path(post, path = "/api/v1/devices/browser-codes", tag = "devices", request_body = BrowserPairing,
+    responses((status = 201, body = PairingCode)), security(("session" = [])))]
+pub async fn browser_code(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(request): Json<BrowserPairing>,
+) -> Result<(StatusCode, Json<PairingCode>)> {
+    let user = caller.member()?;
+    let label = name(&request.label, "device name")?;
+    let challenge = &request.challenge;
+    if challenge.len() != 43
+        || !challenge
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(Problem::bad_request(
+            "The sign-in request from the computer isn't valid.",
+        ));
+    }
+    let code = auth::new_secret(Prefix::Pairing);
+    sqlx::query("INSERT INTO pairing_codes (digest, user_id, label, challenge, expires_at) VALUES ($1, $2, $3, $4, now() + interval '2 minutes')")
+        .bind(auth::digest(&code))
+        .bind(user)
+        .bind(label)
+        .bind(challenge)
+        .execute(&state.db)
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(PairingCode {
+            code,
+            expires_in_seconds: 120,
+        }),
+    ))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Register {
     pub code: String,
     /// Such as "linux-x86_64".
     #[serde(default)]
     pub platform: String,
+    /// The PKCE verifier. Required for a code from the browser, and refused for one typed in by hand.
+    #[serde(default)]
+    pub code_verifier: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -294,11 +433,33 @@ pub async fn register(
         return Err(Problem::bad_request("The platform name is too long."));
     }
     let mut tx = state.db.begin().await?;
-    let row = sqlx::query("DELETE FROM pairing_codes WHERE digest = $1 AND expires_at > now() RETURNING user_id, label")
+    // Used up as soon as it's read. Returning early below rolls that back, and a wrong answer commits it.
+    let row = sqlx::query("DELETE FROM pairing_codes WHERE digest = $1 AND expires_at > now() RETURNING user_id, label, challenge")
         .bind(auth::digest(register.code.trim()))
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED, "bad_code", "That pairing code is wrong, used or expired."))?;
+        .ok_or_else(bad_code)?;
+    match (
+        row.get::<Option<String>, _>("challenge"),
+        register.code_verifier,
+    ) {
+        (None, None) => {}
+        // A hand-typed code has no verifier. Sending one is a mistake, so the code is kept for the right request.
+        (None, Some(_)) => {
+            return Err(Problem::bad_request(
+                "This code was made for typing in, so it takes no code_verifier.",
+            ));
+        }
+        // Any answer that isn't the verifier of this challenge burns the code, so guessing gets one try.
+        (Some(challenge), verifier) => {
+            if verifier
+                .is_none_or(|v| URL_SAFE_NO_PAD.encode(Sha256::digest(v.as_bytes())) != challenge)
+            {
+                tx.commit().await?;
+                return Err(bad_code());
+            }
+        }
+    }
     let (device_id, token) = (Uuid::new_v4(), auth::new_secret(Prefix::Device));
     sqlx::query("INSERT INTO devices (id, user_id, label, platform, token_digest) VALUES ($1, $2, $3, $4, $5)")
         .bind(device_id)
@@ -458,6 +619,7 @@ pub async fn update_project(
     let mut tx = state.db.begin().await?;
     let row = sqlx::query(
         "UPDATE projects SET name = coalesce($3, name), repo_url = coalesce($4, repo_url), public = coalesce($5, public),
+           repo_managed = repo_managed OR $4 IS NOT NULL,
            archived_at = CASE WHEN $6 IS NULL THEN archived_at WHEN $6 THEN coalesce(archived_at, now()) ELSE NULL END
          WHERE id = $1 AND user_id = $2 RETURNING id, name, repo_url, public, archived_at",
     )
@@ -473,6 +635,73 @@ pub async fn update_project(
     if mapping_changes {
         webhooks::mapping_updated(&mut tx, user, id).await?;
     }
+    tx.commit().await?;
+    Ok(Json(project_row(&row)))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RepoLink {
+    pub repo_url: String,
+}
+
+/// Lets the recorder link a repository it found. It never replaces a link, never overrides one the owner set or
+/// cleared, and never adds one to a public project. Apps can't call it.
+#[utoipa::path(put, path = "/api/v1/projects/{id}/repo", tag = "projects", params(("id" = Uuid, Path)), request_body = RepoLink,
+    responses((status = 200, body = Project),
+        (status = 409, description = "repo_differs: another link is set. repo_by_owner: the owner set or cleared it by hand. repo_public: the project is public.")),
+    security(("session" = []), ("device" = [])))]
+pub async fn link_repo(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    Json(link): Json<RepoLink>,
+) -> Result<Json<Project>> {
+    if matches!(caller.credential, Credential::App(_)) {
+        return Err(Problem::forbidden("Apps can only read."));
+    }
+    let value = repo(&link.repo_url)?;
+    if value.is_empty() {
+        return Err(Problem::bad_request("The repository link is empty."));
+    }
+    let mut tx = state.db.begin().await?;
+    let row = sqlx::query(
+        "SELECT id, name, repo_url, public, archived_at, repo_managed FROM projects WHERE id = $1 AND user_id = $2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(caller.user)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(Problem::not_found)?;
+    if row.get::<String, _>("repo_url") == value {
+        return Ok(Json(project_row(&row)));
+    }
+    if row.get("repo_managed") {
+        return Err(Problem::conflict(
+            "repo_by_owner",
+            "The owner set or cleared this repository link by hand.",
+        ));
+    }
+    if !row.get::<String, _>("repo_url").is_empty() {
+        return Err(Problem::conflict(
+            "repo_differs",
+            "The project already has another repository link.",
+        ));
+    }
+    if row.get("public") {
+        return Err(Problem::conflict(
+            "repo_public",
+            "A public project's repository link is set by its owner.",
+        ));
+    }
+    let row = sqlx::query(
+        "UPDATE projects SET repo_url = $2 WHERE id = $1 RETURNING id, name, repo_url, public, archived_at",
+    )
+    .bind(id)
+    .bind(&value)
+    .fetch_one(&mut *tx)
+    .await?;
+    webhooks::mapping_updated(&mut tx, caller.user, id).await?;
     tx.commit().await?;
     Ok(Json(project_row(&row)))
 }
@@ -539,13 +768,14 @@ pub async fn export(State(state): State<AppState>, caller: Caller) -> Result<Res
     let body = json!({
         "exported_at": chrono::Utc::now(),
         "policy": state.config.policy,
-        "account": one("SELECT jsonb_agg(to_jsonb(u)) FROM (SELECT id, handle, public, share_total, created_at FROM users WHERE id = $1) u").await?,
-        "projects": one("SELECT jsonb_agg(to_jsonb(p)) FROM (SELECT id, name, repo_url, public, archived_at, created_at FROM projects WHERE user_id = $1) p").await?,
+        "account": one("SELECT jsonb_agg(to_jsonb(u)) FROM (SELECT id, handle, public, share_total, leaderboard, created_at FROM users WHERE id = $1) u").await?,
+        "projects": one("SELECT jsonb_agg(to_jsonb(p)) FROM (SELECT id, name, repo_url, repo_managed, public, archived_at, created_at FROM projects WHERE user_id = $1) p").await?,
         "devices": one("SELECT jsonb_agg(to_jsonb(d)) FROM (SELECT id, label, platform, created_at, last_seen_at, revoked_at FROM devices WHERE user_id = $1) d").await?,
         "events": one("SELECT jsonb_agg(envelope ORDER BY occurred_at_ms) FROM events WHERE user_id = $1").await?,
         "measurements": one("SELECT jsonb_agg(to_jsonb(m)) FROM (SELECT id, response, created_at, expires_at FROM measurements WHERE user_id = $1) m").await?,
         "grants": one("SELECT jsonb_agg(to_jsonb(g)) FROM (SELECT g.id, a.name AS app, g.scopes, g.project_ids, g.created_at, g.revoked_at FROM grants g JOIN oauth_apps a ON a.id = g.app_id WHERE g.user_id = $1) g").await?,
         "access_log": one("SELECT jsonb_agg(to_jsonb(l)) FROM (SELECT grant_id, action, project_id, at FROM access_log WHERE user_id = $1) l").await?,
+        "identities": one("SELECT jsonb_agg(to_jsonb(i)) FROM (SELECT issuer, subject, verification_status, ysws_eligible, linked_at, checked_at FROM identities WHERE user_id = $1) i").await?,
     });
     Ok((
         [

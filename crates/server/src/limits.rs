@@ -24,7 +24,7 @@ pub struct Rate {
 pub struct Limits {
     /// Every request to this process.
     pub total: Rate,
-    /// Sign-in and device registration, where a short code is exchanged for a key, per client address.
+    /// Sign-in, device registration and the codes for it, where a short code is exchanged for a key, per client address.
     pub sensitive: Rate,
     /// Everything one device key or app token sends.
     pub credential: Rate,
@@ -128,7 +128,14 @@ impl Limiter {
 }
 
 fn sensitive(path: &str) -> bool {
-    matches!(path, "/api/v1/auth/login" | "/api/v1/devices/register")
+    matches!(
+        path,
+        "/api/v1/auth/login"
+            | "/api/v1/devices/register"
+            | "/api/v1/devices/browser-codes"
+            | "/api/v1/auth/hackclub/start"
+            | "/api/v1/auth/hackclub/callback"
+    )
 }
 
 fn too_many(wait: u64) -> Response {

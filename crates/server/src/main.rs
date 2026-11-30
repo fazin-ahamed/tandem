@@ -8,7 +8,9 @@ use std::time::Duration;
 use tandem_engine::Policy;
 use tandem_server::journal::Journal;
 use tandem_server::limits::ClientAddress;
-use tandem_server::{AppState, Config, MIGRATOR, accounts, app, reconcile, retention, webhooks};
+use tandem_server::{
+    AppState, Config, MIGRATOR, accounts, app, hackclub, reconcile, retention, webhooks,
+};
 
 #[derive(Parser)]
 #[command(
@@ -44,6 +46,19 @@ enum Command {
         /// Folder holding the built dashboard (apps/dashboard/build).
         #[arg(long, env = "TANDEM_DASHBOARD")]
         dashboard: Option<std::path::PathBuf>,
+        /// Client ID of a Hack Club Auth app. Sign in with Hack Club is on only when this and the secret are both set.
+        #[arg(long, env = "TANDEM_HACKCLUB_CLIENT_ID")]
+        hackclub_client_id: Option<String>,
+        /// Client secret of that app. Never printed, logged or sent to a browser.
+        #[arg(long, env = "TANDEM_HACKCLUB_CLIENT_SECRET", hide_env_values = true)]
+        hackclub_client_secret: Option<String>,
+        /// The Hack Club Auth issuer. Must be https.
+        #[arg(
+            long,
+            env = "TANDEM_HACKCLUB_ISSUER",
+            default_value = "https://auth.hackclub.com"
+        )]
+        hackclub_issuer: String,
     },
     /// Recompute ledgers in a separate process.
     Worker {
@@ -59,8 +74,13 @@ enum Command {
     Openapi,
     /// Create or update the database tables.
     Migrate,
-    /// Print a one-time sign-in code for a member, creating them if new.
-    Invite { handle: String },
+    /// Print a one-time sign-in code that creates a new member.
+    Invite {
+        handle: String,
+        /// Sign in a member who already has this handle. Members choose their own handles, so check who it is first.
+        #[arg(long)]
+        existing: bool,
+    },
 }
 
 #[tokio::main]
@@ -88,7 +108,16 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Openapi => unreachable!("handled before connecting"),
         Command::Migrate => MIGRATOR.run(&db).await.context("migration failed")?,
-        Command::Invite { handle } => println!("{}", accounts::invite(&db, &handle).await?),
+        Command::Invite { handle, existing } => {
+            let taken = accounts::exists(&db, &handle).await?;
+            anyhow::ensure!(
+                existing || !taken,
+                "{handle} is already a member. Members choose their own handles, so check this is the person you mean, \
+                 then run: invite --existing {handle}"
+            );
+            anyhow::ensure!(!existing || taken, "there's no member called {handle}");
+            println!("{}", accounts::invite(&db, &handle).await?)
+        }
         Command::Retention { origin } => {
             let state = AppState::new(db, Config::new(&origin, Policy::strict())?);
             let summary = retention::expire(&state, chrono::Utc::now().timestamp_millis()).await?;
@@ -112,9 +141,17 @@ async fn main() -> anyhow::Result<()> {
             client_address,
             dashboard,
             deletion_journal,
+            hackclub_client_id,
+            hackclub_client_secret,
+            hackclub_issuer,
         } => {
             MIGRATOR.run(&db).await.context("migration failed")?;
             let mut config = Config::new(&origin, Policy::strict())?;
+            config.hackclub = hackclub::Settings::from_options(
+                &hackclub_issuer,
+                hackclub_client_id,
+                hackclub_client_secret,
+            )?;
             if let Some(dir) = &dashboard {
                 anyhow::ensure!(
                     dir.join("200.html").is_file(),

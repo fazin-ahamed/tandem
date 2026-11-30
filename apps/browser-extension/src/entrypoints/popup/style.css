@@ -1,0 +1,63 @@
+/* Figtree, SIL Open Font License 1.1: public/fonts/Figtree-OFL.txt (copied from the dashboard). */
+@font-face { font-family: Figtree; font-style: normal; font-weight: 300 900; font-display: swap; src: url('/fonts/figtree.woff2') format('woff2'); }
+
+/* Tokens copied from the dashboard (apps/dashboard/src/app.css). Light only, like the dashboard. */
+:root {
+  color-scheme: light;
+  --ground: #e6ebf7;
+  --shell: #f5f7fc;
+  --card: #fff;
+  --line: #e3e8f4;
+  --line-strong: #c9d1e6;
+  --ink: #0c1433;
+  --muted: #55607f;
+  --brand: #1b46d6;
+  --brand-hover: #1739b3;
+  --brand-soft: #e9eefe;
+  --brand-pale: #c4d2fb;
+  --mint: #d8f5ea;
+  --mint-ink: #0a5c43;
+  --coral: #ffded7;
+  --coral-ink: #8a2412;
+  --ease: cubic-bezier(.2,.8,.2,1);
+  font: 15px/1.5 Figtree, ui-sans-serif, system-ui, sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; width: 320px; min-height: 100px; color: var(--ink); background: var(--shell); -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+h1, h2, h3, p, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
+
+.popup { display: grid; gap: .6rem; padding: .75rem; }
+.top { display: grid; gap: .15rem; padding: .15rem .25rem 0; }
+.brand { font-size: 1.45rem; line-height: 1.1; font-weight: 700; letter-spacing: -.045em; }
+.rule { color: var(--muted); font-size: .8rem; line-height: 1.4; }
+#conn[data-state="ok"] { color: var(--mint-ink); font-weight: 600; }
+#conn[data-state="off"] { color: var(--coral-ink); font-weight: 600; }
+
+.card { display: grid; gap: .45rem; padding: .85rem .95rem; background: var(--card); border: 1px solid var(--line); border-radius: 1rem; }
+.card h2 { font-size: .95rem; line-height: 1.3; font-weight: 600; letter-spacing: -.015em; }
+.tab-state { font-weight: 600; overflow-wrap: anywhere; }
+.note { margin-block-end: .2rem; }
+.group { margin-block-start: .35rem; color: var(--muted); font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+
+.sites { display: grid; gap: .35rem; }
+.site { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--shell); }
+.site-text { display: grid; gap: .05rem; min-width: 0; }
+.site-name { font-weight: 600; }
+.host { color: var(--muted); font-size: .76rem; overflow-wrap: anywhere; }
+.site .rule { font-size: .74rem; }
+.badge-on { flex: none; padding: .1rem .55rem; border-radius: 100px; background: var(--mint); color: var(--mint-ink); font-size: .74rem; font-weight: 700; white-space: nowrap; }
+
+/* Switch: a real checkbox with role=switch, so it keeps native keyboard and screen reader behaviour. */
+.switch { position: relative; flex: none; display: inline-block; width: 44px; height: 26px; }
+.switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
+.track { position: absolute; inset: 0; border-radius: 100px; background: var(--line-strong); transition: background-color 150ms var(--ease); pointer-events: none; }
+.track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0c143344; transition: transform 150ms var(--ease); }
+.switch input:checked + .track { background: var(--brand); }
+.switch input:checked + .track::after { transform: translateX(18px); }
+.switch input:focus-visible + .track { outline: 2px solid var(--brand); outline-offset: 3px; }
+
+#site-error { color: var(--coral-ink); }

@@ -74,6 +74,7 @@ pub async fn expire(state: &AppState, now_ms: i64) -> anyhow::Result<Summary> {
         "DELETE FROM login_codes WHERE expires_at < now()",
         "DELETE FROM sessions WHERE expires_at < now()",
         "DELETE FROM pairing_codes WHERE expires_at < now()",
+        "DELETE FROM sign_in_states WHERE expires_at < now()",
         // Used codes and tokens stay until they expire, so a replay can still be caught.
         "DELETE FROM oauth_codes WHERE expires_at < now() - interval '1 day'",
         "DELETE FROM tokens WHERE expires_at < now()",

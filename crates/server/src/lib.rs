@@ -6,8 +6,10 @@ pub mod accounts;
 pub mod auth;
 pub mod compat;
 pub mod error;
+pub mod hackclub;
 pub mod ingest;
 pub mod journal;
+pub mod leaderboard;
 pub mod limits;
 pub mod oauth;
 pub mod overview;
@@ -49,6 +51,8 @@ pub struct Config {
     pub webhooks_allow_local: bool,
     /// The built dashboard to serve beside the API, so both share one origin.
     pub dashboard: Option<std::path::PathBuf>,
+    /// Sign in with Hack Club. None turns its routes off.
+    pub hackclub: Option<hackclub::Settings>,
 }
 
 impl Config {
@@ -77,6 +81,7 @@ impl Config {
             client_address: limits::ClientAddress::Peer,
             webhooks_allow_local: false,
             dashboard: None,
+            hackclub: None,
         })
     }
 
@@ -93,6 +98,8 @@ pub struct AppState {
     pub limiter: Arc<limits::Limiter>,
     /// Where account deletions are recorded outside the database. See `journal`.
     pub journal: Option<journal::Journal>,
+    /// Hack Club sign-in, with its cached discovery document and keys. None when it's off.
+    pub hackclub: Option<Arc<hackclub::Provider>>,
 }
 
 impl AppState {
@@ -100,12 +107,17 @@ impl AppState {
         // Outbound TLS uses the same ring provider as the database connection. A second install is a no-op.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let limiter = limits::Limiter::new(config.limits, config.client_address);
+        let hackclub = config
+            .hackclub
+            .clone()
+            .map(|settings| Arc::new(hackclub::Provider::new(settings)));
         AppState {
             db,
             config: Arc::new(config),
             revisions: stream::Revisions::new(),
             limiter: Arc::new(limiter),
             journal: None,
+            hackclub,
         }
     }
 }
@@ -123,16 +135,25 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
     let (router, mut doc) = OpenApiRouter::with_openapi(Doc::openapi())
         .routes(routes!(accounts::login))
         .routes(routes!(accounts::logout))
+        .routes(routes!(accounts::methods))
+        .routes(routes!(hackclub::start))
+        .routes(routes!(hackclub::callback))
+        .routes(routes!(hackclub::unlink))
         .routes(routes!(accounts::me, accounts::update_me))
+        .routes(routes!(accounts::change_handle))
         .routes(routes!(accounts::devices))
         .routes(routes!(accounts::pairing_code))
+        .routes(routes!(accounts::browser_code))
         .routes(routes!(accounts::register))
         .routes(routes!(accounts::revoke_device))
         .routes(routes!(accounts::projects, accounts::create_project))
         .routes(routes!(accounts::project, accounts::update_project))
+        .routes(routes!(accounts::link_repo))
         .routes(routes!(accounts::public_profile))
         .routes(routes!(accounts::export))
         .routes(routes!(accounts::delete_account))
+        .routes(routes!(leaderboard::board))
+        .routes(routes!(leaderboard::join))
         .routes(routes!(ingest::batch))
         .routes(routes!(time::all_time))
         .routes(routes!(time::all_days))
