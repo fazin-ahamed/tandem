@@ -1,0 +1,817 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The hours API (PRD §16): one total under the published policy, plus evidence on request. Shadow policy figures
+//! go only to the member who owns them, in their own analytics, and never to an app.
+
+use crate::AppState;
+use crate::auth::{Caller, Credential};
+use crate::error::{Problem, Result};
+use crate::reconcile;
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::Row;
+use std::collections::BTreeMap;
+use tandem_engine::{Policy, Reason, Run, Span, Status};
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+const MAX_WINDOW_MS: i64 = 400 * 86_400_000;
+const MEASUREMENT_DAYS: i64 = 90;
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct Window {
+    /// RFC 3339, included.
+    pub from: DateTime<Utc>,
+    /// RFC 3339, excluded.
+    pub to: DateTime<Utc>,
+}
+
+impl Window {
+    pub fn span(&self) -> Result<Span> {
+        let span = Span::new(self.from.timestamp_millis(), self.to.timestamp_millis());
+        if span.is_empty() || span.len() > MAX_WINDOW_MS {
+            return Err(Problem::bad_request(
+                "`to` must be after `from`, at most 400 days later.",
+            ));
+        }
+        Ok(span)
+    }
+}
+
+#[derive(Serialize, Deserialize, ToSchema, Clone)]
+pub struct TimeResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Uuid>,
+    pub from: String,
+    pub to: String,
+    /// Null when there are no usable records. Zero is a real zero.
+    pub total_seconds: Option<i64>,
+    pub metric_definition: String,
+    pub policy_id: String,
+    pub policy_digest: String,
+    pub revision: String,
+    /// supported, limited, inconsistent or unavailable. Coverage, never a verdict about a person.
+    pub status: String,
+    /// New activity is waiting to be processed.
+    pub provisional: bool,
+    pub as_of: String,
+}
+
+/// The published ledger a member's reads come from.
+pub struct Current {
+    pub policy_id: String,
+    pub policy_digest: String,
+    pub revision: i64,
+    pub as_of: DateTime<Utc>,
+    pub detail: Value,
+}
+
+impl Current {
+    pub fn evidence(&self, project: Uuid) -> (Status, Vec<Reason>) {
+        let entry = &self.detail["projects"][project.to_string()];
+        let status = serde_json::from_value(entry["status"].clone()).unwrap_or(Status::Unavailable);
+        (
+            status,
+            serde_json::from_value(entry["reasons"].clone()).unwrap_or_default(),
+        )
+    }
+
+    pub fn runs(&self) -> Vec<Run> {
+        serde_json::from_value(self.detail["runs"].clone()).unwrap_or_default()
+    }
+}
+
+fn internal(error: anyhow::Error) -> Problem {
+    tracing::error!(%error, "ledger error");
+    Problem::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "unavailable",
+        "Try again shortly.",
+    )
+}
+
+pub async fn current(
+    state: &AppState,
+    user: Uuid,
+    policy: &str,
+    revision: Option<i64>,
+) -> Result<Current> {
+    reconcile::ensure_ledger(state, user)
+        .await
+        .map_err(internal)?;
+    let row = sqlx::query(
+        "SELECT l.policy_id, l.policy_digest, l.revision, l.detail, coalesce(c.as_of, l.created_at) AS as_of
+         FROM ledgers l LEFT JOIN current_ledgers c ON (c.user_id, c.policy_id, c.revision) = (l.user_id, l.policy_id, l.revision)
+         WHERE l.user_id = $1 AND l.policy_id = $2 AND l.revision = coalesce($3,
+             (SELECT revision FROM current_ledgers WHERE user_id = $1 AND policy_id = $2))",
+    )
+    .bind(user)
+    .bind(policy)
+    .bind(revision)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(Problem::not_found)?;
+    Ok(Current {
+        policy_id: row.get("policy_id"),
+        policy_digest: row.get("policy_digest"),
+        revision: row.get("revision"),
+        as_of: row.get("as_of"),
+        detail: row.get("detail"),
+    })
+}
+
+/// Credited milliseconds per kind inside the window, for one project or all the listed ones.
+pub async fn credit(
+    state: &AppState,
+    user: Uuid,
+    ledger: &Current,
+    projects: Option<&[Uuid]>,
+    window: Span,
+) -> Result<BTreeMap<String, i64>> {
+    let rows = sqlx::query(
+        "SELECT kind, sum(upper(span * int8range($5, $6)) - lower(span * int8range($5, $6)))::bigint AS ms
+         FROM credit_spans WHERE user_id = $1 AND policy_id = $2 AND revision = $3
+           AND ($4::uuid[] IS NULL OR project_id = ANY($4)) AND span && int8range($5, $6)
+         GROUP BY kind",
+    )
+    .bind(user)
+    .bind(&ledger.policy_id)
+    .bind(ledger.revision)
+    .bind(projects)
+    .bind(window.start)
+    .bind(window.end)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows.iter().map(|r| (r.get("kind"), r.get("ms"))).collect())
+}
+
+async fn provisional(state: &AppState, user: Uuid) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dirty_users WHERE user_id = $1)")
+            .bind(user)
+            .fetch_one(&state.db)
+            .await?,
+    )
+}
+
+fn rfc3339(ms: i64) -> String {
+    Utc.timestamp_millis_opt(ms)
+        .single()
+        .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true))
+        .unwrap_or_default()
+}
+
+/// The worst status wins when several projects are summed.
+fn worst(statuses: impl Iterator<Item = Status>) -> Status {
+    statuses
+        .max_by_key(|s| crate::retention::rank(*s))
+        .unwrap_or(Status::Unavailable)
+}
+
+pub async fn time_result(
+    state: &AppState,
+    user: Uuid,
+    project: Option<Uuid>,
+    visible: &[Uuid],
+    window: Span,
+    ledger: &Current,
+) -> Result<TimeResult> {
+    let projects: Vec<Uuid> = match project {
+        Some(p) => vec![p],
+        None => visible.to_vec(),
+    };
+    let status = worst(projects.iter().map(|p| ledger.evidence(*p).0));
+    let ms: i64 = credit(state, user, ledger, Some(&projects), window)
+        .await?
+        .values()
+        .sum();
+    let status_text = serde_json::to_value(status)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    Ok(TimeResult {
+        project_id: project,
+        from: rfc3339(window.start),
+        to: rfc3339(window.end),
+        total_seconds: (status != Status::Unavailable).then_some(ms / 1000),
+        metric_definition: ledger.detail["metric_definition"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        policy_id: ledger.policy_id.clone(),
+        policy_digest: ledger.policy_digest.clone(),
+        revision: format!("rev_{}", ledger.revision),
+        status: status_text,
+        provisional: provisional(state, user).await?,
+        as_of: ledger.as_of.to_rfc3339_opts(SecondsFormat::Secs, true),
+    })
+}
+
+/// The member's projects the caller is allowed to see.
+pub async fn visible_projects(state: &AppState, caller: &Caller, user: Uuid) -> Result<Vec<Uuid>> {
+    let all: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM projects WHERE user_id = $1")
+        .bind(user)
+        .fetch_all(&state.db)
+        .await?;
+    Ok(all.into_iter().filter(|p| caller.sees(*p)).collect())
+}
+
+pub async fn owned_project(
+    state: &AppState,
+    caller: &Caller,
+    user: Uuid,
+    project: Uuid,
+) -> Result<()> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND user_id = $2)")
+            .bind(project)
+            .bind(user)
+            .fetch_one(&state.db)
+            .await?;
+    if !exists || !caller.sees(project) {
+        return Err(Problem::not_found());
+    }
+    Ok(())
+}
+
+pub async fn log_access(
+    state: &AppState,
+    caller: &Caller,
+    action: &str,
+    project: Option<Uuid>,
+) -> Result<()> {
+    if let Some(grant) = caller.grant() {
+        sqlx::query("INSERT INTO access_log (user_id, grant_id, action, project_id) VALUES ($1, $2, $3, $4)")
+            .bind(caller.user)
+            .bind(grant)
+            .bind(action)
+            .bind(project)
+            .execute(&state.db)
+            .await?;
+    }
+    Ok(())
+}
+
+#[utoipa::path(get, path = "/api/v1/projects/{id}/time", tag = "hours", params(("id" = Uuid, Path), Window),
+    responses((status = 200, body = TimeResult)), security(("session" = []), ("oauth" = ["time:read"])))]
+pub async fn project_time(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    Query(window): Query<Window>,
+) -> Result<Json<TimeResult>> {
+    let user = caller.reader("time:read")?;
+    owned_project(&state, &caller, user, id).await?;
+    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    log_access(&state, &caller, "time.read", Some(id)).await?;
+    Ok(Json(
+        time_result(&state, user, Some(id), &[id], window.span()?, &ledger).await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v1/time", tag = "hours", params(Window),
+    responses((status = 200, body = TimeResult)), security(("session" = []), ("oauth" = ["time:read"])))]
+pub async fn all_time(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(window): Query<Window>,
+) -> Result<Json<TimeResult>> {
+    let user = caller.reader("time:read")?;
+    let visible = visible_projects(&state, &caller, user).await?;
+    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    log_access(&state, &caller, "time.read", None).await?;
+    Ok(Json(
+        time_result(&state, user, None, &visible, window.span()?, &ledger).await?,
+    ))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Day {
+    /// UTC date.
+    pub date: String,
+    pub project_id: Uuid,
+    pub total_seconds: i64,
+    pub direct_seconds: i64,
+    pub inferred_seconds: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Days {
+    pub policy_id: String,
+    pub revision: String,
+    pub days: Vec<Day>,
+}
+
+/// Per UTC day and project. Each day is floored on its own, so days can add up to a few seconds less than the total.
+pub async fn daily(
+    state: &AppState,
+    user: Uuid,
+    ledger: &Current,
+    projects: &[Uuid],
+    window: Span,
+) -> Result<Vec<Day>> {
+    let rows = sqlx::query(
+        "WITH days AS (SELECT d AS day FROM generate_series($5 / 86400000, ($6 - 1) / 86400000) AS d),
+         parts AS (
+           SELECT days.day, s.project_id, s.kind,
+             s.span * int8range(greatest(days.day * 86400000, $5), least((days.day + 1) * 86400000, $6)) AS part
+           FROM days JOIN credit_spans s ON s.span && int8range(greatest(days.day * 86400000, $5), least((days.day + 1) * 86400000, $6))
+           WHERE s.user_id = $1 AND s.policy_id = $2 AND s.revision = $3 AND s.project_id = ANY($4))
+         SELECT day, project_id,
+           sum(upper(part) - lower(part))::bigint AS total,
+           coalesce(sum(upper(part) - lower(part)) FILTER (WHERE kind = 'direct'), 0)::bigint AS direct,
+           coalesce(sum(upper(part) - lower(part)) FILTER (WHERE kind = 'inferred'), 0)::bigint AS inferred
+         FROM parts GROUP BY day, project_id ORDER BY day, project_id",
+    )
+    .bind(user)
+    .bind(&ledger.policy_id)
+    .bind(ledger.revision)
+    .bind(projects)
+    .bind(window.start)
+    .bind(window.end)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| Day {
+            date: rfc3339(r.get::<i64, _>("day") * 86_400_000)[..10].to_owned(),
+            project_id: r.get("project_id"),
+            total_seconds: r.get::<i64, _>("total") / 1000,
+            direct_seconds: r.get::<i64, _>("direct") / 1000,
+            inferred_seconds: r.get::<i64, _>("inferred") / 1000,
+        })
+        .collect())
+}
+
+#[utoipa::path(get, path = "/api/v1/projects/{id}/days", tag = "hours", params(("id" = Uuid, Path), Window),
+    responses((status = 200, body = Days)), security(("session" = []), ("oauth" = ["time:read"])))]
+pub async fn project_days(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    Query(window): Query<Window>,
+) -> Result<Json<Days>> {
+    let user = caller.reader("time:read")?;
+    owned_project(&state, &caller, user, id).await?;
+    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    let days = daily(&state, user, &ledger, &[id], window.span()?).await?;
+    Ok(Json(Days {
+        policy_id: ledger.policy_id,
+        revision: format!("rev_{}", ledger.revision),
+        days,
+    }))
+}
+
+/// The member's own overview: every project, day by day.
+#[utoipa::path(get, path = "/api/v1/days", tag = "hours", params(Window),
+    responses((status = 200, body = Days)), security(("session" = []), ("oauth" = ["time:read"])))]
+pub async fn all_days(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(window): Query<Window>,
+) -> Result<Json<Days>> {
+    let user = caller.reader("time:read")?;
+    let visible = visible_projects(&state, &caller, user).await?;
+    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    let days = daily(&state, user, &ledger, &visible, window.span()?).await?;
+    Ok(Json(Days {
+        policy_id: ledger.policy_id,
+        revision: format!("rev_{}", ledger.revision),
+        days,
+    }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ReasonCount {
+    pub code: String,
+    pub explanation: String,
+    pub seconds: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Evidence {
+    pub status: String,
+    /// At most three, the most important first.
+    pub reasons: Vec<ReasonCount>,
+    /// Where the credited seconds in the window came from.
+    pub credit: Vec<ReasonCount>,
+    pub sources: Vec<String>,
+}
+
+async fn evidence_for(
+    state: &AppState,
+    user: Uuid,
+    ledger: &Current,
+    project: Uuid,
+    window: Span,
+) -> Result<Evidence> {
+    let (status, reasons) = ledger.evidence(project);
+    let rows = sqlx::query(
+        "SELECT reason, sum(upper(span * int8range($5, $6)) - lower(span * int8range($5, $6)))::bigint AS ms
+         FROM credit_spans WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND project_id = $4 AND span && int8range($5, $6)
+         GROUP BY reason ORDER BY ms DESC",
+    )
+    .bind(user)
+    .bind(&ledger.policy_id)
+    .bind(ledger.revision)
+    .bind(project)
+    .bind(window.start)
+    .bind(window.end)
+    .fetch_all(&state.db)
+    .await?;
+    let described = |code: String, seconds: i64| {
+        let reason: Option<Reason> = serde_json::from_value(Value::String(code.clone())).ok();
+        ReasonCount {
+            explanation: reason.map_or_else(String::new, |r| r.explain().to_owned()),
+            code,
+            seconds,
+        }
+    };
+    let expired = ledger.detail["frozen_before_ms"]
+        .as_i64()
+        .is_some_and(|b| window.start < b);
+    let reasons = expired
+        .then_some(Reason::RetentionExpired)
+        .into_iter()
+        .chain(reasons);
+    let sources: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT source_id FROM events WHERE user_id = $1 AND project_id = $2 AND occurred_at_ms >= $3 AND occurred_at_ms < $4 ORDER BY 1",
+    )
+    .bind(user)
+    .bind(project)
+    .bind(window.start)
+    .bind(window.end)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Evidence {
+        status: serde_json::to_value(status)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default(),
+        reasons: reasons
+            .take(3)
+            .map(|r| described(r.code().to_owned(), 0))
+            .collect(),
+        credit: rows
+            .iter()
+            .map(|r| described(r.get("reason"), r.get::<i64, _>("ms") / 1000))
+            .collect(),
+        sources,
+    })
+}
+
+#[utoipa::path(get, path = "/api/v1/projects/{id}/evidence", tag = "evidence", params(("id" = Uuid, Path), Window),
+    responses((status = 200, body = Evidence)), security(("session" = []), ("oauth" = ["evidence:read"])))]
+pub async fn project_evidence(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    Query(window): Query<Window>,
+) -> Result<Json<Evidence>> {
+    let user = caller.reader("evidence:read")?;
+    owned_project(&state, &caller, user, id).await?;
+    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    log_access(&state, &caller, "evidence.read", Some(id)).await?;
+    Ok(Json(
+        evidence_for(&state, user, &ledger, id, window.span()?).await?,
+    ))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct HarnessRuntime {
+    pub harness: String,
+    pub model: Option<String>,
+    pub runs: usize,
+    pub seconds: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Proposal {
+    pub policy_id: String,
+    pub approval: String,
+    pub total_seconds: i64,
+    pub delegated_seconds: i64,
+    /// Directed runs waiting for you to review them.
+    pub pending_runs: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Analytics {
+    /// Agent execution, overlapping runs counted once. It overlaps your time; never add the two.
+    pub agent_wall_seconds: i64,
+    /// Your counted time while an agent was also running on the project.
+    pub alongside_agent_seconds: i64,
+    pub harnesses: Vec<HarnessRuntime>,
+    /// What the proposed delegation policy would count. Only you see it; programs never get it until approved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<Proposal>,
+}
+
+#[utoipa::path(get, path = "/api/v1/projects/{id}/analytics", tag = "evidence", params(("id" = Uuid, Path), Window),
+    responses((status = 200, body = Analytics)), security(("session" = []), ("oauth" = ["analytics:read"])))]
+pub async fn project_analytics(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    Query(window): Query<Window>,
+) -> Result<Json<Analytics>> {
+    let user = caller.reader("analytics:read")?;
+    owned_project(&state, &caller, user, id).await?;
+    let window = window.span()?;
+    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    let wall: Vec<Span> =
+        serde_json::from_value(ledger.detail["agent_wall"][id.to_string()].clone())
+            .unwrap_or_default();
+    let wall_ms: i64 = wall
+        .iter()
+        .filter_map(|s| s.clip(window))
+        .map(|s| s.len())
+        .sum();
+    let alongside: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(upper(s.span * w.span) - lower(s.span * w.span)), 0)::bigint
+         FROM credit_spans s JOIN (SELECT int8range(a, b) * int8range($5, $6) AS span FROM unnest($7::bigint[], $8::bigint[]) AS t(a, b)) w
+           ON s.span && w.span
+         WHERE s.user_id = $1 AND s.policy_id = $2 AND s.revision = $3 AND s.project_id = $4 AND s.kind IN ('direct', 'inferred')",
+    )
+    .bind(user)
+    .bind(&ledger.policy_id)
+    .bind(ledger.revision)
+    .bind(id)
+    .bind(window.start)
+    .bind(window.end)
+    .bind(wall.iter().map(|s| s.start).collect::<Vec<_>>())
+    .bind(wall.iter().map(|s| s.end).collect::<Vec<_>>())
+    .fetch_one(&state.db)
+    .await?;
+    let mut harnesses: BTreeMap<(String, Option<String>), (usize, i64)> = BTreeMap::new();
+    for run in ledger.runs().into_iter().filter(|r| r.project == id) {
+        let ms: i64 = run
+            .active
+            .iter()
+            .filter_map(|s| s.clip(window))
+            .map(|s| s.len())
+            .sum();
+        if ms > 0 {
+            let entry = harnesses.entry((run.harness, run.model)).or_default();
+            entry.0 += 1;
+            entry.1 += ms;
+        }
+    }
+    let proposal = if matches!(caller.credential, Credential::Session) {
+        let shadow = Policy::diminishing();
+        let ledger = current(&state, user, &shadow.id, None).await?;
+        let kinds = credit(&state, user, &ledger, Some(&[id]), window).await?;
+        let findings: Vec<tandem_engine::Finding> =
+            serde_json::from_value(ledger.detail["findings"].clone()).unwrap_or_default();
+        Some(Proposal {
+            policy_id: shadow.id,
+            approval: "shadow".to_owned(),
+            total_seconds: kinds.values().sum::<i64>() / 1000,
+            delegated_seconds: kinds.get("delegation_allowance").copied().unwrap_or(0) / 1000,
+            pending_runs: findings
+                .iter()
+                .filter(|f| {
+                    f.reason == Reason::TaskPendingEval
+                        && f.project == Some(id)
+                        && f.span.is_some_and(|s| s.clip(window).is_some())
+                })
+                .count(),
+        })
+    } else {
+        None
+    };
+    log_access(&state, &caller, "analytics.read", Some(id)).await?;
+    Ok(Json(Analytics {
+        agent_wall_seconds: wall_ms / 1000,
+        alongside_agent_seconds: alongside / 1000,
+        harnesses: harnesses
+            .into_iter()
+            .map(|((harness, model), (runs, ms))| HarnessRuntime {
+                harness,
+                model,
+                runs,
+                seconds: ms / 1000,
+            })
+            .collect(),
+        proposal,
+    }))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeasurementRequest {
+    pub project_id: Uuid,
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    /// Refuse to pin if the figure has changed since you read it.
+    pub expected_revision: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Measurement {
+    pub id: Uuid,
+    pub expires_at: String,
+    /// A newer revision of the ledger exists. This record keeps the figure it pinned.
+    pub superseded: bool,
+    #[serde(flatten)]
+    pub result: TimeResult,
+}
+
+#[utoipa::path(post, path = "/api/v1/measurements", tag = "measurements", request_body = MeasurementRequest,
+    responses((status = 201, body = Measurement)), security(("session" = []), ("oauth" = ["measurements:create"])))]
+pub async fn create_measurement(
+    State(state): State<AppState>,
+    caller: Caller,
+    headers: HeaderMap,
+    Json(request): Json<MeasurementRequest>,
+) -> Result<(StatusCode, Json<Measurement>)> {
+    let user = caller.reader("measurements:create")?;
+    caller.reader("time:read")?;
+    owned_project(&state, &caller, user, request.project_id).await?;
+    let window = Window {
+        from: request.from,
+        to: request.to,
+    }
+    .span()?;
+    let key = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    if key.as_ref().is_some_and(|k| k.is_empty() || k.len() > 200) {
+        return Err(Problem::bad_request(
+            "An Idempotency-Key is 1 to 200 characters.",
+        ));
+    }
+    let request_digest = Sha256::digest(
+        json!([
+            request.project_id,
+            window.start,
+            window.end,
+            request.expected_revision
+        ])
+        .to_string(),
+    )
+    .to_vec();
+    if let Some(key) = &key {
+        let existing = sqlx::query(
+            "SELECT id, request_digest FROM measurements WHERE user_id = $1 AND grant_id IS NOT DISTINCT FROM $2 AND idempotency_key = $3",
+        )
+        .bind(user)
+        .bind(caller.grant())
+        .bind(key)
+        .fetch_optional(&state.db)
+        .await?;
+        if let Some(row) = existing {
+            if row.get::<Vec<u8>, _>("request_digest") != request_digest {
+                return Err(Problem::conflict(
+                    "idempotency_mismatch",
+                    "That key was used for a different request.",
+                ));
+            }
+            return Ok((
+                StatusCode::CREATED,
+                Json(read_measurement(&state, &caller, user, row.get("id")).await?),
+            ));
+        }
+    }
+    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    let revision = format!("rev_{}", ledger.revision);
+    if request
+        .expected_revision
+        .as_ref()
+        .is_some_and(|r| *r != revision)
+    {
+        return Err(Problem::conflict(
+            "revision_changed",
+            format!("The figure is now at {revision}. Read it again before pinning."),
+        ));
+    }
+    let result = time_result(
+        &state,
+        user,
+        Some(request.project_id),
+        &[request.project_id],
+        window,
+        &ledger,
+    )
+    .await?;
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO measurements (id, user_id, grant_id, project_id, from_ms, to_ms, policy_id, revision, response, idempotency_key, request_digest, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + $12 * interval '1 day')",
+    )
+    .bind(id)
+    .bind(user)
+    .bind(caller.grant())
+    .bind(request.project_id)
+    .bind(window.start)
+    .bind(window.end)
+    .bind(&ledger.policy_id)
+    .bind(ledger.revision)
+    .bind(serde_json::to_value(&result).expect("results serialize"))
+    .bind(key)
+    .bind(request_digest)
+    .bind(MEASUREMENT_DAYS)
+    .execute(&state.db)
+    .await?;
+    log_access(
+        &state,
+        &caller,
+        "measurement.create",
+        Some(request.project_id),
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(read_measurement(&state, &caller, user, id).await?),
+    ))
+}
+
+/// A measurement is visible to its member, and to the grant that created it.
+async fn read_measurement(
+    state: &AppState,
+    caller: &Caller,
+    user: Uuid,
+    id: Uuid,
+) -> Result<Measurement> {
+    let row = sqlx::query(
+        "SELECT m.response, m.expires_at, m.grant_id, m.project_id,
+           m.revision < (SELECT revision FROM current_ledgers c WHERE c.user_id = m.user_id AND c.policy_id = m.policy_id) AS superseded
+         FROM measurements m WHERE m.id = $1 AND m.user_id = $2 AND m.expires_at > now()",
+    )
+    .bind(id)
+    .bind(user)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(Problem::not_found)?;
+    let creator: Option<Uuid> = row.get("grant_id");
+    if (caller.grant().is_some() && caller.grant() != creator)
+        || !caller.sees(row.get("project_id"))
+    {
+        return Err(Problem::not_found());
+    }
+    let result: TimeResult =
+        serde_json::from_value(row.get("response")).map_err(|e| internal(e.into()))?;
+    let expires: DateTime<Utc> = row.get("expires_at");
+    Ok(Measurement {
+        id,
+        expires_at: expires.to_rfc3339_opts(SecondsFormat::Secs, true),
+        superseded: row.get::<Option<bool>, _>("superseded").unwrap_or(false),
+        result,
+    })
+}
+
+#[utoipa::path(get, path = "/api/v1/measurements/{id}", tag = "measurements", params(("id" = Uuid, Path)),
+    responses((status = 200, body = Measurement)), security(("session" = []), ("oauth" = ["time:read"])))]
+pub async fn get_measurement(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Measurement>> {
+    let user = caller.reader("time:read")?;
+    Ok(Json(read_measurement(&state, &caller, user, id).await?))
+}
+
+#[utoipa::path(get, path = "/api/v1/measurements/{id}/evidence", tag = "measurements", params(("id" = Uuid, Path)),
+    responses((status = 200, body = Evidence)), security(("session" = []), ("oauth" = ["evidence:read"])))]
+pub async fn measurement_evidence(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Evidence>> {
+    let user = caller.reader("evidence:read")?;
+    let measurement = read_measurement(&state, &caller, user, id).await?;
+    let project = measurement
+        .result
+        .project_id
+        .ok_or_else(Problem::not_found)?;
+    let window = Window {
+        from: measurement
+            .result
+            .from
+            .parse()
+            .map_err(|_| Problem::not_found())?,
+        to: measurement
+            .result
+            .to
+            .parse()
+            .map_err(|_| Problem::not_found())?,
+    };
+    let revision: i64 = measurement
+        .result
+        .revision
+        .trim_start_matches("rev_")
+        .parse()
+        .map_err(|_| Problem::not_found())?;
+    let ledger = current(&state, user, &measurement.result.policy_id, Some(revision)).await?;
+    log_access(&state, &caller, "evidence.read", Some(project)).await?;
+    Ok(Json(
+        evidence_for(&state, user, &ledger, project, window.span()?).await?,
+    ))
+}

@@ -2,6 +2,8 @@
 
 Updated November 28, 2026. The complete Linux test flow runs from passive capture through a scoped reviewer decision. The next gate is a measured desktop and review pilot. [Run Tandem](README.md) · [Roadmap and release evidence](ROADMAP.md)
 
+> **30 November 2026:** work now follows [PRD/TRD v3.1](Tandem_PRD_TRD.md), the [integrity addendum](Tandem_Autonomous_Integrity_Addendum.md) and the Rust stack. Live status is in the [v3 build record](docs/v3-build.md). Items below that belong to the earlier submission and review plan are superseded.
+
 ## Built and checked on Linux
 
 - [x] Reconcile time in a local SQLite journal. Test gaps, short sessions, project switches, unattended agents, and duplicate heartbeats. Verify WakaTime dual reporting against two local receivers. [Recorder tests](poc/test_tandem.py)
@@ -52,7 +54,7 @@ Updated November 28, 2026. The complete Linux test flow runs from passive captur
 ## Next · Review and deployment
 
 - [ ] Prototype opt-in research, edit-origin, AI-interaction and test outcome signals. Verify disk and network data, opt-out and deletion, and improvement on paired sessions. [Data limits](Tandem_Plan.md#45-extra-on-device-observations)
-- [ ] Implement versioned credit rates, split-range review and a decision showing approved human time beside weighted program credit. Test overlap, rounding, legacy decisions and appeals. [Review design](Tandem_Design.md#review-timeline)
+- [ ] Implement versioned rates and split-range review. Add opt-in submission of bounded unattended runs and show their contribution to program credit. Test missing stops, blocked runs, overlap, rounding, legacy decisions and appeals. [Review design](Tandem_Design.md#review-timeline)
 - [x] Measure reference-shaped sync, dashboard, and review requests through HTTPS on the packaged service. Run a local reconnect burst, restore the database dump, and price the proposed hosting setup. [Hosting evidence](Tandem_Plan.md#113-https-reference-check)
 - [x] Reuse the deployable TLS ingress in the benchmark. Verify throttling, body limits, marker-free proxy logs, and recorder retries after HTTP 429. [Ingress setup](docs/self-hosting.md#deploy-the-https-ingress)
 - [ ] Confirm the organizer's rubric, eligible reviewers and evidence, youth privacy rules, independent appeal procedure, and Unified Projects DB linkage and weights. [Decision sheet](Tandem_Plan.md#131-decision-sheet)

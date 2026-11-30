@@ -1,0 +1,5 @@
+# Caddy replaces X-Forwarded-For from clients with the address it sees, which the server's limits trust.
+{$TANDEM_HOST} {
+	encode zstd gzip
+	reverse_proxy tandem:8080
+}

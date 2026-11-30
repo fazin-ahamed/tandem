@@ -1,0 +1,14 @@
+# Only what the new image builds from.
+**
+!Cargo.toml
+!Cargo.lock
+!crates/
+!migrations/
+!policies/
+!apps/dashboard/
+apps/dashboard/node_modules/
+apps/dashboard/build/
+apps/dashboard/.svelte-kit/
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+crates/**/.claude/

@@ -1,0 +1,182 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     My week: the recorder dashboard's layout, filled from your account. -->
+<script lang="ts">
+  import { createQuery } from '@tanstack/svelte-query';
+  import { ChevronRight, Code, KeyRound, ShieldCheck } from '@lucide/svelte';
+  import { api, unwrap } from '#lib/api/client.ts';
+  import ProjectGrid from '#lib/components/ProjectGrid.svelte';
+  import WeekChart from '#lib/components/WeekChart.svelte';
+  import { dayLong, duration, monthDay, sourceName, when } from '#lib/format.ts';
+  import { summarise } from '#lib/overview.ts';
+  import { projects as projectsQuery } from '#lib/queries.ts';
+  import Problem from '#lib/ui/Problem.svelte';
+  import Skeleton from '#lib/ui/Skeleton.svelte';
+  import { edgeParam, weekEdges } from '#lib/week.ts';
+
+  let week = $state(0);
+  let selected = $state(-1);
+  const dates = $derived(weekEdges(week));
+  const edges = $derived(edgeParam(dates));
+
+  const projects = createQuery(projectsQuery);
+  const overview = createQuery(() => ({
+    queryKey: ['overview', edges],
+    queryFn: () => unwrap(api.GET('/api/v1/overview', { params: { query: { edges } } })),
+    refetchInterval: 60_000,
+  }));
+
+  const view = $derived.by(() => {
+    // Read both before testing either: the query library only reports changes to fields it saw being read.
+    const week = overview.data;
+    const list = projects.data;
+    return week && list ? summarise(week.days, list) : null;
+  });
+  const loading = $derived(!view);
+  const empty = { counted: 0, withAgent: 0, alone: 0, direct: 0, inferred: 0 };
+  const shown = $derived.by(() => {
+    const days = view?.days ?? Array(7).fill(empty);
+    const picked = selected < 0 ? days : [days[selected]];
+    return picked.reduce(
+      (sum, d) => ({
+        counted: sum.counted + d.counted,
+        withAgent: sum.withAgent + d.withAgent,
+        alone: sum.alone + d.alone,
+        direct: sum.direct + d.direct,
+        inferred: sum.inferred + d.inferred,
+      }),
+      { ...empty },
+    );
+  });
+  const rows = $derived((view?.projects ?? []).filter((p) => p.counted.some(Boolean) || p.alone.some(Boolean)));
+  const split = $derived(
+    rows
+      .map((p) => ({ ...p, seconds: selected < 0 ? p.counted.reduce((a, b) => a + b, 0) : p.counted[selected] }))
+      .filter((p) => p.seconds > 0),
+  );
+  const splitTotal = $derived(split.reduce((a, p) => a + p.seconds, 0));
+  const live = $derived(
+    overview.data?.last_activity_at
+      ? Date.now() - new Date(overview.data.last_activity_at).getTime() < 10 * 60_000
+      : false,
+  );
+  const never = $derived(Boolean(overview.data && !overview.data.last_activity_at));
+
+  function move(by: number) {
+    week = Math.max(0, week + by);
+    selected = -1;
+  }
+</script>
+
+<svelte:head><title>My week · Tandem</title></svelte:head>
+
+<main class="layout week" id="main">
+  <div class="col-main">
+    <div class="title-row">
+      <h1>My week</h1>
+      <div class="week-nav" role="group" aria-label="Week navigation">
+        <button type="button" class="pill arrow" onclick={() => move(1)} aria-label="Previous week">‹</button>
+        <span class="date">{monthDay.format(dates[0])} – {monthDay.format(dates[6])}</span>
+        <button type="button" class="pill arrow" onclick={() => move(-1)} disabled={week === 0} aria-label="Next week">›</button>
+      </div>
+    </div>
+
+    <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
+
+    <div class="stats">
+      <div class="card stat stat--lead">
+        <span class="stat-label">Counted time</span>
+        <strong class="stat-value">{loading ? '–' : duration(shown.counted)}</strong>
+        <span class="stat-note">{selected >= 0 ? dayLong.format(dates[selected]) : week === 0 ? 'This week' : 'Week total'}</span>
+      </div>
+      <div class="card stat stat--tandem">
+        <span class="stat-label">With your agent</span>
+        <strong class="stat-value">{loading ? '–' : duration(shown.withAgent)}</strong>
+        <span class="stat-note">{!loading && !shown.withAgent && !shown.alone ? 'No agent runs recorded yet' : 'Counted, part of your total'}</span>
+      </div>
+      <div class="card stat stat--solo">
+        <span class="stat-label">Agent alone</span>
+        <strong class="stat-value">{loading ? '–' : duration(shown.alone)}</strong>
+        <span class="stat-note">Not counted</span>
+      </div>
+      <div class="card stat">
+        <span class="stat-label">From your input</span>
+        {#if !loading && shown.counted}<span class="chip">{Math.round((shown.direct / shown.counted) * 100)}%</span>{/if}
+        <strong class="stat-value">{loading ? '–' : duration(shown.direct)}</strong>
+        <span class="stat-note">{!loading && shown.inferred ? `${duration(shown.inferred)} estimated` : 'Backed by direct activity'}</span>
+      </div>
+    </div>
+
+    <WeekChart days={view?.days ?? Array(7).fill(empty)} {dates} {loading} bind:selected />
+
+    {#if overview.data?.provisional}<p class="message" role="status">New activity is being counted.</p>{/if}
+
+    <section class="card projects" aria-labelledby="project-title">
+      <div class="card-head">
+        <h2 id="project-title">Projects</h2>
+        <div class="card-actions">
+          {#if selected >= 0}<button type="button" class="pill" onclick={() => (selected = -1)}>Show week</button>{/if}
+        </div>
+      </div>
+      {#if never}
+        <div class="capture-next">
+          <p role="status">Waiting for your first activity</p>
+          <p><a href="/settings#editors">Connect your editors</a> with one key. Projects appear here as you work in them.</p>
+        </div>
+      {/if}
+      {#if loading && !projects.error}
+        <div class="mt-3 grid gap-2">{#each [0, 1, 2] as i (i)}<Skeleton height="3.1rem" index={i} />{/each}</div>
+      {:else if rows.length}
+        <ProjectGrid {rows} {dates} {selected} />
+      {:else if !never}
+        <p class="empty">No recorded time for this week.</p>
+      {/if}
+    </section>
+  </div>
+
+  <aside class="col-side">
+    <section class="card recorder" aria-label="Activity">
+      <p class="status" data-state={live ? 'on' : 'off'} aria-live="polite">
+        {#if !overview.data}Loading{:else if live}Receiving activity{:else if never}No activity yet{:else}Last activity {when(overview.data.last_activity_at)}{/if}
+      </p>
+    </section>
+
+    {#if overview.data?.sources.length}
+      <section class="card tools" aria-labelledby="tools-title">
+        <h2 id="tools-title">{week === 0 ? 'Reporting this week' : 'Reported that week'}</h2>
+        <ul>
+          {#each overview.data.sources as source (source.source_id)}
+            <li><span>{sourceName(source.source_id)}</span><time datetime={source.last_at}>{when(source.last_at)}</time></li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    {#if split.length}
+      <section class="card split" aria-labelledby="split-title">
+        <h2 id="split-title">Where the time went</h2>
+        <div class="split-bar" aria-hidden="true">
+          {#each split as part (part.id)}<span class="tone-{part.tone}" style:flex-grow={part.seconds / splitTotal}></span>{/each}
+        </div>
+        <ul class="split-list">
+          {#each split as part (part.id)}
+            {@const share = (part.seconds / splitTotal) * 100}
+            <li class="tone-{part.tone}"><i></i><span>{part.name}</span><b>{share < 1 ? '<1%' : `${Math.round(share)}%`}</b></li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    <nav class="card setup-list" aria-label="Setup">
+      <a class="setup-link tone-0" href="/settings#editors"><span class="icon"><Code size={18} aria-hidden="true" /></span><span><strong>Connect your editors</strong><small>One key for any WakaTime plugin</small></span><ChevronRight size={16} aria-hidden="true" /></a>
+      <a class="setup-link tone-1" href="/settings#devices"><span class="icon"><KeyRound size={18} aria-hidden="true" /></span><span><strong>Devices and keys</strong><small>What can send activity</small></span><ChevronRight size={16} aria-hidden="true" /></a>
+      <a class="setup-link tone-2" href="/settings#apps"><span class="icon"><ShieldCheck size={18} aria-hidden="true" /></span><span><strong>Apps with access</strong><small>See and revoke what reads your hours</small></span><ChevronRight size={16} aria-hidden="true" /></a>
+    </nav>
+
+    <details class="card privacy">
+      <summary>Privacy &amp; tracking</summary>
+      <p>Tandem stores activity as times, types and project names. File contents, paths, prompts and keystrokes are never sent.</p>
+      <p>Counted time comes from your own activity and short, bounded estimates. Your agent working alone is shown but not counted.</p>
+      <p>Detailed events are deleted after about a month. Your totals stay.</p>
+    </details>
+  </aside>
+</main>

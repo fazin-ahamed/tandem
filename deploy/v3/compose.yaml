@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The new Tandem on one server: PostgreSQL, the API with its dashboard, and Caddy for HTTPS.
+#   TANDEM_HOST=app.example.com POSTGRES_PASSWORD=... docker compose -f deploy/v3/compose.yaml up -d
+#   docker compose -f deploy/v3/compose.yaml exec tandem tandem-server invite your-handle
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: tandem
+      POSTGRES_DB: tandem
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a database password}
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, tandem]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  tandem:
+    build:
+      context: ../..
+      dockerfile: deploy/v3/Dockerfile
+    environment:
+      # Use a URL-safe password (letters and digits).
+      DATABASE_URL: postgres://tandem:${POSTGRES_PASSWORD}@db:5432/tandem
+      TANDEM_ORIGIN: https://${TANDEM_HOST:?set the public host name}
+      TANDEM_CLIENT_ADDRESS: forwarded
+      TANDEM_DELETION_JOURNAL: /var/lib/tandem/journal
+    # Keep this volume out of database backups, so a restore can't undo deletions.
+    volumes: [journal:/var/lib/tandem/journal]
+    depends_on:
+      db: {condition: service_healthy}
+    read_only: true
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      TANDEM_HOST: ${TANDEM_HOST}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [tandem]
+    restart: unless-stopped
+
+volumes:
+  db:
+  journal:
+  caddy:

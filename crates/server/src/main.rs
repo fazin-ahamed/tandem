@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use anyhow::Context;
+use clap::{Parser, Subcommand};
+use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
+use std::time::Duration;
+use tandem_engine::Policy;
+use tandem_server::journal::Journal;
+use tandem_server::limits::ClientAddress;
+use tandem_server::{AppState, Config, MIGRATOR, accounts, app, reconcile, retention, webhooks};
+
+#[derive(Parser)]
+#[command(
+    name = "tandem-server",
+    version,
+    about = "Tandem's API server and worker"
+)]
+struct Cli {
+    #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+    database_url: Option<String>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Serve the API. Runs a worker too unless --no-worker.
+    Serve {
+        #[arg(long, env = "TANDEM_ORIGIN", default_value = "http://127.0.0.1:8080")]
+        origin: String,
+        #[arg(long, env = "TANDEM_LISTEN", default_value = "127.0.0.1:8080")]
+        listen: String,
+        #[arg(long)]
+        no_worker: bool,
+        /// `forwarded` takes the client address from the last X-Forwarded-For entry. Only behind Caddy, Cloud
+        /// Run or another proxy that appends it.
+        #[arg(long, env = "TANDEM_CLIENT_ADDRESS", default_value = "peer", value_parser = ["peer", "forwarded"])]
+        client_address: String,
+        /// Folder for the account deletion journal, on separate storage from the database and its backups.
+        /// Restoring an older backup then deletes those accounts again.
+        #[arg(long, env = "TANDEM_DELETION_JOURNAL")]
+        deletion_journal: Option<std::path::PathBuf>,
+        /// Folder holding the built dashboard (apps/dashboard/build).
+        #[arg(long, env = "TANDEM_DASHBOARD")]
+        dashboard: Option<std::path::PathBuf>,
+    },
+    /// Recompute ledgers in a separate process.
+    Worker {
+        #[arg(long, env = "TANDEM_ORIGIN", default_value = "http://127.0.0.1:8080")]
+        origin: String,
+    },
+    /// Delete expired data once. The worker also does this hourly; use this on hosts that sleep between visits.
+    Retention {
+        #[arg(long, env = "TANDEM_ORIGIN", default_value = "http://127.0.0.1:8080")]
+        origin: String,
+    },
+    /// Print the OpenAPI document. Needs no database.
+    Openapi,
+    /// Create or update the database tables.
+    Migrate,
+    /// Print a one-time sign-in code for a member, creating them if new.
+    Invite { handle: String },
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,sqlx=warn".into()),
+        )
+        .init();
+    let cli = Cli::parse();
+    if matches!(cli.command, Command::Openapi) {
+        println!("{}", tandem_server::api().1.to_pretty_json()?);
+        return Ok(());
+    }
+    let url = cli
+        .database_url
+        .context("set DATABASE_URL or pass --database-url")?;
+    let db = PgPoolOptions::new()
+        .max_connections(20)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect(&url)
+        .await
+        .context("could not connect to the database")?;
+    match cli.command {
+        Command::Openapi => unreachable!("handled before connecting"),
+        Command::Migrate => MIGRATOR.run(&db).await.context("migration failed")?,
+        Command::Invite { handle } => println!("{}", accounts::invite(&db, &handle).await?),
+        Command::Retention { origin } => {
+            let state = AppState::new(db, Config::new(&origin, Policy::strict())?);
+            let summary = retention::expire(&state, chrono::Utc::now().timestamp_millis()).await?;
+            println!(
+                "Deleted {} old events for {} members.",
+                summary.events_deleted, summary.members
+            );
+        }
+        Command::Worker { origin } => {
+            let state = AppState::new(db, Config::new(&origin, Policy::strict())?);
+            tokio::select! {
+                _ = reconcile::work(state.clone()) => {}
+                _ = webhooks::work(state) => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        }
+        Command::Serve {
+            origin,
+            listen,
+            no_worker,
+            client_address,
+            dashboard,
+            deletion_journal,
+        } => {
+            MIGRATOR.run(&db).await.context("migration failed")?;
+            let mut config = Config::new(&origin, Policy::strict())?;
+            if let Some(dir) = &dashboard {
+                anyhow::ensure!(
+                    dir.join("200.html").is_file(),
+                    "{} has no 200.html; build the dashboard first",
+                    dir.display()
+                );
+            }
+            config.dashboard = dashboard;
+            if client_address == "forwarded" {
+                config.client_address = ClientAddress::Forwarded;
+            }
+            if config.origin.starts_with("http://") && !listen.starts_with("127.0.0.1:") {
+                anyhow::bail!("plain HTTP may only listen on 127.0.0.1");
+            }
+            let mut state = AppState::new(db.clone(), config);
+            match &deletion_journal {
+                Some(folder) => {
+                    let (journal, applied) = Journal::open(&db, folder).await?;
+                    if applied > 0 {
+                        tracing::warn!(applied, "deleted accounts again from the deletion journal");
+                    }
+                    state.journal = Some(journal);
+                }
+                None => tracing::warn!(
+                    "no deletion journal: restoring a backup would bring deleted accounts back"
+                ),
+            }
+            if !no_worker {
+                tokio::spawn(reconcile::work(state.clone()));
+                tokio::spawn(webhooks::work(state.clone()));
+            }
+            tokio::spawn(state.revisions.clone().listen(db));
+            let listener = tokio::net::TcpListener::bind(&listen).await?;
+            tracing::info!(%listen, "Tandem API listening");
+            axum::serve(
+                listener,
+                app(state).into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await?;
+        }
+    }
+    Ok(())
+}

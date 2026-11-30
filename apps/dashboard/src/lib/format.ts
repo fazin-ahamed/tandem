@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// How Tandem writes durations, dates and tool names.
+
+/** "2h 5m", "12m", "40s". */
+export function duration(seconds: number): string {
+  const whole = Math.floor(seconds);
+  if (whole < 60) return seconds > 0 && !whole ? '<1s' : `${whole}s`;
+  const minutes = Math.floor(whole / 60);
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+/** The compact form under chart columns and in grid cells: "2h05", "12m", "". */
+export function shortDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  if (!minutes) return seconds > 0 ? '<1m' : '';
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}`;
+}
+
+/** The same, said aloud for screen readers. */
+export function spokenDuration(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (whole < 60) return count(whole, 'second');
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor(whole / 60) % 60;
+  return `${hours ? `${count(hours, 'hour')}, ` : ''}${count(minutes, 'minute')}`;
+}
+
+export const dayLong = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+export const monthDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+export const clockTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+export const weekdayShort = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+
+/** "3:05 PM" today, "Sat" this week, "Nov 2" before that. */
+export function when(iso: string | null | undefined, now = new Date()): string {
+  if (!iso) return 'never';
+  const at = new Date(iso);
+  if (at.toDateString() === now.toDateString()) return clockTime.format(at);
+  return now.getTime() - at.getTime() < 6 * 86_400_000 ? weekdayShort.format(at) : monthDay.format(at);
+}
+
+const SOURCES: Record<string, string> = {
+  claude: 'Claude Code',
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  copilot: 'Copilot CLI',
+  omp: 'oh-my-pi',
+  pi: 'pi',
+  opencode: 'opencode',
+  hermes: 'Hermes',
+  cursor: 'Cursor',
+  gemini: 'Gemini CLI',
+  droid: 'Factory Droid',
+  qwen: 'Qwen Code',
+  kilo: 'Kilo CLI',
+  amp: 'Amp',
+  vscode: 'VS Code',
+  wakatime: 'WakaTime editors',
+};
+
+export const sourceName = (id: string) => SOURCES[id] ?? id;

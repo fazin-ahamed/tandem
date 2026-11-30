@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Data retention (PRD §17.1). Raw events are deleted once nothing can change what they produced; the credit they
+//! produced stays, carried forward unchanged into every later revision.
+
+use crate::{AppState, ingest, reconcile};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sqlx::{Postgres, Row as _, Transaction};
+use std::collections::BTreeMap;
+use tandem_engine::{DAY_MS, ProjectEvidence, Reason, Run, Span, Status, union};
+use uuid::Uuid;
+
+/// Raw events kept before the frozen boundary, so direction, rolling windows and evaluation horizons that reach
+/// across it still compute the same: two policy windows of 24 hours.
+const LOOKBACK_MS: i64 = 2 * DAY_MS;
+/// Security access logs are kept this long.
+const ACCESS_LOG_DAYS: i64 = 90;
+
+/// The moment before which credit can no longer change: nothing older than the backfill window can arrive, and the
+/// extra day covers bridges and evaluations reaching back from the oldest event that still can. A UTC midnight.
+pub fn target(now_ms: i64) -> i64 {
+    (now_ms - ingest::BACKFILL_MS - DAY_MS).div_euclid(DAY_MS) * DAY_MS
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Row {
+    pub project: Uuid,
+    pub start: i64,
+    pub end: i64,
+    pub kind: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Default)]
+pub struct Summary {
+    pub members: usize,
+    pub events_deleted: u64,
+}
+
+/// Runs every retention rule once. Safe to run repeatedly and from several processes.
+pub async fn expire(state: &AppState, now_ms: i64) -> anyhow::Result<Summary> {
+    let boundary = target(now_ms);
+    let drop_before = boundary - LOOKBACK_MS;
+    let users: Vec<Uuid> =
+        sqlx::query_scalar("SELECT DISTINCT user_id FROM events WHERE occurred_at_ms < $1")
+            .bind(drop_before)
+            .fetch_all(&state.db)
+            .await?;
+    let mut summary = Summary::default();
+    for user in users {
+        let mut tx = state.db.begin().await?;
+        // First bring the ledger up to date while every event is still here, then freeze and delete.
+        reconcile::recompute(state, &mut tx, user).await?;
+        sqlx::query(
+            "INSERT INTO retention (user_id, frozen_before_ms) VALUES ($1, $2)
+             ON CONFLICT (user_id) DO UPDATE SET frozen_before_ms = greatest(retention.frozen_before_ms, excluded.frozen_before_ms)",
+        )
+        .bind(user)
+        .bind(boundary)
+        .execute(&mut *tx)
+        .await?;
+        summary.events_deleted +=
+            sqlx::query("DELETE FROM events WHERE user_id = $1 AND occurred_at_ms < $2")
+                .bind(user)
+                .bind(drop_before)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        reconcile::recompute(state, &mut tx, user).await?;
+        tx.commit().await?;
+        summary.members += 1;
+    }
+    for sql in [
+        "DELETE FROM login_codes WHERE expires_at < now()",
+        "DELETE FROM sessions WHERE expires_at < now()",
+        "DELETE FROM pairing_codes WHERE expires_at < now()",
+        // Used codes and tokens stay until they expire, so a replay can still be caught.
+        "DELETE FROM oauth_codes WHERE expires_at < now() - interval '1 day'",
+        "DELETE FROM tokens WHERE expires_at < now()",
+        "DELETE FROM measurements WHERE expires_at < now()",
+        "DELETE FROM deliveries WHERE coalesce(delivered_at, dead_at) < now() - interval '30 days'",
+        // A superseded revision goes once no measurement points at it.
+        "DELETE FROM ledgers l WHERE NOT EXISTS (SELECT 1 FROM current_ledgers c WHERE (c.user_id, c.policy_id, c.revision) = (l.user_id, l.policy_id, l.revision))
+           AND NOT EXISTS (SELECT 1 FROM measurements m WHERE (m.user_id, m.policy_id, m.revision) = (l.user_id, l.policy_id, l.revision))",
+    ] {
+        sqlx::query(sql).execute(&state.db).await?;
+    }
+    sqlx::query("DELETE FROM access_log WHERE at < now() - $1 * interval '1 day'")
+        .bind(ACCESS_LOG_DAYS)
+        .execute(&state.db)
+        .await?;
+    Ok(summary)
+}
+
+pub(crate) async fn boundary(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Result<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT frozen_before_ms FROM retention WHERE user_id = $1")
+            .bind(user)
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or(0),
+    )
+}
+
+/// Replaces everything before `boundary` in a freshly computed ledger with what the current revision holds there.
+pub(crate) async fn carry_forward(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    policy: &str,
+    boundary: i64,
+    spans: &mut Vec<Row>,
+    detail: &mut Value,
+) -> anyhow::Result<()> {
+    // ponytail: copies all history into each new revision; store it in per-day chunks (PRD §15) when that hurts.
+    let frozen = sqlx::query(
+        "SELECT s.project_id, lower(s.span) AS a, least(upper(s.span), $3) AS b, s.kind, s.reason
+         FROM credit_spans s JOIN current_ledgers c USING (user_id, policy_id, revision)
+         WHERE s.user_id = $1 AND s.policy_id = $2 AND lower(s.span) < $3 ORDER BY a",
+    )
+    .bind(user)
+    .bind(policy)
+    .bind(boundary)
+    .fetch_all(&mut **tx)
+    .await?;
+    spans.retain_mut(|s| {
+        s.start = s.start.max(boundary);
+        s.start < s.end
+    });
+    let mut merged: Vec<Row> = frozen
+        .iter()
+        .map(|r| Row {
+            project: r.get("project_id"),
+            start: r.get("a"),
+            end: r.get("b"),
+            kind: r.get("kind"),
+            reason: r.get("reason"),
+        })
+        .collect();
+    merged.append(spans);
+    *spans = merged;
+
+    let previous: Option<Value> = sqlx::query_scalar(
+        "SELECT l.detail FROM current_ledgers c JOIN ledgers l USING (user_id, policy_id, revision)
+         WHERE c.user_id = $1 AND c.policy_id = $2",
+    )
+    .bind(user)
+    .bind(policy)
+    .fetch_optional(&mut **tx)
+    .await?;
+    detail["frozen_before_ms"] = json!(boundary);
+    let Some(previous) = previous else {
+        return Ok(());
+    };
+    let before = Span::new(i64::MIN, boundary);
+    let after = Span::new(boundary, i64::MAX);
+    let clip = |spans: &[Span], to: Span| -> Vec<Span> {
+        spans.iter().filter_map(|s| s.clip(to)).collect()
+    };
+
+    let mut wall: BTreeMap<Uuid, Vec<Span>> = serde_json::from_value(detail["agent_wall"].take())?;
+    for spans in wall.values_mut() {
+        *spans = clip(spans, after);
+    }
+    let old_wall: BTreeMap<Uuid, Vec<Span>> =
+        serde_json::from_value(previous["agent_wall"].clone())?;
+    for (project, old) in &old_wall {
+        let entry = wall.entry(*project).or_default();
+        entry.extend(clip(old, before));
+        *entry = union(entry.drain(..));
+    }
+    wall.retain(|_, spans| !spans.is_empty());
+
+    // Runs are merged by device and run ID, so one crossing the boundary is still counted once.
+    let mut runs: BTreeMap<(Uuid, String), Run> = BTreeMap::new();
+    let old_runs: Vec<Run> = serde_json::from_value(previous["runs"].clone())?;
+    let new_runs: Vec<Run> = serde_json::from_value(detail["runs"].take())?;
+    for (source, window) in [(old_runs, before), (new_runs, after)] {
+        for mut run in source {
+            run.active = clip(&run.active, window);
+            run.repeated = clip(&run.repeated, window);
+            run.activity = clip(&run.activity, window);
+            if run.active.is_empty() {
+                continue;
+            }
+            match runs.entry((run.device, run.run.clone())) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(run);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    let kept = entry.get_mut();
+                    kept.active = union(kept.active.drain(..).chain(run.active));
+                    kept.repeated.extend(run.repeated);
+                    kept.activity.extend(run.activity);
+                    kept.progress |= run.progress;
+                    kept.ended |= run.ended;
+                    kept.uncertain_tail = run.uncertain_tail;
+                }
+            }
+        }
+    }
+
+    // A project with frozen credit or runtime keeps the worse of its old and new evidence status.
+    let mut projects: BTreeMap<Uuid, ProjectEvidence> =
+        serde_json::from_value(detail["projects"].take())?;
+    let old_projects: BTreeMap<Uuid, ProjectEvidence> =
+        serde_json::from_value(previous["projects"].clone())?;
+    for (project, old) in old_projects {
+        let kept = spans
+            .iter()
+            .any(|s| s.project == project && s.start < boundary)
+            || old_wall
+                .get(&project)
+                .is_some_and(|w| w.iter().any(|s| s.start < boundary));
+        if !kept {
+            continue;
+        }
+        match projects.get_mut(&project) {
+            None => {
+                projects.insert(project, old);
+            }
+            Some(new) => {
+                if rank(old.status) > rank(new.status) {
+                    new.status = old.status;
+                }
+                let extra: Vec<Reason> = old
+                    .reasons
+                    .into_iter()
+                    .filter(|r| !new.reasons.contains(r))
+                    .collect();
+                new.reasons.extend(extra);
+                new.reasons.truncate(2);
+            }
+        }
+    }
+
+    detail["agent_wall"] = serde_json::to_value(wall)?;
+    detail["runs"] = serde_json::to_value(runs.into_values().collect::<Vec<_>>())?;
+    detail["projects"] = serde_json::to_value(projects)?;
+    Ok(())
+}
+
+/// How much a status says; the worst wins.
+pub(crate) fn rank(status: Status) -> u8 {
+    match status {
+        Status::Inconsistent => 3,
+        Status::Limited => 2,
+        Status::Supported => 1,
+        Status::Unavailable => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_boundary_is_older_than_anything_that_can_still_arrive() {
+        let now = 1_800_000_000_000 + 5_000;
+        let boundary = target(now);
+        assert_eq!(boundary % DAY_MS, 0);
+        assert!(boundary <= now - ingest::BACKFILL_MS - DAY_MS);
+        assert!(boundary > now - ingest::BACKFILL_MS - 2 * DAY_MS);
+        // Raw events never live longer than 34 days.
+        assert!(now - (boundary - LOOKBACK_MS) <= 34 * DAY_MS);
+    }
+}

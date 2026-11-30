@@ -6,7 +6,7 @@
 
 The default dashboard shows one tracked-time total, seven daily bars, and a short project list. Use project history for source coverage and interval explanations. Use the submission flow for sampled evidence, consent, and review.
 
-**Credit policy design.** The week view reports elapsed work. Program submissions show approved human time and program credit separately. The screens below specify the proposed weighted policy. The linked prototype displays elapsed time. [Credit rules and worked example](Tandem_Plan.md#91-work-types-and-proposed-weights)
+**Credit policy design.** The week view reports elapsed human work. Program submissions show approved human time, eligible unattended runtime, and program credit. The linked prototype displays elapsed time. [Credit rules and worked example](Tandem_Plan.md#91-work-types-and-proposed-weights)
 
 [Dashboard prototype](Tandem_Dashboard.html) · [Tandem execution plan](Tandem_Plan.md)
 
@@ -78,7 +78,7 @@ In each optional signal control, name the fields, scope, and retention beside th
 
 ### Submission flow
 
-1. **Select time.** Pick a program, project, and date range. Show tracked elapsed time, unresolved ranges, and evidence expiry. Display the program rates in one compact line, with a link to the policy.
+1. **Select time.** Pick a program, project, and date range. Show tracked human time, unresolved ranges, and evidence expiry. Offer **Include unattended runs**. Preview only the selected project’s candidate run intervals before saving them in the draft. Display the program rates in one compact line, with a link to the policy.
 2. **Add context.** Show AI coverage and voluntary disclosure. Ask what the builder researched, debugged or checked when a range needs context. The builder can choose an existing Git, CI, or journal link or add a short note.
 3. **Preview what you’ll share.** Freeze time scope and the policy version. Label sampled windows **Random check** or **Coverage gap**. Show the exact totals, evidence fields, links, recipient and expiry. Show **Credit pending review** until a decision. If the scope changes, create a linked draft. Provide the program’s alternate evidence path for missing or declined signals.
 4. **Share with reviewers.** Grant access only to the shown evidence. Confirmation identifies recipients and links to sharing controls. Retrying preserves the selection.
@@ -91,8 +91,8 @@ Show a short status for drafts, frozen submissions awaiting consent, decisions, 
 Show the project, submitted elapsed time, policy version, and selected windows. An expanded row shows editor-supported time, inferred time, known agent overlap, and gaps. Tag evidence with **Device observation**, **Provider observation**, or **Builder context**. Show observed timing and reviewer work classification as distinct fields.
 
 - Start with selected windows. Show how much of the submitted scope they cover and offer **Show all shared intervals**. A wider grant requires a new consent preview.
-- Use **Split range** for mixed work. Assign **Human-led**, **AI-directed**, **Agent only**, or **Needs context** to the affected subranges. Show the applicable rate and result as the reviewer edits. Require a reason for changes or exclusions.
-- On a decision, show **Approved human time** and **Program credit** together above the breakdown. The builder can see and appeal a specific interval or work-type decision.
+- Use **Split range** for mixed work. Assign **Human-led**, **AI-directed**, **Unattended execution**, **Idle or blocked**, or **Needs context**. For an unattended run, show observed bounds and allow the reviewer to record the project outcome used to confirm eligibility.
+- On a decision, show **Approved human time** and **Program credit** together. The breakdown shows **Approved unattended runtime** and how much credit it earned. The builder can appeal a specific interval or work-type decision.
 - If a grant expires mid-session, clear scoped content after the service reports expiry and show permitted follow-up.
 
 ### Synthetic review fixture
@@ -105,8 +105,8 @@ Show the project, submitted elapsed time, policy version, and selected windows. 
 | Tracked and approved human time | 50m |
 | Human-led work | 20m project research + 10m independent debugging and verification at 100% = 30m credit |
 | AI-directed work | 20m steering at the example rate of 50% = 10m credit |
-| Agent execution | 10m unattended at 0% |
-| Program credit | 40m after review |
+| Agent execution | 10m eligible unattended runtime at the example rate of 10% = 1m credit |
+| Program credit | 41m after review |
 | Selected five-minute window | 3m verification and 2m steering. The program credits 4m after review |
 | Selected artifact labels | Failed integration check and Fix retry after timeout |
 | Selection and provenance | Random check. CI observation timestamp shown alongside device observations |
@@ -140,7 +140,7 @@ Use labels alongside color states. The chart shows daily durations relative to t
 | Builder with browser AI | Submit a project with editor time and manual AI disclosure | Can proceed through the allowed workflow and explain the coverage label |
 | Builder submitting | Share one date range and two evidence links, then inspect or revoke the grant | Correctly names recipients and fields. Shares no unintended period |
 | Reviewer | Verify and decide a partly uncertain claim | Finds origin and coverage, checks scope and elapsed ceiling, writes a clear decision |
-| Builder reviewing a decision | Explain the difference between 50m tracked and 40m of program credit | Identifies the rate, the AI-directed interval, and where to ask for a correction |
+| Builder reviewing a decision | Explain how 50m of human work and 10m of unattended execution earned 41m of credit | Identifies both rates, the associated intervals, and where to ask for a correction |
 | Keyboard-only builder/reviewer | Complete the two primary flows | Logical focus order, usable dialog focus return, accessible date and time labels |
 | Returning builder | Find the place to resume a project | Opens a private next step or project directly from the week view |
 

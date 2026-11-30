@@ -1,0 +1,34 @@
+# Proposed canonical policy (PRD v3.1 section 9.7), waiting for Hack Club's approval. Shadow until then: it is
+# never published as total_seconds. Delegated execution counts only when a person directed it and evaluated it,
+# with diminishing credit inside a rolling 24 hours and at most three times the human time put into the task.
+id = "delegated-v2"
+approval = "shadow"
+metric_definition = "human_directed_development_time"
+
+[evidence]
+direct_hold_ms = 20_000
+bridge_gap_ms = 120_000
+heartbeat_gap_ms = 120_000
+reading_cap_ms = 120_000
+reading_words_per_minute = 230
+reading_base_ms = 10_000
+focus_validity_ms = 30_000
+liveness_ms = 60_000
+liveness_tolerance_ms = 5_000
+clock_tolerance_ms = 120_000
+
+[allowance]
+model = "diminishing"
+window_ms = 86_400_000
+# Within the window: the first hour in full, the next two hours at half, two more at a quarter, then nothing.
+tiers = [
+    { upto_ms = 3_600_000, share = [1, 1] },
+    { upto_ms = 10_800_000, share = [1, 2] },
+    { upto_ms = 18_000_000, share = [1, 4] },
+]
+human_multiple = 3
+evaluation_horizon_ms = 86_400_000
+# A review click alone is not an evaluation: it needs at least a minute of your time on the task.
+min_evaluation_ms = 60_000
+# A stalled or padded run stops earning this long after its last operation that wasn't a repeat.
+progress_window_ms = 900_000

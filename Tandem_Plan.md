@@ -2,6 +2,8 @@
 
 ## Product, engineering, and bounty execution plan
 
+> **Superseded for scope and accounting (30 November 2026).** [PRD/TRD v3.1](Tandem_PRD_TRD.md) replaces this plan where they differ: Tandem has no submissions, reviewers or credit approval of its own, and the credit rates in section 9.1 (100% human, 50% AI-directed, 10% unattended) are replaced by `strict-v1` today and the proposed `delegated-v2` model (PRD section 9.7). Progress: [v3 build record](docs/v3-build.md).
+
 **Decision draft · 20 November 2026**  
 **Audience** Builders, maintainers, Hack Club program owners, reviewers, and privacy leads  
 **First action** Run the first two weeks in §12 and use the evidence to decide which parts of the design earn a production build.
@@ -12,7 +14,7 @@ Tandem passively records sparse project observations and constructs a time ledge
 
 **Implementation order** Use Part V of the v2 PRD/TRD where earlier decisions conflict. Start with the local recorder and reconciler, then verify the capture signals and whether sampling improves reviewer decisions. The proof of concept uses Python and SQLite to test the wire formats and timing policy on one machine. The current build packages the recorder for desktop and runs a Go and PostgreSQL service. Use measured performance on older Windows devices to decide whether the recorder needs a Rust port. [Current release evidence](ROADMAP.md) V2 PRD/TRD (not included in this repository) · [Run the local proof of concept](poc/README.md)
 
-**Credit policy revision** Sections 4.5 and 9 replace the previous equal-rate proposal. Daily tracking measures human time in elapsed seconds. The proposed program policy gives full credit to human-led work and a lower rate to time spent directing AI-led work. The deployed review proof of concept currently approves elapsed ranges. Weighted program credit and the extra signal types below are design work.
+**Credit policy revision** Daily tracking measures human time in elapsed seconds. The proposed program policy gives full credit to human-led work and lower rates to AI-directed work and eligible unattended execution. The review proof of concept currently approves elapsed ranges. Weighted program credit and the extra signal types below are design work.
 
 ### Decision summary
 
@@ -52,7 +54,8 @@ Tandem passively records sparse project observations and constructs a time ledge
 | Agent only observed | Known agent activity with no concurrent supported estimate for the person. Concurrent agent work can be shown as an overlay |
 | Submitted time | Selected, frozen claim seconds with consent and a policy version |
 | Approved human time | Actual submitted seconds a reviewer accepts as eligible human work. Approved ranges are exclusive across projects |
-| Program credit | Approved human seconds weighted by work type under the frozen program policy. Display this figure separately from approved human time |
+| Approved unattended execution | Verified project-run seconds the program accepts for delegated execution credit |
+| Program credit | The sum of approved human work and eligible unattended execution, each weighted by work type under the frozen program policy |
 | Coverage | What connected sources can report, their health, and what may be missing |
 | Review window | A clipped period within a frozen submission that the server selects for inspection |
 | Artifact | User-selected external evidence, such as a public CI run, release, issue, design revision, or existing journal |
@@ -183,7 +186,7 @@ The local proof of concept currently uses one device, a 150-second editor bridge
 ### 4.3 Invariants and reason codes
 
 - At most one recognized project second per user at any instant, and at most 3,600 seconds in one elapsed hour. Run this at every layer that accepts awards. At launch, use a transactional exclusive range constraint for approved time, with one global credited ledger and explicit program reuse rules if the organizer allows referencing prior awards.
-- Program credit can never exceed approved human time, which can never exceed the elapsed seconds submitted. Counts, artifacts, and concurrent activity add zero elapsed seconds.
+- Program credit is bounded by the union of approved human and unattended execution ranges. Approved ranges must fit the submitted elapsed scope. Counts, artifacts, and concurrent activity add zero elapsed seconds.
 - Active project attribution and coverage both have a reason. Carry the reason alongside the timing policy and source versions. Use plain labels for `agent_only_observed`, `source_unavailable`, `project_conflict`, `device_conflict`, `long_gap`, `delayed_sync`, `late_correction`, and `clock_uncertain`.
 - Final claim math is deterministic for identical inputs and policy. Project merge or retry cannot duplicate final seconds. Program challenge is a recorded disposition, separate from timings.
 - Server validation rejects invalid ranges and duplicate or overlapping credit. A change to claim scope creates a linked version. Earlier decisions keep their scope until purge under the retention policy.
@@ -213,7 +216,7 @@ Private account sync sends project IDs, interval boundaries and the support flag
 
 ### 5.1 Design contract
 
-1. **Prepare.** The member picks a project and dates, checks tracked versus requested time, and adds voluntary AI context and permitted artifact links. Coverage gaps and excluded periods appear before submission.
+1. **Prepare.** The member picks a project and dates, checks tracked versus requested time, and adds voluntary AI context or links. Offer **Include unattended runs** as an explicit submission option. Before freezing, preview the candidate run intervals and project ID that would be saved in the private draft. Ordinary account sync still carries human timing. Coverage gaps and excluded periods appear before submission.
 2. **Freeze.** In a transaction, fix the claimant, project, program, policy version, eligible intervals, coverage, and evidence availability. Record total seconds and excluded ranges. Edits create a new auditable version. Retries preserve the existing version.
 3. **Select.** Split candidates into disjoint windows of at most five minutes, clipped to claimed time. After freeze, draw a uniform second from the remaining submitted time and select the window containing it. Remove that window before drawing a second time if another window remains. Select up to two additional lower-coverage windows for targeted review. Persist each sample, its reason, and the sampling policy with the claim. Keep random and targeted samples separate in analysis. Older claims retain their original range-based selection and sample IDs.
 4. **Consent.** Show selected windows, exact fields, provenance, reviewers, expiry, and links. The member authorizes a specific grant. Retained local observations outside the grant remain local. When evidence is unavailable or withheld, show that status and the organizer's alternate review path.
@@ -331,14 +334,15 @@ The credit rate follows who did the substantive work within each range. A projec
 | Human-led research, design, or implementation | 100% | The builder researches relevant sources, reasons about tradeoffs, designs, implements, or investigates. Navigation aids, autocomplete and assistive input preserve the rate when the builder leads the work |
 | Human-led debugging or verification | 100% | The builder forms a hypothesis, reproduces an issue, independently runs checks and interprets results, or diagnoses a regression. This can include checking code written by an agent |
 | AI-directed work | 50% | The builder spends time prompting, steering, or inspecting substantive work delegated to AI. This includes asking AI to supply the analysis and following its suggested steps without independently working through the problem |
-| Agent execution or passive waiting | 0% | The agent works, or the builder waits without a separate qualifying activity |
+| Eligible unattended execution | 10% | A builder delegates a specific project task, the recorder observes a bounded run, and the builder later checks or uses a project-relevant result. A failed attempt can qualify if its result helps the builder rule out an approach |
+| Idle or blocked time | 0% | Time outside active work or execution, including known pauses, queued work, and waits for permission |
 | Needs context | Pending | Timing or the builder’s contribution is unclear. Show the unresolved seconds and offer an explanation or existing artifact. Treat missing integration coverage as unknown |
 
-50% is a proposed starting rate for the pilot. Hack Club would set the production rate and rubric. Apply the weight to the validated range of AI-directed human work. Keep one-third of a session as a benchmark. Tracked elapsed time and approved human time retain their original durations.
+50% for AI direction and 10% for eligible unattended execution are proposed starting rates for the pilot. Hack Club would set the production rates, eligibility rules, and any cap. A reviewer verifies duration using start and stop observations or comparable project-scoped records. Missing boundaries or an unclear outcome go to **Needs context**. The builder can link an existing result or provide a short explanation. The recorder needs no prompt, output text, or screen capture.
 
-**Worked example.** A one-hour session has 20 minutes of project research, 10 minutes of independently debugging and testing, 20 minutes steering AI, and 10 minutes of unattended execution. With sufficient evidence, the claim shows **50 minutes of eligible human work** and **40 minutes of program credit**. The builder receives full credit on the 30 minutes they led, half credit on the 20 minutes they spent directing AI, and zero for the 10 minutes the agent worked alone.
+**Worked example.** A one-hour session has 20 minutes of project research, 10 minutes of independent debugging and testing, 20 minutes steering AI, and 10 minutes of eligible unattended execution. The claim shows **50 minutes of approved human work**, **10 minutes of approved unattended execution**, and **41 minutes of program credit**. Human-led work earns 30 minutes, steering earns 10, and the unattended run earns one.
 
-**Accounting.** Freeze the program policy version and rates alongside the claim. Reviewers can split a mixed range into exact subranges within the frozen ledger. Store the approved start, end, work type, reason and policy version. Give each instant at most one work type across all devices and projects. Compute program credit from the sum of elapsed seconds times integer rates in basis points, then round down once to whole seconds for export. On appeal, replace the current award atomically under the original policy. Preserve the previous decision and scope. A commit, test result, prompt submission, or response timestamp alone adds zero elapsed seconds.
+**Accounting.** Freeze the program policy version and rates alongside the claim. Reviewers can split a mixed range into exact subranges within the frozen ledger. Store the approved start, end, work type, reason and policy version. Give each instant at most one award across all devices and projects. Eligible human work takes priority over concurrent agent runs. Concurrent runs on the same project share one elapsed clock. Competing agent runs on different projects remain unallocated until attribution is resolved. Compute credit using weighted seconds with integer rates in basis points and round down once for export. On appeal, replace the current award atomically under the original policy and preserve the prior decision.
 
 For each sampled interval ask **what needed figuring out, what part the builder took, and what supports this duration**. An existing test result, before-and-after behavior, design revision, or optional short explanation can anchor the first two answers. The time ledger bounds the third. One decisive sentence can redirect a broken implementation. Ten pages generated unattended add zero human seconds. Routine implementation can qualify when the builder is applying judgment to meet a requirement. Repeated clicking, prompt length, tokens, commits, and a successful build carry no difficulty multiplier.
 
@@ -346,11 +350,11 @@ A useful reviewer question is **“What did the builder make, find out, decide, 
 
 | Situation | Treatment in the proposed rubric |
 |---|---|
-| Builder spots a wrong assumption, gives a short correction, and tests the revised behavior | Give diagnosis and independent testing the human-led rate. Apply the AI-directed rate to the time spent steering. Unattended execution earns zero. |
+| Builder spots a wrong assumption, gives a short correction, and tests the revised behavior | Give diagnosis and independent testing the human-led rate. Apply the AI-directed rate to steering and the unattended rate to the eligible run between them. |
 | Builder tries two fixes, both fail, and reverts the patch | Count supported investigation. A shipped diff is unnecessary for that interval. |
 | Builder reads documentation, compares designs, or uses voice input | Credit human-led investigation or implementation at full rate. Use context and an optional artifact when capture is sparse. |
 | Agent completes, then the builder replies after a silent gap | A reply establishes the return. Label the gap inferred. Identical timestamps fit reading and walking away. Seek context for program credit and record unresolved duration separately from known idle time. |
-| Agent builds A while the builder tests B | Allocate the observed human time to B once. Background progress on A supplies no human seconds. |
+| Agent builds A while the builder tests B | Allocate the overlap to the builder’s eligible work on B. Any remaining qualifying runtime on A can earn the unattended rate. |
 
 ### 9.2 Review and appeals
 
@@ -363,7 +367,7 @@ Reviewers answer four questions independently.
 
 Give reviewers anchor cases: unattended agent run, AI-assisted debugging with a failed approach, quiet reading, UI iteration without tests, double attribution, a missing browser AI adapter, assistive editing and an ordinary low-commit session. Include representative time brackets and sample decisions with reasons. Use evidence, policy and reasonable context as inputs. Do not score by output volume, commit frequency, prompt style, activity cadence, typing rate, or an inferred disability.
 
-States are **draft → frozen/awaiting consent → submitted → assigned → clarification or decision → appeal → final**. Decisions are approve, partially approve, or decline with an explanation visible to the builder. Show approved elapsed seconds, program credit, unresolved seconds, work types and the affected ranges. A separate escalation can route a material integrity concern to a qualified program investigator.
+States are **draft → frozen/awaiting consent → submitted → assigned → clarification or decision → appeal → final**. Decisions are approve, partially approve, or decline with an explanation visible to the builder. Show approved human time, approved unattended execution, program credit, and unresolved time. A separate escalation can route a material integrity concern to a qualified program investigator.
 
 Operate with human decisions at launch. Keep reminders, ordering and deterministic integrity checks automatic. Any later selective auto-approval requires published organizer agreement, held-out validation, independent review of engagement and challenge, subgroup analysis, a rollback switch, and ongoing random audits. “Unsupported” and “unable to establish eligibility” are distinct findings. The appeal is accessible even after a member withdraws future evidence access, subject to the disclosed retention and organizer rules.
 
@@ -422,7 +426,7 @@ Use these engineering cases to anchor the pilot. Quiet research and unsupported 
 |---|---|
 | Time estimate | Five-minute scripted sessions record 240–360 tracked seconds for at least 90% of supported cases. Median absolute elapsed relative error at most 5% and p95 at most 15% on controlled sessions at least 20 minutes long. Report undercount and overcount separately |
 | Split correctness | Zero duplicate recognized seconds in fixture, property, replay and concurrent award tests. Measure attributed overlap and handoff loss in real sessions |
-| Program credit | Verify mixed-range splits, frozen rates, rounding, bounds, legacy decisions and appeals. Measure reviewed credit error and work-type disagreement against the same adjudicated intervals |
+| Program credit | Verify mixed-range splits, frozen rates, rounding, bounds, legacy decisions and appeals. In the unattended trial, include verified useful runs, idle or blocked jobs, missing stops, and concurrent work. Measure inflated credit from unnecessarily long or repeated runs |
 | Offline durability | Restore permitted queued observations after reconnect within supported limits. Pass interrupted writes, 24-hour offline, cap warnings, duplicates, crash recovery, and expiry tests |
 | Sampling value | Compare E and D on reviewer-seconds per approved hour, approval accuracy, and valid-minute exclusions, using the same evidence and reviewer rubric. Agree on tolerances before calibration. Treat the small pilot as directional |
 | Approved-hour fidelity | On representative adjudication, report adjudicated valid seconds / approved seconds with clustered confidence bounds. Use an initial goal of at least 95% observed and an organizer-agreed lower confidence bound for claims about high confidence. Start with human review |
@@ -554,7 +558,7 @@ The qualification path includes reliable cross-platform collection, useful stats
 | Confirm active bounty terms, eligibility, entrant path and official acceptance contact | Before speaking publicly for Hack Club or spending against the bounty | Program liaison |
 | Define project weight, status rules, cutoff/deduplication, collaborator attribution, official tally and permitted API/export | Before counted rollout | Unified DB owner |
 | Confirm standalone integration and allowed coexistence with Hackatime | Before enabling beta integrations broadly | Program and Hackatime maintainers |
-| Confirm which human-led research, debugging, implementation and verification qualify. Set the AI-directed rate, evidence standard and unknown-work path | Before awarding weighted credit | Program and review leads |
+| Confirm eligible human work and project-related delegated execution. Set both discounted rates, any run cap, evidence standards and the unknown-work path | Before awarding weighted credit | Program and review leads |
 | Confirm alternate evidence path for browser/offline/design/hardware and excluded sources | Before recruitment into counted programs | Program and review leads |
 | Resolve onboarding and public profile defaults for minors, jurisdictions, age policy and data-controller roles | Before public account onboarding | Privacy/program owners |
 | Approve audit roles, retention, appeal process, sampling and appropriate data grants | Before real submissions | Review/privacy owners |

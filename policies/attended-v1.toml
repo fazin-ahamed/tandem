@@ -1,0 +1,27 @@
+# Shadow only (PRD v3 section 9.2). Never published as total_seconds without organizer approval.
+id = "attended-v1"
+approval = "shadow"
+metric_definition = "qualifying_development_time_with_waiting_allowance"
+
+[evidence]
+direct_hold_ms = 20_000
+bridge_gap_ms = 120_000
+heartbeat_gap_ms = 120_000
+reading_cap_ms = 120_000
+reading_words_per_minute = 230
+reading_base_ms = 10_000
+focus_validity_ms = 30_000
+liveness_ms = 60_000
+liveness_tolerance_ms = 5_000
+clock_tolerance_ms = 120_000
+
+[allowance]
+model = "task_linked"
+attended_waiting = true
+delegated = false
+human_share = [1, 4]
+waiting_share = [1, 2]
+agent_share = [1, 4]
+review_multiple = 2
+task_cap_ms = 600_000
+daily_cap_ms = 1_800_000

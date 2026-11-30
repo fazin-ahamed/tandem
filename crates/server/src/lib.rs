@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Tandem's API server (PRD v3 section 16). It has no submissions, reviewers or approvals: programs read hours
+//! through OAuth and keep their own workflows.
+
+pub mod accounts;
+pub mod auth;
+pub mod compat;
+pub mod error;
+pub mod ingest;
+pub mod journal;
+pub mod limits;
+pub mod oauth;
+pub mod overview;
+pub mod reconcile;
+pub mod retention;
+pub mod stream;
+pub mod time;
+pub mod webhooks;
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{HeaderName, HeaderValue, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get};
+use sqlx::PgPool;
+use std::path::Path;
+use std::sync::Arc;
+use tandem_engine::{Approval, Policy};
+use tower_http::services::{ServeDir, ServeFile};
+use utoipa::OpenApi;
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+/// The migrations in the repository's `migrations/` folder, embedded in the binary.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+
+#[derive(Debug)]
+pub struct Config {
+    /// The public origin, such as https://app.tandem.fazin.surf. Cookies and request checks are bound to it.
+    pub origin: String,
+    pub policy: Policy,
+    pub limits: limits::Limits,
+    /// Where each request's client address comes from. Use `Forwarded` only behind a proxy that appends it.
+    pub client_address: limits::ClientAddress,
+    /// Lets webhooks reach this computer over plain http. For tests only; the command line never sets it.
+    pub webhooks_allow_local: bool,
+    /// The built dashboard to serve beside the API, so both share one origin.
+    pub dashboard: Option<std::path::PathBuf>,
+}
+
+impl Config {
+    pub fn new(origin: &str, policy: Policy) -> anyhow::Result<Self> {
+        let url = url::Url::parse(origin)?;
+        let canonical = url.origin().ascii_serialization();
+        anyhow::ensure!(
+            canonical == origin,
+            "TANDEM_ORIGIN must be an origin such as https://app.example.com"
+        );
+        let local = url.scheme() == "http" && url.host_str() == Some("127.0.0.1");
+        anyhow::ensure!(
+            url.scheme() == "https" || local,
+            "TANDEM_ORIGIN must use https, or http://127.0.0.1 for development"
+        );
+        // A shadow policy is a proposal; publishing it would redefine what an hour means.
+        anyhow::ensure!(
+            policy.approval != Approval::Shadow,
+            "policy {} is shadow-only and can't be published",
+            policy.id
+        );
+        Ok(Config {
+            origin: canonical,
+            policy,
+            limits: limits::Limits::default(),
+            client_address: limits::ClientAddress::Peer,
+            webhooks_allow_local: false,
+            dashboard: None,
+        })
+    }
+
+    pub fn host(&self) -> &str {
+        self.origin.split_once("://").map_or("", |(_, host)| host)
+    }
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: PgPool,
+    pub config: Arc<Config>,
+    pub revisions: stream::Revisions,
+    pub limiter: Arc<limits::Limiter>,
+    /// Where account deletions are recorded outside the database. See `journal`.
+    pub journal: Option<journal::Journal>,
+}
+
+impl AppState {
+    pub fn new(db: PgPool, config: Config) -> Self {
+        // Outbound TLS uses the same ring provider as the database connection. A second install is a no-op.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let limiter = limits::Limiter::new(config.limits, config.client_address);
+        AppState {
+            db,
+            config: Arc::new(config),
+            revisions: stream::Revisions::new(),
+            limiter: Arc::new(limiter),
+            journal: None,
+        }
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(info(
+    title = "Tandem API",
+    description = "One computed productive-time figure per project, with evidence on request.",
+    license(name = "AGPL-3.0-only")
+))]
+struct Doc;
+
+/// The router and the OpenAPI document generated from the same route list, so they can't drift apart.
+pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
+    let (router, mut doc) = OpenApiRouter::with_openapi(Doc::openapi())
+        .routes(routes!(accounts::login))
+        .routes(routes!(accounts::logout))
+        .routes(routes!(accounts::me, accounts::update_me))
+        .routes(routes!(accounts::devices))
+        .routes(routes!(accounts::pairing_code))
+        .routes(routes!(accounts::register))
+        .routes(routes!(accounts::revoke_device))
+        .routes(routes!(accounts::projects, accounts::create_project))
+        .routes(routes!(accounts::project, accounts::update_project))
+        .routes(routes!(accounts::public_profile))
+        .routes(routes!(accounts::export))
+        .routes(routes!(accounts::delete_account))
+        .routes(routes!(ingest::batch))
+        .routes(routes!(time::all_time))
+        .routes(routes!(time::all_days))
+        .routes(routes!(time::project_time))
+        .routes(routes!(time::project_days))
+        .routes(routes!(time::project_evidence))
+        .routes(routes!(time::project_analytics))
+        .routes(routes!(time::create_measurement))
+        .routes(routes!(time::get_measurement))
+        .routes(routes!(time::measurement_evidence))
+        .routes(routes!(oauth::apps, oauth::create_app))
+        .routes(routes!(oauth::delete_app))
+        .routes(routes!(oauth::consent, oauth::decide))
+        .routes(routes!(oauth::token))
+        .routes(routes!(oauth::revoke))
+        .routes(routes!(oauth::grants))
+        .routes(routes!(oauth::revoke_grant))
+        .routes(routes!(stream::stream))
+        .routes(routes!(overview::overview))
+        .routes(routes!(compat::create_key))
+        .routes(routes!(compat::heartbeat))
+        .routes(routes!(compat::bulk))
+        .routes(routes!(compat::today))
+        .routes(routes!(webhooks::list, webhooks::create))
+        .routes(routes!(webhooks::remove))
+        .routes(routes!(webhooks::ping))
+        .routes(routes!(webhooks::deliveries))
+        .routes(routes!(webhooks::resend))
+        .split_for_parts();
+    let components = doc.components.get_or_insert_default();
+    components.add_security_scheme(
+        "session",
+        SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(auth::SESSION_COOKIE))),
+    );
+    components.add_security_scheme(
+        "device",
+        SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+    );
+    components.add_security_scheme(
+        "wakatime",
+        SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Basic).build()),
+    );
+    components.add_security_scheme(
+        "oauth",
+        SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+    );
+    (router, doc)
+}
+
+/// Content security for the dashboard's pages. Its build adds a stricter policy listing the exact scripts.
+const PAGE_CSP: &str =
+    "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'";
+
+/// The dashboard's built files, with the app shell answering every other path.
+fn dashboard(dir: &Path) -> Router<AppState> {
+    let shell = ServeFile::new(dir.join("200.html"));
+    let files = ServeDir::new(dir).fallback(shell);
+    Router::new()
+        .fallback_service(files)
+        .layer(middleware::from_fn(page_headers))
+}
+
+async fn page_headers(request: Request, next: Next) -> Response {
+    // Build files under _app/immutable are named by their contents, so they never change.
+    let immutable = request.uri().path().starts_with("/_app/immutable/");
+    let mut response = next.run(request).await;
+    let cache = if immutable && response.status().is_success() {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(PAGE_CSP),
+    );
+    response
+}
+
+/// The whole application, ready to serve.
+pub fn app(state: AppState) -> Router {
+    let (router, doc) = api();
+    let doc = doc.to_json().expect("the OpenAPI document serializes");
+    let router = match &state.config.dashboard {
+        Some(dir) => router
+            .route(
+                "/api/{*rest}",
+                any(|| async { error::Problem::not_found() }),
+            )
+            .fallback_service(dashboard(dir).with_state(state.clone())),
+        None => router,
+    };
+    router
+        .route(
+            "/api/v1/openapi.json",
+            get(move || async move { ([(header::CONTENT_TYPE, "application/json")], doc) }),
+        )
+        .route("/healthz", get(health))
+        .layer(DefaultBodyLimit::max(1 << 20))
+        .layer(middleware::from_fn_with_state(state.clone(), limits::limit))
+        .layer(middleware::from_fn_with_state(state.clone(), guard))
+        .with_state(state)
+}
+
+async fn health(State(state): State<AppState>) -> Response {
+    match sqlx::query("SELECT 1").execute(&state.db).await {
+        Ok(_) => "ok".into_response(),
+        Err(_) => axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+/// Answers only for its own host, and sends safe headers with every response.
+async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .or_else(|| request.uri().authority().map(|a| a.as_str()));
+    if host != Some(state.config.host()) && request.uri().path() != "/healthz" {
+        return error::Problem::bad_request("Unrecognized host.").into_response();
+    }
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    let mut set = |name: HeaderName, value: &'static str| {
+        headers
+            .entry(name)
+            .or_insert(HeaderValue::from_static(value));
+    };
+    set(header::CACHE_CONTROL, "no-store");
+    set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    set(header::REFERRER_POLICY, "same-origin");
+    set(
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    if state.config.origin.starts_with("https://") {
+        set(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000");
+    }
+    response
+}

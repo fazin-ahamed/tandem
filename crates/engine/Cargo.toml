@@ -1,0 +1,19 @@
+[package]
+name = "tandem-engine"
+description = "Tandem's one productive-time calculation: pure, deterministic, with no network or database."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tandem-events.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+toml = "0.9"
+
+[dev-dependencies]
+proptest = "1"

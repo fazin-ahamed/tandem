@@ -19,3 +19,9 @@ __pycache__/
 /.superdesign/
 # setup.sh installs the editor extension from this package, so a clone needs it
 !/poc/vscode/tandem-recorder.vsix
+
+# Rust build output
+/target/
+
+# Written by the coding agent harness
+**/.claude/.cc-writes
