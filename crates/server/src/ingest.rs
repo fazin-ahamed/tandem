@@ -61,12 +61,45 @@ pub(crate) enum Stored {
     Refused,
 }
 
-/// Stores one checked event from `device`, which belongs to `user`.
+#[derive(Clone, Copy)]
+pub(crate) enum Channel {
+    DeviceKey,
+    WakatimeCompat,
+}
+
+impl Channel {
+    fn code(self) -> &'static str {
+        match self {
+            Self::DeviceKey => "device_key",
+            Self::WakatimeCompat => "wakatime_compat",
+        }
+    }
+}
+
+pub(crate) async fn lock_device(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    device: Uuid,
+) -> Result<()> {
+    // Lock even before an identity exists, so concurrent retries cannot race the insert or conflict cap.
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM devices WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL FOR UPDATE",
+    )
+    .bind(device)
+    .bind(user)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(Problem::unauthorized)?;
+    Ok(())
+}
+
+/// The transaction holds the device lock; the channel authenticates key possession, not the reported activity.
 pub(crate) async fn store(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
     device: Uuid,
     event: &Event,
+    channel: Channel,
 ) -> sqlx::Result<Stored> {
     let env = &event.envelope;
     let digest = event.digest().to_vec();
@@ -83,8 +116,8 @@ pub(crate) async fn store(
         return Ok(Stored::Refused);
     }
     sqlx::query(
-        "INSERT INTO events (user_id, device_id, event_id, digest, occurred_at_ms, project_id, source_id, event_type, envelope)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "INSERT INTO events (user_id, device_id, event_id, digest, occurred_at_ms, project_id, source_id, event_type, envelope, ingest_channel, observer_root)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $2)",
     )
     .bind(user)
     .bind(device)
@@ -95,6 +128,7 @@ pub(crate) async fn store(
     .bind(env.source_id.as_str())
     .bind(&env.event_type)
     .bind(serde_json::to_value(env).expect("envelopes serialize"))
+    .bind(channel.code())
     .execute(&mut **tx)
     .await?;
     Ok(if known.is_empty() {
@@ -122,6 +156,7 @@ pub async fn batch(
     let now = chrono::Utc::now().timestamp_millis();
     let tolerance = state.config.policy.evidence.clock_tolerance_ms;
     let mut tx = state.db.begin().await?;
+    lock_device(&mut tx, caller.user, device).await?;
     let owned: BTreeSet<Uuid> = sqlx::query_scalar("SELECT id FROM projects WHERE user_id = $1")
         .bind(caller.user)
         .fetch_all(&mut *tx)
@@ -159,7 +194,7 @@ pub async fn batch(
             results.push(reject(problem));
             continue;
         }
-        let status = match store(&mut tx, caller.user, device, &event).await? {
+        let status = match store(&mut tx, caller.user, device, &event, Channel::DeviceKey).await? {
             Stored::New => Outcome::Accepted,
             Stored::Conflict => Outcome::Conflict,
             Stored::Duplicate => Outcome::Duplicate,

@@ -221,6 +221,7 @@ async fn accept(
         .bind(key.user.to_string())
         .execute(&mut *tx)
         .await?;
+    ingest::lock_device(&mut tx, key.user, key.device).await?;
     let mut fates = Vec::with_capacity(heartbeats.len());
     let mut stored = false;
     for value in heartbeats {
@@ -287,7 +288,16 @@ async fn accept(
             }
         };
         let id = event.envelope.event_id;
-        if ingest::store(&mut tx, key.user, key.device, &event).await? == ingest::Stored::New {
+        if ingest::store(
+            &mut tx,
+            key.user,
+            key.device,
+            &event,
+            ingest::Channel::WakatimeCompat,
+        )
+        .await?
+            == ingest::Stored::New
+        {
             stored = true;
         }
         fates.push(Fate::Stored(id));
