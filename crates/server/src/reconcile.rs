@@ -130,11 +130,12 @@ pub async fn recompute(
             .await?;
     let events: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>()?;
     let cutoff = chrono::Utc::now().timestamp_millis();
+    let inputs = tandem_engine::input_digest(&events, cutoff);
     let boundary = retention::boundary(tx, user).await?;
     for policy in policies(state) {
         let ledger = compute(&events, &policy, cutoff);
         let published = ledger.policy_id == state.config.policy.id;
-        publish(tx, user, &ledger, boundary, published).await?;
+        publish(tx, user, &ledger, boundary, published, &inputs).await?;
     }
     Ok(())
 }
@@ -146,6 +147,7 @@ async fn publish(
     ledger: &Ledger,
     boundary: i64,
     announce: bool,
+    inputs: &str,
 ) -> anyhow::Result<()> {
     let kind = |k: Kind| {
         serde_json::to_value(k)
@@ -199,10 +201,13 @@ async fn publish(
     if let Some(row) = &current {
         if row.get::<Vec<u8>, _>("content_digest") == content {
             sqlx::query(
-                "UPDATE current_ledgers SET as_of = now() WHERE user_id = $1 AND policy_id = $2",
+                "UPDATE current_ledgers SET as_of = now(), input_digest = $3, input_cutoff_ms = $4
+                 WHERE user_id = $1 AND policy_id = $2",
             )
             .bind(user)
             .bind(&ledger.policy_id)
+            .bind(inputs)
+            .bind(ledger.cutoff_ms)
             .execute(&mut **tx)
             .await?;
             return Ok(());
@@ -245,8 +250,8 @@ async fn publish(
     .fetch_one(&mut **tx)
     .await?;
     sqlx::query(
-        "INSERT INTO ledgers (user_id, policy_id, revision, policy_digest, engine_version, content_digest, ledger_digest, cutoff_ms, detail)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "INSERT INTO ledgers (user_id, policy_id, revision, policy_digest, engine_version, content_digest, ledger_digest, cutoff_ms, detail, input_digest)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(user)
     .bind(&ledger.policy_id)
@@ -257,6 +262,7 @@ async fn publish(
     .bind(&ledger.digest)
     .bind(ledger.cutoff_ms)
     .bind(detail)
+    .bind(inputs)
     .execute(&mut **tx)
     .await?;
     sqlx::query(
@@ -275,12 +281,15 @@ async fn publish(
     .execute(&mut **tx)
     .await?;
     sqlx::query(
-        "INSERT INTO current_ledgers (user_id, policy_id, revision) VALUES ($1, $2, $3)
-         ON CONFLICT (user_id, policy_id) DO UPDATE SET revision = excluded.revision, as_of = now()",
+        "INSERT INTO current_ledgers (user_id, policy_id, revision, input_digest, input_cutoff_ms) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (user_id, policy_id) DO UPDATE SET revision = excluded.revision, as_of = now(),
+         input_digest = excluded.input_digest, input_cutoff_ms = excluded.input_cutoff_ms",
     )
     .bind(user)
     .bind(&ledger.policy_id)
     .bind(revision)
+    .bind(inputs)
+    .bind(ledger.cutoff_ms)
     .execute(&mut **tx)
     .await?;
     if announce {
