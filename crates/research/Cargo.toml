@@ -1,0 +1,18 @@
+[package]
+name = "tandem-research"
+description = "Bounded, synthetic-only experiments against Tandem's accounting engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tandem-events.workspace = true
+tandem-engine.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+tempfile = "3"

@@ -2974,6 +2974,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tandem-research"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tandem-engine",
+ "tandem-events",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "tandem-server"
 version = "0.1.0"
 dependencies = [
