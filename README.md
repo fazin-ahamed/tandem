@@ -209,6 +209,7 @@ The [roadmap](ROADMAP.md) lists two of four phases as built, with a tested path 
 | [Host it yourself](deploy/README.md) | One command on Google Cloud Run, or on any server with Docker |
 | [Account sync, review and hosting](docs/self-hosting.md) | Running the service, review and appeals, HTTPS and restores |
 | [Development](docs/development.md) | Tests, builds, benchmarks and packaging |
+| [Privacy](PRIVACY.md) and [security policy](SECURITY.md) | What v3 collects and keeps, who can see it, and how to report a vulnerability |
 | [Plan](Tandem_Plan.md), [roadmap](ROADMAP.md), [to-do](TODO.md) | Design decisions and open work |
 
 <details>

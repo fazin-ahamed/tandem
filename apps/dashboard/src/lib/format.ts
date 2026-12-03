@@ -57,6 +57,7 @@ const SOURCES: Record<string, string> = {
   amp: 'Amp',
   vscode: 'VS Code',
   wakatime: 'WakaTime editors',
+  recorder: 'Tandem recorder',
 };
 
 export const sourceName = (id: string) => SOURCES[id] ?? id;

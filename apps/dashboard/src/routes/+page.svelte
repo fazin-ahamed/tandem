@@ -4,6 +4,7 @@
   import { createQuery } from '@tanstack/svelte-query';
   import { ChevronRight, Code, KeyRound, ShieldCheck } from '@lucide/svelte';
   import { api, unwrap } from '#lib/api/client.ts';
+  import Breakdown from '#lib/components/Breakdown.svelte';
   import ProblemLoops from '#lib/components/ProblemLoops.svelte';
   import ProjectGrid from '#lib/components/ProjectGrid.svelte';
   import WeekChart from '#lib/components/WeekChart.svelte';
@@ -155,6 +156,8 @@
     {:else if problems.error}
       <Problem error={problems.error} retry={() => problems.refetch()} />
     {/if}
+
+    <Breakdown {dates} {selected} />
   </div>
 
   <aside class="col-side">

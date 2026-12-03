@@ -10,6 +10,8 @@ export const keys = {
   apps: ['apps'] as const,
   methods: ['methods'] as const,
   leaderboard: ['leaderboard'] as const,
+  integrations: ['integrations'] as const,
+  accessLog: ['access-log'] as const,
 };
 
 export const me = () => ({ queryKey: keys.me, queryFn: () => unwrap(api.GET('/api/v1/me')) });

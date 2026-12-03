@@ -4,6 +4,8 @@
 
 One command puts the landing page and the account service online. Google Cloud Run is the main way. Any Linux server with Docker also works.
 
+For the Rust service, see the [Tandem v3 Cloud Run guide](cloudrun-v3/README.md).
+
 > [!IMPORTANT]
 > Tandem is a pilot. Use synthetic accounts and activity until its data policy, age and privacy safeguards, capacity and reviewer procedures are approved.
 

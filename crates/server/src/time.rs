@@ -105,6 +105,10 @@ pub async fn current(
     reconcile::ensure_ledger(state, user)
         .await
         .map_err(internal)?;
+    // A pinned revision is read as it was.
+    if state.config.recompute_on_read && revision.is_none() {
+        reconcile::catch_up(state, user).await.map_err(internal)?;
+    }
     let row = sqlx::query(
         "SELECT l.policy_id, l.policy_digest, l.revision, l.detail, coalesce(c.as_of, l.created_at) AS as_of
          FROM ledgers l LEFT JOIN current_ledgers c ON (c.user_id, c.policy_id, c.revision) = (l.user_id, l.policy_id, l.revision)
@@ -240,6 +244,8 @@ pub async fn owned_project(
     Ok(())
 }
 
+/// Records that an app read something of the member's. Only app reads are logged: the member's own reads aren't.
+/// The app's name is stored with the entry, so the log still names the app after its grant or app is removed.
 pub async fn log_access(
     state: &AppState,
     caller: &Caller,
@@ -247,13 +253,16 @@ pub async fn log_access(
     project: Option<Uuid>,
 ) -> Result<()> {
     if let Some(grant) = caller.grant() {
-        sqlx::query("INSERT INTO access_log (user_id, grant_id, action, project_id) VALUES ($1, $2, $3, $4)")
-            .bind(caller.user)
-            .bind(grant)
-            .bind(action)
-            .bind(project)
-            .execute(&state.db)
-            .await?;
+        sqlx::query(
+            "INSERT INTO access_log (user_id, grant_id, app_name, action, project_id)
+             VALUES ($1, $2, (SELECT a.name FROM grants g JOIN oauth_apps a ON a.id = g.app_id WHERE g.id = $2), $3, $4)",
+        )
+        .bind(caller.user)
+        .bind(grant)
+        .bind(action)
+        .bind(project)
+        .execute(&state.db)
+        .await?;
     }
     Ok(())
 }
@@ -361,6 +370,7 @@ pub async fn project_days(
     owned_project(&state, &caller, user, id).await?;
     let ledger = current(&state, user, &state.config.policy.id, None).await?;
     let days = daily(&state, user, &ledger, &[id], window.span()?).await?;
+    log_access(&state, &caller, "days.read", Some(id)).await?;
     Ok(Json(Days {
         policy_id: ledger.policy_id,
         revision: format!("rev_{}", ledger.revision),
@@ -380,6 +390,7 @@ pub async fn all_days(
     let visible = visible_projects(&state, &caller, user).await?;
     let ledger = current(&state, user, &state.config.policy.id, None).await?;
     let days = daily(&state, user, &ledger, &visible, window.span()?).await?;
+    log_access(&state, &caller, "days.read", None).await?;
     Ok(Json(Days {
         policy_id: ledger.policy_id,
         revision: format!("rev_{}", ledger.revision),
@@ -674,6 +685,14 @@ pub async fn create_measurement(
                     "That key was used for a different request.",
                 ));
             }
+            // The same figure is handed over again, so it's a read like any other.
+            log_access(
+                &state,
+                &caller,
+                "measurement.create",
+                Some(request.project_id),
+            )
+            .await?;
             return Ok((
                 StatusCode::CREATED,
                 Json(read_measurement(&state, &caller, user, row.get("id")).await?),
@@ -775,7 +794,15 @@ pub async fn get_measurement(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Measurement>> {
     let user = caller.reader("time:read")?;
-    Ok(Json(read_measurement(&state, &caller, user, id).await?))
+    let measurement = read_measurement(&state, &caller, user, id).await?;
+    log_access(
+        &state,
+        &caller,
+        "measurement.read",
+        measurement.result.project_id,
+    )
+    .await?;
+    Ok(Json(measurement))
 }
 
 #[utoipa::path(get, path = "/api/v1/measurements/{id}/evidence", tag = "measurements", params(("id" = Uuid, Path)),

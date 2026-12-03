@@ -2,10 +2,13 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
+  import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap, type Schemas } from '#lib/api/client.ts';
+  import { readLabel } from '#lib/access.ts';
   import { hackClubError, verificationLabel } from '#lib/hackclub.ts';
-  import { monthDay, when } from '#lib/format.ts';
+  import { sourceLines, statusBadge } from '#lib/integrations.ts';
+  import { monthDay, sourceName, when } from '#lib/format.ts';
+  import { needsRecentSignIn, signInAgain } from '#lib/recent.ts';
   import { keys, me as meQuery, methods as methodsQuery } from '#lib/queries.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
@@ -19,6 +22,13 @@
   const devices = createQuery(() => ({ queryKey: keys.devices, queryFn: () => unwrap(api.GET('/api/v1/devices')) }));
   const grants = createQuery(() => ({ queryKey: keys.grants, queryFn: () => unwrap(api.GET('/api/v1/grants')) }));
   const methods = createQuery(methodsQuery);
+  const health = createQuery(() => ({ queryKey: keys.integrations, queryFn: () => unwrap(api.GET('/api/v1/integrations')) }));
+  const reads = createInfiniteQuery(() => ({
+    queryKey: keys.accessLog,
+    queryFn: ({ pageParam }) => unwrap(api.GET('/api/v1/access-log', { params: { query: { before: pageParam } } })),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => last.next ?? undefined,
+  }));
 
   // Back from connecting Hack Club: say so once, then drop the parameter.
   $effect(() => {
@@ -28,6 +38,14 @@
     }
   });
   const linkFailure = $derived(hackClubError(page.url.searchParams.get('error')));
+
+  // Back from signing in again to delete: open the dialog once, then drop the parameter.
+  $effect(() => {
+    if (page.url.searchParams.get('delete') === '1') {
+      deleting = true;
+      goto('/settings', { replaceState: true });
+    }
+  });
 
   const profile = createMutation(() => ({
     mutationFn: (body: Schemas['ProfileSettings']) => unwrap(api.PATCH('/api/v1/me', { body })),
@@ -106,6 +124,14 @@
       goto('/login', { replaceState: true });
     },
   }));
+  const download = createMutation(() => ({
+    mutationFn: async () => {
+      const file = await unwrap(api.GET('/api/v1/export', { parseAs: 'blob' }));
+      const url = URL.createObjectURL(file);
+      Object.assign(document.createElement('a'), { href: url, download: 'tandem-export.json' }).click();
+      URL.revokeObjectURL(url);
+    },
+  }));
   const signOut = createMutation(() => ({
     mutationFn: () => unwrap(api.POST('/api/v1/auth/logout')),
     onSuccess: () => {
@@ -116,6 +142,13 @@
 </script>
 
 <svelte:head><title>Settings · Tandem</title></svelte:head>
+
+{#snippet signAgain(next: string)}
+  <div class="notice" role="alert">
+    <p>For your safety, sign in again first. This needs a sign-in from the last 10 minutes.</p>
+    <a class="pill pill--small" href={signInAgain(next)}>Sign in again with Hack Club</a>
+  </div>
+{/snippet}
 
 <main class="page" id="main">
   <div class="title-row">
@@ -161,7 +194,7 @@
         <div class="actions" style="justify-content: flex-start">
           <button type="button" class="pill pill--danger" disabled={unlink.isPending} onclick={() => unlink.mutate()}>Disconnect Hack Club</button>
         </div>
-        <Problem error={unlink.error} />
+        {#if needsRecentSignIn(unlink.error)}{@render signAgain('/settings#hackclub')}{:else}<Problem error={unlink.error} />{/if}
       {:else}
         <p>Connect your Hack Club account to sign in with it. Tandem keeps only the account’s ID and its verification status.</p>
         <div class="actions" style="justify-content: flex-start">
@@ -234,6 +267,32 @@
     {/if}
   </section>
 
+  <section class="card panel" id="sources" aria-labelledby="sources-title">
+    <h2 id="sources-title">Source health</h2>
+    <p>What each device and source last reported, and what it couldn’t see. “Not reported” means the source has never said what it covers, so it isn’t shown as working.</p>
+    <Problem error={health.error} retry={() => health.refetch()} />
+    {#if health.data}
+      <ul class="rows">
+        {#each health.data as device (device.id)}
+          <li>
+            <span><b>{device.label}</b><small>{device.kind === 'editor_key' ? 'Editor key' : device.os ? `${device.os} computer` : 'Computer'} · {device.last_reported_at ? `last reported ${when(device.last_reported_at)}` : 'nothing reported yet'}</small></span>
+          </li>
+          {#each device.sources as source (source.source_id)}
+            {@const badge = statusBadge(source.status)}
+            <li>
+              <span><b>{sourceName(source.source_id)}</b>{#each sourceLines(source) as line, i (i)}<small>{line}</small>{/each}<small>Last reported {when(source.last_reported_at)}</small></span>
+              <span class="badge {badge.tone}">{badge.label}</span>
+            </li>
+          {/each}
+        {:else}
+          <li><span>Nothing has reported yet. Connect an editor or set up the recorder above.</span></li>
+        {/each}
+      </ul>
+    {:else if !health.error}
+      <Skeleton height="3rem" />
+    {/if}
+  </section>
+
   <section class="card panel" id="apps" aria-labelledby="apps-title">
     <h2 id="apps-title">Apps with access</h2>
     <p>Programs read your hours only after you allow them, and only what you allowed.</p>
@@ -254,13 +313,39 @@
     {/if}
   </section>
 
+  <section class="card panel" id="access" aria-labelledby="access-title">
+    <h2 id="access-title">Access log</h2>
+    <p>Every read by an app you allowed, newest first: which app, what it read and when. It names no content, and is kept for 90 days.</p>
+    <Problem error={reads.error} retry={() => reads.refetch()} />
+    {#if reads.data}
+      <ul class="rows">
+        {#each reads.data.pages.flatMap((page) => page.reads) as read (read.id)}
+          <li>
+            <span><b>{read.app_name ?? 'An app (name not kept)'}</b><small>{readLabel(read.action)}{read.project_name ? ` · ${read.project_name}` : ''}</small></span>
+            <time datetime={read.at}>{when(read.at)}</time>
+          </li>
+        {:else}
+          <li><span>No app has read your data.</span></li>
+        {/each}
+      </ul>
+      {#if reads.hasNextPage}
+        <div class="actions" style="justify-content: flex-start">
+          <button type="button" class="pill" disabled={reads.isFetchingNextPage} onclick={() => reads.fetchNextPage()}>Show older reads</button>
+        </div>
+      {/if}
+    {:else if !reads.error}
+      <Skeleton height="3rem" />
+    {/if}
+  </section>
+
   <section class="card panel" id="data" aria-labelledby="data-title">
     <h2 id="data-title">Your data</h2>
     <p>Download everything Tandem holds about you, or delete your account and all of it.</p>
     <div class="actions" style="justify-content: flex-start">
-      <a class="pill" href="/api/v1/export" download="tandem-export.json">Download my data</a>
+      <button type="button" class="pill" disabled={download.isPending} onclick={() => download.mutate()}>Download my data</button>
       <button type="button" class="pill pill--danger" onclick={() => ((confirm = ''), remove.reset(), (deleting = true))}>Delete account</button>
     </div>
+    {#if needsRecentSignIn(download.error)}{@render signAgain('/settings')}{:else}<Problem error={download.error} />{/if}
   </section>
 </main>
 
@@ -281,7 +366,7 @@
     }}
   >
     <label class="field"><span>Type <span class="code">{member.data?.handle}</span> to confirm</span><input class="input" bind:value={confirm} autocomplete="off" spellcheck="false" /></label>
-    <Problem error={remove.error} />
+    {#if needsRecentSignIn(remove.error)}{@render signAgain('/settings?delete=1')}{:else}<Problem error={remove.error} />{/if}
     <div class="actions">
       <button type="button" class="pill" onclick={() => (deleting = false)}>Cancel</button>
       <button type="submit" class="pill pill--danger" disabled={confirm !== member.data?.handle || remove.isPending}>Delete everything</button>

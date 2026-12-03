@@ -94,12 +94,62 @@
         ]
       }
     },
+    "/api/v1/access-log": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "operationId": "access_log",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the previous page. Leave out for the newest reads.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessLog"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "limit is 1 to 100."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/account": {
       "delete": {
         "tags": [
           "account"
         ],
-        "summary": "Removes the member and everything linked to them at once. Sessions, device keys, grants and measurements go too.",
+        "summary": "Removes the member and everything linked to them at once. Sessions, device keys, grants and measurements go too.\nRequires the handle. With Hack Club linked and enabled, also needs a sign-in from the last 10 minutes.",
         "operationId": "delete_account",
         "requestBody": {
           "content": {
@@ -114,6 +164,9 @@
         "responses": {
           "204": {
             "description": ""
+          },
+          "403": {
+            "description": "recent_sign_in_required: sign in again, then delete."
           }
         },
         "security": [
@@ -301,11 +354,14 @@
         "tags": [
           "account"
         ],
-        "summary": "Disconnects Hack Club from the member. The account stays, and signing in then needs an invite code.",
+        "summary": "Disconnects Hack Club from the member. The account stays, and signing in then needs an invite code.\nWhen Hack Club sign-in is enabled, needs a sign-in from the last 10 minutes.",
         "operationId": "unlink",
         "responses": {
           "204": {
             "description": ""
+          },
+          "403": {
+            "description": "recent_sign_in_required: sign in again, then disconnect."
           },
           "404": {
             "description": ""
@@ -387,6 +443,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "reauth",
+            "in": "query",
+            "description": "Confirm the signed-in member again before a sensitive action. Hack Club must ask for a login (prompt=login), and\nonly the Hack Club account already linked to this member can finish it. The session it gives is fresh.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -461,6 +526,53 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/breakdown": {
+      "get": {
+        "tags": [
+          "hours"
+        ],
+        "operationId": "breakdown",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "RFC 3339, included.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "RFC 3339, excluded.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Breakdown"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/v1/days": {
@@ -750,7 +862,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Everything Tandem holds about the member, as JSON.",
+        "summary": "Everything Tandem holds about the member, as JSON. With Hack Club linked and enabled, needs a sign-in from the last 10 minutes.",
         "operationId": "export",
         "responses": {
           "200": {
@@ -762,6 +874,9 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "recent_sign_in_required: sign in again, then download."
           }
         },
         "security": [
@@ -820,6 +935,34 @@
         "responses": {
           "204": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/integrations": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "operationId": "integrations",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceHealth"
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2040,6 +2183,49 @@
   },
   "components": {
     "schemas": {
+      "AccessLog": {
+        "type": "object",
+        "required": [
+          "reads"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Pass as `before` to get the next, older page. Null on the last page."
+          },
+          "reads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Read"
+            }
+          }
+        }
+      },
+      "Agent": {
+        "type": "object",
+        "required": [
+          "total_seconds",
+          "dimensions"
+        ],
+        "properties": {
+          "dimensions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Dimension"
+            },
+            "description": "harness, model and os. Each adds up to `total_seconds`."
+          },
+          "total_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Agent runtime, overlapping runs counted once. It overlaps your counted time, so never add the two."
+          }
+        }
+      },
       "Analytics": {
         "type": "object",
         "required": [
@@ -2168,6 +2354,49 @@
           },
           "period": {
             "$ref": "#/components/schemas/Period"
+          }
+        }
+      },
+      "Breakdown": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "policy_id",
+          "revision",
+          "counted",
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/Agent"
+          },
+          "counted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Dimension"
+            },
+            "description": "editor, language and os. Each adds up to `total_seconds`, and is empty when that is null."
+          },
+          "from": {
+            "type": "string"
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "total_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Counted time in the range, the figure `GET /api/v1/time` gives. Null when there are no usable records."
           }
         }
       },
@@ -2428,6 +2657,68 @@
           }
         }
       },
+      "DeviceHealth": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "kind",
+          "sources"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`editor_key` for a WakaTime key, `computer` for the recorder."
+          },
+          "label": {
+            "type": "string"
+          },
+          "last_reported_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The newest report from any of its sources. Null when nothing was ever received."
+          },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The operating system the computer reported when paired, such as `linux`. Null when it didn't say."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceHealth"
+            }
+          }
+        }
+      },
+      "Dimension": {
+        "type": "object",
+        "required": [
+          "name",
+          "parts"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "editor, language, os, harness or model."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Part"
+            },
+            "description": "Largest first. Reported values come before not reported, which come before detail expired."
+          }
+        }
+      },
       "Entry": {
         "type": "object",
         "required": [
@@ -2507,6 +2798,30 @@
           },
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "Gap": {
+        "type": "object",
+        "required": [
+          "at",
+          "code"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "`dropped-age` (too old to send), `dropped-size` (over the size limit) or another code the recorder sent."
+          },
+          "gap_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The time the dropped events covered, when the recorder said."
           }
         }
       },
@@ -2931,6 +3246,30 @@
         },
         "additionalProperties": false
       },
+      "Part": {
+        "type": "object",
+        "required": [
+          "state",
+          "seconds"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`reported`, `not_reported` or `detail_expired`."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reported value. Null unless `state` is `reported`."
+          }
+        }
+      },
       "Period": {
         "type": "string",
         "enum": [
@@ -3210,6 +3549,48 @@
           "unclear"
         ]
       },
+      "Read": {
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read, analytics.read,\nmeasurement.create or measurement.read."
+          },
+          "app_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app's name when it read. Kept after its access is revoked or the app is deleted. Null for older reads."
+          },
+          "at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "project_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project's name, while the project exists."
+          }
+        }
+      },
       "ReasonCount": {
         "type": "object",
         "required": [
@@ -3364,6 +3745,30 @@
           }
         }
       },
+      "ScreenLock": {
+        "type": "object",
+        "required": [
+          "state",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "gap_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long locks went unseen, when the recorder said."
+          },
+          "state": {
+            "type": "string",
+            "description": "`working`, `unconfirmed` (no lock has been seen yet, so locked time may count) or `unavailable` (the desktop's\nlock state couldn't be read)."
+          }
+        }
+      },
       "Source": {
         "type": "object",
         "required": [
@@ -3376,6 +3781,51 @@
           },
           "source_id": {
             "type": "string"
+          }
+        }
+      },
+      "SourceHealth": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "last_reported_at",
+          "status",
+          "coverage_reported",
+          "problems"
+        ],
+        "properties": {
+          "coverage_reported": {
+            "type": "boolean",
+            "description": "False when this source has never sent a coverage report."
+          },
+          "last_reported_at": {
+            "type": "string",
+            "description": "When the server last received something from this source on this device."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Gap"
+            },
+            "description": "Coverage problems still kept, newest first."
+          },
+          "screen_lock": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScreenLock",
+                "description": "The screen lock detection the recorder reported last. Null when no report is kept."
+              }
+            ]
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`ok`, `problem`, or `unknown`. Unknown when no coverage report says what the source can see: it is never shown as\nhealthy. The recorder's coverage is judged by its screen lock report."
           }
         }
       },

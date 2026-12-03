@@ -53,6 +53,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["access_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account": {
         parameters: {
             query?: never;
@@ -63,7 +79,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Removes the member and everything linked to them at once. Sessions, device keys, grants and measurements go too. */
+        /**
+         * Removes the member and everything linked to them at once. Sessions, device keys, grants and measurements go too.
+         *     Requires the handle. With Hack Club linked and enabled, also needs a sign-in from the last 10 minutes.
+         */
         delete: operations["delete_account"];
         options?: never;
         head?: never;
@@ -128,7 +147,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Disconnects Hack Club from the member. The account stays, and signing in then needs an invite code. */
+        /**
+         * Disconnects Hack Club from the member. The account stays, and signing in then needs an invite code.
+         *     When Hack Club sign-in is enabled, needs a sign-in from the last 10 minutes.
+         */
         delete: operations["unlink"];
         options?: never;
         head?: never;
@@ -209,6 +231,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["methods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/breakdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["breakdown"];
         put?: never;
         post?: never;
         delete?: never;
@@ -358,7 +396,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Everything Tandem holds about the member, as JSON. */
+        /** Everything Tandem holds about the member, as JSON. With Hack Club linked and enabled, needs a sign-in from the last 10 minutes. */
         get: operations["export"];
         put?: never;
         post?: never;
@@ -396,6 +434,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["revoke_grant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["integrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -829,6 +883,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccessLog: {
+            /**
+             * Format: int64
+             * @description Pass as `before` to get the next, older page. Null on the last page.
+             */
+            next?: number | null;
+            reads: components["schemas"]["Read"][];
+        };
+        Agent: {
+            /** @description harness, model and os. Each adds up to `total_seconds`. */
+            dimensions: components["schemas"]["Dimension"][];
+            /**
+             * Format: int64
+             * @description Agent runtime, overlapping runs counted once. It overlaps your counted time, so never add the two.
+             */
+            total_seconds: number;
+        };
         Analytics: {
             /**
              * Format: int64
@@ -864,6 +935,20 @@ export interface components {
             entries: components["schemas"]["Entry"][];
             me?: null | components["schemas"]["Standing"];
             period: components["schemas"]["Period"];
+        };
+        Breakdown: {
+            agent: components["schemas"]["Agent"];
+            /** @description editor, language and os. Each adds up to `total_seconds`, and is empty when that is null. */
+            counted: components["schemas"]["Dimension"][];
+            from: string;
+            policy_id: string;
+            revision: string;
+            to: string;
+            /**
+             * Format: int64
+             * @description Counted time in the range, the figure `GET /api/v1/time` gives. Null when there are no usable records.
+             */
+            total_seconds?: number | null;
         };
         BrowserPairing: {
             /** @description base64url of the SHA-256 of the computer's PKCE verifier: 43 characters. */
@@ -940,6 +1025,24 @@ export interface components {
             last_seen_at?: string | null;
             platform: string;
         };
+        DeviceHealth: {
+            /** Format: uuid */
+            id: string;
+            /** @description `editor_key` for a WakaTime key, `computer` for the recorder. */
+            kind: string;
+            label: string;
+            /** @description The newest report from any of its sources. Null when nothing was ever received. */
+            last_reported_at?: string | null;
+            /** @description The operating system the computer reported when paired, such as `linux`. Null when it didn't say. */
+            os?: string | null;
+            sources: components["schemas"]["SourceHealth"][];
+        };
+        Dimension: {
+            /** @description editor, language, os, harness or model. */
+            name: string;
+            /** @description Largest first. Reported values come before not reported, which come before detail expired. */
+            parts: components["schemas"]["Part"][];
+        };
         Entry: {
             handle: string;
             /** @description True when the member made their public profile public, so the handle can link to it. */
@@ -961,6 +1064,16 @@ export interface components {
             reasons: components["schemas"]["ReasonCount"][];
             sources: string[];
             status: string;
+        };
+        Gap: {
+            at: string;
+            /** @description `dropped-age` (too old to send), `dropped-size` (over the size limit) or another code the recorder sent. */
+            code: string;
+            /**
+             * Format: int64
+             * @description The time the dropped events covered, when the recorder said.
+             */
+            gap_seconds?: number | null;
         };
         Grant: {
             app_name: string;
@@ -1075,6 +1188,14 @@ export interface components {
         PairingRequest: {
             label: string;
         };
+        Part: {
+            /** Format: int64 */
+            seconds: number;
+            /** @description `reported`, `not_reported` or `detail_expired`. */
+            state: string;
+            /** @description The reported value. Null unless `state` is `reported`. */
+            value?: string | null;
+        };
         /** @enum {string} */
         Period: "week" | "month";
         ProblemLoop: {
@@ -1178,6 +1299,22 @@ export interface components {
         };
         /** @enum {string} */
         RanBy: "you" | "agent" | "unclear";
+        Read: {
+            /**
+             * @description What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read, analytics.read,
+             *     measurement.create or measurement.read.
+             */
+            action: string;
+            /** @description The app's name when it read. Kept after its access is revoked or the app is deleted. Null for older reads. */
+            app_name?: string | null;
+            at: string;
+            /** Format: int64 */
+            id: number;
+            /** Format: uuid */
+            project_id?: string | null;
+            /** @description The project's name, while the project exists. */
+            project_name?: string | null;
+        };
         ReasonCount: {
             code: string;
             explanation: string;
@@ -1233,9 +1370,37 @@ export interface components {
             description: string;
             scope: string;
         };
+        ScreenLock: {
+            at: string;
+            /**
+             * Format: int64
+             * @description How long locks went unseen, when the recorder said.
+             */
+            gap_seconds?: number | null;
+            /**
+             * @description `working`, `unconfirmed` (no lock has been seen yet, so locked time may count) or `unavailable` (the desktop's
+             *     lock state couldn't be read).
+             */
+            state: string;
+        };
         Source: {
             last_at: string;
             source_id: string;
+        };
+        SourceHealth: {
+            /** @description False when this source has never sent a coverage report. */
+            coverage_reported: boolean;
+            /** @description When the server last received something from this source on this device. */
+            last_reported_at: string;
+            /** @description Coverage problems still kept, newest first. */
+            problems: components["schemas"]["Gap"][];
+            screen_lock?: null | components["schemas"]["ScreenLock"];
+            source_id: string;
+            /**
+             * @description `ok`, `problem`, or `unknown`. Unknown when no coverage report says what the source can see: it is never shown as
+             *     healthy. The recorder's coverage is judged by its screen lock report.
+             */
+            status: string;
         };
         Standing: {
             /**
@@ -1355,6 +1520,37 @@ export interface operations {
             };
         };
     };
+    access_log: {
+        parameters: {
+            query?: {
+                /** @description The `next` of the previous page. Leave out for the newest reads. */
+                before?: number;
+                /** @description 1 to 100. Defaults to 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessLog"];
+                };
+            };
+            /** @description limit is 1 to 100. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     delete_account: {
         parameters: {
             query?: never;
@@ -1369,6 +1565,13 @@ export interface operations {
         };
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description recent_sign_in_required: sign in again, then delete. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1498,6 +1701,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description recent_sign_in_required: sign in again, then disconnect. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1543,6 +1753,11 @@ export interface operations {
                 next?: string;
                 /** @description Connect Hack Club to the member signed in on this browser, instead of signing in. */
                 link?: boolean;
+                /**
+                 * @description Confirm the signed-in member again before a sensitive action. Hack Club must ask for a login (prompt=login), and
+                 *     only the Hack Club account already linked to this member can finish it. The session it gives is fresh.
+                 */
+                reauth?: boolean;
             };
             header?: never;
             path?: never;
@@ -1626,6 +1841,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Methods"];
+                };
+            };
+        };
+    };
+    breakdown: {
+        parameters: {
+            query: {
+                /** @description RFC 3339, included. */
+                from: string;
+                /** @description RFC 3339, excluded. */
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Breakdown"];
                 };
             };
         };
@@ -1824,6 +2063,13 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
+            /** @description recent_sign_in_required: sign in again, then download. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     grants: {
@@ -1861,6 +2107,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    integrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceHealth"][];
+                };
             };
         };
     };

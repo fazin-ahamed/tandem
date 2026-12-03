@@ -324,7 +324,7 @@ impl Harness {
         assert_eq!(param("response_type"), "code");
         assert_eq!(param("client_id"), CLIENT_ID);
         assert_eq!(param("redirect_uri"), REDIRECT);
-        assert_eq!(param("scope"), "openid profile verification_status");
+        assert_eq!(param("scope"), "openid verification_status");
         Attempt {
             state: param("state"),
             nonce: param("nonce"),

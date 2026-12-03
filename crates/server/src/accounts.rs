@@ -84,6 +84,42 @@ pub(crate) async fn start_session(
     Ok(session)
 }
 
+/// Maximum session age for sensitive actions when Hack Club sign-in is linked and enabled.
+pub(crate) const RECENT_MINUTES: i64 = 10;
+
+/// Refuses older browser sessions before export, deletion or unlinking. The dashboard asks the member to sign in again.
+///
+/// It applies only to a member who can sign in again by themselves, with a connected Hack Club account. A member who
+/// signs in with invite codes depends on whoever runs the server for a new one, and must never need that to delete
+/// their account or download their data.
+pub(crate) async fn recent_sign_in(
+    state: &AppState,
+    headers: &HeaderMap,
+    user: Uuid,
+) -> Result<()> {
+    if state.hackclub.is_none() || hackclub::linked(&state.db, user).await?.is_none() {
+        return Ok(());
+    }
+    let fresh: bool = match auth::session_cookie(headers) {
+        Some(session) => sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE digest = $1 AND created_at > now() - $2 * interval '1 minute')",
+        )
+        .bind(auth::digest(session))
+        .bind(RECENT_MINUTES)
+        .fetch_one(&state.db)
+        .await?,
+        None => false,
+    };
+    if fresh {
+        return Ok(());
+    }
+    Err(Problem::new(
+        StatusCode::FORBIDDEN,
+        "recent_sign_in_required",
+        "Sign in again to do this. Your last sign-in is more than 10 minutes old.",
+    ))
+}
+
 pub(crate) fn cookie(state: &AppState, value: &str, max_age: i64) -> String {
     let secure = if state.config.origin.starts_with("https://") {
         "; Secure"
@@ -199,6 +235,7 @@ pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me
         true => hackclub::linked(&state.db, user).await?,
         false => None,
     };
+    time::log_access(&state, &caller, "profile.read", None).await?;
     Ok(Json(Me {
         id: user,
         handle: row.get("handle"),
@@ -527,6 +564,7 @@ pub async fn project(
             .bind(id)
             .fetch_one(&state.db)
             .await?;
+    time::log_access(&state, &caller, "project.read", Some(id)).await?;
     Ok(Json(project_row(&row)))
 }
 
@@ -754,10 +792,16 @@ pub async fn public_profile(
     }))
 }
 
-/// Everything Tandem holds about the member, as JSON.
-#[utoipa::path(get, path = "/api/v1/export", tag = "account", responses((status = 200, body = Object)), security(("session" = [])))]
-pub async fn export(State(state): State<AppState>, caller: Caller) -> Result<Response> {
+/// Everything Tandem holds about the member, as JSON. With Hack Club linked and enabled, needs a sign-in from the last 10 minutes.
+#[utoipa::path(get, path = "/api/v1/export", tag = "account", responses((status = 200, body = Object),
+    (status = 403, description = "recent_sign_in_required: sign in again, then download.")), security(("session" = [])))]
+pub async fn export(
+    State(state): State<AppState>,
+    caller: Caller,
+    headers: HeaderMap,
+) -> Result<Response> {
     let user = caller.member()?;
+    recent_sign_in(&state, &headers, user).await?;
     let one = |sql: &'static str| {
         let db = state.db.clone();
         async move {
@@ -818,13 +862,18 @@ pub(crate) async fn erase(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sql
 }
 
 /// Removes the member and everything linked to them at once. Sessions, device keys, grants and measurements go too.
-#[utoipa::path(delete, path = "/api/v1/account", tag = "account", request_body = DeleteAccount, responses((status = 204)), security(("session" = [])))]
+/// Requires the handle. With Hack Club linked and enabled, also needs a sign-in from the last 10 minutes.
+#[utoipa::path(delete, path = "/api/v1/account", tag = "account", request_body = DeleteAccount,
+    responses((status = 204), (status = 403, description = "recent_sign_in_required: sign in again, then delete.")),
+    security(("session" = [])))]
 pub async fn delete_account(
     State(state): State<AppState>,
     caller: Caller,
+    headers: HeaderMap,
     Json(request): Json<DeleteAccount>,
 ) -> Result<Response> {
     let user = caller.member()?;
+    recent_sign_in(&state, &headers, user).await?;
     let handle: String = sqlx::query_scalar("SELECT handle FROM users WHERE id = $1")
         .bind(user)
         .fetch_one(&state.db)

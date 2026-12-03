@@ -2,12 +2,16 @@
 //! Tandem's API server (PRD v3 section 16). It has no submissions, reviewers or approvals: programs read hours
 //! through OAuth and keep their own workflows.
 
+pub mod access_log;
 pub mod accounts;
 pub mod auth;
+pub mod breakdown;
 pub mod compat;
 pub mod error;
+pub mod gcs;
 pub mod hackclub;
 pub mod ingest;
+pub mod integrations;
 pub mod journal;
 pub mod leaderboard;
 pub mod limits;
@@ -49,6 +53,9 @@ pub struct Config {
     pub client_address: limits::ClientAddress,
     /// Lets webhooks reach this computer over plain http. For tests only; the command line never sets it.
     pub webhooks_allow_local: bool,
+    /// For a server without its own worker, such as one that sleeps between requests: a read recalculates what the
+    /// member has waiting, and new uploads tell open dashboards to read again.
+    pub recompute_on_read: bool,
     /// The built dashboard to serve beside the API, so both share one origin.
     pub dashboard: Option<std::path::PathBuf>,
     /// Sign in with Hack Club. None turns its routes off.
@@ -80,6 +87,7 @@ impl Config {
             limits: limits::Limits::default(),
             client_address: limits::ClientAddress::Peer,
             webhooks_allow_local: false,
+            recompute_on_read: false,
             dashboard: None,
             hackclub: None,
         })
@@ -164,6 +172,9 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(time::create_measurement))
         .routes(routes!(time::get_measurement))
         .routes(routes!(time::measurement_evidence))
+        .routes(routes!(breakdown::breakdown))
+        .routes(routes!(access_log::access_log))
+        .routes(routes!(integrations::integrations))
         .routes(routes!(oauth::apps, oauth::create_app))
         .routes(routes!(oauth::delete_app))
         .routes(routes!(oauth::consent, oauth::decide))

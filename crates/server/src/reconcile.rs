@@ -11,7 +11,7 @@ use tandem_events::Event;
 use uuid::Uuid;
 
 /// How long after new input before recomputing, so a burst of batches costs one run.
-pub const DEBOUNCE: Duration = Duration::from_secs(3);
+const DEBOUNCE: Duration = Duration::from_secs(3);
 
 /// The published policy, then shadow policies that only their owner may see.
 pub fn policies(state: &AppState) -> Vec<Policy> {
@@ -19,18 +19,22 @@ pub fn policies(state: &AppState) -> Vec<Policy> {
 }
 
 pub async fn mark_dirty(
+    state: &AppState,
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
-    delay: Duration,
 ) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO dirty_users (user_id, due_at) VALUES ($1, now() + $2 * interval '1 millisecond')
          ON CONFLICT (user_id) DO UPDATE SET seq = dirty_users.seq + 1",
     )
     .bind(user)
-    .bind(delay.as_millis() as i64)
+    .bind(DEBOUNCE.as_millis() as i64)
     .execute(&mut **tx)
     .await?;
+    if state.config.recompute_on_read {
+        // Ask open dashboards to fetch the pending update without waiting for a worker.
+        notify_revision(tx, user).await?;
+    }
     Ok(())
 }
 
@@ -48,6 +52,32 @@ pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
     };
     let user: Uuid = row.get("user_id");
     let seq: i64 = row.get("seq");
+    finish(state, tx, user, seq).await?;
+    Ok(true)
+}
+
+/// Recalculates one member now if they have input waiting, without the debounce. Another process already doing it
+/// holds the row, and then this read shows the figures as they were.
+pub async fn catch_up(state: &AppState, user: Uuid) -> anyhow::Result<()> {
+    let mut tx = state.db.begin().await?;
+    let seq: Option<i64> =
+        sqlx::query_scalar("SELECT seq FROM dirty_users WHERE user_id = $1 FOR UPDATE SKIP LOCKED")
+            .bind(user)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some(seq) = seq {
+        finish(state, tx, user, seq).await?;
+    }
+    Ok(())
+}
+
+/// Recomputes a member whose queue row `tx` holds, clears the row and tells open dashboards.
+async fn finish(
+    state: &AppState,
+    mut tx: Transaction<'_, Postgres>,
+    user: Uuid,
+    seq: i64,
+) -> anyhow::Result<()> {
     recompute(state, &mut tx, user).await?;
     // Input that arrived meanwhile bumped seq, so its work stays queued.
     sqlx::query("DELETE FROM dirty_users WHERE user_id = $1 AND seq = $2")
@@ -55,12 +85,17 @@ pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
         .bind(seq)
         .execute(&mut *tx)
         .await?;
+    notify_revision(&mut tx, user).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn notify_revision(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_notify('tandem_revision', $1)")
         .bind(user.to_string())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    tx.commit().await?;
-    Ok(true)
+    Ok(())
 }
 
 /// The first read of a member who has no ledger yet computes one at once.

@@ -87,10 +87,26 @@ The PRD leaves these open or marks them experimental. Each is one line in a poli
 16 tests run against PostgreSQL 17 (A43, A46, A50-A53, A57, A60, A74, cross-account checks, WakaTime, retention, webhooks to a real receiver, problem loops, and static serving), plus unit tests for the limiter, address checks and retention boundary. All pass. In a smoke test with the built server and a separate worker, an uploaded event reached the live stream in 3.5 s.
 
 **Not built yet in stage 2:**
-- Auditor evidence requests and the integrations health route.
+- Auditor evidence requests.
 - The rest of the Hackatime read API; only today's status bar is served.
 - A Scalar docs page (the OpenAPI document itself is served), Cloud Run files for the new server (its deletion journal needs a storage adapter there), load tests.
 - Credit is copied into each new revision; store it in per-day chunks (PRD section 15) before long histories make that slow.
+
+### Added after the first stage 2 pass
+
+- **Personal breakdown** (`GET /api/v1/breakdown?from&to`, signed-in member only). Counted time by editor, language and operating system, and agent runtime by harness, model and operating system. Counted parts add up to `GET /api/v1/time` for the same range, and agent runtime is never added to it. Editor and language come from editor heartbeats (the recorder's WakaTime endpoint and the WakaTime route). The operating system is the platform the computer reported when paired (`linux` from `linux-x86_64`). Editor keys report none, and the WakaTime user agent's OS isn't read. The heartbeat `os` field exists in the event format, but nothing sends it.
+  - A counted moment takes the value its project's last editor heartbeat reported inside the same credited span. Before the first such heartbeat, or after one with no value for that dimension, it is `not_reported`. Two devices that disagree at one instant cancel out: that moment is `not_reported`.
+  - Moments before the raw-event boundary (the ledger's `frozen_before_ms`) are `detail_expired`. Their credit stays, their detail doesn't, and nothing is guessed. Agent runs survive retention because they're kept in the ledger.
+  - An agent moment goes to the run that started first, ties by device and run ID, so overlapping runs count once, as project analytics count them. Editor and language aren't sent for agent runs, so they aren't broken down.
+- **Access log** (`GET /api/v1/access-log`, newest first, `before` cursor). Each app read is logged with the app's name, which stays after the grant is revoked or the app is deleted (`access_log.app_name`, migration 0005). Reads that weren't logged before are now: `GET /me`, `GET /projects/{id}`, `GET /days`, `GET /projects/{id}/days`, `GET /measurements/{id}`, and a repeated pin with the same key. Entries hold the kind of read, the project and the app, never content. Kept 90 days.
+- **Source health** (`GET /api/v1/integrations`). Per device and source: when the server last received something, and the recorder's `source.health` reports (screen lock state, dropped data, newest 10 kept). A source with no coverage report has status `unknown`, never `ok`. The recorder is judged by its screen lock report.
+- **Sign in again before a sensitive action.** When Hack Club sign-in is enabled and linked, account deletion, export and Hack Club disconnection require a session less than 10 minutes old. Older sessions receive 403 `recent_sign_in_required`. Migration 0005 backdates existing sessions by their 30-day lifetime. The confirmation route (`/api/v1/auth/hackclub/start?reauth=true`) sends `prompt=login` and issues a new session after the linked identity confirms. Members who use invite codes alone can export and delete with their current session.
+- **Dashboard.** Settings has Source health, an Access log (paged) and the sign-in-again notice. My week has a collapsed Breakdown below the projects, which loads only when opened.
+- **Cloud Run.** The web service uses `serve --no-worker`. Reads of current hours process pending uploads, and new recorder events and WakaTime heartbeats notify open dashboards to refresh. A scheduled worker handles queued ledgers and webhooks in the background. See the [Cloud Run v3 guide](../deploy/cloudrun-v3/README.md).
+
+Integration tests cover the access log, breakdowns, source health, recent sign-in and refresh without a worker. Shared helpers are in `crates/server/tests/common/`.
+
+Hack Club documents `prompt=login`. The live sign-in flow, the new pages at 360 px and the breakdown's performance on a long history still need checks.
 
 ## Stage 3: what exists
 
@@ -144,7 +160,7 @@ Checks:
 Sign-in with Hack Club is off until the server has both a client ID and a client secret. Invite codes keep working either way.
 
 1. In your Hack Club account settings, turn on developer mode. Then open the developer apps page in Hack Club Auth and create an app.
-2. Register the redirect URI `https://<your host>/api/v1/auth/hackclub/callback`, which is `TANDEM_ORIGIN` plus that path. The server sends exactly this value, so the app must list it exactly, scheme included.
+2. Register `TANDEM_ORIGIN` plus `/api/v1/auth/hackclub/callback` as the redirect URI. For the planned Tandem Cloud Run cutover, register `https://app.tandem.fazin.surf/api/v1/auth/hackclub/callback`.
 3. Give the server these settings (`deploy/v3/compose.yaml` passes them through, so set them on the host, never in the file):
 
 | Variable | Value |
@@ -157,7 +173,7 @@ Set both the ID and the secret, or neither. Setting one alone stops the server a
 
 What the server asks for and keeps:
 
-- Scopes: `openid profile verification_status`, and nothing else. No email, Slack ID, name, phone, address or birthdate is requested or stored.
+- Tandem requests `openid` for the account ID and `verification_status` for verification and eligibility.
 - It keeps the subject, the issuer, the verification status and whether the provider says the member is eligible, with the times they were linked and checked. Access, refresh and ID tokens are never stored.
 - The endpoints come from `{issuer}/.well-known/openid-configuration`, read once per server process. The ID token must be RS256 and signed by a key from the issuer's keys (fetched again once when a token names a key it doesn't have). Its issuer, audience, expiry, issue time, subject and nonce are all checked. Where there are several audiences, `azp` must be this client.
 - Sign-in is refused unless the state, the nonce and the browser's cookie all match, and each state works once for 10 minutes.
@@ -166,7 +182,7 @@ Behaviour:
 
 - A first sign-in creates a member whose handle is random, like `builder-1a2b3c4d`, and never comes from the person's name. The member can change it in Settings. The old handle is kept nowhere.
 - A signed-in member connects Hack Club from Settings. Each Hack Club account belongs to one member, and each member has one Hack Club account.
-- Disconnecting keeps the account and its hours. Signing in then needs an invite code from whoever runs this Tandem. It's always allowed, because every account can be given an invite code (`tandem-server invite --existing HANDLE`). `invite` without `--existing` only creates new members: members choose their own handles, so a name alone doesn't show who owns an account.
+- Disconnecting keeps the account and its hours. Once disconnected, the member needs an invite code to sign in again. Operators issue a code for an existing member with `tandem-server invite --existing HANDLE` after confirming account ownership.
 - Deleting the account removes the link. The deletion journal still applies, so restoring an older backup deletes the account and its link again, and a later Hack Club sign-in makes a new member rather than bringing the old one back.
 - The sign-in routes share the sign-in rate limit.
 

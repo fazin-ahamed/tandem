@@ -1,0 +1,226 @@
+# Privacy in Tandem v3
+
+Tandem counts how much time you spend building on each project. This page says what it collects, what leaves your computer, what it keeps and for how long, who can see it, and how to turn things off.
+
+> **Status.** v3 is in development. The live pilot runs the Go service in `server/` and uses the Python recorder in `poc/`. Its privacy details are in the [README](README.md#privacy).
+
+## The short version
+
+- Most of what Tandem sees stays on your computer. The server gets small records: when something happened, which project (by folder name), what kind of work it was, and counts.
+- Tandem does not keep your code, file contents, prompts, AI replies, terminal commands, keystrokes, window titles, or web addresses and page titles.
+- Full file paths are not kept on the server. One exception is a WakaTime plugin set up from the dashboard. Its path reaches the server, then gets thrown away. See [WakaTime plugins](#wakatime-plugins).
+- Some features are on by default. Each one is listed below with the command or screen that turns it off.
+- The live service's accounts are invite only. In v3, if the server turns on Hack Club sign-in, anyone with a Hack Club account can create an account. The README asks you to use test data until the pilot's privacy checks are signed off.
+
+## Where the data comes from
+
+### Agent tools
+
+`tandem setup` adds hooks or plugins to these tools: Claude Code, Codex, Cursor agent, Gemini CLI, GitHub Copilot CLI, opencode, pi, oh-my-pi, Hermes Agent, Amp, Kilo, Qwen Code and Factory Droid. The setup output marks Amp, Kilo, Qwen Code and Factory Droid as untested.
+
+When one of these tools reports something, Tandem records:
+
+- That a run started and ended, the tool's name, and the model name if the tool reports one.
+- The category of each tool use (edit, read, search, shell, test, build, web, subagent or other), whether it worked, and a keyed hash of its arguments. The hash is made on your computer, so the server cannot read the arguments from it.
+- That you sent a prompt. The prompt text is read in memory and dropped. A keyed hash of it stays on your computer for one day, so repeated prompts can be counted.
+- How many words the reply had. Never the words.
+- When a run waits for your approval.
+- For test, build and lint commands: the tool name (such as `cargo test`) and pass or fail. Never the command text.
+
+Session and task IDs are hashed on your computer before anything is saved.
+
+### VS Code and the editors that use the Tandem extension
+
+The extension is for VS Code (and VS Code Insiders), VSCodium, Cursor's editor, Windsurf, Antigravity, Trae, Kiro and Positron. It only talks to the recorder on your own computer. The recorder decides what, if anything, goes to the server.
+
+- **Focus (on by default).** Every 10 seconds, while the VS Code window is focused on a file inside a tracked project, Tandem records a "you were here" sample. The file path goes to your recorder, not the server.
+- **Edits and cursor moves (on by default).** Tandem records that you typed in, or moved the cursor in, a project file, as a timing signal. It does not record what you typed.
+- **Terminal results (on by default).** Pass or fail for recognised test, build and lint commands. Turn it off with the setting **Tandem: Check Results** (`tandem.checkResults`).
+- **Reading time and task results (off by default).** Scrolling and build or test task results. Turn it on with **Tandem: Project Signals** (`tandem.projectSignals`).
+
+### WakaTime plugins
+
+There are two ways to connect a WakaTime plugin, and they behave differently:
+
+1. **Through `tandem setup` (the default path).** The plugin reports to your own computer, at 127.0.0.1. File paths stay there.
+2. **Through the dashboard** (Settings, "Connect your editors", "Create key"). The plugin reports straight to the server. Each heartbeat carries the file path. The server reads the request, throws the path away, and never stores it. Until then the path does travel to the server over the connection. What is kept: the last part of the project folder name, the language, the time, whether it was a write, the editor name and the category.
+
+### Browser extension
+
+- **Localhost pages** (`localhost`, `127.0.0.1` and `[::1]`) count by default. The only thing sent to your computer is the port number. The recorder matches the port to a project folder on your computer. The server then sees preview time for that project.
+- **Docs and AI chat sites** are off until you turn each one on in the popup. The sites are MDN, docs.rs, the Rust std docs, Python docs, Node.js docs, Svelte, React, DevDocs, Stack Overflow, GitHub Docs, Claude, ChatGPT and Gemini. When a site is on, Tandem sends only a category (docs or AI chat) and a time. Never the address, the title or the page.
+- The extension does not read page content. It only notes when you last clicked or pressed a key. It does not note which key.
+- In Chrome, Chromium, Edge and Brave it never runs in private windows. The Firefox build does not set that rule.
+- **Pause in this browser** stops it sending anything.
+
+### Idle check
+
+Tandem reads only how many seconds it has been since your last keyboard or mouse input. It does not read which keys, and it does not read where the mouse is. The number stays in memory. It tells Tandem whether you were there. `tandem setup --remote` turns it off, for example when you work on this computer through SSH.
+
+### Screen lock (Linux only)
+
+On Linux with systemd, the recorder asks the system whether your session is locked and records lock and unlock as presence changes. Windows and macOS do not have lock detection in this version.
+
+### Git repository links (on by default)
+
+The recorder reads the git remote of a project folder from git's config files. It does not run git. If the remote is on `github.com`, `gitlab.com`, `codeberg.org` or `bitbucket.org`, Tandem sends a plain `https://` link to the repository. The username, password and token are removed first. Remotes on any other host are never sent.
+
+Tandem does not check whether a repository is private. A private GitHub repository's link is sent too.
+
+Turn it off with `tandem repo-links off`, or set up with `tandem setup --no-repo-links`.
+
+### Projects (folder names)
+
+A project is a folder. The server gets the folder name, not the full path. A folder becomes a project in one of three ways:
+
+- **You add it:** `tandem add <folder>`.
+- **Tandem finds it:** a git checkout under your home folder that is not inside a hidden folder, when a tool or editor works in it. This is on by default. `tandem setup --no-auto-projects` turns it off, so only folders you add get recorded.
+- **You ignore it:** `tandem ignore <folder>` forgets the folder, deletes what was recorded there on your computer, and stops it coming back.
+
+### Hack Club sign-in (optional)
+
+If the server has Hack Club sign-in turned on, you can link your Hack Club account from Settings. Tandem requests `openid` for your account ID and `verification_status` for verification and eligibility.
+
+Tandem keeps only:
+
+- your Hack Club account ID and the issuer it came from,
+- your verification status and eligibility flag,
+- when you linked the account and when it was last checked.
+
+It does not keep your name, email address, Slack ID or any token. The sign-in token is checked and then thrown away. Disconnect in **Settings, Hack Club, Disconnect Hack Club**.
+
+### Dashboard
+
+The dashboard does not write anything to your browser's local or session storage. Your login is an HTTP-only cookie that the page cannot read.
+
+## What leaves your computer
+
+Only event records. Each record holds:
+
+- random IDs: an event ID, a device ID, a boot ID, and session IDs that were hashed on your computer first,
+- when it happened, and whether a person or an agent did it (a guess, with the reason shown),
+- the project it belongs to, by its server ID,
+- an event type, such as "agent run started", "focus sample" or "test passed",
+- a small payload made of category names, pass or fail, counts, and hashes.
+
+The recorder also sends your project names and repo links, the device name you gave it, its platform (for example `linux-x86_64`), and the device key that proves the computer is yours.
+
+## What never leaves your computer
+
+These are never read, or never sent, by the code in this version:
+
+- file contents, prompts, AI replies, and the text of terminal commands,
+- tool arguments (only a hash, which the server cannot reverse),
+- which keys you press, where the mouse is, and typing speed,
+- window titles and lists of running apps,
+- web addresses and page titles,
+- the clipboard, screenshots, camera, microphone and location,
+- your email address. The server does not store one.
+
+The one exception is the WakaTime path described above, where a file path reaches the server and is dropped on arrival.
+
+## What stays in the local journal
+
+The journal is one SQLite file called `recorder.sqlite3`. Its default place is:
+
+- Linux: `~/.local/share/tandem/state/` (or `$XDG_DATA_HOME/tandem/state/` if that is set)
+- macOS: `~/Library/Application Support/Tandem/state/`
+- Windows: `%LOCALAPPDATA%\Tandem\state\`
+
+The environment variable `TANDEM_HOME` can point it somewhere else. On Linux and macOS the folder is made private to your user (mode 0700) and the file too (mode 0600).
+
+Inside the journal:
+
+- The events waiting to be sent, and the ones already sent.
+- **Your full folder paths**, in plain text, in the `projects` table. This is the only place full paths are kept.
+- Repo links and folder names.
+- Hashes, keyed with a random secret made on this computer: session IDs, task IDs, prompt repeat counts and file identities.
+- The device key, if this computer has no system keyring. When a keyring exists (Windows Credential Manager, the macOS Keychain or the Linux Secret Service), the key goes there instead.
+- The random secret used for those hashes, and the server address you paired with.
+
+Tandem does not encrypt the journal itself. Anything that runs as your user can read it, and so can anyone with your unlocked computer. Deleted rows are overwritten, because `secure_delete` is on.
+
+Local retention: events are kept 30 days, and the queue is capped at 100 MB (sent events are removed first when space runs short). Folder paths are kept until you ignore the folder. Prompt repeat hashes last one day. File identity hashes last two days. Run state lasts one day after it was last seen.
+
+## How long things are kept
+
+These are the periods the code applies today. The periods are enforced by the server's hourly retention job, by one-time codes expiring, or by the deletion you trigger.
+
+| What | How long | Notes |
+|---|---|---|
+| Minimized events on the server | About 33 to 34 days, then deleted | 30 days of backfill, plus a day of margin and two days of look-back for the engine. The credit they produced is kept (next row). |
+| Counted time per project and day | While your account exists | Older versions of the ledger are removed unless a saved measurement points to them. |
+| Saved measurements (figures an app saved) | 90 days | Then removed. |
+| Access log (which app read what) | 90 days | Included in your data export. |
+| Browser sign-in session | 30 days | Sign out removes it at once. |
+| Access tokens for apps | 30 minutes | |
+| Refresh tokens for apps | 30 days | Refresh tokens are used once and rotated. |
+| OAuth codes | 5 minutes | Expired ones are removed a day later. |
+| Sign-in codes | 15 minutes, once | |
+| Device pairing codes | 10 minutes, or 2 minutes when started in the browser | |
+| Hack Club sign-in attempts | 10 minutes | |
+| Webhook delivery records | 30 days after delivery | The body holds IDs and revision numbers only. |
+| Device keys | Until you remove the device, or delete your account | Revoked devices stay as rows until account deletion. Nothing expires them automatically. |
+| Projects (names and repo links) | Until you delete your account | There is no delete for one project in v3. |
+| Hack Club link | Until you disconnect it, or delete your account | |
+| Deleted account | Removed from the live database in one step | Backups are not controlled by this code. See the honest limits. |
+| Deletion record (account ID only) | While the deletion journal is retained | The journal replays deletions when an older database backup is restored. |
+
+The data export is made when you ask for it and is not stored by the server.
+
+## Who can see what
+
+| Who | Can see | Notes |
+|---|---|---|
+| You | Everything about your account, through the dashboard and the export | |
+| Anyone, without signing in | Your handle. Your total hours, if you turn on **Show total hours**. The names of projects you mark public. | The public profile is on by default, but it shows only the handle until you add more. Dashboard pages carry `noindex`. |
+| Other signed-in members | If you join the leaderboard: your handle, your counted time and your rank | This shows even when your profile is private. Your handle links to your profile only when your profile is public. The leaderboard is off until you join. |
+| Your computers' device keys | They can send events. They can list your project names and repo links. | A device key cannot read events or hours. |
+| Apps you approve (OAuth) | Only the scopes you approve, for the projects you choose | Every read is logged in the access log. |
+| The people who run the server | Whatever the database holds, which is the minimized data above | The code has no admin screen for member data. Whoever can open the database can still read it. |
+
+## Turn it off, export, delete
+
+| I want to | Do this |
+|---|---|
+| Pause all recording on this computer | `tandem pause`. Resume with `tandem resume`. The pause itself is recorded as a presence change, and that record is sent. |
+| Pause only the browser | Click the Tandem icon, then **Pause in this browser**. |
+| Keep recording here, but stop sending | `tandem unpair`. Then remove the key in the dashboard: **Settings, Devices and keys, Remove**. |
+| Stop sending repo links | `tandem repo-links off`. Turn back on with `tandem repo-links on`. |
+| Forget one folder | `tandem ignore <folder>`. It deletes what was recorded there on this computer. Events already sent stay on the server. |
+| Record only folders I add | `tandem setup --no-auto-projects`, then add folders with `tandem add <folder>`. |
+| Stop connecting new tools on their own | `tandem auto-connect off`. |
+| Disconnect one tool | `tandem disconnect <tool>`, for example `tandem disconnect claude`. The tool's name is shown by `tandem doctor`. |
+| Turn off editor results or reading time | In VS Code settings, change **Tandem: Check Results** or **Tandem: Project Signals**. |
+| Disconnect the editor extension | Command palette, **Tandem: Disconnect Recorder**. |
+| Turn a browser site on or off | Click the Tandem icon, then the switch next to the site under **What Tandem may count**. |
+| Hide your public profile | **Settings, Profile, Public profile** (off). |
+| Hide your total hours | **Settings, Profile, Show total hours** (off). |
+| Hide a project from your public profile | Open the project, then turn off **Show on your public profile**. |
+| Leave the leaderboard | **Leaderboard, Leave the leaderboard**, or **Settings, Leaderboard** (off). |
+| Remove a computer | **Settings, Devices and keys, Remove**. Its key stops working at once. |
+| Remove an app's access | **Settings, Apps with access, Revoke**. |
+| See which apps read my data | **Settings, Access log**. |
+| Disconnect Hack Club | **Settings, Hack Club, Disconnect Hack Club**. |
+| Download my data | **Settings, Your data, Download my data**. The file is `tandem-export.json`. |
+| Look at the local journal | `tandem status` shows today's time and what is waiting. The journal is a plain SQLite file at the path above. There is no export command for it. |
+| Delete my account and everything on the server | **Settings, Your data, Delete account**. Type your handle, then **Delete everything**. |
+
+When Hack Club sign-in is enabled and you have linked your account, disconnecting it, downloading your data or deleting your account requires a sign-in within the last 10 minutes.
+| Remove Tandem from this computer | `tandem uninstall`. It removes the hooks, the editor extension and the sign-in entry, stops the recorder, and removes this computer's key. Add `--purge-data` to delete the journal and backups as well. |
+| Sign out | **Sign out**, at the top of the Settings page. |
+
+`tandem uninstall` and `tandem unpair` do not remove the device on the server. Remove it yourself in **Settings, Devices and keys**.
+
+Deleting one project from the server is not possible in v3. Deleting your account removes everything. **Archived** on a project hides it from quiet weeks, but its time still counts.
+
+## Honest limits
+
+- A recorder is software on your computer. A modified recorder can send false time. The server checks the shape of each event, not whether it is true.
+- Anything running as your user can read your files, your local journal and the local keys that protect the local server. Tandem does not stop that.
+- Tandem cannot tell whether a person or an AI typed. Typing is only a timing signal.
+- Offline events are accepted for 30 days, and their times are not checked against any outside clock.
+- **Your host controls backup retention.** Deleted data can stay in a backup until the backup expires. The v3 [Docker Compose](deploy/v3/compose.yaml) and [Cloud Run](deploy/cloudrun-v3/README.md) setups use a separate deletion journal to replay deletions after a database restore.
+- The v3 Caddyfile does not turn on an access log. Your hosting provider may keep its own logs.
+- Hack Club, WakaTime, your editor, and each agent tool have their own privacy terms. Tandem does not control them.
+- This page describes code. It is not a promise about how a hosted service is run, and it is not a legal document.

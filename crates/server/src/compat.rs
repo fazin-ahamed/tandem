@@ -293,7 +293,7 @@ async fn accept(
         fates.push(Fate::Stored(id));
     }
     if stored {
-        reconcile::mark_dirty(&mut tx, key.user, reconcile::DEBOUNCE).await?;
+        reconcile::mark_dirty(state, &mut tx, key.user).await?;
     }
     tx.commit().await?;
     Ok(fates)

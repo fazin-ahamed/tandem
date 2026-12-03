@@ -216,6 +216,13 @@ a { color: var(--brand); text-underline-offset: .2em; }
 .privacy { padding: .2rem 1.1rem; color: var(--muted); font-size: .88rem; }
 .privacy summary { min-height: 48px; align-content: center; color: var(--ink); font-weight: 600; cursor: pointer; }
 .privacy p { padding-block-end: .65rem; }
+.breakdown { padding: .2rem 1.15rem; color: var(--muted); font-size: .88rem; }
+.breakdown summary { min-height: 48px; align-content: center; color: var(--ink); font-weight: 600; cursor: pointer; }
+.breakdown-note { padding-block-end: .5rem; }
+.breakdown-head { padding-block: .75rem .4rem; color: var(--ink); font-weight: 600; }
+.breakdown .reasons { margin-block-end: .4rem; }
+.breakdown .is-missing span:first-child { color: var(--muted); font-weight: 500; }
+.breakdown .reasons span { overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: no-preference) {
   .layout { animation: enter 500ms var(--ease) both; }
@@ -234,6 +241,7 @@ a { color: var(--brand); text-underline-offset: .2em; }
   .week .message { order: 5; }
   .week .projects { order: 6; }
   .week .problems { order: 6; }
+  .week .breakdown { order: 6; }
   .week .split { order: 7; }
   .week .tools { order: 7; }
   .week .setup-list { order: 8; }

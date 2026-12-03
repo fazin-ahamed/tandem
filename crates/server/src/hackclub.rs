@@ -26,8 +26,8 @@ use url::Url;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-/// The only scopes asked for. No email, Slack ID, name, address or birthdate is requested or stored.
-const SCOPE: &str = "openid profile verification_status";
+/// The only scopes asked for. No profile, email, Slack ID, name, address or birthdate is requested or stored.
+const SCOPE: &str = "openid verification_status";
 const BINDING: &str = "tandem_hackclub";
 const BINDING_PATH: &str = "/api/v1/auth/hackclub";
 const LOGIN: &str = "/login";
@@ -361,6 +361,10 @@ pub struct Start {
     /// Connect Hack Club to the member signed in on this browser, instead of signing in.
     #[serde(default)]
     pub link: bool,
+    /// Confirm the signed-in member again before a sensitive action. Hack Club must ask for a login (prompt=login), and
+    /// only the Hack Club account already linked to this member can finish it. The session it gives is fresh.
+    #[serde(default)]
+    pub reauth: bool,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -375,8 +379,10 @@ pub struct Callback {
 /// One sign-in attempt, consumed by the callback.
 struct Flow {
     next: String,
-    /// Set when a signed-in member is connecting their account.
+    /// Set when a signed-in member is connecting their account, or confirming who they are.
     user: Option<Uuid>,
+    /// Confirming the member again: the same linked account must sign in, and it gets a fresh session.
+    reauth: bool,
     nonce: Vec<u8>,
 }
 
@@ -398,6 +404,9 @@ pub async fn start(
     let Some(provider) = state.hackclub.clone() else {
         return Problem::not_found().into_response();
     };
+    if query.reauth {
+        return reauthenticate(&state, &provider, &headers, query.next.as_deref()).await;
+    }
     let (next, user) = if query.link {
         match session_user(&state.db, &headers).await {
             Ok(Some(user)) => (SETTINGS.to_owned(), Some(user)),
@@ -417,9 +426,32 @@ pub async fn start(
         }
     };
     let back = if user.is_some() { SETTINGS } else { LOGIN };
-    match begin(&state, &provider, next, user).await {
+    match begin(&state, &provider, next, user, false).await {
         Ok((location, binding)) => redirect(&location, &[binding]),
         Err(code) => redirect(&format!("{back}?error={code}"), &[]),
+    }
+}
+
+/// Starts a fresh login with Hack Club for the member signed in on this browser, so they confirm it's them now.
+/// Only this flow asks for a login: a plain sign-in or a link still uses Hack Club's existing session.
+async fn reauthenticate(
+    state: &AppState,
+    provider: &Provider,
+    headers: &HeaderMap,
+    next: Option<&str>,
+) -> Response {
+    let user = match session_user(&state.db, headers).await {
+        Ok(Some(user)) => user,
+        Ok(None) => return redirect(&format!("{LOGIN}?error=signed_out"), &[]),
+        Err(error) => {
+            tracing::error!(%error, "database error during Hack Club sign-in");
+            return redirect(&format!("{LOGIN}?error=unavailable"), &[]);
+        }
+    };
+    let next = safe_next(next, &state.config.origin).unwrap_or_else(|| SETTINGS.to_owned());
+    match begin(state, provider, next, Some(user), true).await {
+        Ok((location, binding)) => redirect(&location, &[binding]),
+        Err(code) => redirect(&format!("{SETTINGS}?error={code}"), &[]),
     }
 }
 
@@ -428,20 +460,22 @@ async fn begin(
     provider: &Provider,
     next: String,
     user: Option<Uuid>,
+    reauth: bool,
 ) -> Outcome<(String, String)> {
     let mut url = provider.endpoints().await?.authorize.clone();
     let secret = auth::new_secret(Prefix::SignIn);
     let binding = auth::new_secret(Prefix::SignIn);
     let nonce = auth::new_secret(Prefix::SignIn);
     sqlx::query(
-        "INSERT INTO sign_in_states (digest, binding_digest, nonce_digest, next, user_id, expires_at)
-         VALUES ($1, $2, $3, $4, $5, now() + interval '10 minutes')",
+        "INSERT INTO sign_in_states (digest, binding_digest, nonce_digest, next, user_id, reauth, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes')",
     )
     .bind(auth::digest(&secret))
     .bind(auth::digest(&binding))
     .bind(auth::digest(&nonce))
     .bind(next)
     .bind(user)
+    .bind(reauth)
     .execute(&state.db)
     .await
     .map_err(db)?;
@@ -452,6 +486,9 @@ async fn begin(
         .append_pair("scope", SCOPE)
         .append_pair("state", &secret)
         .append_pair("nonce", &nonce);
+    if reauth {
+        url.query_pairs_mut().append_pair("prompt", "login");
+    }
     Ok((url.to_string(), binding_cookie(state, &binding, 600)))
 }
 
@@ -508,7 +545,7 @@ async fn take_flow(state: &AppState, headers: &HeaderMap, secret: Option<&str>) 
     let secret = secret.filter(|s| !s.is_empty()).ok_or("state")?;
     let row = sqlx::query(
         "DELETE FROM sign_in_states WHERE digest = $1 AND expires_at > now()
-         RETURNING binding_digest, nonce_digest, next, user_id",
+         RETURNING binding_digest, nonce_digest, next, user_id, reauth",
     )
     .bind(auth::digest(secret))
     .fetch_optional(&state.db)
@@ -524,6 +561,7 @@ async fn take_flow(state: &AppState, headers: &HeaderMap, secret: Option<&str>) 
     Ok(Flow {
         next: safe_next(Some(&next), &state.config.origin).unwrap_or_else(|| "/".to_owned()),
         user: row.get("user_id"),
+        reauth: row.get("reauth"),
         nonce: row.get("nonce_digest"),
     })
 }
@@ -578,6 +616,29 @@ async fn land(
         .and_then(|s| STATUSES.into_iter().find(|known| *known == s));
     let issuer = provider.settings.issuer.as_str();
     let landing = match flow.user {
+        // Only the account this member already has can confirm them, and the session it makes is new.
+        Some(user) if flow.reauth => {
+            let own: Option<String> =
+                sqlx::query_scalar("SELECT subject FROM identities WHERE user_id = $1")
+                    .bind(user)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            if own.as_deref() != Some(claims.sub.as_str()) {
+                return Err("wrong_account");
+            }
+            if !record(&mut tx, issuer, claims, status, user)
+                .await
+                .map_err(db)?
+            {
+                return Err("linked_elsewhere");
+            }
+            let session = accounts::start_session(&mut tx, user).await.map_err(db)?;
+            Landing {
+                to: flow.next.clone(),
+                session: Some(session),
+            }
+        }
         Some(user) => {
             let own: Option<String> =
                 sqlx::query_scalar("SELECT subject FROM identities WHERE user_id = $1")
@@ -699,10 +760,18 @@ pub async fn linked(db: &PgPool, user: Uuid) -> sqlx::Result<Option<Link>> {
 }
 
 /// Disconnects Hack Club from the member. The account stays, and signing in then needs an invite code.
+/// When Hack Club sign-in is enabled, needs a sign-in from the last 10 minutes.
 #[utoipa::path(delete, path = "/api/v1/auth/hackclub", tag = "account",
-    responses((status = 204), (status = 404)), security(("session" = [])))]
-pub async fn unlink(State(state): State<AppState>, caller: Caller) -> Result<StatusCode> {
+    responses((status = 204), (status = 403, description = "recent_sign_in_required: sign in again, then disconnect."),
+        (status = 404)), security(("session" = [])))]
+pub async fn unlink(
+    State(state): State<AppState>,
+    caller: Caller,
+    headers: HeaderMap,
+) -> Result<StatusCode> {
     let user = caller.member()?;
+    // Otherwise a copied cookie could disconnect first, and then delete without signing in again.
+    accounts::recent_sign_in(&state, &headers, user).await?;
     let done = sqlx::query("DELETE FROM identities WHERE user_id = $1")
         .bind(user)
         .execute(&state.db)

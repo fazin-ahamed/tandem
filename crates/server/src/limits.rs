@@ -213,4 +213,34 @@ mod tests {
                 .is_ok()
         );
     }
+
+    #[test]
+    fn a_client_cannot_choose_its_address_behind_a_proxy() {
+        use axum::body::Body;
+        use axum::http::Request as HttpRequest;
+        // Google's front end appends the address it saw to whatever the client sent, so the last entry is the
+        // client's real address, and any address the client wrote first is ignored.
+        let forwarded = Limiter::new(Limits::default(), ClientAddress::Forwarded);
+        let one_header = HttpRequest::builder()
+            .header("x-forwarded-for", "6.6.6.6, 203.0.113.7")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(forwarded.client(&one_header), "203.0.113.7");
+        let two_headers = HttpRequest::builder()
+            .header("x-forwarded-for", "6.6.6.6")
+            .header("x-forwarded-for", "203.0.113.7")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(forwarded.client(&two_headers), "203.0.113.7");
+        // Without a proxy the TCP peer is the only address, and a header the client wrote is never used.
+        let peer = Limiter::new(Limits::default(), ClientAddress::Peer);
+        let mut direct = HttpRequest::builder()
+            .header("x-forwarded-for", "6.6.6.6")
+            .body(Body::empty())
+            .unwrap();
+        direct
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([198, 51, 100, 9], 443))));
+        assert_eq!(peer.client(&direct), "198.51.100.9");
+    }
 }

@@ -176,7 +176,7 @@ pub async fn batch(
         });
     }
     if stored {
-        reconcile::mark_dirty(&mut tx, caller.user, reconcile::DEBOUNCE).await?;
+        reconcile::mark_dirty(&state, &mut tx, caller.user).await?;
     }
     tx.commit().await?;
     Ok((StatusCode::ACCEPTED, Json(BatchResult { results })))

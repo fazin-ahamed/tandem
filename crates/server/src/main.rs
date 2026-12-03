@@ -39,10 +39,10 @@ enum Command {
         /// Run or another proxy that appends it.
         #[arg(long, env = "TANDEM_CLIENT_ADDRESS", default_value = "peer", value_parser = ["peer", "forwarded"])]
         client_address: String,
-        /// Folder for the account deletion journal, on separate storage from the database and its backups.
-        /// Restoring an older backup then deletes those accounts again.
+        /// Where the account deletion journal lives, on separate storage from the database and its backups: a folder,
+        /// or gs://BUCKET/FOLDER on Cloud Storage. Restoring an older backup then deletes those accounts again.
         #[arg(long, env = "TANDEM_DELETION_JOURNAL")]
-        deletion_journal: Option<std::path::PathBuf>,
+        deletion_journal: Option<String>,
         /// Folder holding the built dashboard (apps/dashboard/build).
         #[arg(long, env = "TANDEM_DASHBOARD")]
         dashboard: Option<std::path::PathBuf>,
@@ -60,10 +60,13 @@ enum Command {
         )]
         hackclub_issuer: String,
     },
-    /// Recompute ledgers in a separate process.
+    /// Recompute ledgers and send webhooks in a separate process.
     Worker {
         #[arg(long, env = "TANDEM_ORIGIN", default_value = "http://127.0.0.1:8080")]
         origin: String,
+        /// Stop after this many seconds. A Cloud Run job uses it, so it doesn't stay up between runs.
+        #[arg(long = "for")]
+        for_seconds: Option<u64>,
     },
     /// Delete expired data once. The worker also does this hourly; use this on hosts that sleep between visits.
     Retention {
@@ -126,12 +129,24 @@ async fn main() -> anyhow::Result<()> {
                 summary.events_deleted, summary.members
             );
         }
-        Command::Worker { origin } => {
+        Command::Worker {
+            origin,
+            for_seconds,
+        } => {
             let state = AppState::new(db, Config::new(&origin, Policy::strict())?);
-            tokio::select! {
-                _ = reconcile::work(state.clone()) => {}
-                _ = webhooks::work(state) => {}
-                _ = tokio::signal::ctrl_c() => {}
+            let run = async {
+                tokio::select! {
+                    _ = reconcile::work(state.clone()) => {}
+                    _ = webhooks::work(state) => {}
+                    _ = tokio::signal::ctrl_c() => {}
+                }
+            };
+            match for_seconds {
+                // Cancelling drops the unfinished step, and its transaction rolls back, so it runs again next time.
+                Some(seconds) => {
+                    let _ = tokio::time::timeout(Duration::from_secs(seconds), run).await;
+                }
+                None => run.await,
             }
         }
         Command::Serve {
@@ -160,6 +175,7 @@ async fn main() -> anyhow::Result<()> {
                 );
             }
             config.dashboard = dashboard;
+            config.recompute_on_read = no_worker;
             if client_address == "forwarded" {
                 config.client_address = ClientAddress::Forwarded;
             }
@@ -168,8 +184,8 @@ async fn main() -> anyhow::Result<()> {
             }
             let mut state = AppState::new(db.clone(), config);
             match &deletion_journal {
-                Some(folder) => {
-                    let (journal, applied) = Journal::open(&db, folder).await?;
+                Some(location) => {
+                    let (journal, applied) = Journal::open_location(&db, location).await?;
                     if applied > 0 {
                         tracing::warn!(applied, "deleted accounts again from the deletion journal");
                     }
