@@ -520,6 +520,58 @@ fn a43_i01_i02_duplicates_count_once_and_conflicts_never() {
 }
 
 #[test]
+fn input_fingerprints_include_conflicts_but_not_delivery_order_or_retries() {
+    use tandem_engine::input_digest;
+
+    let mut t = Trace::default();
+    t.typing(T0, 5 * M, a());
+    let original = input_digest(&t.events, T0);
+    assert_ne!(original, input_digest(&[], T0));
+    let mut conflicting = serde_json::to_value(&t.events[0].envelope).unwrap();
+    conflicting["project_id"] = json!(b());
+    t.events.push(Event::parse(&conflicting).unwrap());
+    let conflicted = input_digest(&t.events, T0);
+    assert_ne!(original, conflicted);
+    assert_ne!(conflicted, input_digest(&[], T0));
+    t.events.reverse();
+    t.events.extend(t.events.clone());
+    assert_eq!(conflicted, input_digest(&t.events, T0));
+    assert_eq!(input_digest(&t.events, T0 - 1), input_digest(&[], T0 - 1));
+    t.typing(T0 + M, M, a());
+    assert_eq!(conflicted, input_digest(&t.events, T0));
+    assert_ne!(conflicted, input_digest(&t.events, T0 + M));
+
+    let mut other_device = conflicting.clone();
+    other_device["device_id"] = json!(Uuid::from_u128(42));
+    assert_ne!(
+        input_digest(&[Event::parse(&conflicting).unwrap()], T0),
+        input_digest(&[Event::parse(&other_device).unwrap()], T0)
+    );
+}
+
+#[test]
+fn i02_i13_conflicting_projects_are_independent_of_arrival_order() {
+    let mut t = Trace::default();
+    t.typing(T0, 5 * M, a());
+    let mut envelope = serde_json::to_value(&t.events[0].envelope).unwrap();
+    envelope["project_id"] = json!(b());
+    t.events.push(Event::parse(&envelope).unwrap());
+    let forward = t.compute();
+    t.events.reverse();
+    let reversed = t.compute();
+
+    assert_eq!(forward, reversed);
+    assert_eq!(forward.totals(None, everything()).credit_ms, 0);
+    let projects: Vec<_> = forward
+        .findings
+        .iter()
+        .filter(|finding| finding.reason == Reason::ConflictingEventPayload)
+        .map(|finding| finding.project)
+        .collect();
+    assert_eq!(projects, vec![Some(a()), Some(b())]);
+}
+
+#[test]
 fn a40_i14_day_slices_add_up_without_resetting_anything() {
     let midnight = (T0.div_euclid(DAY_MS) + 1) * DAY_MS;
     let mut t = Trace::default();

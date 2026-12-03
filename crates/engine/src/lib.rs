@@ -23,7 +23,7 @@ use tandem_events::Event;
 use uuid::Uuid;
 
 /// Bump on any change that can alter a ledger. It is part of every ledger digest.
-pub const ENGINE_VERSION: &str = "1.3.0";
+pub const ENGINE_VERSION: &str = "1.3.1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
@@ -138,12 +138,28 @@ impl Ledger {
     }
 }
 
+/// Identifies distinct observed inputs, including conflicts; it does not claim those observations are true.
+pub fn input_digest(events: &[Event], cutoff_ms: i64) -> String {
+    let inputs: BTreeSet<[u8; 32]> = events
+        .iter()
+        .filter(|event| event.envelope.occurred_at_ms <= cutoff_ms)
+        .map(Event::digest)
+        .collect();
+    let mut hash = Sha256::new();
+    hash.update(b"tandem-input-v1\0");
+    for input in inputs {
+        hash.update(input);
+    }
+    format!("sha256:{:x}", hash.finalize())
+}
+
 /// The canonical computation. `events` may repeat and arrive in any order; they belong to one person.
 pub fn compute(events: &[Event], policy: &Policy, cutoff_ms: i64) -> Ledger {
     let mut findings = Vec::new();
 
     // One delivery of each event. The same ID with different contents is a conflict: neither is trusted.
-    let mut by_id: BTreeMap<(Uuid, Uuid), (&Event, [u8; 32], bool, u32)> = BTreeMap::new();
+    let mut by_id: BTreeMap<(Uuid, Uuid), (&Event, [u8; 32], BTreeSet<Option<Uuid>>, u32)> =
+        BTreeMap::new();
     for event in events
         .iter()
         .filter(|e| e.envelope.occurred_at_ms <= cutoff_ms)
@@ -152,22 +168,25 @@ pub fn compute(events: &[Event], policy: &Policy, cutoff_ms: i64) -> Ledger {
         let digest = event.digest();
         by_id
             .entry(key)
-            .and_modify(|(_, seen, conflicted, copies)| {
-                *conflicted |= *seen != digest;
+            .and_modify(|(first, seen, conflicted_projects, copies)| {
+                if *seen != digest {
+                    conflicted_projects
+                        .extend([first.envelope.project_id, event.envelope.project_id]);
+                }
                 *copies += 1;
             })
-            .or_insert((event, digest, false, 0));
+            .or_insert((event, digest, BTreeSet::new(), 0));
     }
     let mut kept: Vec<(&Event, [u8; 32])> = Vec::with_capacity(by_id.len());
-    for (event, digest, conflicted, copies) in by_id.into_values() {
+    for (event, digest, conflicted_projects, copies) in by_id.into_values() {
         let project = event.envelope.project_id;
-        if conflicted {
-            findings.push(Finding {
+        if !conflicted_projects.is_empty() {
+            findings.extend(conflicted_projects.into_iter().map(|project| Finding {
                 reason: Reason::ConflictingEventPayload,
                 project,
                 span: None,
                 count: 1,
-            });
+            }));
         } else {
             if copies > 0 {
                 findings.push(Finding {

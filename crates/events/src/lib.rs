@@ -241,6 +241,38 @@ mod tests {
     }
 
     #[test]
+    fn canonical_envelope_keys_are_sorted() {
+        let event = Event::parse(&sample(
+            "editor.heartbeat",
+            "unknown",
+            json!({"write": false, "language": "rust", "editor": "vscode"}),
+        ))
+        .unwrap();
+        let canonical = event.canonical();
+        let positions: Vec<_> = [
+            "actor",
+            "actor_basis",
+            "boot_id",
+            "device_id",
+            "event_id",
+            "event_type",
+            "occurred_at_ms",
+            "payload",
+            "project_basis",
+            "project_id",
+            "schema_version",
+            "sequence",
+            "source_id",
+            "source_version",
+        ]
+        .iter()
+        .map(|key| canonical.find(&format!("\"{key}\":")).unwrap())
+        .collect();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(canonical.contains("\"editor\":\"vscode\",\"language\":\"rust\",\"write\":false"));
+    }
+
+    #[test]
     fn equal_events_have_equal_digests() {
         let a = Event::parse(&sample(
             "agent.run.end",
