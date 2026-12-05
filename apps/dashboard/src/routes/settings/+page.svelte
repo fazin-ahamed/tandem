@@ -156,6 +156,12 @@
     <button type="button" class="pill" onclick={() => signOut.mutate()} disabled={signOut.isPending}>Sign out</button>
   </div>
   <Problem error={member.error ?? signOut.error} />
+  <nav class="range-tabs section-nav" aria-label="Settings sections">
+    <a class="range-tab" href="#account">Profile</a>
+    <a class="range-tab" href="#editors">Setup</a>
+    <a class="range-tab" href="#apps">Apps</a>
+    <a class="range-tab" href="#data">Your data</a>
+  </nav>
 
   <section class="card panel" id="account" aria-labelledby="account-title">
     <h2 id="account-title">Profile</h2>
@@ -190,7 +196,7 @@
       <Problem error={linkFailure} />
       {#if member.data?.hackclub}
         <p>Connected. You can sign in with your Hack Club account. Verification: <strong>{verificationLabel(member.data.hackclub.verification_status)}</strong></p>
-        <p>Disconnecting keeps this account and its hours. Signing in with Hack Club again would start a new account, so to return to this one you’d need a recovery code from whoever runs this Tandem.</p>
+        <p>Disconnecting keeps this account and its hours. Signing in with Hack Club again would start a new account, so to return to this one you’d need a recovery code from the Tandem team.</p>
         <div class="actions" style="justify-content: flex-start">
           <button type="button" class="pill pill--danger" disabled={unlink.isPending} onclick={() => unlink.mutate()}>Disconnect Hack Club</button>
         </div>
@@ -231,9 +237,9 @@
 
   <section class="card panel" id="devices" aria-labelledby="devices-title">
     <h2 id="devices-title">Devices and keys</h2>
-    <p>The Tandem recorder follows your editors and coding agents, and sends times and project names, never code, prompts or file paths. It isn’t packaged yet, so build it from the source with <span class="code">cargo install --path crates/daemon</span>, then run this on your computer:</p>
-    <Copy label="setup command" text={`tandem setup --server ${location.origin}`} />
-    <p>Setup connects the tools it finds and opens your browser to approve this computer. Where there’s no browser, such as a computer you reach over SSH, make a pairing code below and run <span class="code">tandem pair CODE --server …</span> on it instead.</p>
+    <p>The Tandem recorder follows your editors and coding agents, and sends times and project names, never code, prompts or file paths.</p>
+    <div class="actions" style="justify-content: flex-start"><a class="pill pill--primary" href="/setup">Add this computer</a></div>
+    <p>On a computer without a browser, such as one you reach over SSH, install the recorder there, make a pairing code below and run the command it shows.</p>
     <form
       class="inline-form"
       onsubmit={(event) => {

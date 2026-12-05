@@ -4,13 +4,15 @@
   import { createQuery } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
   import Breakdown from '#lib/components/Breakdown.svelte';
+  import DayTimeline from '#lib/components/DayTimeline.svelte';
   import ProblemLoops from '#lib/components/ProblemLoops.svelte';
   import ProjectGrid from '#lib/components/ProjectGrid.svelte';
   import RecentWeeks from '#lib/components/RecentWeeks.svelte';
+  import TandemBike from '#lib/components/TandemBike.svelte';
   import WeekChart from '#lib/components/WeekChart.svelte';
-  import { dayLong, duration, monthDay, sourceName, when } from '#lib/format.ts';
+  import { dayLong, duration, fullDay, greeting, monthDay, sourceName, when } from '#lib/format.ts';
   import { summarise } from '#lib/overview.ts';
-  import { projects as projectsQuery } from '#lib/queries.ts';
+  import { me, projects as projectsQuery } from '#lib/queries.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
   import Icon from '#lib/ui/icons/Icon.svelte';
@@ -22,6 +24,7 @@
   const edges = $derived(edgeParam(dates));
 
   const projects = createQuery(projectsQuery);
+  const member = createQuery(me);
   const overview = createQuery(() => ({
     queryKey: ['overview', edges],
     queryFn: () => unwrap(api.GET('/api/v1/overview', { params: { query: { edges } } })),
@@ -77,6 +80,15 @@
   );
   const never = $derived(Boolean(overview.data && !overview.data.last_activity_at));
 
+  // The day the timeline draws: the chosen one, else today, else the last busy day of an earlier week.
+  const timelineDay = $derived.by(() => {
+    if (selected >= 0) return selected;
+    if (week === 0) return (new Date().getDay() + 6) % 7;
+    const last = view?.days.findLastIndex((d) => d.counted || d.alone) ?? -1;
+    return last < 0 ? 6 : last;
+  });
+  const names = $derived(new Map((projects.data ?? []).map((p) => [p.id, p.name])));
+
   function move(by: number) {
     week = Math.max(0, week + by);
     selected = -1;
@@ -88,16 +100,34 @@
 <main class="layout week" id="main" tabindex="-1">
   <div class="col-main">
     <div class="title-row">
-      <h1>My week</h1>
-      <div class="week-nav" role="group" aria-label="Week navigation">
-        <button type="button" class="pill arrow" onclick={() => move(1)} aria-label="Previous week">‹</button>
-        <span class="date" aria-live="polite">{monthDay.format(dates[0])} – {monthDay.format(dates[6])}</span>
-        <button type="button" class="pill arrow" onclick={() => move(-1)} disabled={week === 0} aria-label="Next week">›</button>
+      <div>
+        <p class="today">{fullDay.format(new Date())}</p>
+        <h1>{week === 0 ? `${greeting()}${member.data ? `, ${member.data.handle}` : ''}` : 'An earlier week'}</h1>
       </div>
+      {#if !never}
+        <div class="week-nav" role="group" aria-label="Week navigation">
+          <button type="button" class="pill arrow" onclick={() => move(1)} aria-label="Previous week">‹</button>
+          <span class="date" aria-live="polite">{monthDay.format(dates[0])} – {monthDay.format(dates[6])}</span>
+          <button type="button" class="pill arrow" onclick={() => move(-1)} disabled={week === 0} aria-label="Next week">›</button>
+        </div>
+      {/if}
     </div>
 
     <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
 
+    {#if never}
+      <section class="card welcome" aria-labelledby="welcome-title">
+        <div>
+          <h2 id="welcome-title">Nothing counted yet</h2>
+          <p>Add this computer and your hours show up here a few minutes after you start working. Your agent has already taken the back seat.</p>
+          <div class="actions">
+            <a class="pill pill--primary" href="/setup">Add this computer</a>
+            <a class="pill" href="/settings#editors">Just use a WakaTime plugin</a>
+          </div>
+        </div>
+        <TandemBike riders="agent" />
+      </section>
+    {:else}
     <div class="stats">
       <div class="card stat stat--lead">
         <span class="stat-label">Counted time</span>
@@ -122,6 +152,8 @@
       </div>
     </div>
 
+    <DayTimeline from={dates[timelineDay]} to={dates[timelineDay + 1]} {names} />
+
     <WeekChart days={view?.days ?? Array(7).fill(empty)} {dates} {loading} bind:selected />
 
     {#if overview.data?.provisional}<p class="message" role="status">New activity is being counted.</p>{/if}
@@ -133,17 +165,11 @@
           {#if selected >= 0}<button type="button" class="pill" onclick={() => (selected = -1)}>Show week</button>{/if}
         </div>
       </div>
-      {#if never}
-        <div class="capture-next">
-          <p role="status">Waiting for your first activity</p>
-          <p><a href="/settings#editors">Connect your editors</a> with one key. Projects appear here as you work in them.</p>
-        </div>
-      {/if}
       {#if loading && !projects.error}
         <div class="mt-3 grid gap-2">{#each [0, 1, 2] as i (i)}<Skeleton height="3.1rem" index={i} />{/each}</div>
       {:else if rows.length}
         <ProjectGrid {rows} {dates} {selected} />
-      {:else if !never}
+      {:else}
         <p class="empty">No recorded time for this week.</p>
       {/if}
     </section>
@@ -152,7 +178,7 @@
       <ProblemLoops
         {loops}
         seconds={selected < 0 ? problems.data.your_seconds : null}
-        names={new Map((projects.data ?? []).map((p) => [p.id, p.name]))}
+        {names}
       />
     {:else if problems.error}
       <Problem error={problems.error} retry={() => problems.refetch()} />
@@ -160,6 +186,7 @@
 
     <Breakdown {dates} {selected} />
     <RecentWeeks />
+    {/if}
   </div>
 
   <aside class="col-side">
@@ -196,6 +223,7 @@
     {/if}
 
     <nav class="card setup-list" aria-label="Setup">
+      <a class="setup-link tone-3" href="/setup" data-icon-hover><span class="icon"><Icon name="download" size={18} /></span><span><strong>Add this computer</strong><small>Install the Tandem recorder</small></span><Icon name="chevron-right" size={16} /></a>
       <a class="setup-link tone-0" href="/settings#editors" data-icon-hover><span class="icon"><Icon name="code" size={18} /></span><span><strong>Connect your editors</strong><small>One key for any WakaTime plugin</small></span><Icon name="chevron-right" size={16} /></a>
       <a class="setup-link tone-1" href="/settings#devices" data-icon-hover><span class="icon"><Icon name="key-round" size={18} /></span><span><strong>Devices and keys</strong><small>What can send activity</small></span><Icon name="chevron-right" size={16} /></a>
       <a class="setup-link tone-2" href="/settings#apps" data-icon-hover><span class="icon"><Icon name="shield-check" size={18} /></span><span><strong>Apps with access</strong><small>See and revoke what reads your hours</small></span><Icon name="chevron-right" size={16} /></a>

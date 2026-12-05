@@ -38,6 +38,14 @@ const set = {
     ],
     hover: { motion: 'draw', parts: ['left', 'slash', 'right'] },
   },
+  download: {
+    layers: [
+      { key: 'tray', d: 'M4 14.25V17.25A2.75 2.75 0 0 0 6.75 20H17.25A2.75 2.75 0 0 0 20 17.25V14.25' },
+      { key: 'shaft', d: 'M12 4L12 15.6' },
+      { key: 'head', d: 'M7 10.6L12 15.6L17 10.6' },
+    ],
+    hover: { motion: 'draw', parts: ['shaft', 'head'] },
+  },
   'key-round': {
     layers: [
       { key: 'bow', d: 'M9.5 9A5.5 5.5 0 1 1 20.5 9A5.5 5.5 0 1 1 9.5 9Z' },

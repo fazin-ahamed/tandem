@@ -40,6 +40,15 @@ export function when(iso: string | null | undefined, now = new Date()): string {
   return now.getTime() - at.getTime() < 6 * 86_400_000 ? weekdayShort.format(at) : monthDay.format(at);
 }
 
+export function greeting(now = new Date()): string {
+  const hour = now.getHours();
+  if (hour < 5) return 'Up late';
+  if (hour < 12) return 'Good morning';
+  return hour < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+export const fullDay = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+
 const SOURCES: Record<string, string> = {
   claude: 'Claude Code',
   'claude-code': 'Claude Code',
