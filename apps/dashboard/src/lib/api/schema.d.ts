@@ -528,7 +528,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["list_measurements"];
         put?: never;
         post: operations["create_measurement"];
         delete?: never;
@@ -955,6 +955,16 @@ export interface components {
             challenge: string;
             label: string;
         };
+        CapabilityReport: {
+            /** @description Client-reported flags, not an attestation that these capabilities work. */
+            capabilities: string[];
+            received_at: string;
+            reported_at: string;
+            source_version: string;
+            state: components["schemas"]["CapabilityState"];
+        };
+        /** @enum {string} */
+        CapabilityState: "reported" | "stale";
         /** @enum {string} */
         CheckOutcome: "pass" | "fail" | "ran";
         Consent: {
@@ -1096,6 +1106,8 @@ export interface components {
             /** Format: int64 */
             seconds: number;
         };
+        /** @enum {string} */
+        Independence: "unknown";
         Join: {
             joined: boolean;
         };
@@ -1137,6 +1149,11 @@ export interface components {
             id: string;
             /** @description A newer revision of the ledger exists. This record keeps the figure it pinned. */
             superseded: boolean;
+        };
+        MeasurementHistory: {
+            measurements: components["schemas"]["Measurement"][];
+            /** Format: uuid */
+            next?: string | null;
         };
         MeasurementRequest: {
             /** @description Refuse to pin if the figure has changed since you read it. */
@@ -1388,12 +1405,15 @@ export interface components {
             source_id: string;
         };
         SourceHealth: {
+            capability_report?: null | components["schemas"]["CapabilityReport"];
+            coverage_conflicted: boolean;
             /** @description False when this source has never sent a coverage report. */
             coverage_reported: boolean;
             /** @description When the server last received something from this source on this device. */
             last_reported_at: string;
             /** @description Coverage problems still kept, newest first. */
             problems: components["schemas"]["Gap"][];
+            provenance: components["schemas"]["SourceProvenance"];
             screen_lock?: null | components["schemas"]["ScreenLock"];
             source_id: string;
             /**
@@ -1401,6 +1421,16 @@ export interface components {
              *     healthy. The recorder's coverage is judged by its screen lock report.
              */
             status: string;
+        };
+        SourceProvenance: {
+            contains_unverified: boolean;
+            independence: components["schemas"]["Independence"];
+            /**
+             * Format: uuid
+             * @description Shared roots mean a shared authenticated key, not independent observers; different roots prove no independence.
+             */
+            observer_root?: string | null;
+            transports: string[];
         };
         Standing: {
             /**
@@ -1413,7 +1443,12 @@ export interface components {
         };
         TimeResult: {
             as_of: string;
+            estimator_version?: string | null;
             from: string;
+            /** Format: int64 */
+            input_cutoff_ms?: number | null;
+            /** @description Account-wide input identity of this frozen revision, not a retained event archive or the latest intake. */
+            input_digest?: string | null;
             metric_definition: string;
             policy_digest: string;
             policy_id: string;
@@ -2236,6 +2271,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_measurements: {
+        parameters: {
+            query?: {
+                before?: string;
+                /** @description 1 to 100. Defaults to 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementHistory"];
+                };
             };
         };
     };

@@ -169,7 +169,7 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(time::project_days))
         .routes(routes!(time::project_evidence))
         .routes(routes!(time::project_analytics))
-        .routes(routes!(time::create_measurement))
+        .routes(routes!(time::list_measurements, time::create_measurement))
         .routes(routes!(time::get_measurement))
         .routes(routes!(time::measurement_evidence))
         .routes(routes!(breakdown::breakdown))

@@ -6,7 +6,7 @@ use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tandem_events::Event;
-use tandem_server::{MIGRATOR, reconcile};
+use tandem_server::{MIGRATOR, reconcile, retention};
 use uuid::Uuid;
 
 async fn ledger(db: &PgPool, user: Uuid) -> Value {
@@ -59,6 +59,9 @@ async fn new_inputs_without_changed_outputs_keep_the_revision_and_frozen_identit
         )
         .await;
     assert_eq!(time.status, 200, "{}", time.body);
+    assert_eq!(time.body["estimator_version"], before["engine_version"]);
+    assert_eq!(time.body["input_digest"], before["input_digest"]);
+    assert_eq!(time.body["input_cutoff_ms"], before["cutoff_ms"]);
     let pinned = h
         .post(
             "/api/v1/measurements",
@@ -122,6 +125,32 @@ async fn new_inputs_without_changed_outputs_keep_the_revision_and_frozen_identit
     assert_eq!(kept.status, 200, "{}", kept.body);
     assert_eq!(kept.body["total_seconds"], 60);
     assert_eq!(kept.body["superseded"], false);
+    for field in ["estimator_version", "input_digest", "input_cutoff_ms"] {
+        assert_eq!(kept.body[field], pinned.body[field]);
+        assert_eq!(kept.body[field], time.body[field]);
+    }
+    let latest = h
+        .get(
+            &format!(
+                "/api/v1/projects/{project}/time?from={}&to={}",
+                time.body["from"].as_str().unwrap(),
+                time.body["to"].as_str().unwrap()
+            ),
+            &member,
+        )
+        .await;
+    assert_eq!(latest.body["input_digest"], before["input_digest"]);
+    assert_ne!(latest.body["input_digest"], current["input_digest"]);
+
+    let id: Uuid = pinned.body["id"].as_str().unwrap().parse().unwrap();
+    sqlx::query("UPDATE measurements SET response = response - ARRAY['estimator_version','input_digest','input_cutoff_ms'] WHERE id = $1")
+        .bind(id).execute(&db).await.unwrap();
+    let legacy = h.get(&format!("/api/v1/measurements/{id}"), &member).await;
+    assert_eq!(legacy.status, 200, "{}", legacy.body);
+    assert_eq!(legacy.body["total_seconds"], 60);
+    for field in ["estimator_version", "input_digest", "input_cutoff_ms"] {
+        assert!(legacy.body.get(field).is_none());
+    }
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -183,6 +212,94 @@ async fn conflicting_inputs_are_fingerprinted_and_recompute_does_not_mint_revisi
     assert_eq!(ledger(&db, user).await, before);
 }
 
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn frozen_evidence_reports_current_expiry_without_rewriting_the_measurement(db: PgPool) {
+    let h = Harness::new(db.clone());
+    let member = h.sign_in("frozen-evidence").await;
+    let (device, id) = h.pair(&member).await;
+    let project = h.project(&device, "history").await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let reply = h
+        .post(
+            "/api/v1/events/batch",
+            &device,
+            json!({"events": [events.typing(recent(20), M, project)]}),
+        )
+        .await;
+    assert_eq!(reply.status, 202, "{}", reply.body);
+    h.drain().await;
+    let pinned = h
+        .post(
+            "/api/v1/measurements",
+            &member,
+            json!({
+                "project_id": project, "from": iso(recent(60)), "to": iso(recent(-1))
+            }),
+        )
+        .await;
+    assert_eq!(pinned.status, 201, "{}", pinned.body);
+    let path = format!(
+        "/api/v1/measurements/{}/evidence",
+        pinned.body["id"].as_str().unwrap()
+    );
+    let before = h.get(&path, &member).await;
+    assert_eq!(before.status, 200, "{}", before.body);
+    assert_eq!(before.body["sources"], json!(["vscode"]));
+    let later = chrono::Utc::now().timestamp_millis() + 40 * tandem_engine::DAY_MS;
+    assert_eq!(
+        retention::expire(&h.state, later)
+            .await
+            .unwrap()
+            .events_deleted,
+        1
+    );
+    let after = h.get(&path, &member).await;
+    assert_eq!(after.status, 200, "{}", after.body);
+    assert_eq!(
+        after.body["reasons"][0]["code"], "RETENTION_EXPIRED",
+        "{}",
+        after.body
+    );
+    assert_eq!(after.body["source_availability"], "expired");
+    assert_eq!(before.body["source_availability"], "available");
+    assert_eq!(after.body["sources"], json!([]));
+    assert_eq!(after.body["credit"], before.body["credit"]);
+    assert_eq!(after.body["status"], before.body["status"]);
+    assert_eq!(after.body["revision"], pinned.body["revision"]);
+    assert_eq!(after.body["policy_id"], pinned.body["policy_id"]);
+    assert_eq!(after.body["from"], pinned.body["from"]);
+    assert_eq!(after.body["to"], pinned.body["to"]);
+    assert_eq!(after.body["evaluated_at"], before.body["evaluated_at"]);
+    assert!(
+        after.body["evaluated_at"]
+            .as_str()
+            .unwrap()
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .is_ok()
+    );
+    let kept = h
+        .get(
+            &format!(
+                "/api/v1/measurements/{}",
+                pinned.body["id"].as_str().unwrap()
+            ),
+            &member,
+        )
+        .await;
+    for field in [
+        "total_seconds",
+        "revision",
+        "input_digest",
+        "input_cutoff_ms",
+        "estimator_version",
+    ] {
+        assert_eq!(kept.body[field], pinned.body[field]);
+    }
+}
+
 #[sqlx::test(migrations = false)]
 async fn additive_migrations_do_not_relabel_populated_history(db: PgPool) {
     for migration in [
@@ -239,6 +356,7 @@ async fn additive_migrations_do_not_relabel_populated_history(db: PgPool) {
     for migration in [
         include_str!("../../../migrations/0006_observation_provenance.sql"),
         include_str!("../../../migrations/0007_replay_inputs.sql"),
+        include_str!("../../../migrations/0008_measurement_history.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&db).await.unwrap();
     }

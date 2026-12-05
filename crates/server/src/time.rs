@@ -55,6 +55,13 @@ pub struct TimeResult {
     pub metric_definition: String,
     pub policy_id: String,
     pub policy_digest: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimator_version: Option<String>,
+    /// Account-wide input identity of this frozen revision, not a retained event archive or the latest intake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_digest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_cutoff_ms: Option<i64>,
     pub revision: String,
     /// supported, limited, inconsistent or unavailable. Coverage, never a verdict about a person.
     pub status: String,
@@ -68,6 +75,9 @@ pub struct Current {
     pub policy_id: String,
     pub policy_digest: String,
     pub revision: i64,
+    pub estimator_version: String,
+    pub input_digest: Option<String>,
+    pub input_cutoff_ms: i64,
     pub as_of: DateTime<Utc>,
     pub detail: Value,
 }
@@ -110,7 +120,7 @@ pub async fn current(
         reconcile::catch_up(state, user).await.map_err(internal)?;
     }
     let row = sqlx::query(
-        "SELECT l.policy_id, l.policy_digest, l.revision, l.detail, coalesce(c.as_of, l.created_at) AS as_of
+        "SELECT l.policy_id, l.policy_digest, l.revision, l.detail, l.engine_version, l.input_digest, l.cutoff_ms, coalesce(c.as_of, l.created_at) AS as_of
          FROM ledgers l LEFT JOIN current_ledgers c ON (c.user_id, c.policy_id, c.revision) = (l.user_id, l.policy_id, l.revision)
          WHERE l.user_id = $1 AND l.policy_id = $2 AND l.revision = coalesce($3,
              (SELECT revision FROM current_ledgers WHERE user_id = $1 AND policy_id = $2))",
@@ -125,6 +135,9 @@ pub async fn current(
         policy_id: row.get("policy_id"),
         policy_digest: row.get("policy_digest"),
         revision: row.get("revision"),
+        estimator_version: row.get("engine_version"),
+        input_digest: row.get("input_digest"),
+        input_cutoff_ms: row.get("cutoff_ms"),
         as_of: row.get("as_of"),
         detail: row.get("detail"),
     })
@@ -210,6 +223,9 @@ pub async fn time_result(
             .to_owned(),
         policy_id: ledger.policy_id.clone(),
         policy_digest: ledger.policy_digest.clone(),
+        estimator_version: Some(ledger.estimator_version.clone()),
+        input_digest: ledger.input_digest.clone(),
+        input_cutoff_ms: ledger.input_digest.as_ref().map(|_| ledger.input_cutoff_ms),
         revision: format!("rev_{}", ledger.revision),
         status: status_text,
         provisional: provisional(state, user).await?,
@@ -413,6 +429,16 @@ pub struct Evidence {
     /// Where the credited seconds in the window came from.
     pub credit: Vec<ReasonCount>,
     pub sources: Vec<String>,
+    /// Whether the detailed records behind this window are still present (`available`) or were removed by
+    /// retention (`expired`). Read from the current boundary, so a pinned revision reports today's expiry.
+    pub source_availability: String,
+    /// The frozen revision this evidence was read from, unchanged by later retention.
+    pub revision: String,
+    pub policy_id: String,
+    pub from: String,
+    pub to: String,
+    /// When the revision this evidence was read from was computed, from its stored cutoff.
+    pub evaluated_at: String,
 }
 
 async fn evidence_for(
@@ -444,9 +470,17 @@ async fn evidence_for(
             seconds,
         }
     };
-    let expired = ledger.detail["frozen_before_ms"]
-        .as_i64()
-        .is_some_and(|b| window.start < b);
+    // A pinned revision's detail predates any later retention, so expiry must be read from the current
+    // boundary in `retention`, not only from that immutable detail. The ledger's own boundary is kept as
+    // a floor for revisions read before `retention` was ever updated.
+    let frozen_in_ledger = ledger.detail["frozen_before_ms"].as_i64().unwrap_or(0);
+    let frozen_now: i64 =
+        sqlx::query_scalar("SELECT frozen_before_ms FROM retention WHERE user_id = $1")
+            .bind(user)
+            .fetch_optional(&state.db)
+            .await?
+            .unwrap_or(0);
+    let expired = window.start < frozen_in_ledger.max(frozen_now);
     let reasons = expired
         .then_some(Reason::RetentionExpired)
         .into_iter()
@@ -474,6 +508,12 @@ async fn evidence_for(
             .map(|r| described(r.get("reason"), r.get::<i64, _>("ms") / 1000))
             .collect(),
         sources,
+        source_availability: if expired { "expired" } else { "available" }.to_owned(),
+        revision: format!("rev_{}", ledger.revision),
+        policy_id: ledger.policy_id.clone(),
+        from: rfc3339(window.start),
+        to: rfc3339(window.end),
+        evaluated_at: rfc3339(ledger.input_cutoff_ms),
     })
 }
 
@@ -634,6 +674,56 @@ pub struct Measurement {
     pub result: TimeResult,
 }
 
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct MeasurementPage {
+    pub before: Option<Uuid>,
+    /// 1 to 100. Defaults to 50.
+    pub limit: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MeasurementHistory {
+    pub measurements: Vec<Measurement>,
+    pub next: Option<Uuid>,
+}
+
+#[utoipa::path(get, path = "/api/v1/measurements", tag = "measurements", params(MeasurementPage),
+    responses((status = 200, body = MeasurementHistory)), security(("session" = [])))]
+pub async fn list_measurements(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(page): Query<MeasurementPage>,
+) -> Result<Json<MeasurementHistory>> {
+    let user = caller.member()?;
+    let limit = page.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err(Problem::bad_request("limit is 1 to 100."));
+    }
+    let before: Option<DateTime<Utc>> = if let Some(id) = page.before {
+        Some(sqlx::query_scalar("SELECT created_at FROM measurements WHERE id = $1 AND user_id = $2 AND expires_at > now()")
+            .bind(id).bind(user).fetch_optional(&state.db).await?.ok_or_else(Problem::not_found)?)
+    } else {
+        None
+    };
+    let mut rows = sqlx::query(
+        "SELECT m.id, m.response, m.expires_at, m.revision < c.revision AS superseded
+         FROM measurements m LEFT JOIN current_ledgers c ON c.user_id = m.user_id AND c.policy_id = m.policy_id
+         WHERE m.user_id = $1 AND m.expires_at > now()
+           AND ($2::timestamptz IS NULL OR (m.created_at, m.id) < ($2, $3::uuid))
+         ORDER BY m.created_at DESC, m.id DESC LIMIT $4")
+        .bind(user).bind(before).bind(page.before).bind(limit + 1).fetch_all(&state.db).await?;
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next = more.then(|| rows.last().expect("a nonempty page has a cursor").get("id"));
+    let measurements = rows
+        .iter()
+        .map(|row| stored_measurement(row.get("id"), row))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Json(MeasurementHistory { measurements, next }))
+}
+
 #[utoipa::path(post, path = "/api/v1/measurements", tag = "measurements", request_body = MeasurementRequest,
     responses((status = 201, body = Measurement)), security(("session" = []), ("oauth" = ["measurements:create"])))]
 pub async fn create_measurement(
@@ -775,6 +865,10 @@ async fn read_measurement(
     {
         return Err(Problem::not_found());
     }
+    stored_measurement(id, &row)
+}
+
+fn stored_measurement(id: Uuid, row: &sqlx::postgres::PgRow) -> Result<Measurement> {
     let result: TimeResult =
         serde_json::from_value(row.get("response")).map_err(|e| internal(e.into()))?;
     let expires: DateTime<Utc> = row.get("expires_at");

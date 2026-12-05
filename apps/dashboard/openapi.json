@@ -1125,6 +1125,50 @@
       }
     },
     "/api/v1/measurements": {
+      "get": {
+        "tags": [
+          "measurements"
+        ],
+        "operationId": "list_measurements",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementHistory"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "measurements"
@@ -2417,6 +2461,44 @@
         },
         "additionalProperties": false
       },
+      "CapabilityReport": {
+        "type": "object",
+        "required": [
+          "capabilities",
+          "source_version",
+          "reported_at",
+          "received_at",
+          "state"
+        ],
+        "properties": {
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Client-reported flags, not an attestation that these capabilities work."
+          },
+          "received_at": {
+            "type": "string"
+          },
+          "reported_at": {
+            "type": "string"
+          },
+          "source_version": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CapabilityState"
+          }
+        }
+      },
+      "CapabilityState": {
+        "type": "string",
+        "enum": [
+          "reported",
+          "stale"
+        ]
+      },
       "CheckOutcome": {
         "type": "string",
         "enum": [
@@ -2909,6 +2991,12 @@
           }
         }
       },
+      "Independence": {
+        "type": "string",
+        "enum": [
+          "unknown"
+        ]
+      },
       "Join": {
         "type": "object",
         "required": [
@@ -3066,6 +3154,27 @@
             }
           }
         ]
+      },
+      "MeasurementHistory": {
+        "type": "object",
+        "required": [
+          "measurements"
+        ],
+        "properties": {
+          "measurements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Measurement"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
       },
       "MeasurementRequest": {
         "type": "object",
@@ -3791,9 +3900,24 @@
           "last_reported_at",
           "status",
           "coverage_reported",
+          "coverage_conflicted",
+          "provenance",
           "problems"
         ],
         "properties": {
+          "capability_report": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CapabilityReport"
+              }
+            ]
+          },
+          "coverage_conflicted": {
+            "type": "boolean"
+          },
           "coverage_reported": {
             "type": "boolean",
             "description": "False when this source has never sent a coverage report."
@@ -3808,6 +3932,9 @@
               "$ref": "#/components/schemas/Gap"
             },
             "description": "Coverage problems still kept, newest first."
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/SourceProvenance"
           },
           "screen_lock": {
             "oneOf": [
@@ -3826,6 +3953,36 @@
           "status": {
             "type": "string",
             "description": "`ok`, `problem`, or `unknown`. Unknown when no coverage report says what the source can see: it is never shown as\nhealthy. The recorder's coverage is judged by its screen lock report."
+          }
+        }
+      },
+      "SourceProvenance": {
+        "type": "object",
+        "required": [
+          "transports",
+          "contains_unverified",
+          "independence"
+        ],
+        "properties": {
+          "contains_unverified": {
+            "type": "boolean"
+          },
+          "independence": {
+            "$ref": "#/components/schemas/Independence"
+          },
+          "observer_root": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Shared roots mean a shared authenticated key, not independent observers; different roots prove no independence."
+          },
+          "transports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -3866,8 +4023,28 @@
           "as_of": {
             "type": "string"
           },
+          "estimator_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "from": {
             "type": "string"
+          },
+          "input_cutoff_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "input_digest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Account-wide input identity of this frozen revision, not a retained event archive or the latest intake."
           },
           "metric_definition": {
             "type": "string"

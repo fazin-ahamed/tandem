@@ -53,6 +53,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["access_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account": {
         parameters: {
             query?: never;
@@ -63,7 +79,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Removes the member and everything linked to them at once. Sessions, device keys, grants and measurements go too. */
+        /**
+         * Removes the member and everything linked to them at once. Sessions, device keys, grants and measurements go too.
+         *     Requires the handle. With Hack Club linked and enabled, also needs a sign-in from the last 10 minutes.
+         */
         delete: operations["delete_account"];
         options?: never;
         head?: never;
@@ -118,6 +137,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/hackclub": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnects Hack Club from the member. The account stays, and signing in then needs an invite code.
+         *     When Hack Club sign-in is enabled, needs a sign-in from the last 10 minutes.
+         */
+        delete: operations["unlink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/hackclub/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where Hack Club sends the member back. Every outcome is a redirect; a failure carries only a short code. */
+        get: operations["callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/hackclub/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Starts a sign-in, or connects the signed-in member's account, and sends the browser to Hack Club. */
+        get: operations["start"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -144,6 +217,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["methods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/breakdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["breakdown"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -177,6 +282,26 @@ export interface paths {
         get: operations["devices"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/browser-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A code for a computer that signed in through the browser. It needs the verifier whose challenge is given here,
+         *     and expires in two minutes: the computer exchanges it as soon as the browser hands it over.
+         */
+        post: operations["browser_code"];
         delete?: never;
         options?: never;
         head?: never;
@@ -271,7 +396,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Everything Tandem holds about the member, as JSON. */
+        /** Everything Tandem holds about the member, as JSON. With Hack Club linked and enabled, needs a sign-in from the last 10 minutes. */
         get: operations["export"];
         put?: never;
         post?: never;
@@ -314,6 +439,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["integrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/leaderboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["board"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -330,7 +487,7 @@ export interface paths {
         patch: operations["update_me"];
         trace?: never;
     };
-    "/api/v1/measurements": {
+    "/api/v1/me/handle": {
         parameters: {
             query?: never;
             header?: never;
@@ -338,6 +495,40 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** Changes the member's handle. The old one stops working at once and is kept nowhere. */
+        put: operations["change_handle"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/leaderboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Joins or leaves the leaderboard. Leaving removes the member from every board at once. */
+        put: operations["join"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/measurements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_measurements"];
         put?: never;
         post: operations["create_measurement"];
         delete?: never;
@@ -540,6 +731,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Lets the recorder link a repository it found. It never replaces a link, never overrides one the owner set or
+         *     cleared, and never adds one to a public project. Apps can't call it.
+         */
+        put: operations["link_repo"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/time": {
         parameters: {
             query?: never;
@@ -672,6 +883,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccessLog: {
+            /**
+             * Format: int64
+             * @description Pass as `before` to get the next, older page. Null on the last page.
+             */
+            next?: number | null;
+            reads: components["schemas"]["Read"][];
+        };
+        Agent: {
+            /** @description harness, model and os. Each adds up to `total_seconds`. */
+            dimensions: components["schemas"]["Dimension"][];
+            /**
+             * Format: int64
+             * @description Agent runtime, overlapping runs counted once. It overlaps your counted time, so never add the two.
+             */
+            total_seconds: number;
+        };
         Analytics: {
             /**
              * Format: int64
@@ -702,6 +930,41 @@ export interface components {
         BatchResult: {
             results: components["schemas"]["EventResult"][];
         };
+        Board: {
+            /** @description The top 100 by counted time, best first. Equal totals share a rank and are ordered by handle. */
+            entries: components["schemas"]["Entry"][];
+            me?: null | components["schemas"]["Standing"];
+            period: components["schemas"]["Period"];
+        };
+        Breakdown: {
+            agent: components["schemas"]["Agent"];
+            /** @description editor, language and os. Each adds up to `total_seconds`, and is empty when that is null. */
+            counted: components["schemas"]["Dimension"][];
+            from: string;
+            policy_id: string;
+            revision: string;
+            to: string;
+            /**
+             * Format: int64
+             * @description Counted time in the range, the figure `GET /api/v1/time` gives. Null when there are no usable records.
+             */
+            total_seconds?: number | null;
+        };
+        BrowserPairing: {
+            /** @description base64url of the SHA-256 of the computer's PKCE verifier: 43 characters. */
+            challenge: string;
+            label: string;
+        };
+        CapabilityReport: {
+            /** @description Client-reported flags, not an attestation that these capabilities work. */
+            capabilities: string[];
+            received_at: string;
+            reported_at: string;
+            source_version: string;
+            state: components["schemas"]["CapabilityState"];
+        };
+        /** @enum {string} */
+        CapabilityState: "reported" | "stale";
         /** @enum {string} */
         CheckOutcome: "pass" | "fail" | "ran";
         Consent: {
@@ -772,6 +1035,33 @@ export interface components {
             last_seen_at?: string | null;
             platform: string;
         };
+        DeviceHealth: {
+            /** Format: uuid */
+            id: string;
+            /** @description `editor_key` for a WakaTime key, `computer` for the recorder. */
+            kind: string;
+            label: string;
+            /** @description The newest report from any of its sources. Null when nothing was ever received. */
+            last_reported_at?: string | null;
+            /** @description The operating system the computer reported when paired, such as `linux`. Null when it didn't say. */
+            os?: string | null;
+            sources: components["schemas"]["SourceHealth"][];
+        };
+        Dimension: {
+            /** @description editor, language, os, harness or model. */
+            name: string;
+            /** @description Largest first. Reported values come before not reported, which come before detail expired. */
+            parts: components["schemas"]["Part"][];
+        };
+        Entry: {
+            handle: string;
+            /** @description True when the member made their public profile public, so the handle can link to it. */
+            public: boolean;
+            /** Format: int64 */
+            rank: number;
+            /** Format: int64 */
+            seconds: number;
+        };
         EventResult: {
             index: number;
             reason?: string | null;
@@ -785,6 +1075,16 @@ export interface components {
             sources: string[];
             status: string;
         };
+        Gap: {
+            at: string;
+            /** @description `dropped-age` (too old to send), `dropped-size` (over the size limit) or another code the recorder sent. */
+            code: string;
+            /**
+             * Format: int64
+             * @description The time the dropped events covered, when the recorder said.
+             */
+            gap_seconds?: number | null;
+        };
         Grant: {
             app_name: string;
             /** Format: date-time */
@@ -796,12 +1096,20 @@ export interface components {
             project_ids?: string[] | null;
             scopes: string[];
         };
+        HandleChange: {
+            handle: string;
+        };
         HarnessRuntime: {
             harness: string;
             model?: string | null;
             runs: number;
             /** Format: int64 */
             seconds: number;
+        };
+        /** @enum {string} */
+        Independence: "unknown";
+        Join: {
+            joined: boolean;
         };
         Key: {
             /** @description Shown once. WakaTime plugins require this UUID shape. It can only send heartbeats and read today's total. */
@@ -814,13 +1122,24 @@ export interface components {
             /** @description Such as "Laptop editors". */
             label: string;
         };
+        /** @description The Hack Club account linked to a member, for the member's own settings. */
+        Link: {
+            /** Format: date-time */
+            linked_at: string;
+            /** @description needs_submission, pending, verified or ineligible. Null when the provider didn't say. */
+            verification_status?: string | null;
+            ysws_eligible?: boolean | null;
+        };
         Login: {
             code: string;
         };
         Me: {
+            hackclub?: null | components["schemas"]["Link"];
             handle: string;
             /** Format: uuid */
             id: string;
+            /** @description Whether the member is on the leaderboard, shown to the signed-in member only. */
+            leaderboard?: boolean | null;
             public?: boolean | null;
             share_total?: boolean | null;
         };
@@ -831,6 +1150,11 @@ export interface components {
             /** @description A newer revision of the ledger exists. This record keeps the figure it pinned. */
             superseded: boolean;
         };
+        MeasurementHistory: {
+            measurements: components["schemas"]["Measurement"][];
+            /** Format: uuid */
+            next?: string | null;
+        };
         MeasurementRequest: {
             /** @description Refuse to pin if the figure has changed since you read it. */
             expected_revision?: string | null;
@@ -840,6 +1164,12 @@ export interface components {
             project_id: string;
             /** Format: date-time */
             to: string;
+        };
+        Methods: {
+            /** @description Sign in with Hack Club. On only when the server has its client ID and secret. */
+            hackclub: boolean;
+            /** @description Always on: a one-time code from whoever runs this Tandem. */
+            invite_code: boolean;
         };
         NewApp: {
             /** @description Server apps get a client secret. Native and browser apps rely on PKCE alone. */
@@ -875,6 +1205,16 @@ export interface components {
         PairingRequest: {
             label: string;
         };
+        Part: {
+            /** Format: int64 */
+            seconds: number;
+            /** @description `reported`, `not_reported` or `detail_expired`. */
+            state: string;
+            /** @description The reported value. Null unless `state` is `reported`. */
+            value?: string | null;
+        };
+        /** @enum {string} */
+        Period: "week" | "month";
         ProblemLoop: {
             /** @description Unsolved and recent. */
             active: boolean;
@@ -976,6 +1316,22 @@ export interface components {
         };
         /** @enum {string} */
         RanBy: "you" | "agent" | "unclear";
+        Read: {
+            /**
+             * @description What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read, analytics.read,
+             *     measurement.create or measurement.read.
+             */
+            action: string;
+            /** @description The app's name when it read. Kept after its access is revoked or the app is deleted. Null for older reads. */
+            app_name?: string | null;
+            at: string;
+            /** Format: int64 */
+            id: number;
+            /** Format: uuid */
+            project_id?: string | null;
+            /** @description The project's name, while the project exists. */
+            project_name?: string | null;
+        };
         ReasonCount: {
             code: string;
             explanation: string;
@@ -987,6 +1343,8 @@ export interface components {
         };
         Register: {
             code: string;
+            /** @description The PKCE verifier. Required for a code from the browser, and refused for one typed in by hand. */
+            code_verifier?: string | null;
             /** @description Such as "linux-x86_64". */
             platform?: string;
         };
@@ -998,6 +1356,9 @@ export interface components {
             device_id: string;
             /** @description Shown once. It can only send events and create projects. */
             token: string;
+        };
+        RepoLink: {
+            repo_url: string;
         };
         RevokeRequest: {
             /** Format: uuid */
@@ -1026,13 +1387,68 @@ export interface components {
             description: string;
             scope: string;
         };
+        ScreenLock: {
+            at: string;
+            /**
+             * Format: int64
+             * @description How long locks went unseen, when the recorder said.
+             */
+            gap_seconds?: number | null;
+            /**
+             * @description `working`, `unconfirmed` (no lock has been seen yet, so locked time may count) or `unavailable` (the desktop's
+             *     lock state couldn't be read).
+             */
+            state: string;
+        };
         Source: {
             last_at: string;
             source_id: string;
         };
+        SourceHealth: {
+            capability_report?: null | components["schemas"]["CapabilityReport"];
+            coverage_conflicted: boolean;
+            /** @description False when this source has never sent a coverage report. */
+            coverage_reported: boolean;
+            /** @description When the server last received something from this source on this device. */
+            last_reported_at: string;
+            /** @description Coverage problems still kept, newest first. */
+            problems: components["schemas"]["Gap"][];
+            provenance: components["schemas"]["SourceProvenance"];
+            screen_lock?: null | components["schemas"]["ScreenLock"];
+            source_id: string;
+            /**
+             * @description `ok`, `problem`, or `unknown`. Unknown when no coverage report says what the source can see: it is never shown as
+             *     healthy. The recorder's coverage is judged by its screen lock report.
+             */
+            status: string;
+        };
+        SourceProvenance: {
+            contains_unverified: boolean;
+            independence: components["schemas"]["Independence"];
+            /**
+             * Format: uuid
+             * @description Shared roots mean a shared authenticated key, not independent observers; different roots prove no independence.
+             */
+            observer_root?: string | null;
+            transports: string[];
+        };
+        Standing: {
+            /**
+             * Format: int64
+             * @description Null when the member has no counted time in the period. Members with none aren't ranked.
+             */
+            rank?: number | null;
+            /** Format: int64 */
+            seconds: number;
+        };
         TimeResult: {
             as_of: string;
+            estimator_version?: string | null;
             from: string;
+            /** Format: int64 */
+            input_cutoff_ms?: number | null;
+            /** @description Account-wide input identity of this frozen revision, not a retained event archive or the latest intake. */
+            input_digest?: string | null;
             metric_definition: string;
             policy_digest: string;
             policy_id: string;
@@ -1139,6 +1555,37 @@ export interface operations {
             };
         };
     };
+    access_log: {
+        parameters: {
+            query?: {
+                /** @description The `next` of the previous page. Leave out for the newest reads. */
+                before?: number;
+                /** @description 1 to 100. Defaults to 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessLog"];
+                };
+            };
+            /** @description limit is 1 to 100. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     delete_account: {
         parameters: {
             query?: never;
@@ -1153,6 +1600,13 @@ export interface operations {
         };
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description recent_sign_in_required: sign in again, then delete. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1267,6 +1721,108 @@ export interface operations {
             };
         };
     };
+    unlink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description recent_sign_in_required: sign in again, then disconnect. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                /** @description Set by Hack Club when the member doesn't approve. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed in, or back to the sign-in page or Settings with ?error=<code>. */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sign in with Hack Club is off. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    start: {
+        parameters: {
+            query?: {
+                /** @description Where to go after signing in: a path on this site. Defaults to /. */
+                next?: string;
+                /** @description Connect Hack Club to the member signed in on this browser, instead of signing in. */
+                link?: boolean;
+                /**
+                 * @description Confirm the signed-in member again before a sensitive action. Hack Club must ask for a login (prompt=login), and
+                 *     only the Hack Club account already linked to this member can finish it. The session it gives is fresh.
+                 */
+                reauth?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To Hack Club, with a cookie that binds the attempt to this browser. */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description next isn't a path on this site. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sign in with Hack Club is off. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     login: {
         parameters: {
             query?: never;
@@ -1302,6 +1858,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    methods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Methods"];
+                };
+            };
+        };
+    };
+    breakdown: {
+        parameters: {
+            query: {
+                /** @description RFC 3339, included. */
+                from: string;
+                /** @description RFC 3339, excluded. */
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Breakdown"];
+                };
             };
         };
     };
@@ -1344,6 +1943,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Device"][];
+                };
+            };
+        };
+    };
+    browser_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserPairing"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairingCode"];
                 };
             };
         };
@@ -1476,6 +2098,13 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
+            /** @description recent_sign_in_required: sign in again, then download. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     grants: {
@@ -1516,6 +2145,46 @@ export interface operations {
             };
         };
     };
+    integrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceHealth"][];
+                };
+            };
+        };
+    };
+    board: {
+        parameters: {
+            query: {
+                period: components["schemas"]["Period"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Board"];
+                };
+            };
+        };
+    };
     me: {
         parameters: {
             query?: never;
@@ -1553,6 +2222,78 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    change_handle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandleChange"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The handle is taken. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    join: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Join"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_measurements: {
+        parameters: {
+            query?: {
+                before?: string;
+                /** @description 1 to 100. Defaults to 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementHistory"];
+                };
             };
         };
     };
@@ -1929,6 +2670,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Evidence"];
                 };
+            };
+        };
+    };
+    link_repo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepoLink"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description repo_differs: another link is set. repo_by_owner: the owner set or cleared it by hand. repo_public: the project is public. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

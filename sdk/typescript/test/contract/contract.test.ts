@@ -238,6 +238,9 @@ describe('contract: SDK against tandem-server', () => {
     assert.ok((result.total_seconds ?? 0) > 0, `counted time is positive (last read: ${String(result.total_seconds)})`);
     assert.ok(ACCEPTED_POLICIES.has(result.policy_id), `policy ${result.policy_id} is accepted`);
     assert.equal(result.project_id, granted);
+    assert.match(result.estimator_version ?? '', /^\d+\.\d+\.\d+$/);
+    assert.match(result.input_digest ?? '', /^sha256:[a-f0-9]{64}$/);
+    assert.ok(Number.isSafeInteger(result.input_cutoff_ms));
   });
 
   it('time: the global total excludes the project the member did not share', async () => {
@@ -269,6 +272,22 @@ describe('contract: SDK against tandem-server', () => {
     const fetched = await app.measurements.get(first.id);
     assert.equal(fetched.id, first.id);
     assert.equal(fetched.total_seconds, first.total_seconds);
+    assert.equal(fetched.estimator_version, first.estimator_version);
+    assert.equal(fetched.input_digest, first.input_digest);
+    assert.equal(fetched.input_cutoff_ms, first.input_cutoff_ms);
+  });
+
+  it('measurements: the owner can page history but an OAuth app cannot list it', async () => {
+    const reply = await dashboard('/api/v1/measurements?limit=1', { session: s });
+    assert.equal(reply.status, 200);
+    const history = await reply.json() as { measurements: Measurement[]; next: string | null };
+    assert.equal(history.measurements[0]?.id, measurement.id);
+    assert.equal(history.measurements[0]?.input_digest, measurement.input_digest);
+    assert.equal(history.next, null);
+    const denied = await fetch(`${ORIGIN}/api/v1/measurements`, {
+      headers: { authorization: `Bearer ${tokens.accessToken}` },
+    });
+    assert.equal(denied.status, 403);
   });
 
   it('measurements: a stale expected_revision is refused with revision_changed', async () => {
