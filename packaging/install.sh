@@ -40,7 +40,7 @@ fetch() {
   if ! curl --proto "=$PROTO" --proto-redir "=$PROTO" --tlsv1.2 -fsSL \
       --connect-timeout 20 --max-time 900 --retry 2 -o "$2" "$1"; then
     if [ "$version" = latest ] && [ -z "${TANDEM_RELEASE_BASE:-}" ]; then
-      fail "could not download $1. GitHub's \"latest\" skips a pre-release, so the newest release may be one. Name it: TANDEM_VERSION=v3.0.0-beta.1 sh install.sh. If no release is published yet, see packaging/README.md."
+      fail "could not download $1. GitHub's \"latest\" skips a pre-release, so the newest release may be one. Name it: TANDEM_VERSION=v3.0.0-beta.2 sh install.sh. If no release is published yet, see packaging/README.md."
     fi
     fail "could not download $1. If this release is not published yet, see packaging/README.md."
   fi

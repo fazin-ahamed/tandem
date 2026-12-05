@@ -99,7 +99,7 @@ fn parse(address: &str) -> url::Url {
 /// same way the program reads it, so a build with `TANDEM_DEFAULT_SERVER` set still passes.
 fn hosted() -> String {
     option_env!("TANDEM_DEFAULT_SERVER")
-        .unwrap_or("https://tandem-v3-lrsi2z5jhq-uc.a.run.app")
+        .unwrap_or("https://app.tandem.fazin.surf")
         .to_owned()
 }
 

@@ -2,7 +2,7 @@
 // What "Add this computer" shows for each system.
 
 /** The release the install steps fetch. GitHub never calls a beta "latest", so it is named here. */
-export const RELEASE = 'v3.0.0-beta.1';
+export const RELEASE = 'v3.0.0-beta.2';
 const repo = 'fazin-ahamed/tandem';
 export const releasePage = `https://github.com/${repo}/releases/tag/${RELEASE}`;
 export const download = (file: string) => `https://github.com/${repo}/releases/download/${RELEASE}/${file}`;

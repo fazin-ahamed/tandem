@@ -23,7 +23,7 @@ function Get-TandemFile([string]$Url, [string]$Path) {
     Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path
   } catch {
     if ($script:fromLatest) {
-      throw "could not download $Url. GitHub's latest skips a pre-release, so the newest release may be one. Name it: `$env:TANDEM_VERSION = 'v3.0.0-beta.1', then run this file again. If no release is published yet, see packaging/README.md."
+      throw "could not download $Url. GitHub's latest skips a pre-release, so the newest release may be one. Name it: `$env:TANDEM_VERSION = 'v3.0.0-beta.2', then run this file again. If no release is published yet, see packaging/README.md."
     }
     throw "could not download $Url. If this release is not published yet, see packaging/README.md."
   }

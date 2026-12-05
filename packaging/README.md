@@ -121,7 +121,7 @@ The Linux archives don't need a Wayland or X11 library at install time. The idle
    git push origin v3.1.0
    ```
 
-   Don't reuse a tag that has a published release. Pick a new one. A tag with `-beta` in it, such as `v3.0.0-beta.1`, is drafted as a pre-release, so it never becomes "latest".
+   Don't reuse a tag that has a published release. Pick a new one. A tag with `-beta` in it, such as `v3.0.0-beta.2`, is drafted as a pre-release, so it never becomes "latest".
 3. Wait for the **Release** workflow in the Actions tab. All five build jobs must pass, then the `release` job. Each build gets the tag as `TANDEM_RELEASE_VERSION`, which is what `tandem --version` prints.
 4. Open the draft under Releases. Check that it has exactly ten assets: five archives, two macOS disk images, `SHA256SUMS`, `install.sh` and `install.ps1`. The draft is not public, and the installers can't see it.
 5. Download `SHA256SUMS` and one archive, run the checksum command above, and run `gh attestation verify` on both.
