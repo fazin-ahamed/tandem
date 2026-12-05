@@ -2409,7 +2409,8 @@
           "policy_id",
           "revision",
           "counted",
-          "agent"
+          "agent",
+          "produced"
         ],
         "properties": {
           "agent": {
@@ -2427,6 +2428,9 @@
           },
           "policy_id": {
             "type": "string"
+          },
+          "produced": {
+            "$ref": "#/components/schemas/Produced"
           },
           "revision": {
             "type": "string"
@@ -2855,7 +2859,13 @@
           "status",
           "reasons",
           "credit",
-          "sources"
+          "sources",
+          "source_availability",
+          "revision",
+          "policy_id",
+          "from",
+          "to",
+          "evaluated_at"
         ],
         "properties": {
           "credit": {
@@ -2865,12 +2875,30 @@
             },
             "description": "Where the credited seconds in the window came from."
           },
+          "evaluated_at": {
+            "type": "string",
+            "description": "When the revision this evidence was read from was computed, from its stored cutoff."
+          },
+          "from": {
+            "type": "string"
+          },
+          "policy_id": {
+            "type": "string"
+          },
           "reasons": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ReasonCount"
             },
             "description": "At most three, the most important first."
+          },
+          "revision": {
+            "type": "string",
+            "description": "The frozen revision this evidence was read from, unchanged by later retention."
+          },
+          "source_availability": {
+            "type": "string",
+            "description": "Whether the detailed records behind this window are still present (`available`) or were removed by\nretention (`expired`). Read from the current boundary, so a pinned revision reports today's expiry."
           },
           "sources": {
             "type": "array",
@@ -2879,6 +2907,9 @@
             }
           },
           "status": {
+            "type": "string"
+          },
+          "to": {
             "type": "string"
           }
         }
@@ -3468,6 +3499,59 @@
             "type": "integer",
             "format": "int64",
             "description": "Your counted time inside the window on problems you made an attempt at. Overlaps count once. It is part\nof your total, not extra."
+          }
+        }
+      },
+      "Produced": {
+        "type": "object",
+        "description": "What agents produced and used, as their hooks reported it. A figure nothing reported is null, which is not zero.\nCounts only, and none of it earns time.",
+        "required": [
+          "runs_ended",
+          "runs_with_tokens",
+          "detail_expired"
+        ],
+        "properties": {
+          "agent_lines_added": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "agent_lines_removed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "detail_expired": {
+            "type": "boolean",
+            "description": "Part of the range is older than the detailed records, so these sums may be missing some of it."
+          },
+          "input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Model tokens read, cache reads left out."
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "runs_ended": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Agent runs that ended in the range, and how many of them reported tokens."
+          },
+          "runs_with_tokens": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

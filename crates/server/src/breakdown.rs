@@ -65,6 +65,64 @@ pub struct Agent {
     pub dimensions: Vec<Dimension>,
 }
 
+/// What agents produced and used, as their hooks reported it. A figure nothing reported is null, which is not zero.
+/// Counts only, and none of it earns time.
+#[derive(Serialize, ToSchema)]
+pub struct Produced {
+    pub agent_lines_added: Option<i64>,
+    pub agent_lines_removed: Option<i64>,
+    /// Model tokens read, cache reads left out.
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    /// Agent runs that ended in the range, and how many of them reported tokens.
+    pub runs_ended: i64,
+    pub runs_with_tokens: i64,
+    /// Part of the range is older than the detailed records, so these sums may be missing some of it.
+    pub detail_expired: bool,
+}
+
+async fn produced(
+    state: &AppState,
+    user: Uuid,
+    projects: &[Uuid],
+    window: Span,
+    frozen: i64,
+) -> Result<Produced> {
+    // A conflicting copy of an event is counted once, as first received. One report can't overflow the sum.
+    // `least` skips nulls, so each sum filters to the reports that carried the figure.
+    let row = sqlx::query(
+        "SELECT sum(least((p->>'lines_added')::numeric, 1e9)) FILTER (WHERE agent AND p->>'lines_added' IS NOT NULL)::bigint AS added,
+                sum(least((p->>'lines_removed')::numeric, 1e9)) FILTER (WHERE agent AND p->>'lines_removed' IS NOT NULL)::bigint AS removed,
+                sum(least((p->>'input_tokens')::numeric, 1e12)) FILTER (WHERE p->>'input_tokens' IS NOT NULL)::bigint AS input,
+                sum(least((p->>'output_tokens')::numeric, 1e12)) FILTER (WHERE p->>'output_tokens' IS NOT NULL)::bigint AS output,
+                count(*) FILTER (WHERE event_type = 'agent.run.end') AS runs,
+                count(*) FILTER (WHERE event_type = 'agent.run.end' AND p->>'input_tokens' IS NOT NULL) AS counted
+         FROM (
+             SELECT DISTINCT ON (device_id, event_id)
+                    event_type, envelope->'payload' AS p, envelope->>'actor' = 'agent' AS agent
+             FROM events
+             WHERE user_id = $1 AND project_id = ANY($2) AND occurred_at_ms >= $3 AND occurred_at_ms < $4
+               AND event_type IN ('artifact.change', 'agent.run.end')
+             ORDER BY device_id, event_id, received_at
+         ) e",
+    )
+    .bind(user)
+    .bind(projects)
+    .bind(window.start)
+    .bind(window.end)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Produced {
+        agent_lines_added: row.get("added"),
+        agent_lines_removed: row.get("removed"),
+        input_tokens: row.get("input"),
+        output_tokens: row.get("output"),
+        runs_ended: row.get("runs"),
+        runs_with_tokens: row.get("counted"),
+        detail_expired: window.start < frozen,
+    })
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct Breakdown {
     pub from: String,
@@ -76,6 +134,7 @@ pub struct Breakdown {
     /// editor, language and os. Each adds up to `total_seconds`, and is empty when that is null.
     pub counted: Vec<Dimension>,
     pub agent: Agent,
+    pub produced: Produced,
 }
 
 /// One editor heartbeat's values, in the order `DIMENSIONS` lists them.
@@ -409,7 +468,9 @@ pub async fn breakdown(
         .map(|(name, sum)| dimension(name, sum))
         .collect();
 
+    let produced = produced(&state, user, &visible, span, frozen).await?;
     Ok(Json(Breakdown {
+        produced,
         from: total.from,
         to: total.to,
         policy_id: ledger.policy_id.clone(),

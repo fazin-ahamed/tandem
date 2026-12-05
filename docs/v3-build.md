@@ -108,6 +108,12 @@ Integration tests cover the access log, breakdowns, source health, recent sign-i
 
 Hack Club documents `prompt=login`. The live sign-in flow, the new pages at 360 px and the breakdown's performance on a long history still need checks.
 
+### Lines and tokens
+
+After comparing Hindsight, Hackatime and WakaTime, the recorder now reports two things their metadata has and Tandem's didn't: lines an agent's edit added and removed (`artifact.change`), and the model tokens a run read and wrote (`agent.run.end`). Claude Code only. Tokens are summed on the computer from the transcript written during the run, cache reads left out; subagent transcripts in separate files aren't read, so those runs are undercounted. `GET /api/v1/breakdown` sums them under `produced`, and an unreported figure is null. Nothing here earns time. Not run against a live Claude Code session; the patch and transcript shapes come from fixtures.
+
+Seen in the other tools and not built: lines typed by hand (needs the editor extension to report diff sizes), commit and pull request overlays, goals with reminders, and a check-in when an agent is busy and you are quiet.
+
 ## Stage 3: what exists
 
 `apps/dashboard`: SvelteKit 3 (static single-page build), Bits UI, Lucide, TanStack Query and Tailwind utilities, with the stylesheet carried over from the recorder's dashboard so it looks the same. Its API types are generated from the server's OpenAPI document (`pnpm api`). The server serves the build with a strict, hash-based content security policy.

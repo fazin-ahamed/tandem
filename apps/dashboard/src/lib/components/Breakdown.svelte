@@ -4,7 +4,7 @@
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
-  import { dimensionTitle, isMissing, partLabel, type Dimension } from '#lib/breakdown.ts';
+  import { dimensionTitle, isMissing, partLabel, producedRows, type Dimension } from '#lib/breakdown.ts';
   import { duration } from '#lib/format.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -50,6 +50,15 @@
     {/if}
     <p class="breakdown-head">Agent runtime · {duration(data.agent.total_seconds)}, not added to counted time</p>
     {#each data.agent.dimensions as dimension (dimension.name)}{@render parts(dimension)}{/each}
+    <p class="breakdown-head">What agents produced, as their hooks reported it</p>
+    <ul class="reasons">
+      {#each producedRows(data.produced) as row (row.label)}
+        <li class:is-missing={row.missing}><span>{row.label}</span><span>{row.value}</span></li>
+      {/each}
+    </ul>
+    {#if data.produced.detail_expired}
+      <p class="breakdown-note">Part of this range is older than the detailed records, so these may be incomplete.</p>
+    {/if}
   {:else if open && !breakdown.error}
     <Skeleton height="4rem" />
   {/if}

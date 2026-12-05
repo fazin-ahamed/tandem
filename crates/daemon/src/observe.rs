@@ -5,6 +5,7 @@
 use crate::checks::{self, Category};
 use crate::idle::Reading;
 use crate::store::{Draft, Project, RETENTION_MS, Store};
+use crate::usage;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -176,6 +177,10 @@ fn end_run(
 ) -> Result<()> {
     end_wait(store, source, task, run, at)?;
     let mut payload = json!({ "status": status });
+    if let Some((input, output)) = usage::take(store, task)? {
+        payload["input_tokens"] = json!(input);
+        payload["output_tokens"] = json!(output);
+    }
     // Only the length: it caps the estimate of the time you spend reading the reply.
     if let Some(words) = reply_words {
         payload["visible_words"] = json!(words.min(u32::MAX as usize));
@@ -340,6 +345,37 @@ fn close_asking(
     store.append(agent(source, "agent.tool.end", task, run, at, payload))
 }
 
+/// Lines an edit tool added and removed, from the patch Claude Code reports, or a new file's length. Only the
+/// counts leave this function.
+fn line_counts(payload: &Value) -> Option<(u32, u32)> {
+    let response = payload.get("tool_response")?;
+    let patch = response.get("structuredPatch").and_then(Value::as_array);
+    if let Some(hunks) = patch.filter(|p| !p.is_empty()) {
+        let lines = hunks
+            .iter()
+            .filter_map(|h| h.get("lines").and_then(Value::as_array))
+            .flatten()
+            .filter_map(Value::as_str);
+        let (mut added, mut removed) = (0u32, 0u32);
+        for line in lines {
+            if line.starts_with('+') {
+                added = added.saturating_add(1);
+            } else if line.starts_with('-') {
+                removed = removed.saturating_add(1);
+            }
+        }
+        return Some((added, removed));
+    }
+    if response.get("type").and_then(Value::as_str) != Some("create") {
+        return None;
+    }
+    let content = payload.get("tool_input")?.get("content")?.as_str()?;
+    Some((
+        u32::try_from(content.lines().count()).unwrap_or(u32::MAX),
+        0,
+    ))
+}
+
 /// What a Claude Code Bash call checked. A background or interrupted command has no result.
 fn shell_check(payload: &Value, failed: bool) -> Option<checks::Check> {
     let input = payload.get("tool_input")?;
@@ -485,14 +521,12 @@ fn tool(
         if let Some((project, inside)) = file.map(|f| store.locate(f)).transpose()?.flatten() {
             if project.id == run.project {
                 let id = resource(store, &project, &inside);
-                store.append(agent(
-                    source,
-                    "artifact.change",
-                    task,
-                    run,
-                    at,
-                    json!({ "category": file_category(&inside), "resource": id }),
-                ))?;
+                let mut change = json!({ "category": file_category(&inside), "resource": id });
+                if let Some((added, removed)) = line_counts(payload) {
+                    change["lines_added"] = json!(added);
+                    change["lines_removed"] = json!(removed);
+                }
+                store.append(agent(source, "artifact.change", task, run, at, change))?;
                 store.db.execute(
                     "INSERT OR REPLACE INTO touched (resource, task, changed_ms) VALUES (?1, ?2, ?3)",
                     params![id, task, at],
@@ -664,6 +698,7 @@ pub fn hook(
     match found {
         Phase::Stop | Phase::Interrupted | Phase::Failed => {
             if let Some(run) = &mut run {
+                usage::finish(store, &task, text(payload, "transcript_path"))?;
                 let status = match found {
                     Phase::Interrupted => "interrupted",
                     Phase::Failed => "failed",
@@ -716,6 +751,7 @@ pub fn hook(
             let starts_here = found == Phase::Start || !PLUGINS.contains(&source);
             if run.is_none() && starts_here {
                 start_run(store, source, &task, &project, text(payload, "model"), now)?;
+                usage::mark(store, &task, text(payload, "transcript_path"))?;
             }
         }
     }

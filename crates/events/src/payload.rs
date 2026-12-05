@@ -167,6 +167,9 @@ body!(RunEnd {
     status: RunStatus,
     /// How much the agent showed the person. Caps a reading estimate, never earns time by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")] visible_words: Option<u32>,
+    /// Model tokens the run used, as the harness recorded them. Cache reads aren't counted. Never earns time.
+    #[serde(default, skip_serializing_if = "Option::is_none")] input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] output_tokens: Option<u64>,
 });
 body!(ToolStart {
     tool: ToolCategory,
@@ -185,6 +188,9 @@ body!(ArtifactChange {
     category: FileCategory,
     #[serde(default, skip_serializing_if = "Option::is_none")] resource: Option<Opaque>,
     #[serde(default, skip_serializing_if = "Option::is_none")] size_bucket: Option<Bucket>,
+    /// Line counts of the change, when the source knows them. Never the lines themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")] lines_added: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] lines_removed: Option<u32>,
 });
 body!(TerminalStart {
     operation_id: Opaque

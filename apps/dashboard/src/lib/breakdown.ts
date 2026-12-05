@@ -24,3 +24,21 @@ export function partLabel(part: Part): string {
 
 /** A part the recorder didn't attribute: shown quieter than a reported value. */
 export const isMissing = (part: Part): boolean => part.state !== 'reported';
+
+const count = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+
+/** Lines and tokens in words. A figure nothing reported says so rather than showing zero. */
+export function producedRows(p: Schemas['Produced']): { label: string; value: string; missing: boolean }[] {
+  const row = (label: string, figure: number | null | undefined, note = '') => ({
+    label,
+    value: figure == null ? 'Not reported' : count.format(figure) + note,
+    missing: figure == null,
+  });
+  const partial = p.runs_with_tokens < p.runs_ended ? ` from ${p.runs_with_tokens} of ${p.runs_ended} runs` : '';
+  return [
+    row('Lines added', p.agent_lines_added),
+    row('Lines removed', p.agent_lines_removed),
+    row('Tokens read', p.input_tokens, partial),
+    row('Tokens written', p.output_tokens, partial),
+  ];
+}

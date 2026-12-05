@@ -501,3 +501,55 @@ async fn a_range_without_time_is_zero_with_no_parts(db: PgPool) {
     assert_eq!(body["total_seconds"], 0, "{body}");
     assert_eq!(dimension(&body, "language")["parts"], json!([]));
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn reported_lines_and_tokens_are_summed_and_missing_ones_stay_null(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("producing").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Output").await;
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let query = format!("/api/v1/breakdown?{}", range(recent(60), recent(-1)));
+    let empty = h.get(&query, &member).await;
+    assert_eq!(empty.body["produced"]["agent_lines_added"], json!(null));
+    assert_eq!(empty.body["produced"]["input_tokens"], json!(null));
+
+    let mut change = events.event(
+        recent(30),
+        "artifact.change",
+        "agent",
+        Some(project),
+        json!({"category": "source", "lines_added": 12, "lines_removed": 3}),
+    );
+    change["run_id"] = json!("r1");
+    // A hand edit's counts are not the agent's.
+    let hand = events.event(
+        recent(29),
+        "artifact.change",
+        "human",
+        Some(project),
+        json!({"category": "source", "lines_added": 500}),
+    );
+    let mut batch = vec![change.clone(), hand];
+    batch.extend(events.run(recent(35), recent(25), project, "r1", "claude-code", None));
+    batch[3]["payload"] = json!({"status": "completed", "input_tokens": 100, "output_tokens": 40});
+    batch.extend(events.run(recent(20), recent(15), project, "r2", "codex", None));
+    let reply = h
+        .post("/api/v1/events/batch", &device, json!({"events": batch}))
+        .await;
+    assert_eq!(reply.status, 202, "{}", reply.body);
+    h.drain().await;
+
+    let body = h.get(&query, &member).await.body;
+    let produced = &body["produced"];
+    assert_eq!(produced["agent_lines_added"], 12, "{body}");
+    assert_eq!(produced["agent_lines_removed"], 3);
+    assert_eq!(produced["input_tokens"], 100);
+    assert_eq!(produced["output_tokens"], 40);
+    assert_eq!(produced["runs_ended"], 2);
+    assert_eq!(produced["runs_with_tokens"], 1);
+    assert_eq!(produced["detail_expired"], false);
+}

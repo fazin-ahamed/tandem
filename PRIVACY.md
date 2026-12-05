@@ -24,6 +24,7 @@ When one of these tools reports something, Tandem records:
 - The category of each tool use (edit, read, search, shell, test, build, web, subagent or other), whether it worked, and a keyed hash of its arguments. The hash is made on your computer, so the server cannot read the arguments from it.
 - That you sent a prompt. The prompt text is read in memory and dropped. A keyed hash of it stays on your computer for one day, so repeated prompts can be counted.
 - How many words the reply had. Never the words.
+- With Claude Code: how many lines an agent's edit added and removed, and how many model tokens the run used. The tokens are summed on your computer from the part of Claude Code's transcript written during the run; only the two totals are sent. Neither figure earns time.
 - When a run waits for your approval.
 - For test, build and lint commands: the tool name (such as `cargo test`) and pass or fail. Never the command text.
 

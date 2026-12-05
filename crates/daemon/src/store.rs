@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS sessions (task TEXT PRIMARY KEY, run TEXT NOT NULL, p
 CREATE TABLE IF NOT EXISTS prompts (task TEXT NOT NULL, digest TEXT NOT NULL, times INTEGER NOT NULL,
     seen_ms INTEGER NOT NULL, PRIMARY KEY (task, digest));
 CREATE TABLE IF NOT EXISTS touched (resource TEXT PRIMARY KEY, task TEXT NOT NULL, changed_ms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS run_usage (task TEXT PRIMARY KEY, from_byte INTEGER NOT NULL, input_tokens INTEGER,
+    output_tokens INTEGER);
 CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at_ms INTEGER NOT NULL,
     source TEXT NOT NULL, event_type TEXT NOT NULL, project TEXT, body TEXT NOT NULL,
     sent INTEGER NOT NULL DEFAULT 0, rejected TEXT);
@@ -414,6 +416,10 @@ impl Store {
         self.drop_old(now, MAX_BYTES)?;
         self.db
             .execute("DELETE FROM sessions WHERE seen_ms < ?1", [now - DAY_MS])?;
+        self.db.execute(
+            "DELETE FROM run_usage WHERE task NOT IN (SELECT task FROM sessions)",
+            [],
+        )?;
         self.db
             .execute("DELETE FROM prompts WHERE seen_ms < ?1", [now - DAY_MS])?;
         self.db.execute(

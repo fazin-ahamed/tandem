@@ -114,16 +114,27 @@ fn a_claude_session_becomes_events_without_its_contents() {
     let machine = Machine::new("claude");
     let file = machine.project.join("src/billing_rules.rs");
     std::fs::write(&file, "fn a() {}").unwrap();
+    let transcript = machine.root.join("transcript.jsonl");
     machine.claude(
         "UserPromptSubmit",
-        json!({"prompt": "rewrite PROMPT-SECRET please"}),
+        json!({"prompt": "rewrite PROMPT-SECRET please", "transcript_path": transcript}),
     );
+    std::fs::write(
+        &transcript,
+        json!({"message": {"id": "msg_1", "content": "TRANSCRIPT-SECRET",
+            "usage": {"input_tokens": 40, "output_tokens": 9}}})
+        .to_string(),
+    )
+    .unwrap();
     let edit = json!({"tool_name": "Edit", "tool_use_id": "toolu_1",
         "tool_input": {"file_path": file, "new_string": "FILE-SECRET"}});
     machine.claude("PreToolUse", edit.clone());
     // The permission prompt: time spent waiting for it must not look like the tool running.
     machine.claude("PermissionRequest", edit.clone());
-    machine.claude("PostToolUse", edit);
+    let mut done = edit;
+    done["tool_response"] =
+        json!({"structuredPatch": [{"lines": [" kept", "-PATCH-SECRET", "+new", "+newer"]}]});
+    machine.claude("PostToolUse", done);
     let shell = json!({"tool_name": "Bash", "tool_use_id": "toolu_2",
         "tool_input": {"command": "API_KEY=COMMAND-SECRET cargo test billing"}});
     machine.claude("PreToolUse", shell.clone());
@@ -132,7 +143,10 @@ fn a_claude_session_becomes_events_without_its_contents() {
     machine.claude("PostToolUseFailure", failed);
     // A subagent finishing doesn't end your run.
     machine.claude("Stop", json!({"agent_id": "sub-1"}));
-    machine.claude("Stop", json!({"last_assistant_message": "REPLY-SECRET"}));
+    machine.claude(
+        "Stop",
+        json!({"last_assistant_message": "REPLY-SECRET", "transcript_path": transcript}),
+    );
 
     assert_eq!(
         machine.types(),
@@ -167,6 +181,10 @@ fn a_claude_session_becomes_events_without_its_contents() {
     assert_eq!(events[10]["payload"]["tool"], "cargo test");
     // The reply is kept only as its length.
     assert_eq!(events[11]["payload"]["visible_words"], 1);
+    assert_eq!(events[11]["payload"]["input_tokens"], 40);
+    assert_eq!(events[11]["payload"]["output_tokens"], 9);
+    assert_eq!(events[7]["payload"]["lines_added"], 2);
+    assert_eq!(events[7]["payload"]["lines_removed"], 1);
     let everything = serde_json::to_string(&events).unwrap();
     for secret in [
         "SECRET",

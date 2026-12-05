@@ -942,6 +942,7 @@ export interface components {
             counted: components["schemas"]["Dimension"][];
             from: string;
             policy_id: string;
+            produced: components["schemas"]["Produced"];
             revision: string;
             to: string;
             /**
@@ -1070,10 +1071,22 @@ export interface components {
         Evidence: {
             /** @description Where the credited seconds in the window came from. */
             credit: components["schemas"]["ReasonCount"][];
+            /** @description When the revision this evidence was read from was computed, from its stored cutoff. */
+            evaluated_at: string;
+            from: string;
+            policy_id: string;
             /** @description At most three, the most important first. */
             reasons: components["schemas"]["ReasonCount"][];
+            /** @description The frozen revision this evidence was read from, unchanged by later retention. */
+            revision: string;
+            /**
+             * @description Whether the detailed records behind this window are still present (`available`) or were removed by
+             *     retention (`expired`). Read from the current boundary, so a pinned revision reports today's expiry.
+             */
+            source_availability: string;
             sources: string[];
             status: string;
+            to: string;
         };
         Gap: {
             at: string;
@@ -1245,6 +1258,32 @@ export interface components {
              *     of your total, not extra.
              */
             your_seconds: number;
+        };
+        /**
+         * @description What agents produced and used, as their hooks reported it. A figure nothing reported is null, which is not zero.
+         *     Counts only, and none of it earns time.
+         */
+        Produced: {
+            /** Format: int64 */
+            agent_lines_added?: number | null;
+            /** Format: int64 */
+            agent_lines_removed?: number | null;
+            /** @description Part of the range is older than the detailed records, so these sums may be missing some of it. */
+            detail_expired: boolean;
+            /**
+             * Format: int64
+             * @description Model tokens read, cache reads left out.
+             */
+            input_tokens?: number | null;
+            /** Format: int64 */
+            output_tokens?: number | null;
+            /**
+             * Format: int64
+             * @description Agent runs that ended in the range, and how many of them reported tokens.
+             */
+            runs_ended: number;
+            /** Format: int64 */
+            runs_with_tokens: number;
         };
         ProfileSettings: {
             public: boolean;

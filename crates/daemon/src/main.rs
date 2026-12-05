@@ -22,6 +22,7 @@ mod setup;
 mod standin;
 mod store;
 mod upload;
+mod usage;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
