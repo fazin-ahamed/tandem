@@ -1629,6 +1629,37 @@ async fn the_overview_separates_work_with_your_agent_from_agent_alone(db: PgPool
     assert_eq!(day["agent_alone_seconds"], 900, "{day}");
     assert_eq!(overview.body["sources"][0]["source_id"], "vscode");
     assert!(overview.body["last_activity_at"].is_string());
+
+    // The same day as a timeline: its pieces add up to the overview's figures and counted pieces don't overlap.
+    let day = format!(
+        "{},{}",
+        recent(25 * 60),
+        recent(60) // one day, ending after the agent stopped
+    );
+    let timeline = h
+        .get(&format!("/api/v1/timeline?edges={day}"), &member)
+        .await;
+    assert_eq!(timeline.status, 200, "{}", timeline.body);
+    let segments = timeline.body["segments"].as_array().unwrap();
+    let total = |kind: &str| -> i64 {
+        segments
+            .iter()
+            .filter(|s| s["kind"] == kind)
+            .map(|s| s["end_ms"].as_i64().unwrap() - s["start_ms"].as_i64().unwrap())
+            .sum::<i64>()
+            / 1000
+    };
+    assert_eq!(total("you") + total("with_agent"), days[0]["seconds"]);
+    assert_eq!(total("with_agent"), days[0]["with_agent_seconds"]);
+    assert_eq!(total("agent_alone"), days[0]["agent_alone_seconds"]);
+    assert!(total("agent_alone") > 0);
+    assert_eq!(
+        h.get(&format!("/api/v1/timeline?edges={edges}"), &member)
+            .await
+            .status,
+        400,
+        "two days"
+    );
     for bad in ["1", "5,4", "0,200000000", "a,b"] {
         assert_eq!(
             h.get(&format!("/api/v1/overview?edges={bad}"), &member)

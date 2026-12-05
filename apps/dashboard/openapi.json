@@ -2089,6 +2089,42 @@
         ]
       }
     },
+    "/api/v1/timeline": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "operationId": "timeline",
+        "parameters": [
+          {
+            "name": "edges",
+            "in": "query",
+            "description": "Instants in milliseconds, ascending, one more than the number of days: your local midnights, so each day is\nyour own day, including 23 and 25 hour ones.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/webhooks/{id}": {
       "delete": {
         "tags": [
@@ -3962,6 +3998,40 @@
           }
         }
       },
+      "Segment": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "kind",
+          "start_ms",
+          "end_ms"
+        ],
+        "properties": {
+          "end_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SegmentKind"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SegmentKind": {
+        "type": "string",
+        "enum": [
+          "you",
+          "with_agent",
+          "agent_alone"
+        ]
+      },
       "Source": {
         "type": "object",
         "required": [
@@ -4167,6 +4237,29 @@
             ],
             "format": "int64",
             "description": "Null when there are no usable records. Zero is a real zero."
+          }
+        }
+      },
+      "Timeline": {
+        "type": "object",
+        "required": [
+          "revision",
+          "provisional",
+          "segments"
+        ],
+        "properties": {
+          "provisional": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Segment"
+            },
+            "description": "Oldest first. Counted segments never overlap; agent-alone segments of different projects can."
           }
         }
       },

@@ -815,6 +815,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["timeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/webhooks/{id}": {
         parameters: {
             query?: never;
@@ -1439,6 +1455,17 @@ export interface components {
              */
             state: string;
         };
+        Segment: {
+            /** Format: int64 */
+            end_ms: number;
+            kind: components["schemas"]["SegmentKind"];
+            /** Format: uuid */
+            project_id: string;
+            /** Format: int64 */
+            start_ms: number;
+        };
+        /** @enum {string} */
+        SegmentKind: "you" | "with_agent" | "agent_alone";
         Source: {
             last_at: string;
             source_id: string;
@@ -1504,6 +1531,12 @@ export interface components {
              * @description Null when there are no usable records. Zero is a real zero.
              */
             total_seconds?: number | null;
+        };
+        Timeline: {
+            provisional: boolean;
+            revision: string;
+            /** @description Oldest first. Counted segments never overlap; agent-alone segments of different projects can. */
+            segments: components["schemas"]["Segment"][];
         };
         TokenRequest: {
             /** Format: uuid */
@@ -2830,6 +2863,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TimeResult"];
+                };
+            };
+        };
+    };
+    timeline: {
+        parameters: {
+            query: {
+                /**
+                 * @description Instants in milliseconds, ascending, one more than the number of days: your local midnights, so each day is
+                 *     your own day, including 23 and 25 hour ones.
+                 */
+                edges: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Timeline"];
                 };
             };
         };

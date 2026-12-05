@@ -93,8 +93,7 @@ fn rows_for(
     credit: &BTreeMap<Uuid, Vec<(Span, String)>>,
     days: &[Span],
 ) -> Vec<ProjectDay> {
-    let wall: BTreeMap<Uuid, Vec<Span>> =
-        serde_json::from_value(ledger.detail["agent_wall"].clone()).unwrap_or_default();
+    let wall = agent_wall(ledger);
     let projects: std::collections::BTreeSet<Uuid> =
         credit.keys().chain(wall.keys()).copied().collect();
     let empty = Vec::new();
@@ -144,21 +143,96 @@ fn rows_for(
     out
 }
 
-fn iso(at: DateTime<Utc>) -> String {
-    at.to_rfc3339_opts(SecondsFormat::Secs, true)
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentKind {
+    /// Counted, with no agent running on the project.
+    You,
+    /// Counted while your agent was running on the project.
+    WithAgent,
+    /// Agent runtime with nothing counted. Not counted.
+    AgentAlone,
 }
 
-#[utoipa::path(get, path = "/api/v1/overview", tag = "account", params(Edges),
-    responses((status = 200, body = Overview)), security(("session" = [])))]
-pub async fn overview(
-    State(state): State<AppState>,
-    caller: Caller,
-    Query(query): Query<Edges>,
-) -> Result<Json<Overview>> {
-    let user = caller.member()?;
-    let days = buckets(&query.edges)?;
-    let window = Span::new(days[0].start, days[days.len() - 1].end);
-    let ledger = time::current(&state, user, &state.config.policy.id, None).await?;
+#[derive(Serialize, ToSchema)]
+pub struct Segment {
+    pub project_id: Uuid,
+    pub kind: SegmentKind,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Timeline {
+    pub revision: String,
+    pub provisional: bool,
+    /// Oldest first. Counted segments never overlap; agent-alone segments of different projects can.
+    pub segments: Vec<Segment>,
+}
+
+/// One project's clipped credit and agent runtime, split into the three kinds, with touching pieces joined.
+fn split(counted: &[Span], agent: &[Span]) -> [(SegmentKind, Vec<Span>); 3] {
+    let covered = union(counted.iter().copied());
+    let mut you = Vec::new();
+    let mut with_agent = Vec::new();
+    for span in &covered {
+        let own = subtract(*span, agent);
+        with_agent.extend(subtract(*span, &own));
+        you.extend(own);
+    }
+    let alone = agent.iter().flat_map(|a| subtract(*a, &covered)).collect();
+    [
+        (SegmentKind::You, you),
+        (SegmentKind::WithAgent, with_agent),
+        (SegmentKind::AgentAlone, alone),
+    ]
+}
+
+fn segments_for(
+    ledger: &Current,
+    credit: &BTreeMap<Uuid, Vec<(Span, String)>>,
+    window: Span,
+) -> Vec<Segment> {
+    let wall = agent_wall(ledger);
+    let projects: std::collections::BTreeSet<Uuid> =
+        credit.keys().chain(wall.keys()).copied().collect();
+    let mut out = Vec::new();
+    for project in projects {
+        let counted: Vec<Span> = credit
+            .get(&project)
+            .into_iter()
+            .flatten()
+            .filter_map(|(s, _)| s.clip(window))
+            .collect();
+        let agent = union(
+            wall.get(&project)
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.clip(window)),
+        );
+        for (kind, spans) in split(&counted, &agent) {
+            out.extend(spans.into_iter().map(|s| Segment {
+                project_id: project,
+                kind,
+                start_ms: s.start,
+                end_ms: s.end,
+            }));
+        }
+    }
+    out.sort_by_key(|s| (s.start_ms, s.kind, s.project_id));
+    out
+}
+
+fn agent_wall(ledger: &Current) -> BTreeMap<Uuid, Vec<Span>> {
+    serde_json::from_value(ledger.detail["agent_wall"].clone()).unwrap_or_default()
+}
+
+async fn credit_in(
+    state: &AppState,
+    user: Uuid,
+    ledger: &Current,
+    window: Span,
+) -> Result<BTreeMap<Uuid, Vec<(Span, String)>>> {
     let rows = sqlx::query(
         "SELECT project_id, lower(span) AS a, upper(span) AS b, kind FROM credit_spans
          WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND span && int8range($4, $5)",
@@ -177,6 +251,57 @@ pub async fn overview(
             .or_default()
             .push((Span::new(row.get("a"), row.get("b")), row.get("kind")));
     }
+    Ok(credit)
+}
+
+async fn is_provisional(state: &AppState, user: Uuid) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dirty_users WHERE user_id = $1)")
+            .bind(user)
+            .fetch_one(&state.db)
+            .await?,
+    )
+}
+
+#[utoipa::path(get, path = "/api/v1/timeline", tag = "account", params(Edges),
+    responses((status = 200, body = Timeline)), security(("session" = [])))]
+pub async fn timeline(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(query): Query<Edges>,
+) -> Result<Json<Timeline>> {
+    let user = caller.member()?;
+    let days = buckets(&query.edges)?;
+    let [window] = days[..] else {
+        return Err(Problem::bad_request(
+            "Give one day: its start and end in milliseconds.",
+        ));
+    };
+    let ledger = time::current(&state, user, &state.config.policy.id, None).await?;
+    let credit = credit_in(&state, user, &ledger, window).await?;
+    Ok(Json(Timeline {
+        revision: format!("rev_{}", ledger.revision),
+        provisional: is_provisional(&state, user).await?,
+        segments: segments_for(&ledger, &credit, window),
+    }))
+}
+
+fn iso(at: DateTime<Utc>) -> String {
+    at.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+#[utoipa::path(get, path = "/api/v1/overview", tag = "account", params(Edges),
+    responses((status = 200, body = Overview)), security(("session" = [])))]
+pub async fn overview(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(query): Query<Edges>,
+) -> Result<Json<Overview>> {
+    let user = caller.member()?;
+    let days = buckets(&query.edges)?;
+    let window = Span::new(days[0].start, days[days.len() - 1].end);
+    let ledger = time::current(&state, user, &state.config.policy.id, None).await?;
+    let credit = credit_in(&state, user, &ledger, window).await?;
     let sources = sqlx::query(
         "SELECT source_id, max(occurred_at_ms) AS last FROM events
          WHERE user_id = $1 AND occurred_at_ms >= $2 AND occurred_at_ms < $3 GROUP BY source_id ORDER BY last DESC",
@@ -200,11 +325,7 @@ pub async fn overview(
             .bind(user)
             .fetch_one(&state.db)
             .await?;
-    let provisional: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dirty_users WHERE user_id = $1)")
-            .bind(user)
-            .fetch_one(&state.db)
-            .await?;
+    let provisional = is_provisional(&state, user).await?;
     Ok(Json(Overview {
         policy_id: ledger.policy_id.clone(),
         revision: format!("rev_{}", ledger.revision),

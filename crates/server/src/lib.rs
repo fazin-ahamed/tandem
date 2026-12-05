@@ -184,6 +184,7 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(oauth::revoke_grant))
         .routes(routes!(stream::stream))
         .routes(routes!(overview::overview))
+        .routes(routes!(overview::timeline))
         .routes(routes!(problems::problem_loops))
         .routes(routes!(compat::create_key))
         .routes(routes!(compat::heartbeat))
