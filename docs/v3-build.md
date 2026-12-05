@@ -290,6 +290,8 @@ Not run here: macOS and Windows (code, `lsof` parsing and manifests are untested
 
 ## Not done, and not something code alone can do
 
+The order for getting to an easy install and a hosted beta is in the [launch plan](launch-plan.md).
+
 These stay open until someone outside this repository acts or measures:
 
 - Hack Club's approval of the productive-time definition and any allowance, and the weighted-project counting rule.
