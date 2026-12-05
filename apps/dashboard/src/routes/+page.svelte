@@ -2,7 +2,6 @@
      My week: the recorder dashboard's layout, filled from your account. -->
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
-  import { ChevronRight, Code, KeyRound, ShieldCheck } from '@lucide/svelte';
   import { api, unwrap } from '#lib/api/client.ts';
   import Breakdown from '#lib/components/Breakdown.svelte';
   import ProblemLoops from '#lib/components/ProblemLoops.svelte';
@@ -13,6 +12,7 @@
   import { projects as projectsQuery } from '#lib/queries.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
+  import Icon from '#lib/ui/icons/Icon.svelte';
   import { edgeParam, weekEdges } from '#lib/week.ts';
 
   let week = $state(0);
@@ -194,9 +194,9 @@
     {/if}
 
     <nav class="card setup-list" aria-label="Setup">
-      <a class="setup-link tone-0" href="/settings#editors"><span class="icon"><Code size={18} aria-hidden="true" /></span><span><strong>Connect your editors</strong><small>One key for any WakaTime plugin</small></span><ChevronRight size={16} aria-hidden="true" /></a>
-      <a class="setup-link tone-1" href="/settings#devices"><span class="icon"><KeyRound size={18} aria-hidden="true" /></span><span><strong>Devices and keys</strong><small>What can send activity</small></span><ChevronRight size={16} aria-hidden="true" /></a>
-      <a class="setup-link tone-2" href="/settings#apps"><span class="icon"><ShieldCheck size={18} aria-hidden="true" /></span><span><strong>Apps with access</strong><small>See and revoke what reads your hours</small></span><ChevronRight size={16} aria-hidden="true" /></a>
+      <a class="setup-link tone-0" href="/settings#editors" data-icon-hover><span class="icon"><Icon name="code" size={18} /></span><span><strong>Connect your editors</strong><small>One key for any WakaTime plugin</small></span><Icon name="chevron-right" size={16} /></a>
+      <a class="setup-link tone-1" href="/settings#devices" data-icon-hover><span class="icon"><Icon name="key-round" size={18} /></span><span><strong>Devices and keys</strong><small>What can send activity</small></span><Icon name="chevron-right" size={16} /></a>
+      <a class="setup-link tone-2" href="/settings#apps" data-icon-hover><span class="icon"><Icon name="shield-check" size={18} /></span><span><strong>Apps with access</strong><small>See and revoke what reads your hours</small></span><Icon name="chevron-right" size={16} /></a>
     </nav>
 
     <details class="card privacy">

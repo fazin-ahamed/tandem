@@ -15,8 +15,6 @@
   --color-brand-soft: var(--brand-soft);
 }
 
-/* Figtree, SIL Open Font License 1.1: static/fonts/Figtree-OFL.txt */
-@font-face { font-family: Figtree; font-style: normal; font-weight: 300 900; font-display: swap; src: url('/fonts/figtree.woff2') format('woff2'); }
 
 @layer components {
 :root {
@@ -41,7 +39,7 @@
   --coral: #ffded7;
   --coral-ink: #8a2412;
   --ease: cubic-bezier(.2,.8,.2,1);
-  font: 15px/1.5 Figtree, ui-sans-serif, system-ui, sans-serif;
+  font: 15px/1.5 Allo, ui-sans-serif, system-ui, sans-serif;
 }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }

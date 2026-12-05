@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
+  // Allo (SIL OFL 1.1), self-hosted from the build so the strict content security policy holds.
+  import 'allo-font/allo-friendly.css';
   import '../app.css';
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
