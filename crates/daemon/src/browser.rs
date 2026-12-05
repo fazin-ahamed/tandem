@@ -164,6 +164,8 @@ mod tests {
         assert!(firefox.get("allowed_origins").is_none());
     }
 
+    // Windows has no folders to look in yet, so `BROWSERS` is empty there.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_browser_is_present_only_with_its_profile_folder() {
         let home =
