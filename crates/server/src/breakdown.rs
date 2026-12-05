@@ -26,7 +26,7 @@ use serde::Serialize;
 use sqlx::Row;
 use std::collections::{BTreeMap, HashMap};
 use tandem_engine::span::subtract;
-use tandem_engine::{Run, Span, union};
+use tandem_engine::{Run, Span};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -157,6 +157,53 @@ fn attribute(beats: &[Beat], span: Span, window: Span, sums: &mut [Sums; 3]) {
     }
 }
 
+/// Adds one heartbeat row to its project's beats. The main fetch arrives in time order per project; the straddling
+/// lookup below arrives earlier than those, and the caller sorts it back into place.
+fn push_beat(
+    beats: &mut BTreeMap<Uuid, Vec<Beat>>,
+    row: &sqlx::postgres::PgRow,
+    platforms: &HashMap<Uuid, Option<String>>,
+) {
+    let device: Uuid = row.get("device_id");
+    let os = platforms.get(&device).cloned().flatten();
+    beats.entry(row.get("project_id")).or_default().push(Beat {
+        at: row.get("occurred_at_ms"),
+        values: [row.get("editor"), row.get("language"), os],
+    });
+}
+
+/// Attributes agent runtime spans, already sorted so the earliest run wins each moment. `claimed` holds the union
+/// of spans seen so far; each item claims only its unclaimed pieces, then merges itself in. Merging in place keeps
+/// this at one insertion per span instead of rebuilding the whole union after every span.
+fn attribute_agent(items: &[(Span, [Option<String>; 3])], sums: &mut [Sums; 3]) {
+    let mut claimed: Vec<Span> = Vec::new();
+    for (part, values) in items {
+        for piece in subtract(*part, &claimed) {
+            for (d, sum) in sums.iter_mut().enumerate() {
+                add(sum, key(&values[d]), piece.len());
+            }
+        }
+        claim(&mut claimed, *part);
+    }
+}
+
+/// Merges `part` into `claimed`, which stays sorted, disjoint and touching-joined, as `union` would leave it.
+fn claim(claimed: &mut Vec<Span>, part: Span) {
+    if part.is_empty() {
+        return;
+    }
+    let first = claimed.partition_point(|s| s.end < part.start);
+    let mut start = part.start;
+    let mut end = part.end;
+    let mut last = first;
+    while last < claimed.len() && claimed[last].start <= end {
+        start = start.min(claimed[last].start);
+        end = end.max(claimed[last].end);
+        last += 1;
+    }
+    claimed.splice(first..last, [Span::new(start, end)]);
+}
+
 fn dimension(name: &str, sums: &Sums) -> Dimension {
     let rank = |key: &Key| match key {
         Key::Reported(_) => 0,
@@ -238,31 +285,65 @@ pub async fn breakdown(
         .map(|row| (row.get("project_id"), Span::new(row.get("a"), row.get("b"))))
         .collect();
         let mut beats: BTreeMap<Uuid, Vec<Beat>> = BTreeMap::new();
-        if let (Some(first), Some(last)) = (
-            credits.iter().map(|(_, s)| s.start).min(),
-            credits.iter().map(|(_, s)| s.end).max(),
-        ) {
-            for row in sqlx::query(
+        // Only heartbeats inside the requested range can change a counted moment, plus the last one before the
+        // range inside a credited span that straddles its start (below): heartbeats after the range end never
+        // count, and neither do heartbeats in gaps between credited spans, because `attribute` only walks beats
+        // inside each span.
+        for row in sqlx::query(
+            "SELECT e.project_id, e.occurred_at_ms, e.device_id,
+                    e.envelope->'payload'->>'editor' AS editor, e.envelope->'payload'->>'language' AS language
+             FROM events e
+             WHERE e.user_id = $1 AND e.event_type = 'editor.heartbeat' AND e.project_id = ANY($2)
+               AND e.occurred_at_ms >= $3 AND e.occurred_at_ms < $4
+             ORDER BY e.project_id, e.occurred_at_ms",
+        )
+        .bind(user)
+        .bind(&visible)
+        .bind(span.start)
+        .bind(span.end)
+        .fetch_all(&state.db)
+        .await?
+        {
+            push_beat(&mut beats, &row, &platforms);
+        }
+        // A credited span that starts before the range but ends inside it keeps the value its last heartbeat
+        // before the range reported, so fetch just that instant per such project rather than every heartbeat
+        // since the span began. Credited spans never overlap, so at most one span per project straddles the
+        // range start.
+        let mut straddling: Vec<(Uuid, i64)> = Vec::new();
+        for (project, credited) in &credits {
+            if credited.start < span.start
+                && credited.end > span.start
+                && !straddling.iter().any(|(p, _)| p == project)
+            {
+                straddling.push((*project, credited.start));
+            }
+        }
+        for (project, since) in straddling {
+            let rows = sqlx::query(
                 "SELECT e.project_id, e.occurred_at_ms, e.device_id,
                         e.envelope->'payload'->>'editor' AS editor, e.envelope->'payload'->>'language' AS language
                  FROM events e
-                 WHERE e.user_id = $1 AND e.event_type = 'editor.heartbeat' AND e.project_id = ANY($2)
+                 WHERE e.user_id = $1 AND e.event_type = 'editor.heartbeat' AND e.project_id = $2
                    AND e.occurred_at_ms >= $3 AND e.occurred_at_ms < $4
-                 ORDER BY e.project_id, e.occurred_at_ms",
+                   AND e.occurred_at_ms = (
+                     SELECT max(e2.occurred_at_ms) FROM events e2
+                     WHERE e2.user_id = $1 AND e2.event_type = 'editor.heartbeat' AND e2.project_id = $2
+                       AND e2.occurred_at_ms >= $3 AND e2.occurred_at_ms < $4
+                   )
+                 ORDER BY e.occurred_at_ms",
             )
             .bind(user)
-            .bind(&visible)
-            .bind(first)
-            .bind(last)
+            .bind(project)
+            .bind(since)
+            .bind(span.start)
             .fetch_all(&state.db)
-            .await?
-            {
-                let device: Uuid = row.get("device_id");
-                let os = platforms.get(&device).cloned().flatten();
-                beats.entry(row.get("project_id")).or_default().push(Beat {
-                    at: row.get("occurred_at_ms"),
-                    values: [row.get("editor"), row.get("language"), os],
-                });
+            .await?;
+            for row in &rows {
+                push_beat(&mut beats, row, &platforms);
+            }
+            if let Some(list) = beats.get_mut(&project) {
+                list.sort_by_key(|b| b.at);
             }
         }
         let mut sums: [Sums; 3] = Default::default();
@@ -306,20 +387,20 @@ pub async fn breakdown(
     }
     for items in by_project.values_mut() {
         items.sort_by(|a, b| (a.0.start, a.1, &a.2).cmp(&(b.0.start, b.1, &b.2)));
-        let mut claimed: Vec<Span> = Vec::new();
-        for (part, device, _, run) in items.iter() {
-            let values = [
-                Some(run.harness.clone()),
-                run.model.clone(),
-                platforms.get(device).cloned().flatten(),
-            ];
-            for piece in subtract(*part, &claimed) {
-                for (d, sum) in agent.iter_mut().enumerate() {
-                    add(sum, key(&values[d]), piece.len());
-                }
-            }
-            claimed = union(claimed.into_iter().chain([*part]));
-        }
+        let ordered: Vec<(Span, [Option<String>; 3])> = items
+            .iter()
+            .map(|(part, device, _, run)| {
+                (
+                    *part,
+                    [
+                        Some(run.harness.clone()),
+                        run.model.clone(),
+                        platforms.get(device).cloned().flatten(),
+                    ],
+                )
+            })
+            .collect();
+        attribute_agent(&ordered, &mut agent);
     }
     let agent_total: i64 = agent[0].values().sum();
     let agent_dimensions = AGENT
@@ -390,5 +471,91 @@ mod tests {
         assert_eq!(editor.get(&Key::Reported("vim".into())), Some(&10));
         assert_eq!(editor.get(&Key::Reported("code".into())), Some(&10));
         assert_eq!(editor.values().sum::<i64>(), 40);
+    }
+
+    /// A tiny deterministic generator, so the property tests below cover many shapes without a random dependency.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.0 >> 11
+        }
+    }
+
+    #[test]
+    fn claiming_one_span_at_a_time_matches_union() {
+        let mut rng = Lcg(0x9e3779b97f4a7c15);
+        for _ in 0..500 {
+            let mut spans = Vec::new();
+            let mut claimed: Vec<Span> = Vec::new();
+            for _ in 0..rng.next() % 12 {
+                let start = (rng.next() % 100) as i64;
+                // Lengths include zero, so empty spans and touching spans occur.
+                let span = Span::new(start, start + (rng.next() % 20) as i64);
+                spans.push(span);
+                claim(&mut claimed, span);
+            }
+            assert_eq!(claimed, tandem_engine::union(spans), "{claimed:?}");
+        }
+    }
+
+    /// The old loop, kept as the reference: rebuild the whole union after every span.
+    fn naive_agent(items: &[(Span, [Option<String>; 3])]) -> [Sums; 3] {
+        let mut sums: [Sums; 3] = Default::default();
+        let mut claimed: Vec<Span> = Vec::new();
+        for (part, values) in items {
+            for piece in subtract(*part, &claimed) {
+                for (d, sum) in sums.iter_mut().enumerate() {
+                    add(sum, key(&values[d]), piece.len());
+                }
+            }
+            claimed = tandem_engine::union(claimed.into_iter().chain([*part]));
+        }
+        sums
+    }
+
+    #[test]
+    fn agent_attribution_matches_rebuilding_the_union() {
+        let values = [
+            [
+                Some("claude".to_owned()),
+                Some("opus".to_owned()),
+                Some("linux".to_owned()),
+            ],
+            [Some("codex".to_owned()), None, Some("macos".to_owned())],
+            [Some("claude".to_owned()), None, None],
+        ];
+        let mut rng = Lcg(0xd1b54a32d192ed03);
+        for _ in 0..300 {
+            let mut items: Vec<(Span, [Option<String>; 3])> = Vec::new();
+            for _ in 0..rng.next() % 14 {
+                let start = (rng.next() % 100) as i64;
+                let span = Span::new(start, start + (rng.next() % 25) as i64);
+                items.push((span, values[(rng.next() % 3) as usize].clone()));
+            }
+            // The handler sorts by span start before attributing; do the same here.
+            items.sort_by_key(|(span, _)| span.start);
+            let mut sums: [Sums; 3] = Default::default();
+            attribute_agent(&items, &mut sums);
+            assert_eq!(sums, naive_agent(&items), "{items:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_run_wins_overlapping_moments() {
+        let items = [
+            (Span::new(0, 100), [Some("first".to_owned()), None, None]),
+            (Span::new(50, 150), [Some("second".to_owned()), None, None]),
+            (Span::new(150, 200), [Some("second".to_owned()), None, None]),
+        ];
+        let mut sums: [Sums; 3] = Default::default();
+        attribute_agent(&items, &mut sums);
+        assert_eq!(sums[0].get(&Key::Reported("first".into())), Some(&100));
+        assert_eq!(sums[0].get(&Key::Reported("second".into())), Some(&100));
+        assert_eq!(sums[0].values().sum::<i64>(), 200);
     }
 }

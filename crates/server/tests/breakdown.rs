@@ -440,6 +440,43 @@ async fn the_breakdown_is_for_the_member_only(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn a_moment_keeps_its_value_when_no_heartbeat_falls_inside_the_range(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("sparse-beats").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Sparse").await;
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    // One long credited span (70 to 10 minutes ago), a rust heartbeat 55 minutes ago, and a go heartbeat
+    // 20 minutes ago. The asked range (50 to 45 minutes ago) is inside the span but holds no heartbeat.
+    let batch = vec![
+        events.typing(recent(70), 60 * M, project),
+        events.heartbeat(recent(55), project, "vscode", Some("rust")),
+        events.heartbeat(recent(20), project, "vscode", Some("go")),
+    ];
+    assert!(
+        h.post("/api/v1/events/batch", &device, json!({"events": batch}))
+            .await
+            .status
+            .is_success()
+    );
+    h.drain().await;
+    let body = assert_adds_up(&h, &member, &range(recent(50), recent(45))).await;
+    assert_eq!(body["total_seconds"], 5 * 60, "{body}");
+    // The range starts with the rust heartbeat's value, and the go heartbeat after the range claims nothing.
+    let language = dimension(&body, "language");
+    assert_eq!(
+        seconds_of(language, "reported", Some("rust")),
+        5 * 60,
+        "{body}"
+    );
+    assert_eq!(seconds_of(language, "reported", Some("go")), 0, "{body}");
+    assert_eq!(seconds_of(language, "not_reported", None), 0, "{body}");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn a_range_without_time_is_zero_with_no_parts(db: PgPool) {
     let h = Harness::new(db);
     let member = h.sign_in("quiet-week").await;
