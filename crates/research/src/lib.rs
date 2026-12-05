@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 pub mod scenario;
+pub mod temporal;
 
 use anyhow::{Result, ensure};
 use scenario::{FAMILIES, Observations, Scenario, generate, validate_reference};
@@ -120,7 +121,7 @@ impl Default for Limits {
 }
 
 impl Limits {
-    fn validate(self) -> Result<()> {
+    pub fn validate(self) -> Result<()> {
         ensure!(
             (1..=500).contains(&self.pairs),
             "pairs must be between 1 and 500"

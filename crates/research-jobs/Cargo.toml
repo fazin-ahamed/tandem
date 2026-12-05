@@ -1,0 +1,21 @@
+[package]
+name = "tandem-research-jobs"
+description = "Durable synthetic development jobs, separate from participant storage and release authority."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tandem-research = { path = "../research" }
+tandem-engine.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+tokio = { workspace = true, features = ["process"] }
+uuid.workspace = true
+chrono.workspace = true
+tempfile = "3"

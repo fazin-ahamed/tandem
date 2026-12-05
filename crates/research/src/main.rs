@@ -35,10 +35,19 @@ enum Command {
     Verify {
         artifact: PathBuf,
     },
+    Temporal {
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 1_000_000)]
+        edge_visits: u32,
+        #[arg(long, default_value_t = 100)]
+        timeout_ms: u64,
+    },
 }
 
-fn save(path: &Path, artifact: &Artifact) -> Result<()> {
-    let bytes = serde_json::to_vec_pretty(artifact)?;
+fn save(path: &Path, value: &impl serde::Serialize) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(value)?;
     ensure!(
         bytes.len() as u64 <= MAX_ARTIFACT_BYTES,
         "artifact exceeds size limit"
@@ -108,6 +117,35 @@ fn main() -> Result<()> {
             let loaded = load(&artifact)?;
             loaded.verify()?;
             println!("Reproduced {}", loaded.digest);
+        }
+        Command::Temporal {
+            input,
+            output,
+            edge_visits,
+            timeout_ms,
+        } => {
+            let mut bytes = Vec::new();
+            File::open(input)?.take(1_048_577).read_to_end(&mut bytes)?;
+            ensure!(
+                bytes.len() <= 1_048_576,
+                "temporal input exceeds size limit"
+            );
+            let network = serde_json::from_slice(&bytes)?;
+            let report = tandem_research::temporal::analyze(
+                network,
+                tandem_research::temporal::Limits {
+                    edge_visits,
+                    timeout_ms,
+                },
+            )?;
+            save(&output, &report)?;
+            println!(
+                "Admitted synthetic premises: {:?}; including reported clocks: {:?}",
+                report.admitted.result, report.including_reported_clocks.result
+            );
+            println!(
+                "Conditional synthetic diagnostics only; no verified chronology, human attribution or production change."
+            );
         }
     }
     Ok(())
