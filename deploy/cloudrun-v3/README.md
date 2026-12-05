@@ -77,11 +77,11 @@ The script:
 - creates the repository, the journal bucket and the service account if they're missing,
 - builds the image with Cloud Build (about 15 to 30 minutes the first time),
 - deploys `tandem-v3` with `--no-worker`, the three jobs and the two schedules,
-- checks `/healthz` at the service's `run.app` address.
+- checks `/health` at the service's `run.app` address.
 
 It's safe to run again. It keeps the origin that `cutover.sh` sets, and it rebuilds and redeploys the rest.
 
-Expected last lines: `Tandem v3 is up at https://tandem-v3-....run.app`, then the next step. If it says `did not answer /healthz`, read the logs first (see "What can go wrong").
+Expected last lines: `Tandem v3 is up at https://tandem-v3-....run.app`, then the next step. If it says `did not answer /health`, read the logs first (see "What can go wrong").
 
 ## 2. Checks before you move anything
 
@@ -94,7 +94,7 @@ URL=https://tandem-v3-XXXX.us-central1.run.app   # from the deploy output
 **a. Health and the API document.** Both should answer 200.
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' "$URL/healthz"
+curl -s -o /dev/null -w '%{http_code}\n' "$URL/health"
 curl -s -o /dev/null -w '%{http_code}\n' "$URL/api/v1/openapi.json"
 ```
 
@@ -159,10 +159,10 @@ Move it:
 ./deploy/cloudrun-v3/cutover.sh YOUR-PROJECT-ID us-central1 tandem.fazin.surf move
 ```
 
-You type `move app.tandem.fazin.surf to v3` to continue. The script checks `tandem-v3` answers `/healthz`, sets its origin to `https://app.tandem.fazin.surf`, deletes the mapping on `tandem`, creates the mapping on `tandem-v3`, and prints the DNS records. If the records it prints match the ones the Go service uses, DNS needs no change. If they differ, update your DNS provider to match, then wait for the certificate. Check with:
+You type `move app.tandem.fazin.surf to v3` to continue. The script checks `tandem-v3` answers `/health`, sets its origin to `https://app.tandem.fazin.surf`, deletes the mapping on `tandem`, creates the mapping on `tandem-v3`, and prints the DNS records. If the records it prints match the ones the Go service uses, DNS needs no change. If they differ, update your DNS provider to match, then wait for the certificate. Check with:
 
 ```sh
-curl -s https://app.tandem.fazin.surf/healthz    # expect: ok
+curl -s https://app.tandem.fazin.surf/health    # expect: ok
 ```
 
 Then repeat check (c) against `https://app.tandem.fazin.surf`.
@@ -247,7 +247,7 @@ Finally delete the Neon project in the Neon console, and check the Billing conso
 | What you see | Likely cause | What to do |
 | --- | --- | --- |
 | `deploy.sh` says it's a pooled address | The string has `-pooler` in the host | Copy the direct connection string from Neon with pooling turned off |
-| `/healthz` returns 503 or the service restarts | The database isn't reachable, or the migrations failed | `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="tandem-v3"' --freshness=1h --limit=50 --project=YOUR-PROJECT-ID`. Check the `DATABASE_URL` secret points at the new Neon project and that Neon's compute isn't suspended by its plan limit |
+| `/health` returns 503 or the service restarts | The database isn't reachable, or the migrations failed | `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="tandem-v3"' --freshness=1h --limit=50 --project=YOUR-PROJECT-ID`. Check the `DATABASE_URL` secret points at the new Neon project and that Neon's compute isn't suspended by its plan limit |
 | The service refuses to start, saying the deletion journal is foreign or older | The journal bucket holds another database's journal, or the database is an old backup | Don't force it. Find the right bucket and folder, or start a new journal in a new folder |
 | Rate-limit check (2c) never returns `429` | Forged addresses are trusted (the last `X-Forwarded-For` entry isn't the one Google adds) | Stop. Don't move the domain. Read Google's current documentation on request headers for Cloud Run and fix the address handling first |
 | Dashboard stays stale after a recorder upload | The upload is still queued on the device or the live connection dropped | Check `tandem status` and reload My week. The next read processes uploads already received by the server |

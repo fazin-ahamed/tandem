@@ -265,11 +265,17 @@ pub fn app(state: AppState) -> Router {
             "/api/v1/openapi.json",
             get(move || async move { ([(header::CONTENT_TYPE, "application/json")], doc) }),
         )
+        // Cloud Run's front end keeps /healthz to itself on run.app addresses, so deployments check /health.
+        .route("/health", get(health))
         .route("/healthz", get(health))
         .layer(DefaultBodyLimit::max(1 << 20))
         .layer(middleware::from_fn_with_state(state.clone(), limits::limit))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
+}
+
+pub(crate) fn is_health(path: &str) -> bool {
+    matches!(path, "/health" | "/healthz")
 }
 
 async fn health(State(state): State<AppState>) -> Response {
@@ -286,7 +292,7 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
         .or_else(|| request.uri().authority().map(|a| a.as_str()));
-    if host != Some(state.config.host()) && request.uri().path() != "/healthz" {
+    if host != Some(state.config.host()) && !is_health(request.uri().path()) {
         return error::Problem::bad_request("Unrecognized host.").into_response();
     }
     let mut response = next.run(request).await;

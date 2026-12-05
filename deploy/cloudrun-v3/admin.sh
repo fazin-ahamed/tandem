@@ -70,7 +70,7 @@ case $command in
     unset url host
     # A new revision makes the service and the jobs read the new version.
     g run services update "$service" --region="$region" --update-env-vars="DATABASE_CHANGED=$(date -u +%Y%m%d%H%M%S)" >/dev/null
-    echo "Saved. Run admin.sh migrate next if the new database is empty, then check /healthz."
+    echo "Saved. Run admin.sh migrate next if the new database is empty, then check /health."
     ;;
   *) usage ;;
 esac

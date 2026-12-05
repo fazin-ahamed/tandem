@@ -60,8 +60,8 @@ case $command in
     current=$(mapped_to)
     [ "$current" != "$service" ] || { echo "$host already routes to $service. Nothing to do."; exit 0; }
     url=$(service_url)
-    status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url/healthz" || true)
-    [ "$status" = 200 ] || fail "$service does not answer /healthz at $url (HTTP $status). Fix that before moving."
+    status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url/health" || true)
+    [ "$status" = 200 ] || fail "$service does not answer /health at $url (HTTP $status). Fix that before moving."
     confirm "Moving $host from ${current:-no service} to $service. The site is unavailable for several minutes while Google issues a certificate for the new mapping." \
       "move $host to v3"
     g run services update "$service" --region="$region" --update-env-vars="TANDEM_ORIGIN=https://$host" >/dev/null
@@ -72,7 +72,7 @@ case $command in
     echo "Mapped $host to $service. Google issues the certificate once it sees these records at your DNS provider:"
     g run domain-mappings describe --domain="$host" --region="$region" \
       --format='value(status.resourceRecords[].type, status.resourceRecords[].rrdata)' || true
-    echo "When the mapping is ready, check: curl -s https://$host/healthz   (expect: ok)"
+    echo "When the mapping is ready, check: curl -s https://$host/health   (expect: ok)"
     echo "Rollback, if needed: ./deploy/cloudrun-v3/cutover.sh $project $region $domain rollback"
     ;;
   rollback)

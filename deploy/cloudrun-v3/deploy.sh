@@ -152,10 +152,11 @@ schedule() {
 schedule tandem-v3-worker-schedule "$worker" "$worker_schedule"
 schedule tandem-v3-retention-schedule "$retention" "17 * * * *"
 
-# The web service answers its own address; /healthz checks the database without any host restriction.
+# The web service answers its own address; /health checks the database without any host restriction. (Not /healthz:
+# Cloud Run's front end answers that path itself on run.app addresses.)
 status=000
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url/healthz" || true)
+  status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url/health" || true)
   [ "$status" = 200 ] && break
   sleep 3
 done
@@ -163,7 +164,7 @@ echo
 if [ "$status" = 200 ]; then
   echo "Tandem v3 is up at $url (staging: not the public address yet)."
 else
-  echo "Tandem v3 did not answer /healthz at $url (HTTP $status). Check its logs in the Cloud Console before going on."
+  echo "Tandem v3 did not answer /health at $url (HTTP $status). Check its logs in the Cloud Console before going on."
 fi
 echo "Next: create a one-time sign-in code with  ./deploy/cloudrun-v3/admin.sh $project $region invite YOUR-HANDLE"
 echo "Then run the checks in deploy/cloudrun-v3/README.md before moving the domain."

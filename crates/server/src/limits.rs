@@ -153,7 +153,7 @@ fn too_many(wait: u64) -> Response {
 
 pub async fn limit(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let limiter = &state.limiter;
-    if request.uri().path() == "/healthz" {
+    if crate::is_health(request.uri().path()) {
         return next.run(request).await;
     }
     let now = Instant::now();

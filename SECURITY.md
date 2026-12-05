@@ -92,7 +92,7 @@ Each item names the code that does the work.
 **HTTP headers and host checks**
 
 - Every response from the API sets `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'`, and `Strict-Transport-Security` when the origin is HTTPS (`crates/server/src/lib.rs` `guard`).
-- A request whose `Host` header is not the server's own host is refused, except `/healthz` (`lib.rs` `guard`).
+- A request whose `Host` header is not the server's own host is refused, except the health checks `/health` and `/healthz` (`lib.rs` `guard`).
 - Dashboard pages send their own policy, with `frame-ancestors 'none'`, `base-uri 'self'`, `object-src 'none'` and `form-action 'self'` (`lib.rs` `PAGE_CSP`, `page_headers`). The dashboard build adds a stricter policy as a meta tag, with `default-src 'self'` and a script hash list (`apps/dashboard/vite.config.ts`).
 - The request body is capped at 1 MiB (`lib.rs`, `DefaultBodyLimit::max`). A batch holds at most 200 events (`crates/server/src/ingest.rs` `MAX_BATCH`).
 - The server listens on `127.0.0.1:8080` by default. Plain HTTP is allowed only on 127.0.0.1 (`crates/server/src/main.rs` `Serve`, line 167).

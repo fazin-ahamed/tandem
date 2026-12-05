@@ -1575,6 +1575,7 @@ async fn guessing_sign_in_codes_is_slowed_per_visitor(db: PgPool) {
     assert_eq!(attempt("198.51.100.1, 203.0.113.5").await.status, 429);
     assert_eq!(attempt("203.0.113.9").await.status, 401, "someone else");
     assert_eq!(h.get("/healthz", &Auth::default()).await.status, 200);
+    assert_eq!(h.get("/health", &Auth::default()).await.status, 200);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
