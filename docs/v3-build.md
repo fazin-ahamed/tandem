@@ -116,7 +116,7 @@ Seen in the other tools and not built: lines typed by hand (needs the editor ext
 
 ## Stage 3: what exists
 
-`apps/dashboard`: SvelteKit 3 (static single-page build), Bits UI, Lucide, TanStack Query and Tailwind utilities, with the stylesheet carried over from the recorder's dashboard so it looks the same. Its API types are generated from the server's OpenAPI document (`pnpm api`). The server serves the build with a strict, hash-based content security policy.
+`apps/dashboard`: SvelteKit 3 (static single-page build), Bits UI, Kubai line icons, the Allo typeface, TanStack Query and Tailwind utilities, with the stylesheet carried over from the recorder's dashboard so it looks the same. Its API types are generated from the server's OpenAPI document (`pnpm api`). The server serves the build with a strict, hash-based content security policy.
 
 - **My week:** the four figures, the dot chart (your time, with your agent, agent alone), the project grid, what reported, where time went, and setup links.
 - **Project:** total, per-day bars, why it counts and what limits it, agent runtime, the owner-only `delegated-v2` figure, saving a fixed figure, rename, repository link, public and archive switches.
@@ -127,6 +127,8 @@ Seen in the other tools and not built: lines typed by hand (needs the editor ext
 Checks: `pnpm check` (no errors or warnings), `pnpm test` (dot chart, formatting and week boundaries), and a Chromium run against the real server with seeded activity at 1440 and 390 px: no console errors beyond the expected signed-out 401s, no CSP violations, no horizontal scrolling. It found and led to fixes for a week page that never finished loading, query parameters published as path parameters in the OpenAPI document, and phone reordering rules leaking onto other pages. ECharts, TanStack Table and Superforms from the stack list weren't needed.
 
 Gaps: no screen reader or keyboard-only audit yet and no browser tests in CI. Problem loops disappear when the detailed events do, after about a month. A narrow pass (one test file) on one computer doesn't clear the same failure seen on another, because each computer hashes check targets with its own key. A pass of the whole suite does.
+
+Added in December 2026: charts ported from the team's `@fsquare/ui` library to Svelte (`src/lib/ui/charts/`). My week has an eight-week heatmap and the Breakdown draws bar lists. The area, column and sparkline charts are ported and tested but not placed on a page yet. Checked in Chromium against a real server with seeded activity at 1440 and 390 px: no console errors and no horizontal scrolling.
 
 ## Stage 4: what exists
 

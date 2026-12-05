@@ -13,4 +13,11 @@ export function weekEdges(offset: number, now = new Date()): Date[] {
   });
 }
 
+/** Local midnights for the last `weeks` weeks, this one included: seven days a week, plus the following Monday. */
+export function recentEdges(weeks: number, now = new Date()): Date[] {
+  return Array.from({ length: weeks }, (_, i) => weekEdges(weeks - 1 - i, now)).flatMap((week, i) =>
+    i === weeks - 1 ? week : week.slice(0, 7),
+  );
+}
+
 export const edgeParam = (edges: Date[]) => edges.map((d) => d.getTime()).join(',');

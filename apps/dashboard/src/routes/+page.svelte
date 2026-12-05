@@ -6,6 +6,7 @@
   import Breakdown from '#lib/components/Breakdown.svelte';
   import ProblemLoops from '#lib/components/ProblemLoops.svelte';
   import ProjectGrid from '#lib/components/ProjectGrid.svelte';
+  import RecentWeeks from '#lib/components/RecentWeeks.svelte';
   import WeekChart from '#lib/components/WeekChart.svelte';
   import { dayLong, duration, monthDay, sourceName, when } from '#lib/format.ts';
   import { summarise } from '#lib/overview.ts';
@@ -158,6 +159,7 @@
     {/if}
 
     <Breakdown {dates} {selected} />
+    <RecentWeeks />
   </div>
 
   <aside class="col-side">

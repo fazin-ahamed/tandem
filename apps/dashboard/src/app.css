@@ -244,6 +244,7 @@ a { color: var(--brand); text-underline-offset: .2em; }
   .week .projects { order: 6; }
   .week .problems { order: 6; }
   .week .breakdown { order: 6; }
+  .week .recent-weeks { order: 6; }
   .week .split { order: 7; }
   .week .tools { order: 7; }
   .week .setup-list { order: 8; }

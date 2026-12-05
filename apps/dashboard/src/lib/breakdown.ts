@@ -25,6 +25,11 @@ export function partLabel(part: Part): string {
 /** A part the recorder didn't attribute: shown quieter than a reported value. */
 export const isMissing = (part: Part): boolean => part.state !== 'reported';
 
+const share = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 0 });
+
+/** A part's share of its total. A sliver says so rather than reading as none. */
+export const percent = (fraction: number): string => (fraction > 0 && fraction < 0.01 ? '<1%' : share.format(fraction));
+
 const count = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 
 /** Lines and tokens in words. A figure nothing reported says so rather than showing zero. */

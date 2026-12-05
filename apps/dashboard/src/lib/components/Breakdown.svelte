@@ -4,8 +4,9 @@
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
-  import { dimensionTitle, isMissing, partLabel, producedRows, type Dimension } from '#lib/breakdown.ts';
+  import { dimensionTitle, partLabel, percent, producedRows, type Dimension } from '#lib/breakdown.ts';
   import { duration } from '#lib/format.ts';
+  import BarList from '#lib/ui/charts/BarList.svelte';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
 
@@ -23,17 +24,16 @@
   }));
 </script>
 
-{#snippet parts(dimension: Dimension)}
+{#snippet parts(dimension: Dimension, total: number)}
   <p class="breakdown-head">{dimensionTitle(dimension.name)}</p>
-  {#if dimension.parts.length}
-    <ul class="reasons">
-      {#each dimension.parts as part (part.state + (part.value ?? ''))}
-        <li class:is-missing={isMissing(part)}><span>{partLabel(part)}</span><span>{duration(part.seconds)}</span></li>
-      {/each}
-    </ul>
-  {:else}
-    <p class="empty">Nothing in this range.</p>
-  {/if}
+  <BarList
+    rows={dimension.parts.map((part) => ({ id: part.state + (part.value ?? ''), label: partLabel(part), value: part.seconds }))}
+    label={dimensionTitle(dimension.name)}
+    of={total}
+    format={duration}
+    formatShare={percent}
+    emptyText="Nothing in this range."
+  />
 {/snippet}
 
 <details class="card breakdown" ontoggle={(event) => (open = event.currentTarget.open)}>
@@ -46,10 +46,10 @@
       <p class="empty">No recorded time for this range.</p>
     {:else}
       <p class="breakdown-head">Counted time · {duration(data.total_seconds)}</p>
-      {#each data.counted as dimension (dimension.name)}{@render parts(dimension)}{/each}
+      {#each data.counted as dimension (dimension.name)}{@render parts(dimension, data.total_seconds)}{/each}
     {/if}
     <p class="breakdown-head">Agent runtime · {duration(data.agent.total_seconds)}, not added to counted time</p>
-    {#each data.agent.dimensions as dimension (dimension.name)}{@render parts(dimension)}{/each}
+    {#each data.agent.dimensions as dimension (dimension.name)}{@render parts(dimension, data.agent.total_seconds)}{/each}
     <p class="breakdown-head">What agents produced, as their hooks reported it</p>
     <ul class="reasons">
       {#each producedRows(data.produced) as row (row.label)}
