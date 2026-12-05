@@ -132,7 +132,9 @@ impl Event {
         if !payload.actor_allowed(envelope.actor) {
             return Err(Rejected::Actor);
         }
-        if envelope.coverage.len() > 16 {
+        if envelope.coverage.len() > 16
+            || matches!(&payload, Payload::SourceHealth(health) if health.capabilities.len() > 16)
+        {
             return Err(Rejected::Coverage);
         }
         // Store the canonical payload, so equal events always serialize the same way.
@@ -238,6 +240,20 @@ mod tests {
         let mut unknown = sample("editor.heartbeat", "unknown", json!({"write": false}));
         unknown["schema_version"] = json!(2);
         assert_eq!(Event::parse(&unknown), Err(Rejected::Schema(2)));
+    }
+
+    #[test]
+    fn capability_claims_are_bounded_and_cannot_assert_verification() {
+        let report = |payload| sample("source.health", "unknown", payload);
+        assert!(Event::parse(&report(json!({"capabilities": vec!["screen_lock"; 16]}))).is_ok());
+        assert_eq!(
+            Event::parse(&report(json!({"capabilities": vec!["screen_lock"; 17]}))),
+            Err(Rejected::Coverage)
+        );
+        assert_eq!(
+            Event::parse(&report(json!({"provider_verified": true}))),
+            Err(Rejected::Payload)
+        );
     }
 
     #[test]

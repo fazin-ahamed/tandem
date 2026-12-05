@@ -10,7 +10,7 @@ export type Lock = Schemas['ScreenLock'];
 const STATUS: Record<string, { label: string; tone: string }> = {
   ok: { label: 'Working', tone: 'is-good' },
   problem: { label: 'Problem', tone: 'is-warn' },
-  unknown: { label: 'Not reported', tone: 'is-quiet' },
+  unknown: { label: 'Unknown', tone: 'is-quiet' },
 };
 
 export const statusBadge = (status: string) => STATUS[status] ?? STATUS.unknown;
@@ -39,7 +39,9 @@ export function gapLine(gap: Gap): string {
 export function sourceLines(source: Source): string[] {
   const lines: string[] = [];
   if (source.source_id === 'recorder') lines.push(lockLine(source.screen_lock));
-  if (!source.coverage_reported) lines.push('Coverage not reported. What it can see or miss isn’t known.');
+  if (source.coverage_conflicted) lines.push('Conflicting coverage reports. Current coverage is unknown.');
+  else if (!source.coverage_reported) lines.push('Coverage not reported. What it can see or miss isn’t known.');
+  else if (source.capability_report?.state === 'stale') lines.push('Coverage report is over 24 hours old. Current coverage is unknown.');
   for (const gap of source.problems) lines.push(gapLine(gap));
   return lines;
 }

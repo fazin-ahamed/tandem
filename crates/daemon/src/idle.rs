@@ -18,6 +18,14 @@ pub struct Reading {
     pub proves_input: bool,
 }
 
+impl Reading {
+    /// Whether this reading proves input at most `within_ms` ago. The window is inclusive, and a
+    /// negative idle time (a clock or source glitch) never counts as recent input.
+    pub fn recent(&self, within_ms: i64) -> bool {
+        self.proves_input && (0..=within_ms).contains(&self.idle_ms)
+    }
+}
+
 #[derive(Default)]
 pub struct Monitor(Mutex<State>);
 
@@ -374,5 +382,64 @@ mod platform {
                 })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Reading;
+
+    /// 30 s presence window, 5 s interruption window, 2 s scroll window: the same reading can be
+    /// recent for one and stale for another, so the caller chooses its window.
+    const PRESENT_MS: i64 = 30_000;
+    const INTERRUPT_MS: i64 = 5_000;
+    const SCROLL_MS: i64 = 2_000;
+
+    fn reading(idle_ms: i64, proves_input: bool) -> Reading {
+        Reading {
+            idle_ms,
+            proves_input,
+        }
+    }
+
+    #[test]
+    fn input_just_now_is_recent_for_every_window() {
+        let now = reading(0, true);
+        assert!(now.recent(PRESENT_MS));
+        assert!(now.recent(INTERRUPT_MS));
+        assert!(now.recent(SCROLL_MS));
+    }
+
+    #[test]
+    fn window_boundaries_are_inclusive() {
+        // Exactly at the edge still proves presence; one millisecond past it does not.
+        assert!(reading(PRESENT_MS, true).recent(PRESENT_MS));
+        assert!(!reading(PRESENT_MS + 1, true).recent(PRESENT_MS));
+        assert!(reading(INTERRUPT_MS, true).recent(INTERRUPT_MS));
+        assert!(!reading(INTERRUPT_MS + 1, true).recent(INTERRUPT_MS));
+        assert!(reading(SCROLL_MS, true).recent(SCROLL_MS));
+        assert!(!reading(SCROLL_MS + 1, true).recent(SCROLL_MS));
+    }
+
+    #[test]
+    fn a_reading_between_windows_proves_presence_but_not_an_interruption() {
+        // 10 s ago: inside the 30 s presence window, outside the 5 s interruption window.
+        let ten_seconds = reading(10_000, true);
+        assert!(ten_seconds.recent(PRESENT_MS));
+        assert!(!ten_seconds.recent(INTERRUPT_MS));
+        assert!(!ten_seconds.recent(SCROLL_MS));
+    }
+
+    #[test]
+    fn unproven_and_bogus_readings_are_never_recent() {
+        // A source that cannot prove input (Wayland v1, a monitor that has not seen input yet)
+        // never shows recent input, however small the idle time looks.
+        assert!(!reading(0, false).recent(PRESENT_MS));
+        assert!(!reading(0, false).recent(INTERRUPT_MS));
+        // Idle times past the 60 s prompt threshold are recent for no window.
+        assert!(!reading(60_001, true).recent(PRESENT_MS));
+        // A negative idle time is a glitch, not input in the future.
+        assert!(!reading(-1, true).recent(PRESENT_MS));
+        assert!(!reading(-1, true).recent(INTERRUPT_MS));
     }
 }

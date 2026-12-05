@@ -150,7 +150,7 @@
   </div>
 {/snippet}
 
-<main class="page" id="main">
+<main class="page" id="main" tabindex="-1">
   <div class="title-row">
     <h1>Settings</h1>
     <button type="button" class="pill" onclick={() => signOut.mutate()} disabled={signOut.isPending}>Sign out</button>
@@ -269,7 +269,7 @@
 
   <section class="card panel" id="sources" aria-labelledby="sources-title">
     <h2 id="sources-title">Source health</h2>
-    <p>What each device and source last reported, and what it couldn’t see. “Not reported” means the source has never said what it covers, so it isn’t shown as working.</p>
+    <p>What each device and source reported, not independent verification. Coverage is unknown when reports are missing, over 24 hours old, or conflicting.</p>
     <Problem error={health.error} retry={() => health.refetch()} />
     {#if health.data}
       <ul class="rows">

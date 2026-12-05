@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 /// The newest coverage problems kept per source.
 const MAX_GAPS: usize = 10;
+const HEALTH_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1_000;
 
 #[derive(Serialize, ToSchema)]
 pub struct DeviceHealth {
@@ -43,10 +44,45 @@ pub struct SourceHealth {
     pub status: String,
     /// False when this source has never sent a coverage report.
     pub coverage_reported: bool,
+    pub coverage_conflicted: bool,
+    pub capability_report: Option<CapabilityReport>,
+    pub provenance: SourceProvenance,
     /// The screen lock detection the recorder reported last. Null when no report is kept.
     pub screen_lock: Option<ScreenLock>,
     /// Coverage problems still kept, newest first.
     pub problems: Vec<Gap>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SourceProvenance {
+    /// Shared roots mean a shared authenticated key, not independent observers; different roots prove no independence.
+    pub observer_root: Option<Uuid>,
+    pub transports: Vec<String>,
+    pub contains_unverified: bool,
+    pub independence: Independence,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Independence {
+    Unknown,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CapabilityReport {
+    /// Client-reported flags, not an attestation that these capabilities work.
+    pub capabilities: Vec<String>,
+    pub source_version: String,
+    pub reported_at: String,
+    pub received_at: String,
+    pub state: CapabilityState,
+}
+
+#[derive(Serialize, ToSchema, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityState {
+    Reported,
+    Stale,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -69,6 +105,14 @@ pub struct Gap {
 }
 
 fn status(source: &SourceHealth) -> &'static str {
+    if source.coverage_conflicted
+        || source
+            .capability_report
+            .as_ref()
+            .is_none_or(|report| report.state == CapabilityState::Stale)
+    {
+        return "unknown";
+    }
     let lock_failing = matches!(
         source.screen_lock.as_ref().map(|lock| lock.state.as_str()),
         Some("unconfirmed" | "unavailable")
@@ -102,22 +146,53 @@ pub async fn integrations(
     .fetch_all(&state.db)
     .await?;
     let reported = sqlx::query(
-        "SELECT device_id, source_id, max(received_at) AS last FROM events WHERE user_id = $1 GROUP BY device_id, source_id",
+        "SELECT device_id, source_id, max(received_at) AS last,
+                bool_or(ingest_channel IS NOT NULL) AS authenticated,
+                bool_or(ingest_channel IS NULL) AS unverified,
+                max(occurred_at_ms) FILTER (WHERE event_type = 'source.health' AND EXISTS (
+                    SELECT 1 FROM events conflict WHERE conflict.device_id = e.device_id
+                        AND conflict.event_id = e.event_id AND conflict.digest <> e.digest
+                )) AS conflict_at,
+                coalesce(array_agg(DISTINCT ingest_channel ORDER BY ingest_channel)
+                    FILTER (WHERE ingest_channel IS NOT NULL), ARRAY[]::text[]) AS transports
+         FROM events e WHERE user_id = $1 GROUP BY device_id, source_id",
     )
     .bind(user)
     .fetch_all(&state.db)
     .await?;
     let health = sqlx::query(
-        "SELECT device_id, source_id, occurred_at_ms, envelope->'payload' AS payload FROM events
-         WHERE user_id = $1 AND event_type = 'source.health' ORDER BY occurred_at_ms DESC",
+        "WITH reports AS (
+            SELECT e.*, CASE
+                WHEN envelope->'payload'->'capabilities' ? 'screen_lock'
+                    OR envelope->'payload'->>'code' IN ('lock-unconfirmed', 'lock-unavailable') THEN 'lock'
+                WHEN envelope->'payload'->>'code' IS NOT NULL THEN 'gap'
+                ELSE 'capability' END AS kind
+            FROM events e WHERE user_id = $1 AND event_type = 'source.health'
+                AND NOT EXISTS (SELECT 1 FROM events conflict
+                    WHERE conflict.device_id = e.device_id AND conflict.event_id = e.event_id
+                        AND conflict.digest <> e.digest)
+         ), ranked AS (
+            SELECT *, row_number() OVER (PARTITION BY device_id, source_id, kind
+                ORDER BY occurred_at_ms DESC, event_id, digest) AS position FROM reports
+         ) SELECT device_id, source_id, occurred_at_ms, received_at,
+                  envelope->>'source_version' AS source_version, envelope->'payload' AS payload
+           FROM ranked WHERE position <= CASE WHEN kind = 'gap' THEN $2 ELSE 1 END
+           ORDER BY occurred_at_ms DESC, event_id, digest",
     )
     .bind(user)
+    .bind(MAX_GAPS as i64)
     .fetch_all(&state.db)
     .await?;
+    let now = Utc::now().timestamp_millis();
 
     let mut sources: HashMap<(Uuid, String), SourceHealth> = HashMap::new();
+    let mut conflicts: HashMap<(Uuid, String), i64> = HashMap::new();
     for row in &reported {
         let last: DateTime<Utc> = row.get("last");
+        let conflict_at: Option<i64> = row.get("conflict_at");
+        if let Some(at) = conflict_at {
+            conflicts.insert((row.get("device_id"), row.get("source_id")), at);
+        }
         sources.insert(
             (row.get("device_id"), row.get("source_id")),
             SourceHealth {
@@ -125,6 +200,16 @@ pub async fn integrations(
                 last_reported_at: iso(last),
                 status: String::new(),
                 coverage_reported: false,
+                coverage_conflicted: conflict_at.is_some(),
+                capability_report: None,
+                provenance: SourceProvenance {
+                    observer_root: row
+                        .get::<bool, _>("authenticated")
+                        .then(|| row.get("device_id")),
+                    transports: row.get("transports"),
+                    contains_unverified: row.get("unverified"),
+                    independence: Independence::Unknown,
+                },
                 screen_lock: None,
                 problems: Vec::new(),
             },
@@ -135,11 +220,41 @@ pub async fn integrations(
         let Some(source) = sources.get_mut(&(row.get("device_id"), row.get("source_id"))) else {
             continue;
         };
-        let at = DateTime::from_timestamp_millis(row.get("occurred_at_ms"))
+        let occurred_at: i64 = row.get("occurred_at_ms");
+        let received_at: DateTime<Utc> = row.get("received_at");
+        let at = DateTime::from_timestamp_millis(occurred_at)
             .map(iso)
             .unwrap_or_default();
         let payload: Value = row.get("payload");
+        let fresh = occurred_at >= now - HEALTH_MAX_AGE_MS
+            && received_at.timestamp_millis() >= now - HEALTH_MAX_AGE_MS;
         source.coverage_reported = true;
+        if source.capability_report.is_none() {
+            source.coverage_conflicted = conflicts
+                .get(&(row.get("device_id"), row.get("source_id")))
+                .is_some_and(|conflict_at| *conflict_at >= occurred_at);
+        }
+        source
+            .capability_report
+            .get_or_insert_with(|| CapabilityReport {
+                capabilities: payload["capabilities"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|value| value.as_str().map(str::to_owned))
+                    .collect(),
+                source_version: row.get("source_version"),
+                reported_at: at.clone(),
+                received_at: iso(received_at),
+                state: if fresh {
+                    CapabilityState::Reported
+                } else {
+                    CapabilityState::Stale
+                },
+            });
+        if !fresh {
+            continue;
+        }
         let gap_seconds = payload["gap_ms"].as_i64().map(|ms| ms / 1000);
         let working = payload["capabilities"]
             .as_array()
@@ -151,7 +266,10 @@ pub async fn integrations(
                 at,
                 gap_seconds: None,
             });
-        } else if let Some(state) = code.and_then(|c| c.strip_prefix("lock-")) {
+        } else if let Some(state) = code
+            .filter(|code| matches!(*code, "lock-unconfirmed" | "lock-unavailable"))
+            .and_then(|c| c.strip_prefix("lock-"))
+        {
             source.screen_lock.get_or_insert(ScreenLock {
                 state: state.to_owned(),
                 at,
@@ -167,6 +285,9 @@ pub async fn integrations(
     }
     let mut by_device: HashMap<Uuid, Vec<SourceHealth>> = HashMap::new();
     for ((device, _), mut source) in sources {
+        if source.coverage_conflicted {
+            source.screen_lock = None;
+        }
         source.status = status(&source).to_owned();
         by_device.entry(device).or_default().push(source);
     }

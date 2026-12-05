@@ -556,7 +556,7 @@ fn approval_at(asked: i64, now: i64, idle: Option<Reading>) -> Option<i64> {
 
 /// When a person stopped an aborted tool: their latest input, when it came just before the abort.
 fn interrupt_at(now: i64, idle: Option<Reading>) -> Option<i64> {
-    let idle = idle.filter(|r| r.proves_input && r.idle_ms <= INTERRUPT_IDLE_MS)?;
+    let idle = idle.filter(|r| r.recent(INTERRUPT_IDLE_MS))?;
     Some(now - idle.idle_ms)
 }
 
@@ -885,7 +885,7 @@ pub fn editor(
                 draft.payload = json!({ "surface": "editor", "focused": true });
                 store.append(draft)?;
             }
-            let Some(idle) = idle.filter(|r| r.proves_input && r.idle_ms <= PRESENT_IDLE_MS) else {
+            let Some(idle) = idle.filter(|r| r.recent(PRESENT_IDLE_MS)) else {
                 return Ok(());
             };
             // The same input is reported by several samples; it is stored once.
@@ -903,7 +903,7 @@ pub fn editor(
         }
         // The visible lines moved. A program can scroll too, so it counts only with input at that moment.
         "viewport" => {
-            if !idle.is_some_and(|r| r.proves_input && r.idle_ms <= SCROLL_IDLE_MS) {
+            if !idle.is_some_and(|r| r.recent(SCROLL_IDLE_MS)) {
                 return Ok(());
             }
             match file_in_project(store, body, "file")? {
@@ -1585,5 +1585,53 @@ mod tests {
         session.claude(17 * MINUTE, "Stop", json!({}));
         assert_eq!(decisions(&session).len(), 2);
         assert_eq!(session.totals(&Policy::diminishing()).allowance_ms, 0);
+    }
+
+    #[test]
+    fn interruption_window_boundaries_and_proof() {
+        let now = START + 10 * MINUTE;
+        let live = |idle_ms| {
+            Some(Reading {
+                idle_ms,
+                proves_input: true,
+            })
+        };
+        // Input just now, or exactly at the 5 s edge, is an interruption at the input's own time.
+        assert_eq!(interrupt_at(now, live(0)), Some(now));
+        assert_eq!(interrupt_at(now, live(5_000)), Some(now - 5_000));
+        // One millisecond past the window, unproven input, and no reading: none is.
+        assert_eq!(interrupt_at(now, live(5_001)), None);
+        assert_eq!(
+            interrupt_at(
+                now,
+                Some(Reading {
+                    idle_ms: 0,
+                    proves_input: false
+                })
+            ),
+            None
+        );
+        assert_eq!(interrupt_at(now, None), None);
+    }
+
+    #[test]
+    fn approval_must_follow_the_prompt_and_not_the_future() {
+        let asked = START;
+        let now = asked + 10 * SECOND;
+        let live = |idle_ms| {
+            Some(Reading {
+                idle_ms,
+                proves_input: true,
+            })
+        };
+        // Input after the prompt and up to now is the approval, placed at the input's own time.
+        assert_eq!(approval_at(asked, now, live(0)), Some(now));
+        assert_eq!(approval_at(asked, now, live(9_999)), Some(asked + 1));
+        // Input exactly when the prompt appeared is not after it.
+        assert_eq!(approval_at(asked, now, live(10_000)), None);
+        // Input before the prompt, or timestamped in the future, is not an approval.
+        assert_eq!(approval_at(asked, now, live(10_001)), None);
+        assert_eq!(approval_at(asked, now, live(-1)), None);
+        assert_eq!(approval_at(asked, now, None), None);
     }
 }

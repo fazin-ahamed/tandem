@@ -215,6 +215,216 @@ async fn revoked_devices_are_left_out_and_other_members_are_never_listed(db: PgP
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn reported_capabilities_do_not_create_independent_observers(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("capability-owner").await;
+    let (key, id) = h.pair(&member).await;
+    let (other_key, other_id) = h.pair(&member).await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let first = health(
+        &mut events,
+        recent(1),
+        json!({"capabilities": ["screen_lock"]}),
+    );
+    let mut forwarded = health(
+        &mut events,
+        recent(1),
+        json!({"capabilities": ["screen_lock"]}),
+    );
+    forwarded["source_id"] = json!("forwarded");
+    let mut other = Events {
+        device: other_id,
+        sequence: 0,
+    };
+    let copy = health(
+        &mut other,
+        recent(1),
+        json!({"capabilities": ["screen_lock"]}),
+    );
+    assert_eq!(
+        statuses(
+            &h.post(
+                "/api/v1/events/batch",
+                &key,
+                json!({"events": [first, forwarded]})
+            )
+            .await
+        ),
+        ["accepted", "accepted"]
+    );
+    assert_eq!(
+        statuses(
+            &h.post(
+                "/api/v1/events/batch",
+                &other_key,
+                json!({"events": [copy]})
+            )
+            .await
+        ),
+        ["accepted"]
+    );
+    let list = h.get("/api/v1/integrations", &member).await;
+    for (device_id, source_id) in [(id, "recorder"), (id, "forwarded"), (other_id, "recorder")] {
+        let view = source(device(&list.body, device_id), source_id);
+        assert_eq!(view["provenance"]["observer_root"], json!(device_id));
+        assert_eq!(view["provenance"]["transports"], json!(["device_key"]));
+        assert_eq!(view["provenance"]["contains_unverified"], false);
+        assert_eq!(view["provenance"]["independence"], "unknown");
+        assert_eq!(
+            view["capability_report"]["capabilities"],
+            json!(["screen_lock"])
+        );
+        assert!(view["capability_report"]["source_version"].is_string());
+        assert!(view["capability_report"]["received_at"].is_string());
+        assert_eq!(view["capability_report"]["state"], "reported");
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn stale_and_conflicting_coverage_cannot_be_reported_as_healthy(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("stale-coverage").await;
+    let (key, id) = h.pair(&member).await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let old = health(
+        &mut events,
+        recent(2 * 24 * 60),
+        json!({"capabilities": ["screen_lock"]}),
+    );
+    assert_eq!(
+        statuses(
+            &h.post("/api/v1/events/batch", &key, json!({"events": [old]}))
+                .await
+        ),
+        ["accepted"]
+    );
+    let list = h.get("/api/v1/integrations", &member).await;
+    let view = source(device(&list.body, id), "recorder");
+    assert_eq!(view["status"], "unknown");
+    assert_eq!(view["capability_report"]["state"], "stale");
+    assert!(view["screen_lock"].is_null());
+
+    let current = health(
+        &mut events,
+        recent(1),
+        json!({"capabilities": ["screen_lock"]}),
+    );
+    let mut conflict = current.clone();
+    conflict["payload"] = json!({"code": "lock-unavailable"});
+    assert_eq!(
+        statuses(
+            &h.post(
+                "/api/v1/events/batch",
+                &key,
+                json!({"events": [current, conflict]})
+            )
+            .await
+        ),
+        ["accepted", "conflict"]
+    );
+    let list = h.get("/api/v1/integrations", &member).await;
+    let view = source(device(&list.body, id), "recorder");
+    assert_eq!(view["status"], "unknown");
+    assert_eq!(view["capability_report"]["state"], "stale");
+    assert!(view["screen_lock"].is_null());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn conflicting_latest_health_does_not_fall_back_to_older_healthy_claims(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("conflicted-health").await;
+    let (key, id) = h.pair(&member).await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let old = health(
+        &mut events,
+        recent(5),
+        json!({"capabilities": ["screen_lock"]}),
+    );
+    let current = health(
+        &mut events,
+        recent(1),
+        json!({"capabilities": ["screen_lock"]}),
+    );
+    let mut conflict = current.clone();
+    conflict["payload"] = json!({"code": "lock-unavailable"});
+    assert_eq!(
+        statuses(
+            &h.post(
+                "/api/v1/events/batch",
+                &key,
+                json!({"events": [old, current, conflict]})
+            )
+            .await
+        ),
+        ["accepted", "accepted", "conflict"]
+    );
+    let list = h.get("/api/v1/integrations", &member).await;
+    let view = source(device(&list.body, id), "recorder");
+    assert_eq!(view["status"], "unknown");
+    assert_eq!(view["coverage_conflicted"], true);
+    assert!(view["screen_lock"].is_null());
+    let next = health(
+        &mut events,
+        recent(0),
+        json!({"capabilities": ["screen_lock"]}),
+    );
+    assert_eq!(
+        statuses(
+            &h.post("/api/v1/events/batch", &key, json!({"events": [next]}))
+                .await
+        ),
+        ["accepted"]
+    );
+    let list = h.get("/api/v1/integrations", &member).await;
+    let view = source(device(&list.body, id), "recorder");
+    assert_eq!(view["status"], "ok");
+    assert_eq!(view["coverage_conflicted"], false);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn historical_receipt_cannot_be_refreshed_by_retrying_health(db: PgPool) {
+    let h = Harness::new(db.clone());
+    let member = h.sign_in("retry-health").await;
+    let (key, id) = h.pair(&member).await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let event = health(
+        &mut events,
+        recent(1),
+        json!({"capabilities": ["screen_lock"]}),
+    );
+    let batch = json!({"events": [event]});
+    assert_eq!(
+        statuses(&h.post("/api/v1/events/batch", &key, batch.clone()).await),
+        ["accepted"]
+    );
+    sqlx::query("UPDATE events SET received_at = now() - interval '2 days' WHERE device_id = $1")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        statuses(&h.post("/api/v1/events/batch", &key, batch).await),
+        ["duplicate"]
+    );
+    let list = h.get("/api/v1/integrations", &member).await;
+    let view = source(device(&list.body, id), "recorder");
+    assert_eq!(view["status"], "unknown");
+    assert_eq!(view["capability_report"]["state"], "stale");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn apps_and_devices_cannot_read_source_health(db: PgPool) {
     let h = Harness::new(db);
     let member = h.sign_in("closed-book").await;
