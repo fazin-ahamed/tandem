@@ -44,7 +44,7 @@
 
 <svelte:head><title>Developers · Tandem</title></svelte:head>
 
-<main class="page" id="main">
+<main class="page" id="main" tabindex="-1">
   <div class="title-row">
     <h1>Developers</h1>
     <button type="button" class="pill pill--primary" onclick={() => (create.reset(), (creating = true))}>New app</button>
@@ -69,7 +69,7 @@
   <Problem error={apps.error} retry={() => apps.refetch()} />
   {#if apps.data}
     {#each apps.data as app (app.client_id)}
-      <section class="card panel" aria-label={app.name}>
+      <section class="card panel">
         <div class="card-head">
           <h2>{app.name}</h2>
           <div class="actions">

@@ -3,7 +3,7 @@
   import { page } from '$app/state';
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap, type Schemas } from '#lib/api/client.ts';
-  import { duration, monthDay, sourceName } from '#lib/format.ts';
+  import { duration, monthDay, sourceName, spokenDuration } from '#lib/format.ts';
   import { keys } from '#lib/queries.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
@@ -85,7 +85,7 @@
 
 <svelte:head><title>{project.data?.name ?? 'Project'} · Tandem</title></svelte:head>
 
-<main class="layout" id="main">
+<main class="layout" id="main" tabindex="-1">
   <div class="col-main">
     <div class="title-row">
       <h1>{project.data?.name ?? 'Project'}</h1>
@@ -117,13 +117,18 @@
       {/if}
       {#if days.data}
         <figure aria-label="Counted time per day">
-          <div class="bars" style:--count={bars.length}>
+          <div class="bars" aria-hidden="true" style:--count={bars.length}>
             {#each bars as bar (bar.date)}
               <span class="bar" title="{label(bar.date)}: {duration(bar.total)} counted, {duration(bar.direct)} from your input">
                 <i style:height="{(bar.total / longest) * 100}%"><b style:height="{bar.total ? (bar.direct / bar.total) * 100 : 0}%"></b></i>
               </span>
             {/each}
           </div>
+          <ul class="sr-only">
+            {#each bars.filter((bar) => bar.total > 0) as bar (bar.date)}
+              <li>{label(bar.date)}: {spokenDuration(bar.total)} counted, {spokenDuration(bar.direct)} from your input</li>
+            {/each}
+          </ul>
           <figcaption class="legend mt-2"><span class="key">From your input</span><span class="key key--inferred">Estimated</span></figcaption>
         </figure>
       {/if}
@@ -142,7 +147,7 @@
           <p>Nothing counted in this range.</p>
         {/if}
         {#if evidence.data.reasons.length}
-          <h2>What limits it</h2>
+          <h3>What limits it</h3>
           <ul class="reasons">{#each evidence.data.reasons as reason (reason.code)}<li><span>{reason.explanation || reason.code}</span><span></span></li>{/each}</ul>
         {/if}
         {#if evidence.data.sources.length}<p>Reported by {evidence.data.sources.map(sourceName).join(', ')}.</p>{/if}

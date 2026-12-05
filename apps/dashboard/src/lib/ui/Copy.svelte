@@ -16,5 +16,5 @@
 
 <div class="copy">
   <pre class="code" aria-label={label}>{text}</pre>
-  <button type="button" class="pill pill--small" onclick={copy}>Copy</button>
+  <button type="button" class="pill pill--small" aria-label="Copy {label}" onclick={copy}>Copy</button>
 </div>

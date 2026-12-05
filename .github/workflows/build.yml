@@ -122,6 +122,11 @@ jobs:
       - run: corepack enable
       - run: pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm build
         working-directory: apps/dashboard
+      # Browser smoke test against the build above. It needs no server or secrets: the sign-in page renders alone.
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: apps/dashboard
+      - run: pnpm test:browser
+        working-directory: apps/dashboard
       - run: docker build -f deploy/v3/Dockerfile -t tandem-v3-test .
 
   v3-recorder:

@@ -45,7 +45,7 @@
 
 <svelte:head><title>Allow access · Tandem</title></svelte:head>
 
-<main class="center" id="main">
+<main class="center" id="main" tabindex="-1">
   {#if consent.data}
     <h1>Allow {consent.data.app_name}?</h1>
     <p class="text-muted">You’ll go back to <strong>{consent.data.redirect_host}</strong>.</p>

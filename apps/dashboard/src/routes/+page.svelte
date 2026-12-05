@@ -84,13 +84,13 @@
 
 <svelte:head><title>My week · Tandem</title></svelte:head>
 
-<main class="layout week" id="main">
+<main class="layout week" id="main" tabindex="-1">
   <div class="col-main">
     <div class="title-row">
       <h1>My week</h1>
       <div class="week-nav" role="group" aria-label="Week navigation">
         <button type="button" class="pill arrow" onclick={() => move(1)} aria-label="Previous week">‹</button>
-        <span class="date">{monthDay.format(dates[0])} – {monthDay.format(dates[6])}</span>
+        <span class="date" aria-live="polite">{monthDay.format(dates[0])} – {monthDay.format(dates[6])}</span>
         <button type="button" class="pill arrow" onclick={() => move(-1)} disabled={week === 0} aria-label="Next week">›</button>
       </div>
     </div>

@@ -30,6 +30,7 @@
   ];
 </script>
 
+<a class="skip-link" href="#main">Skip to main content</a>
 <div class="shell">
   <header class="top">
     <Brand />

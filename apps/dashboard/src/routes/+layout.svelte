@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import '../app.css';
-  import { goto } from '$app/navigation';
+  import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
   import { ApiError } from '#lib/api/client.ts';
@@ -11,6 +11,13 @@
 
   // Pages anyone may open without signing in.
   const open = (path: string) => path === '/login' || path.startsWith('/u/');
+
+  // Keyboard and screen-reader users land at the top of the new page, not on the nav link that got them here.
+  afterNavigate((nav) => {
+    if (nav.type === 'enter' || nav.type === 'popstate') return;
+    document.getElementById('main')?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  });
 
   const client = new QueryClient({
     queryCache: new QueryCache({

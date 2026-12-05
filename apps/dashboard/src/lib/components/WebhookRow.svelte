@@ -44,14 +44,14 @@
   <div class="card-head">
     <span class="code">{hook.url}</span>
     <span class="actions">
-      <button type="button" class="pill pill--small" aria-expanded={open} onclick={() => (open = !open)}>Deliveries</button>
+      <button type="button" class="pill pill--small" aria-expanded={open} aria-controls="deliveries-{hook.id}" onclick={() => (open = !open)}>Deliveries</button>
       <button type="button" class="pill pill--small" disabled={ping.isPending} onclick={() => ping.mutate()}>Ping</button>
       <button type="button" class="pill pill--small pill--danger" disabled={remove.isPending} onclick={() => remove.mutate()}>Remove</button>
     </span>
   </div>
   <Problem error={remove.error ?? ping.error ?? resend.error ?? deliveries.error} />
   {#if open && deliveries.data}
-    <ul class="rows">
+    <ul class="rows" id="deliveries-{hook.id}" aria-label="Deliveries for {hook.url}">
       {#each deliveries.data as delivery (delivery.id)}
         <li>
           <span><b>{delivery.event_type}</b><small>{when(delivery.created_at)} · {delivery.attempts} {delivery.attempts === 1 ? 'try' : 'tries'}{delivery.last_status ? ` · HTTP ${delivery.last_status}` : ''}{delivery.last_error ? ` · ${delivery.last_error}` : ''}</small></span>

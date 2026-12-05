@@ -33,7 +33,7 @@
 
 <svelte:head><title>Pair this computer · Tandem</title></svelte:head>
 
-<main class="center" id="main">
+<main class="center" id="main" tabindex="-1">
   {#if !pairing}
     <h1>This link can’t be used</h1>
     <p class="text-muted">Run <span class="code">tandem login</span> on the computer again, and open the address it shows.</p>

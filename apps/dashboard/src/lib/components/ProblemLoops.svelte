@@ -40,7 +40,7 @@
           {/each}
         </ol>
         <details class="loop-detail">
-          <summary>Step by step</summary>
+          <summary>Step by step<span class="sr-only"> for {loop.tool} in {names.get(loop.project_id) ?? 'a removed project'}</span></summary>
           <ol class="loop-steps">
             {#each loop.runs as run, index (index)}
               <li>{clockTime.format(run.at_ms)} · {runStory(run, index === 0)}</li>

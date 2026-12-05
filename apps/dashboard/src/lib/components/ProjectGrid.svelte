@@ -35,7 +35,13 @@
         {/each}
       </span>
       <span class="sr-only">
-        {row.counted.map((c, i) => [c ? `${names[i]} ${spokenDuration(c)}` : '', row.alone[i] ? `${names[i]} ${spokenDuration(row.alone[i])} agent alone, not counted` : ''].filter(Boolean).join(', ')).filter(Boolean).join(', ')}
+        {#if selected < 0}
+          {row.counted.map((c, i) => [c ? `${names[i]} ${spokenDuration(c)}` : '', row.alone[i] ? `${names[i]} ${spokenDuration(row.alone[i])} agent alone, not counted` : ''].filter(Boolean).join(', ')).filter(Boolean).join(', ')}
+        {:else if row.counted[selected] || row.alone[selected]}
+          {row.counted[selected] ? `${names[selected]} ${spokenDuration(row.counted[selected])} counted` : ''}{row.counted[selected] && row.alone[selected] ? ', ' : ''}{row.alone[selected] ? `${names[selected]} ${spokenDuration(row.alone[selected])} agent alone, not counted` : ''}
+        {:else}
+          {names[selected]} no counted time
+        {/if}
       </span>
       <span class="duration">
         {pick(row.counted) ? duration(pick(row.counted)) : pick(row.alone) ? '0m' : 'No time yet'}

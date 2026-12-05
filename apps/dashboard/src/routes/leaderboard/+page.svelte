@@ -28,7 +28,7 @@
 
 <svelte:head><title>Leaderboard · Tandem</title></svelte:head>
 
-<main class="page" id="main">
+<main class="page" id="main" tabindex="-1">
   <div class="title-row">
     <h1>Leaderboard</h1>
     <Segmented bind:value={period} label="Period" options={[{ value: 'week', label: 'This week' }, { value: 'month', label: 'Last 30 days' }]} />
@@ -66,14 +66,14 @@
   {:else if board.data}
     {#if board.data.entries.length}
       <section class="card panel" aria-label="Ranked members">
-        <ul class="rows">
+        <ol class="rows">
           {#each board.data.entries as entry (entry.handle)}
             <li>
               <span><b>{entry.rank}. {#if entry.public}<a href="/u/{entry.handle}">{entry.handle}</a>{:else}{entry.handle}{/if}</b></span>
               <strong>{duration(entry.seconds)}</strong>
             </li>
           {/each}
-        </ul>
+        </ol>
         {#if board.data.entries.length === 100}<p>Showing the top 100.</p>{/if}
       </section>
     {:else if period === 'week' && mondayUtc}

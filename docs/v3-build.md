@@ -84,7 +84,7 @@ The PRD leaves these open or marks them experimental. Each is one line in a poli
 | Hack Club sign-in | Optional (see [setup](#hack-club-sign-in-operator-setup)). OpenID Connect with the authorization code flow, the ID token fully checked, the sign-in bound to the browser that started it, linking for signed-in members, disconnect, random pseudonymous handles that members can change |
 | Other | Live `revision.changed` events across processes (PostgreSQL notify), public profile (handle only unless shared), export, account deletion, an owner-only week overview, the built dashboard served beside the API, OpenAPI 3.1 from the route list |
 
-16 tests run against PostgreSQL 17 (A43, A46, A50-A53, A57, A60, A74, cross-account checks, WakaTime, retention, webhooks to a real receiver, problem loops, and static serving), plus unit tests for the limiter, address checks and retention boundary. All pass. In a smoke test with the built server and a separate worker, an uploaded event reached the live stream in 3.5 s.
+The API suite (`crates/server/tests/api.rs`, 16 tests) runs against PostgreSQL 17 (A43, A46, A50-A53, A57, A60, A74, cross-account checks, WakaTime, retention, webhooks to a real receiver, problem loops, and static serving), plus unit tests for the limiter, address checks and retention boundary. The full `cargo test -p tandem-server` run (144 tests across 13 binaries, including replay and measurement history) also passes against PostgreSQL 17 on the current tree. In a smoke test with the built server and a separate worker, an uploaded event reached the live stream in 3.5 s.
 
 **Not built yet in stage 2:**
 - Auditor evidence requests.

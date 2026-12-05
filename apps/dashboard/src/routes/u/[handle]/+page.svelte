@@ -16,7 +16,7 @@
 
 <svelte:head><title>{handle} · Tandem</title></svelte:head>
 
-<main class="center" id="main">
+<main class="center" id="main" tabindex="-1">
   {#if profile.data}
     <h1>{profile.data.handle}</h1>
     {#if profile.data.total_hours !== undefined && profile.data.total_hours !== null}

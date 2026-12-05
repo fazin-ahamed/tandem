@@ -24,7 +24,7 @@
 
 <svelte:head><title>Sign in · Tandem</title></svelte:head>
 
-<main class="center" id="main">
+<main class="center" id="main" tabindex="-1">
   <h1>Sign in</h1>
   <Problem error={failure} />
   {#if methods.data?.hackclub}
