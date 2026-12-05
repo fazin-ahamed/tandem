@@ -202,7 +202,8 @@ fn open(address: &str) -> std::io::Result<()> {
 pub fn show(address: &str) {
     if std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some() {
         println!(
-            "This computer is reached over SSH, so a browser elsewhere can't reach it. Use `tandem pair CODE --server URL` with a code from Settings instead."
+            "This computer is reached over SSH, so a browser elsewhere can't reach it. Use `tandem pair CODE` \
+             with a code from Settings instead."
         );
     }
     println!(

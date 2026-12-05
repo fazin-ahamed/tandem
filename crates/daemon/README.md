@@ -6,17 +6,24 @@ The live product still uses the [Python recorder](../../poc/README.md). Don't ru
 
 ## Set up
 
-There's no v3 release yet. [The installers](../../packaging/README.md) will work once one is published. Until then, build it with Rust 1.90 or later:
+Tandem is a hosted service, so there's no server to run. [The installer](../../packaging/README.md) puts `tandem` on your machine, and `tandem setup` pairs it with the hosted service in your browser. There's no v3 release yet; until there is, build it with Rust 1.90 or later:
 
 ```sh
 cargo install --path crates/daemon
 tandem setup --dry-run   # shows every file it would change
-tandem setup --server https://your-tandem-server
+tandem setup             # sets up and pairs with the hosted service
 ```
 
-One command does everything: `setup` connects every tool it finds, starts the recorder, and opens your browser so you can approve this computer. Leave out `--server` to set up without pairing, and pair later with `tandem login --server URL`.
+One command does everything: `setup` connects every tool it finds, starts the recorder, and opens your browser so you can approve this computer. Two ways to change the pairing:
 
-Without pairing, nothing leaves your computer. Pairing also sends what was recorded in the last 30 days.
+```sh
+tandem setup --offline      # set up with no pairing, so nothing leaves this computer yet
+tandem setup --server URL   # pair with another Tandem server instead
+```
+
+Without pairing, nothing leaves your computer. Pairing also sends what was recorded in the last 30 days. `tandem login` pairs later, with the same reach as setup.
+
+A double click, or running `tandem` with no arguments, does the same thing as `tandem setup` on a machine that isn't set up yet, and prints how the recorder is doing on one that is. On Windows it keeps the console window open until you press Enter. Use a command for anything else; `tandem --help` is unchanged.
 
 The device key goes into your system's credential store: Windows Credential Manager, the macOS Keychain, or the Secret Service on Linux (GNOME Keyring, KWallet and other implementations). Without one, as on a headless server, the key stays in the journal's private file. `tandem doctor` says where it is. Keys already in the journal move into the store the next time the recorder starts.
 
@@ -25,8 +32,10 @@ To keep the server from learning where your code lives, add `--no-repo-links` to
 On a computer with no browser, such as one you reach over SSH, make a pairing code under Settings in the dashboard and run it on that computer:
 
 ```sh
-tandem pair CODE --server https://your-tandem-server
+tandem pair CODE
 ```
+
+It pairs with the hosted service, or the server this computer was last paired with. Add `--server URL` for another one.
 
 ## Browsers
 
@@ -42,10 +51,10 @@ On Linux the recorder asks systemd-logind for the session's `LockedHint` every t
 
 ## Pairing through the browser
 
-`tandem login` (also run by `setup --server`) pairs this computer without copying a code:
+`tandem login` (also run by `setup` unless you pass `--offline`) pairs this computer without copying a code:
 
 1. The recorder listens on `127.0.0.1` on a random port. It makes a random state and a PKCE verifier, keeps the verifier to itself, and sends only the verifier's SHA-256 challenge.
-2. It opens `https://your-tandem-server/pair?…` in your browser, and prints the same address in case no browser opens.
+2. It opens `https://the-server/pair?...` in your browser, and prints it if no browser opens.
 3. You sign in if you need to, name the device and approve. Approval asks the server for a one-time code bound to that challenge. The page hands the code back to `127.0.0.1` on the port the recorder named.
 4. The recorder exchanges the code, with the verifier, for the device key. A code without the matching verifier is refused, and the first wrong answer uses the code up.
 
@@ -53,17 +62,20 @@ A link someone else sends you can't get the device key, because it never holds t
 
 The browser opens with the address as one argument, never through a shell: `xdg-open` on Linux, `open` on macOS, and `rundll32` on Windows.
 
-Setup and `tandem login` remember the server once paired. `tandem login` without `--server` uses it again.
+Setup and `tandem login` remember the server once paired. `tandem login` and `tandem pair` without `--server` use it again, or Tandem's hosted service if this computer has never paired. A build can bake in another default with `TANDEM_DEFAULT_SERVER`; `TANDEM_SERVER` overrides it at run time.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
+| `tandem`, with no arguments | Sets this computer up if it isn't yet, otherwise prints how it's doing. A double click runs this |
+| `tandem setup [OPTIONS]` | Connects the tools it finds, starts the recorder, and pairs this computer with Tandem's hosted service. `--offline` pairs with nothing, `--server URL` picks another server, `--dry-run` changes nothing |
+| `tandem --version` | The release tag a released build came from, otherwise the crate version |
 | `tandem doctor` | Shows what's connected (browsers included), when each tool last reported, where the device key is kept, whether repository links are sent, and whether the screen lock can be read |
 | `tandem status` | Today's time on this computer, what's waiting and how old the oldest is, the last successful send and problem, and what the server rejected or the recorder had to drop |
 | `tandem sync` | Sends everything waiting now, and says what is still waiting and why |
-| `tandem login [--server URL]` | Pairs this computer through your browser. Without `--server`, uses the server it was last paired with |
-| `tandem pair CODE --server URL` | Pairs with a code from Settings, for a computer with no browser, such as one you reach over SSH |
+| `tandem login [--server URL]` | Pairs this computer through your browser. Without `--server`, uses the server it was last paired with, or Tandem's hosted service |
+| `tandem pair CODE [--server URL]` | Pairs with a code from Settings, for a computer with no browser, such as one you reach over SSH. The server is chosen as above |
 | `tandem auto-connect on`, `tandem auto-connect off` | Connects tools installed later by themselves, about once an hour, or stops doing so. See [tools installed later](#tools-installed-later) |
 | `tandem disconnect TOOL` | Removes one tool's connection, and keeps Tandem from connecting it by itself again |
 | `tandem repo-links on`, `tandem repo-links off` | Sends or stops sending each project's repository link |

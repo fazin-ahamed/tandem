@@ -302,10 +302,14 @@ fn setup_connects_tools_serves_editors_and_uninstall_puts_everything_back() {
 
     let plan = machine.ok(&["setup", "--dry-run"]);
     assert!(plan.contains("Claude Code"), "{plan}");
+    // With no --server, a computer set up here pairs with the hosted service, shown but not contacted.
+    assert!(plan.contains("pairing    in your browser"), "{plan}");
+    let quiet = machine.ok(&["setup", "--dry-run", "--offline"]);
+    assert!(quiet.contains("pairing    off"), "{quiet}");
     assert_eq!(std::fs::read_to_string(&claude).unwrap(), SETTINGS);
     assert!(!machine.state().join("editor.code").exists());
 
-    let report = machine.ok(&["setup", "--yes"]);
+    let report = machine.ok(&["setup", "--yes", "--offline"]);
     // Whatever happens next, don't leave a recorder running.
     let _stop = Stop(&machine);
     assert!(report.contains("[skipped] Other editors"), "{report}");
@@ -407,7 +411,7 @@ fn setup_connects_tools_serves_editors_and_uninstall_puts_everything_back() {
 
     // WakaTime: the plugin's own key comes from the config setup would write.
     std::fs::remove_file(&waka).unwrap();
-    machine.ok(&["setup", "--yes", "--only", "wakatime"]);
+    machine.ok(&["setup", "--yes", "--offline", "--only", "wakatime"]);
     let config = std::fs::read_to_string(&waka).unwrap();
     let value = |name: &str| {
         config
@@ -548,7 +552,7 @@ fn only_https_or_this_computer_can_be_paired_with() {
 #[test]
 fn repo_links_can_be_turned_off_and_doctor_says_so() {
     let machine = Machine::new("links");
-    let plan = machine.ok(&["setup", "--dry-run", "--no-repo-links"]);
+    let plan = machine.ok(&["setup", "--dry-run", "--offline", "--no-repo-links"]);
     assert!(plan.contains("repo links off"), "{plan}");
     let doctor = |machine: &Machine| {
         let done = machine.run(&["doctor"]);
@@ -561,4 +565,26 @@ fn repo_links_can_be_turned_off_and_doctor_says_so() {
     assert!(text.contains("not stored"), "{text}");
     machine.ok(&["repo-links", "on"]);
     assert!(doctor(&machine).contains("repo links on"));
+}
+
+/// A double click runs the program with no arguments at all, so there's nothing to read a command from.
+#[test]
+fn running_with_no_arguments_reports_how_this_computer_is_doing() {
+    let machine = Machine::new("no-args");
+    // Opening the journal is what tells a bare run that this computer is set up. TANDEM_SERVER is a port
+    // nothing listens on, so no path here could reach the hosted service.
+    machine.ok(&["status"]);
+    let done = machine
+        .command(&[])
+        .env("TANDEM_SERVER", "http://127.0.0.1:1")
+        .env("TANDEM_NO_BROWSER", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&done.stdout).into_owned() + &String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{text}");
+    assert!(text.contains("today"), "{text}");
+    assert!(text.contains("not paired"), "{text}");
+    assert!(text.contains("tandem login"), "{text}");
 }

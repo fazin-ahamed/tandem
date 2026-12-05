@@ -7,6 +7,9 @@
 #   $env:TANDEM_RELEASE_BASE = 'http://127.0.0.1:8000'   # read from here instead (https, or http on
 #                                                        # localhost or 127.0.0.1 only; for tests)
 #
+# GitHub's latest skips a pre-release, so a tag with -beta in it must be named with
+# TANDEM_VERSION. The installer says so when latest has nothing to offer.
+#
 # It downloads the zip for this system and SHA256SUMS, checks the zip's SHA-256 against
 # SHA256SUMS, and only then unpacks it and installs tandem.exe to
 # %LOCALAPPDATA%\Programs\Tandem\bin. It needs no administrator rights, does not change PATH
@@ -16,7 +19,14 @@
 # before that line runs nothing.
 
 function Get-TandemFile([string]$Url, [string]$Path) {
-  Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path
+  try {
+    Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path
+  } catch {
+    if ($script:fromLatest) {
+      throw "could not download $Url. GitHub's latest skips a pre-release, so the newest release may be one. Name it: `$env:TANDEM_VERSION = 'v3.0.0-beta.1', then run this file again. If no release is published yet, see packaging/README.md."
+    }
+    throw "could not download $Url. If this release is not published yet, see packaging/README.md."
+  }
 }
 
 function Install-Tandem {
@@ -50,6 +60,8 @@ function Install-Tandem {
   } else {
     $base = "https://github.com/$repo/releases/download/$version"
   }
+  # Tells Get-TandemFile to name TANDEM_VERSION when "latest" has nothing to offer.
+  $script:fromLatest = (-not $env:TANDEM_RELEASE_BASE) -and ($version -eq 'latest')
 
   $binDir = Join-Path $env:LOCALAPPDATA 'Programs\Tandem\bin'
   $docDir = Join-Path $env:LOCALAPPDATA 'Programs\Tandem\doc'
@@ -119,6 +131,11 @@ function Install-Tandem {
     Write-Host 'Next, see what setup would change, then run it:'
     Write-Host '  tandem setup --dry-run'
     Write-Host '  tandem setup'
+    Write-Host 'Plain setup connects your tools, starts the recorder and pairs this computer with the hosted'
+    Write-Host 'Tandem service in your browser. Two ways to change that:'
+    Write-Host '  tandem setup --offline      no pairing, so nothing leaves this computer until you run tandem login'
+    Write-Host '  tandem setup --server URL   pair with another Tandem server instead'
+    Write-Host 'Starting tandem.exe with no arguments does the same thing, which is what a double click does.'
     Write-Host 'The installer did not run setup. The binary is not code-signed, so Windows may show a warning.'
   } finally {
     if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Force }

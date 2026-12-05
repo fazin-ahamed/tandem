@@ -123,6 +123,31 @@ pub fn origin(raw: &str) -> Result<String> {
     Ok(url.origin().ascii_serialization())
 }
 
+/// The hosted Tandem service, which is what a computer pairs with when nothing says otherwise. Set
+/// `TANDEM_DEFAULT_SERVER` at build time for another address.
+pub const HOSTED: &str = match option_env!("TANDEM_DEFAULT_SERVER") {
+    Some(server) => server,
+    None => "https://tandem-v3-lrsi2z5jhq-uc.a.run.app",
+};
+
+/// The address to pair with when nothing was given and none was remembered: `TANDEM_SERVER`, then
+/// [HOSTED]. Tests set `TANDEM_SERVER` so nothing here ever reaches the real service.
+pub fn default_server() -> String {
+    match std::env::var("TANDEM_SERVER") {
+        Ok(server) if !server.trim().is_empty() => server,
+        _ => HOSTED.to_owned(),
+    }
+}
+
+/// The server a command pairs with: the one given, then the one this computer was last paired with,
+/// then [default_server].
+pub fn pair_with(store: &Store, given: Option<&str>) -> Result<String> {
+    if let Some(server) = given {
+        return Ok(server.to_owned());
+    }
+    Ok(store.meta("server")?.unwrap_or_else(default_server))
+}
+
 fn json_body(request: RequestBuilder, body: &Value) -> RequestBuilder {
     request
         .header(header::CONTENT_TYPE, "application/json")

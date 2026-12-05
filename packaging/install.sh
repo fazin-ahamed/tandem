@@ -8,6 +8,9 @@
 #   TANDEM_RELEASE_BASE=URL sh install.sh    read the archive and SHA256SUMS from URL instead
 #                                            (https, or http on localhost or 127.0.0.1 only; for tests)
 #
+# GitHub's "latest" skips a pre-release, so a tag with -beta in it must be named with
+# TANDEM_VERSION. The installer says so when "latest" has nothing to offer.
+#
 # It downloads the archive for this system and SHA256SUMS, checks the archive's SHA-256
 # against SHA256SUMS, and only then unpacks it and installs `tandem` into $HOME/.local/bin.
 # It needs no sudo, edits no shell profile and does not run `tandem setup`.
@@ -36,6 +39,9 @@ sha256_of() {
 fetch() {
   if ! curl --proto "=$PROTO" --proto-redir "=$PROTO" --tlsv1.2 -fsSL \
       --connect-timeout 20 --max-time 900 --retry 2 -o "$2" "$1"; then
+    if [ "$version" = latest ] && [ -z "${TANDEM_RELEASE_BASE:-}" ]; then
+      fail "could not download $1. GitHub's \"latest\" skips a pre-release, so the newest release may be one. Name it: TANDEM_VERSION=v3.0.0-beta.1 sh install.sh. If no release is published yet, see packaging/README.md."
+    fi
     fail "could not download $1. If this release is not published yet, see packaging/README.md."
   fi
 }
@@ -154,6 +160,15 @@ main() {
   printf '\nNext, see what setup would change, then run it:\n'
   printf '  tandem setup --dry-run\n'
   printf '  tandem setup\n'
+  printf 'Plain setup connects your tools, starts the recorder and pairs this computer with the hosted\n'
+  printf 'Tandem service in your browser. Two ways to change that:\n'
+  printf '  tandem setup --offline      no pairing, so nothing leaves this computer until you run tandem login\n'
+  printf '  tandem setup --server URL   pair with another Tandem server instead\n'
+  if [ "$os" = apple-darwin ]; then
+    printf '\nThe release also has tandem-recorder-%s.dmg: open it and start Tandem.app for the same setup\n' "$target"
+    printf 'without a terminal. It is unsigned, so on the first start open it anyway: System Settings,\n'
+    printf 'Privacy & Security, Open Anyway.\n'
+  fi
   printf 'The installer did not run setup. If the Python recorder is installed, run its uninstall first.\n'
   printf 'The binary is not code-signed or notarized. See packaging/README.md for how to verify it.\n'
 }

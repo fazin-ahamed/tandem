@@ -125,7 +125,8 @@ run_case() {
   if [ "$expect" = ok ]; then
     [ "$rc" -eq 0 ] || problems="$problems exit=$rc;"
     "$home/.local/bin/tandem" --version >"$work/version-$name.txt" 2>&1 || problems="$problems tandem-not-runnable;"
-    grep -qx 'tandem 0.1.0' "$work/version-$name.txt" || problems="$problems wrong-version;"
+    # The crate version, or the release tag when the build set TANDEM_RELEASE_VERSION.
+    grep -Eq '^tandem (v3\.)?[0-9][0-9A-Za-z.+-]*$' "$work/version-$name.txt" || problems="$problems wrong-version;"
     cmp -s "$home/.local/bin/tandem" "$binary" || problems="$problems binary-differs;"
     [ -f "$home/.local/share/doc/tandem-recorder/LICENSE" ] || problems="$problems no-license;"
   else
@@ -172,6 +173,10 @@ MSG='unsupported CPU' NOREQ=1 run_case unknown-cpu fail "PATH=$work/fake-cpu:$PA
 MSG='TANDEM_VERSION must look like' NOREQ=1 run_case bad-version fail 'TANDEM_VERSION=../../x' "TANDEM_RELEASE_BASE=$base/good"
 MSG='must be https' NOREQ=1 run_case plain-http-remote fail 'TANDEM_RELEASE_BASE=http://example.com/tandem'
 MSG='must be https' NOREQ=1 run_case localhost-lookalike fail 'TANDEM_RELEASE_BASE=http://localhost.example.com/x'
+
+# The newest published release may be a pre-release, which GitHub's "latest" skips. A failed
+# "latest" download has to say so and name TANDEM_VERSION. The fake curl fails every download.
+MSG='TANDEM_VERSION=' NOREQ=1 run_case latest-points-at-prerelease fail "PATH=$work/fake-curl:$PATH"
 
 # Truncated copies of the installer. Cut in the middle, it must not parse, so nothing runs.
 size=$(wc -c <"$installer")

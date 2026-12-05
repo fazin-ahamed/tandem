@@ -4,11 +4,15 @@
 # GitHub release. Read packaging/README.md for how to cut a release and verify it.
 #
 # - A tag matching v3.* builds, writes SHA256SUMS, attests the files and creates a DRAFT release.
-#   Nothing is public until a person publishes the draft.
+#   Nothing is public until a person publishes the draft. A tag with -beta in it is drafted as a
+#   PRE-RELEASE, which GitHub does not serve as "latest": install it by naming TANDEM_VERSION.
 # - A manual run builds and uploads workflow artifacts only. It creates no release and no
 #   attestation.
+# - Each build gets TANDEM_RELEASE_VERSION, the tag, so `tandem --version` prints the release name.
+#   Without it the program prints the crate version.
 # - The binaries are NOT code-signed and NOT notarized. macOS Gatekeeper and Windows SmartScreen
-#   will warn. The release notes say so.
+#   will warn. The release notes say so. The two macOS targets also get an unsigned, ad-hoc signed
+#   `.dmg` holding a Tandem.app bundle, for a double click instead of a terminal.
 # - Linux binaries are built on ubuntu-22.04 (glibc 2.35), so they run on glibc 2.35 and newer.
 #   A static musl build, which would also run on older systems, has not been tried. The recorder
 #   speaks Wayland in Rust and loads no system Wayland library, so nothing known rules it out.
@@ -68,6 +72,9 @@ jobs:
 
       - name: Build the recorder (locked)
         shell: bash
+        env:
+          # `tandem --version` prints this tag. Empty on a manual run, where the crate version is printed.
+          TANDEM_RELEASE_VERSION: "${{ startsWith(github.ref, 'refs/tags/v3.') && github.ref_name || '' }}"
         run: cargo build --release --locked -p tandem-recorder
 
       - name: Check the binary runs
@@ -114,6 +121,53 @@ jobs:
           tar -C "$stage" -czf "dist/tandem-recorder-$TARGET.tar.gz" tandem LICENSE THIRD_PARTY_NOTICES.md README.md
           tar -tzf "dist/tandem-recorder-$TARGET.tar.gz"
 
+      - name: Package the app and the disk image (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          # The version the program itself prints, so the bundle and the binary agree.
+          VERSION=$(target/release/tandem --version | awk '{ print $2 }')
+          app="$RUNNER_TEMP/Tandem.app"
+          rm -rf "$app"
+          mkdir -p "$app/Contents/MacOS"
+          cp target/release/tandem "$app/Contents/MacOS/tandem"
+          chmod 755 "$app/Contents/MacOS/tandem"
+          # LSUIElement: the recorder has no window. A double click runs setup, or prints status once set up.
+          cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleExecutable</key><string>tandem</string>
+            <key>CFBundleIdentifier</key><string>org.tandem.recorder</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>Tandem</string>
+            <key>CFBundleDisplayName</key><string>Tandem</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>LSMinimumSystemVersion</key><string>12.0</string>
+            <key>LSUIElement</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          # No Apple Developer membership, so this is an ad-hoc signature: it says nothing about who built it.
+          codesign --force --sign - --timestamp=none "$app"
+          codesign --verify --verbose=2 "$app"
+          hdiutil create -quiet -volname Tandem -srcfolder "$app" -ov -format UDZO \
+            "dist/tandem-recorder-$TARGET.dmg"
+          hdiutil verify "dist/tandem-recorder-$TARGET.dmg"
+          # It must run from the mounted, read-only volume: setup copies itself to a stable folder first.
+          hdiutil attach -quiet -nobrowse -mountpoint /Volumes/tandem-check "dist/tandem-recorder-$TARGET.dmg"
+          /Volumes/tandem-check/Tandem.app/Contents/MacOS/tandem --version
+          hdiutil detach -quiet /Volumes/tandem-check
+          ls -l dist
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -134,11 +188,26 @@ jobs:
         with:
           subject-path: dist/tandem-recorder-${{ matrix.target }}.${{ matrix.archive }}
 
+      - name: Attest the disk image (macOS)
+        if: startsWith(github.ref, 'refs/tags/v3.') && runner.os == 'macOS'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/tandem-recorder-${{ matrix.target }}.dmg
+
       - name: Upload the archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tandem-recorder-${{ matrix.target }}
           path: dist/tandem-recorder-${{ matrix.target }}.${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload the disk image (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tandem-recorder-${{ matrix.target }}-dmg
+          path: dist/tandem-recorder-${{ matrix.target }}.dmg
           if-no-files-found: error
           retention-days: 14
 
@@ -170,7 +239,8 @@ jobs:
           set -euo pipefail
           cp ../packaging/install.sh ../packaging/install.ps1 .
           set -- tandem-recorder-*
-          if [ "$#" -ne 5 ]; then echo "::error::expected 5 archives, found $#"; exit 1; fi
+          # Five archives, plus a disk image for each of the two macOS targets.
+          if [ "$#" -ne 7 ]; then echo "::error::expected 7 release files, found $#"; exit 1; fi
           sha256sum tandem-recorder-* install.sh install.ps1 > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
@@ -207,7 +277,9 @@ jobs:
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
           Tandem recorder, first build for this tag. This is a DRAFT: check the assets, then publish.
 
-          **The binaries are not code-signed and not notarized.** macOS Gatekeeper and Windows SmartScreen will warn about them.
+          **The binaries are not code-signed and not notarized.** macOS Gatekeeper and Windows SmartScreen will warn about them. On macOS, open the `.dmg`, start Tandem.app, and if it is refused choose **System Settings, Privacy & Security, Open Anyway**. The recorder has no window: the first run sets the computer up, later runs print how it is going.
+
+          Install from a terminal with `sh install.sh` (Linux and macOS) or `install.ps1` (Windows). `tandem setup` then pairs this computer with the hosted service; `tandem setup --offline` skips pairing.
 
           Verify before you run anything:
 
@@ -216,6 +288,13 @@ jobs:
 
           Install: see `packaging/README.md` in the repository.
           NOTES
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          # A tag with -beta in it is a pre-release. GitHub's "latest" skips those, so the installers
+          # have to be told the tag with TANDEM_VERSION; they say so when "latest" has nothing to offer.
+          flags=(--draft --verify-tag)
+          case "$TAG" in
+            *-beta*) flags+=(--prerelease) ;;
+          esac
+          echo "Release flags: ${flags[*]}"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
             --title "Tandem recorder $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
             dist/tandem-recorder-* dist/SHA256SUMS dist/install.sh dist/install.ps1

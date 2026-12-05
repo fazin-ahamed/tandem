@@ -254,11 +254,11 @@ fn setup_writes_manifests_only_for_browsers_present_and_uninstall_removes_them()
         .home
         .join(".config/chromium/NativeMessagingHosts/surf.fazin.tandem.json");
 
-    let listed = machine.ok(&["setup", "--dry-run", "--only", "browser"]);
+    let listed = machine.ok(&["setup", "--dry-run", "--offline", "--only", "browser"]);
     assert!(listed.contains("Google Chrome, Firefox"), "{listed}");
     assert!(!chrome.exists(), "a dry run changes nothing");
 
-    machine.ok(&["setup", "--yes", "--only", "browser"]);
+    machine.ok(&["setup", "--yes", "--offline", "--only", "browser"]);
     let manifest: Value = serde_json::from_str(&std::fs::read_to_string(&chrome).unwrap()).unwrap();
     assert_eq!(manifest["name"], "surf.fazin.tandem");
     assert_eq!(manifest["type"], "stdio");

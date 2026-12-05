@@ -133,7 +133,7 @@ fn let_the_recorder_check() {
 #[test]
 fn with_consent_off_a_tool_that_appears_later_is_left_alone() {
     let machine = Machine::new("auto-off");
-    let setup = machine.ok(&["setup", "--yes"]);
+    let setup = machine.ok(&["setup", "--yes", "--offline"]);
     assert!(setup.contains("auto-connect"), "{setup}");
     assert!(machine.ok(&["status"]).contains("auto       off"));
     machine.stop_recorders();
@@ -148,7 +148,7 @@ fn with_consent_off_a_tool_that_appears_later_is_left_alone() {
 #[test]
 fn with_consent_a_new_tool_is_connected_once_and_then_stays_as_it_is() {
     let machine = Machine::new("auto-on");
-    machine.ok(&["setup", "--yes", "--auto-connect"]);
+    machine.ok(&["setup", "--yes", "--offline", "--auto-connect"]);
     machine.stop_recorders();
     std::fs::create_dir_all(machine.home.join(".codex")).unwrap();
     let mut daemon = machine.daemon();
@@ -181,7 +181,7 @@ fn with_consent_a_new_tool_is_connected_once_and_then_stays_as_it_is() {
 #[test]
 fn a_tool_disconnected_by_hand_or_by_command_is_never_added_again() {
     let machine = Machine::new("auto-disconnect");
-    machine.ok(&["setup", "--yes", "--auto-connect"]);
+    machine.ok(&["setup", "--yes", "--offline", "--auto-connect"]);
     machine.stop_recorders();
     std::fs::create_dir_all(machine.home.join(".codex")).unwrap();
     let mut daemon = machine.daemon();
@@ -210,7 +210,14 @@ fn a_tool_disconnected_by_hand_or_by_command_is_never_added_again() {
 #[test]
 fn a_tool_skipped_at_setup_is_never_connected_by_itself() {
     let machine = Machine::new("auto-skip");
-    machine.ok(&["setup", "--yes", "--auto-connect", "--skip", "codex"]);
+    machine.ok(&[
+        "setup",
+        "--yes",
+        "--offline",
+        "--auto-connect",
+        "--skip",
+        "codex",
+    ]);
     machine.stop_recorders();
     std::fs::create_dir_all(machine.home.join(".codex")).unwrap();
     let mut daemon = machine.daemon();
@@ -223,7 +230,7 @@ fn a_tool_skipped_at_setup_is_never_connected_by_itself() {
 #[test]
 fn a_paused_recorder_connects_nothing_until_it_is_resumed() {
     let machine = Machine::new("auto-pause");
-    machine.ok(&["setup", "--yes", "--auto-connect"]);
+    machine.ok(&["setup", "--yes", "--offline", "--auto-connect"]);
     machine.ok(&["pause"]);
     machine.stop_recorders();
     std::fs::create_dir_all(machine.home.join(".codex")).unwrap();
@@ -247,7 +254,7 @@ fn a_paused_recorder_connects_nothing_until_it_is_resumed() {
 #[test]
 fn the_setting_can_be_turned_off_and_on_by_command() {
     let machine = Machine::new("auto-switch");
-    machine.ok(&["setup", "--yes", "--auto-connect"]);
+    machine.ok(&["setup", "--yes", "--offline", "--auto-connect"]);
     assert!(machine.ok(&["status"]).contains("auto       on"));
     machine.ok(&["auto-connect", "off"]);
     assert!(machine.ok(&["status"]).contains("auto       off"));
@@ -258,7 +265,7 @@ fn the_setting_can_be_turned_off_and_on_by_command() {
 #[test]
 fn uninstall_turns_the_setting_off_before_anything_is_removed() {
     let machine = Machine::new("auto-uninstall");
-    machine.ok(&["setup", "--yes", "--auto-connect"]);
+    machine.ok(&["setup", "--yes", "--offline", "--auto-connect"]);
     machine.ok(&["uninstall", "--yes"]);
     assert!(machine.ok(&["status"]).contains("auto       off"));
 }
@@ -266,7 +273,7 @@ fn uninstall_turns_the_setting_off_before_anything_is_removed() {
 #[test]
 fn an_unknown_tool_is_refused_by_disconnect() {
     let machine = Machine::new("auto-unknown");
-    machine.ok(&["setup", "--yes"]);
+    machine.ok(&["setup", "--yes", "--offline"]);
     let done = machine.command(&["disconnect", "nope"]).output().unwrap();
     assert!(!done.status.success());
     assert!(String::from_utf8_lossy(&done.stderr).contains("choose from"));

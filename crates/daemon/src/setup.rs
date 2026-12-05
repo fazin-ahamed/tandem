@@ -1160,8 +1160,11 @@ pub struct Options {
     /// quietly turn links back on after `tandem repo-links off`.
     pub repo_links: bool,
     pub idle_check: bool,
-    /// Pairs this computer through the browser with this server once the recorder runs.
+    /// Pairs this computer through the browser with this server once the recorder runs. Left out, setup pairs
+    /// with Tandem's hosted service, or keeps the server this computer is already paired with.
     pub server: Option<String>,
+    /// Set up without pairing, so nothing leaves this computer until `tandem login` or `tandem pair` runs.
+    pub offline: bool,
     /// Whether tools installed later are connected by themselves. `None` asks once, or keeps the earlier answer.
     pub auto_connect: Option<bool>,
 }
@@ -1207,7 +1210,13 @@ fn confirmed(yes: bool, question: &str) -> Result<bool> {
 pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     let found = selected(ctx, &options)?;
     // Checked before anything changes, so a bad address costs nothing.
-    let server = options.server.as_deref().map(upload::origin).transpose()?;
+    let given = options.server.as_deref().map(upload::origin).transpose()?;
+    // With no --server and no --offline, this computer pairs with the hosted service.
+    let server = match (options.offline, given) {
+        (true, _) => None,
+        (false, Some(server)) => Some(server),
+        (false, None) => Some(upload::origin(&upload::default_server())?),
+    };
     println!("Tandem setup\n");
     println!(
         "  recorder   copy to {}, start it now and at every sign-in",
@@ -1251,6 +1260,8 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     );
     if let Some(server) = &server {
         println!("  pairing    in your browser, with {server}, once the recorder runs");
+    } else {
+        println!("  pairing    off, so nothing leaves this computer until you pair it");
     }
     println!("\nFound on this computer:");
     for tool in &found {
@@ -1362,6 +1373,18 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     let journal = Mutex::new(store);
     let paired_to = lock(&journal).meta("server")?;
     let mut paired = true;
+    // With no --server, a computer already paired somewhere keeps that server: setup doesn't move it to the
+    // hosted service by itself.
+    let server = match (&server, &paired_to) {
+        (Some(url), Some(remembered)) if options.server.is_none() && remembered != url => {
+            println!(
+                "\nThis computer stays paired with {remembered}. To pair it with {url}, run `tandem login \
+                 --server {url}`."
+            );
+            None
+        }
+        (server, _) => server.clone(),
+    };
     match server {
         Some(server) if paired_to.as_deref() != Some(server.as_str()) => {
             match login::login(
@@ -1387,7 +1410,8 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
         Some(_) => println!("\nThis computer is already paired with that server."),
         None if paired_to.is_none() => {
             println!(
-                "To see your time online, pair this computer. Run `tandem login --server https://your-tandem-server`, or use a pairing code from Settings where there's no browser (`tandem pair CODE --server URL`)."
+                "To see your time online, run `tandem login` to pair this computer with Tandem's hosted \
+                 service. Where there's no browser, use a pairing code from Settings: `tandem pair CODE`."
             );
         }
         None => {}

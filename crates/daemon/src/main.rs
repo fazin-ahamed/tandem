@@ -30,6 +30,7 @@ use idle::Reading;
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::{Value, json};
 use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -40,8 +41,16 @@ use tandem_events::Actor;
 /// A hook payload can carry a whole file the agent wrote.
 const MAX_HOOK_INPUT: u64 = 16 * 1024 * 1024;
 
+/// The tag a build came from, so `tandem --version` names the release. Without one, the crate version.
+fn release_version() -> &'static str {
+    match option_env!("TANDEM_RELEASE_VERSION") {
+        Some(tag) if !tag.is_empty() => tag,
+        _ => env!("CARGO_PKG_VERSION"),
+    }
+}
+
 #[derive(Parser)]
-#[command(name = "tandem", version, about = "Tandem's recorder")]
+#[command(name = "tandem", version = release_version(), about = "Tandem's recorder")]
 struct Cli {
     /// Where the journal lives.
     #[arg(long, global = true, env = "TANDEM_STATE")]
@@ -78,9 +87,13 @@ enum Do {
         /// You work on this machine from another one, so its keyboard and mouse say nothing about you.
         #[arg(long)]
         remote: bool,
-        /// Pair this computer through your browser with this server, once setup has connected the tools.
+        /// Pair this computer through your browser with this server, once setup has connected the tools. Left out,
+        /// it pairs with Tandem's hosted service.
         #[arg(long, value_name = "URL")]
         server: Option<String>,
+        /// Set up without pairing, so nothing leaves this computer. Pair later with `tandem login`.
+        #[arg(long, conflicts_with = "server")]
+        offline: bool,
         /// Connect tools installed later by themselves, about once an hour.
         #[arg(long, conflicts_with = "no_auto_connect")]
         auto_connect: bool,
@@ -100,7 +113,8 @@ enum Do {
     Doctor,
     /// Pair this computer through your browser. Remembers the server once paired.
     Login {
-        /// The server to pair with. Left out, the server this computer was last paired with is used.
+        /// The server to pair with. Left out, the server this computer was last paired with is used, or Tandem's
+        /// hosted service.
         #[arg(long, value_name = "URL")]
         server: Option<String>,
     },
@@ -109,8 +123,10 @@ enum Do {
     Pair {
         /// The one-time code from your dashboard's settings.
         code: String,
-        #[arg(long)]
-        server: String,
+        /// The server to pair with. Left out, the server this computer was last paired with is used, or Tandem's
+        /// hosted service.
+        #[arg(long, value_name = "URL")]
+        server: Option<String>,
     },
     /// Stop sending to the server. Recording continues here.
     Unpair,
@@ -373,6 +389,60 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
         .build()?)
 }
 
+/// Whether this computer has been set up: setup's own copy of the program, or a journal it made.
+fn set_up(ctx: &setup::Context) -> bool {
+    ctx.program().is_file() || ctx.state.join("recorder.sqlite3").is_file()
+}
+
+/// What a double click runs, with no arguments at all: set this computer up, or say how it's going.
+fn from_double_click() -> Result<bool> {
+    let home = user_home()?;
+    let data = data_folder(&home);
+    let state = std::env::var_os("TANDEM_STATE").map_or_else(|| data.join("state"), PathBuf::from);
+    let mut context = setup::Context::new(home.clone(), data.clone(), state.clone());
+    if !set_up(&context) {
+        // There may be no terminal to read an answer from, so questions aren't asked. `yes` never turns
+        // auto-connect on: it keeps an earlier answer, or leaves it off.
+        let asked = std::io::stdin().is_terminal();
+        return runtime()?.block_on(setup::setup(
+            &mut context,
+            setup::Options {
+                yes: !asked,
+                dry_run: false,
+                only: Vec::new(),
+                skip: Vec::new(),
+                auto_projects: true,
+                repo_links: true,
+                idle_check: true,
+                server: None,
+                offline: false,
+                auto_connect: None,
+            },
+        ));
+    }
+    let store = Store::open(&state, &home)?;
+    print_status(&store)?;
+    if store.meta("server")?.is_none() {
+        println!(
+            "\nNothing has been sent yet. Run `tandem login` to pair this computer and see your time online."
+        );
+    }
+    Ok(true)
+}
+
+/// A double click on Windows opens a console window that closes the moment the program ends. In that case only,
+/// keep it up long enough to read.
+#[cfg(windows)]
+fn hold_console() {
+    use std::io::BufRead;
+    println!("\nPress Enter to close this window.");
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+}
+
+#[cfg(not(windows))]
+fn hold_console() {}
+
 fn run(cli: Cli) -> Result<bool> {
     let home = user_home()?;
     let data = data_folder(&home);
@@ -393,6 +463,7 @@ fn run(cli: Cli) -> Result<bool> {
             no_repo_links,
             remote,
             server,
+            offline,
             auto_connect,
             no_auto_connect,
         } => {
@@ -407,6 +478,7 @@ fn run(cli: Cli) -> Result<bool> {
                 repo_links: !no_repo_links,
                 idle_check: !remote,
                 server,
+                offline,
                 auto_connect: match (auto_connect, no_auto_connect) {
                     (true, _) => Some(true),
                     (_, true) => Some(false),
@@ -421,12 +493,7 @@ fn run(cli: Cli) -> Result<bool> {
         Do::Doctor => return runtime()?.block_on(setup::doctor(&context())),
         Do::Login { server } => {
             let store = Mutex::new(open()?);
-            let server = match server {
-                Some(server) => server,
-                None => upload::lock(&store).meta("server")?.context(
-                    "this computer isn't paired yet. Run `tandem login --server https://your-tandem-server`",
-                )?,
-            };
+            let server = upload::pair_with(&upload::lock(&store), server.as_deref())?;
             let kept = runtime()?.block_on(login::login(
                 &store,
                 &server,
@@ -440,7 +507,8 @@ fn run(cli: Cli) -> Result<bool> {
         }
         Do::Pair { code, server } => {
             let store = Mutex::new(open()?);
-            let kept = runtime()?.block_on(upload::pair(&store, &server, &code))?;
+            let target = upload::pair_with(&upload::lock(&store), server.as_deref())?;
+            let kept = runtime()?.block_on(upload::pair(&store, &target, &code))?;
             println!("Paired. The device key is kept in {kept}.");
             println!("Activity from the last 30 days on this computer will be sent too.");
             println!("Run `tandem sync` to send it now.");
@@ -452,7 +520,7 @@ fn run(cli: Cli) -> Result<bool> {
         Do::Status => print_status(&open()?)?,
         Do::Sync => {
             if open()?.meta("server")?.is_none() {
-                bail!("this computer isn't paired. Run `tandem pair CODE --server URL` first");
+                bail!("this computer isn't paired. Run `tandem login` first");
             }
             let sent = runtime()?.block_on(async {
                 // The running recorder does it, so two uploads never run at once.
@@ -590,6 +658,19 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
     if native::invoked(&args) {
         return native::serve();
+    }
+    // No arguments at all is a double click, not a command line.
+    if args.len() <= 1 {
+        let done = from_double_click();
+        hold_console();
+        return match done {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(error) => {
+                eprintln!("tandem: {error:#}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let cli = Cli::parse();
     if let Do::Hook { source, .. } = &cli.command {
