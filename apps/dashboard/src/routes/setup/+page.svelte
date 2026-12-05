@@ -82,10 +82,10 @@
       <span class="step-number" aria-hidden="true">1</span>
       <h2>Install the recorder</h2>
       {#if system === 'linux'}
-        <p>Paste this into a terminal. It installs <span class="code">tandem</span> for your user, without sudo, and starts pairing.</p>
+        <p>Paste this into a terminal. It installs <span class="code">tandem</span> for your user, without sudo, then opens your browser to approve it. <a href="/install.sh" data-sveltekit-reload>Download the script to check it</a></p>
         <Copy label="install command" text={installCommand('linux', location.origin)} />
       {:else if system === 'windows'}
-        <p>Paste this into PowerShell. It installs Tandem for your user and starts pairing.</p>
+        <p>Paste this into PowerShell. It installs Tandem for your user, then opens your browser to approve it. <a href="/windows.txt" data-sveltekit-reload>Download the script to check it</a></p>
         <Copy label="install command" text={installCommand('windows', location.origin)} />
         <p>Or <a href={download('tandem-recorder-x86_64-pc-windows-msvc.zip')}>download the zip</a>, extract it and double-click <span class="code">tandem.exe</span>.</p>
         <p class="notice">The beta isn’t code-signed. If Windows shows a blue warning, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>

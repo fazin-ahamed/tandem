@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { detect, editorCommand, installCommand, RELEASE } from './setup.ts';
+import shell from '../../static/install.sh?raw';
+import windows from '../../static/windows.txt?raw';
+import { detect, editorCommand, HOSTED, installCommand, RELEASE } from './setup.ts';
 
 describe('setup', () => {
   it('picks the system from the browser', () => {
@@ -9,12 +11,19 @@ describe('setup', () => {
     expect(detect('Mozilla/5.0 (X11; Linux x86_64)')).toBe('linux');
   });
 
-  it('pins the release and pairs with this site', () => {
-    for (const system of ['linux', 'windows', 'mac'] as const) {
-      const command = installCommand(system, 'https://tandem.example');
-      expect(command).toContain(RELEASE);
-      expect(command).toContain('setup --server https://tandem.example');
-    }
+  it('is one short paste on the hosted site', () => {
+    expect(installCommand('linux', HOSTED)).toBe(`curl -fsSL ${HOSTED}/install.sh | sh`);
+    expect(installCommand('windows', HOSTED)).toBe(`irm ${HOSTED}/windows.txt | iex`);
+  });
+
+  it('pairs with another server when that one serves the page', () => {
+    expect(installCommand('mac', 'https://tandem.example')).toContain('TANDEM_SERVER=https://tandem.example sh');
+    expect(installCommand('windows', 'https://tandem.example')).toContain('$env:TANDEM_SERVER="https://tandem.example"');
+  });
+
+  it('serves scripts that pin the release the page names', () => {
+    expect(shell).toContain(`version=${RELEASE}\n`);
+    expect(windows).toContain(`'${RELEASE}'`);
   });
 
   it('keeps a copy of old editor settings', () => {

@@ -14,6 +14,10 @@
   const methods = createQuery(methodsQuery);
   const next = $derived(safeNext(page.url.searchParams.get('next')));
   const failure = $derived(hackClubError(page.url.searchParams.get('error')));
+  // Someone on the way to adding a computer is likely new, so the page says what comes before and after.
+  const pairing = $derived(next.startsWith('/pair'));
+  const joining = $derived(pairing || next === '/setup');
+  const path = $derived(pairing ? ['Install', 'Sign up', 'Approve'] : ['Sign up', 'Install', 'Approve']);
   // A server with Hack Club sign-in doesn't ask for a code. The form stays reachable at `?with=code`, for an operator's
   // recovery code, and is the only way in on a server without Hack Club.
   const asksCode = $derived(
@@ -28,15 +32,20 @@
   }));
 </script>
 
-<svelte:head><title>Sign in · Tandem</title></svelte:head>
+<svelte:head><title>{joining ? 'Sign up' : 'Sign in'} · Tandem</title></svelte:head>
 
 <main class="center" id="main" tabindex="-1">
-  <h1>Sign in</h1>
-  <p class="text-muted">Tandem is in beta, and it’s free. Expect rough edges.</p>
+  <h1>{joining ? 'Sign up for Tandem' : 'Sign in'}</h1>
+  {#if joining}
+    <ol class="path" aria-label="Getting started">
+      {#each path as step (step)}<li aria-current={step === 'Sign up' ? 'step' : undefined}>{step}</li>{/each}
+    </ol>
+  {/if}
+  <p class="text-muted">Tandem is free. It’s in beta, so expect rough edges.</p>
   <Problem error={failure} />
   {#if methods.data?.hackclub}
-    <p class="text-muted">Your first sign-in creates your account.</p>
-    <a class="pill pill--primary" href="/api/v1/auth/hackclub/start?next={encodeURIComponent(next)}">Sign in with Hack Club</a>
+    <a class="pill pill--primary" href="/api/v1/auth/hackclub/start?next={encodeURIComponent(next)}" data-sveltekit-reload>{joining ? 'Continue with Hack Club' : 'Sign in with Hack Club'}</a>
+    <p class="text-muted">{joining ? 'Already have an account? The same button signs you in.' : 'New here? Your first sign-in creates your account.'}</p>
   {:else if methods.isPending && !asksCode}
     <Skeleton height="3rem" />
   {/if}

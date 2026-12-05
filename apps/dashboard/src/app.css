@@ -159,7 +159,7 @@ a { color: var(--brand); text-underline-offset: .2em; }
 .now span::before { content: ''; position: absolute; top: -4px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
 .key--hatch::before { width: 1rem; border-radius: .2rem; }
 
-.arrival { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 16rem); align-items: center; gap: 1.25rem; padding: 1.5rem; }
+.arrival { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 10rem); align-items: center; gap: 1.25rem; padding: 1rem 1.5rem; }
 .arrival p { margin-block-start: .35rem; color: var(--muted); }
 .arrival[data-state='active'] { background: linear-gradient(160deg, #fff 30%, var(--mint)); }
 .steps { display: grid; gap: .75rem; }
@@ -291,8 +291,9 @@ a { color: var(--brand); text-underline-offset: .2em; }
   .week .privacy { order: 9; }
 }
 @media (max-width: 47.99rem) {
-  .welcome, .arrival { grid-template-columns: minmax(0, 1fr); }
-  .welcome .bike, .arrival .bike { justify-self: center; max-width: 16rem; }
+  .welcome { grid-template-columns: minmax(0, 1fr); }
+  .welcome .bike { justify-self: center; max-width: 16rem; }
+  .arrival { grid-template-columns: minmax(0, 1fr) 6rem; gap: .75rem; padding-inline: 1rem; }
   .timeline { padding: 1rem .75rem; }
   .seg b { display: none; }
   .steps li { padding-inline: 1rem; padding-block-start: 3.4rem; }
@@ -377,6 +378,10 @@ textarea.input { min-height: 5.5rem; resize: vertical; }
 .toast { position: fixed; z-index: 50; left: 50%; bottom: 1.25rem; translate: -50% 0; padding: .7rem 1.1rem; border-radius: 100px; background: var(--ink); color: #fff; font-weight: 600; box-shadow: 0 18px 40px -20px #0c1433aa; }
 .center { display: grid; justify-items: center; gap: .85rem; max-width: 26rem; margin: clamp(2rem, 10vh, 6rem) auto; text-align: center; }
 .center form, .center .stack-form { width: 100%; text-align: left; }
+.path { display: flex; gap: .35rem; counter-reset: path; }
+.path li { counter-increment: path; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 2rem; background: #fff; color: var(--muted); font-size: .84rem; font-weight: 600; }
+.path li::before { content: counter(path) '. '; }
+.path li[aria-current='step'] { border-color: var(--brand); background: var(--brand); color: #fff; }
 .big { font-size: clamp(2.4rem, 8vw, 3.4rem); line-height: 1.05; font-weight: 600; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
 .project-name a { color: inherit; text-decoration: none; }
 .project-name a:hover { text-decoration: underline; text-underline-offset: .2em; }

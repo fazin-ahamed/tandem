@@ -6,7 +6,6 @@ export const RELEASE = 'v3.0.0-beta.2';
 const repo = 'fazin-ahamed/tandem';
 export const releasePage = `https://github.com/${repo}/releases/tag/${RELEASE}`;
 export const download = (file: string) => `https://github.com/${repo}/releases/download/${RELEASE}/${file}`;
-const script = (name: string) => `https://raw.githubusercontent.com/${repo}/${RELEASE}/packaging/${name}`;
 
 export type System = 'linux' | 'windows' | 'mac';
 export const systems: { id: System; label: string }[] = [
@@ -21,11 +20,14 @@ export function detect(agent: string): System {
   return 'linux';
 }
 
-/** One paste that installs the recorder and pairs it with this site. */
+export const HOSTED = 'https://app.tandem.fazin.surf';
+
+/** One paste that installs the recorder and pairs it. The scripts it fetches are in static/ and pin RELEASE. */
 export function installCommand(system: System, origin: string): string {
-  if (system === 'windows')
-    return `$env:TANDEM_VERSION="${RELEASE}"; irm ${script('install.ps1')} | iex; & "$env:LOCALAPPDATA\\Programs\\Tandem\\bin\\tandem.exe" setup --server ${origin}`;
-  return `curl -fsSL ${script('install.sh')} | TANDEM_VERSION=${RELEASE} sh && ~/.local/bin/tandem setup --server ${origin}`;
+  // The recorder pairs with the hosted site unless told otherwise.
+  const other = origin !== HOSTED;
+  if (system === 'windows') return `${other ? `$env:TANDEM_SERVER="${origin}"; ` : ''}irm ${origin}/windows.txt | iex`;
+  return `curl -fsSL ${origin}/install.sh | ${other ? `TANDEM_SERVER=${origin} ` : ''}sh`;
 }
 
 /** One paste that points every WakaTime plugin at this site, keeping a copy of the old settings. */

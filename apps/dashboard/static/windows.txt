@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+#   irm https://app.tandem.fazin.surf/windows.txt | iex
+#
+# Installs the Tandem beta recorder for your user and pairs this computer. The release's own installer does the
+# download and checks its SHA-256. $env:TANDEM_SERVER, if set, names another server to pair with.
+
+& {
+  $ErrorActionPreference = 'Stop'
+  $env:TANDEM_VERSION = 'v3.0.0-beta.2'
+  Invoke-RestMethod "https://raw.githubusercontent.com/fazin-ahamed/tandem/$env:TANDEM_VERSION/packaging/install.ps1" | Invoke-Expression
+  & "$env:LOCALAPPDATA\Programs\Tandem\bin\tandem.exe" setup
+}
