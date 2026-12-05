@@ -106,7 +106,8 @@
     <li class="card panel">
       <span class="step-number" aria-hidden="true">2</span>
       <h2>Approve it in your browser</h2>
-      <p>Setup opens this site in your browser. Check the name and choose <strong>Approve</strong>. It also connects the editors and coding agents it finds, and asks before changing anything.</p>
+      <p>Setup opens this site in your browser. Check the name and choose <strong>Approve</strong>.</p>
+      <p>It also connects the editors and coding agents it finds. {system === 'mac' ? 'Opened from the disk image, it does this without asking.' : 'It lists every change and asks first.'} Running <span class="code">tandem uninstall</span> removes them.</p>
     </li>
     <li class="card panel">
       <span class="step-number" aria-hidden="true">3</span>
