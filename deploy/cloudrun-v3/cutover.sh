@@ -45,7 +45,7 @@ service_url() {
 
 mapped_to() {
   # The service that app.DOMAIN currently routes to, or nothing when it has no mapping.
-  g run domain-mappings describe --domain="$host" --region="$region" --format='value(spec.routeName)' 2>/dev/null || true
+  g beta run domain-mappings describe --domain="$host" --region="$region" --format='value(spec.routeName)' 2>/dev/null || true
 }
 
 case $command in
@@ -66,11 +66,11 @@ case $command in
       "move $host to v3"
     g run services update "$service" --region="$region" --update-env-vars="TANDEM_ORIGIN=https://$host" >/dev/null
     if [ -n "$current" ]; then
-      g run domain-mappings delete --domain="$host" --region="$region"
+      g beta run domain-mappings delete --domain="$host" --region="$region"
     fi
-    g run domain-mappings create --service="$service" --domain="$host" --region="$region"
+    g beta run domain-mappings create --service="$service" --domain="$host" --region="$region"
     echo "Mapped $host to $service. Google issues the certificate once it sees these records at your DNS provider:"
-    g run domain-mappings describe --domain="$host" --region="$region" \
+    g beta run domain-mappings describe --domain="$host" --region="$region" \
       --format='value(status.resourceRecords[].type, status.resourceRecords[].rrdata)' || true
     echo "When the mapping is ready, check: curl -s https://$host/health   (expect: ok)"
     echo "Rollback, if needed: ./deploy/cloudrun-v3/cutover.sh $project $region $domain rollback"
@@ -80,9 +80,9 @@ case $command in
     current=$(mapped_to)
     confirm "Moving $host from ${current:-no service} back to $rollback_service." "roll back $host to $rollback_service"
     if [ -n "$current" ]; then
-      g run domain-mappings delete --domain="$host" --region="$region"
+      g beta run domain-mappings delete --domain="$host" --region="$region"
     fi
-    g run domain-mappings create --service="$rollback_service" --domain="$host" --region="$region"
+    g beta run domain-mappings create --service="$rollback_service" --domain="$host" --region="$region"
     echo "Mapped $host to $rollback_service again. Its certificate may take several minutes."
     ;;
   hackclub)

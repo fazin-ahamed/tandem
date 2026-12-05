@@ -149,7 +149,7 @@ Before you start:
 
 - The domain must be verified in this project. `gcloud domains list-user-verified` should list `tandem.fazin.surf` (or its parent). If not, run `gcloud domains verify tandem.fazin.surf` and follow the page it opens.
 - Note the current state of `app.tandem.fazin.surf`:
-  `gcloud run domain-mappings describe --domain=app.tandem.fazin.surf --region=us-central1 --project=YOUR-PROJECT-ID --format='value(spec.routeName)'` should print `tandem` (the Go service). Rollback sends it back there.
+  `gcloud beta run domain-mappings describe --domain=app.tandem.fazin.surf --region=us-central1 --project=YOUR-PROJECT-ID --format='value(spec.routeName)'` should print `tandem` (the Go service). Rollback sends it back there.
 - Visitors see the site go down for several minutes (Google has to issue a new certificate). Pick a quiet time.
 - Old accounts stay on the Go service. Tell users in advance.
 
@@ -225,7 +225,7 @@ gcloud run services delete tandem-v3 --region=$R --project=$P --quiet
 gcloud run jobs delete tandem-v3-worker --region=$R --project=$P --quiet
 gcloud run jobs delete tandem-v3-admin --region=$R --project=$P --quiet
 gcloud run jobs delete tandem-v3-retention --region=$R --project=$P --quiet
-gcloud run domain-mappings delete --domain=app.tandem.fazin.surf --region=$R --project=$P --quiet   # ONLY if the mapping points at tandem-v3
+gcloud beta run domain-mappings delete --domain=app.tandem.fazin.surf --region=$R --project=$P --quiet   # ONLY if the mapping points at tandem-v3
 gcloud secrets delete tandem-v3-database-url --project=$P --quiet
 gcloud secrets delete tandem-v3-hackclub-client-secret --project=$P --quiet
 gcloud artifacts repositories delete tandem-v3 --location=$R --project=$P --quiet
@@ -255,7 +255,7 @@ Finally delete the Neon project in the Neon console, and check the Billing conso
 | Bill is higher than expected | An open dashboard tab keeps an instance busy (see the cost section), or Neon's Launch compute is in use | Check Cloud Run's request count and instance hours in Cloud Monitoring. Lower `--max-instances`, or close the tab |
 | The sign-in code doesn't appear | The job's log took longer to arrive | Run `admin.sh invite` again. Each run makes a new code |
 | Secret access denied | The service account lost its role on the secret | `gcloud secrets add-iam-policy-binding tandem-v3-database-url --member=serviceAccount:tandem-v3-run@PROJECT.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor` |
-| The domain shows a certificate error after the move | Google is still issuing it | Wait up to an hour, then check `gcloud run domain-mappings describe` for `Ready` |
+| The domain shows a certificate error after the move | Google is still issuing it | Wait up to an hour, then check `gcloud beta run domain-mappings describe` for `Ready` |
 
 ## Not verified here
 
