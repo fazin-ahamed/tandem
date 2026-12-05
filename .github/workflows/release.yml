@@ -6,8 +6,8 @@
 # - A tag matching v3.* builds, writes SHA256SUMS, attests the files and creates a DRAFT release.
 #   Nothing is public until a person publishes the draft. A tag with -beta in it is drafted as a
 #   PRE-RELEASE, which GitHub does not serve as "latest": install it by naming TANDEM_VERSION.
-# - A manual run builds and uploads workflow artifacts only. It creates no release and no
-#   attestation.
+# - A manual run, or a push to a release-check/ branch, builds and uploads workflow artifacts only.
+#   It creates no release and no attestation.
 # - Each build gets TANDEM_RELEASE_VERSION, the tag, so `tandem --version` prints the release name.
 #   Without it the program prints the crate version.
 # - The binaries are NOT code-signed and NOT notarized. macOS Gatekeeper and Windows SmartScreen
@@ -28,6 +28,9 @@ on:
   push:
     tags:
       - 'v3.*'
+    # A rehearsal: builds every target and uploads workflow artifacts. No release, no attestation.
+    branches:
+      - 'release-check/**'
   workflow_dispatch:
 
 permissions: {}
