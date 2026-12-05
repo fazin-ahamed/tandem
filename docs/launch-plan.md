@@ -12,7 +12,7 @@ Written 5 December 2026. Goal: a Hack Clubber installs Tandem in a few minutes w
 | Hack Club sign-in | Switched on with a real app. A first sign-in creates the account, so no invite is needed. No full sign-in has been checked yet |
 | Dashboard | Labelled beta. Has an **Add this computer** page and a day timeline |
 | Recorder | `v3.0.0-beta.2` pre-release: five targets plus unsigned macOS `.dmg` files, pairing with `app.tandem.fazin.surf` by default. Only the Linux installer has run |
-| Landing page | New design in `site/`, not deployed. `tandem.fazin.surf` still shows the old product |
+| Landing page | `tandem.fazin.surf` shows the new page, with the install command in the hero |
 | Signing | None. macOS and Windows warn on first run |
 | VS Code extension | `poc/vscode`, not published |
 | Browser extension | `apps/browser-extension`, not in any store |
@@ -64,7 +64,7 @@ Left to check: sign in for real, sign in again, disconnect, and delete a test ac
 
 Moved ahead of steps 3 and 4 by the owner's choice. The old Python recorder no longer syncs, and old accounts and hours didn't come across, so tell current users and give them the install page.
 
-Next: deploy the new landing page and update the README, which still says hosted Tandem uses invite codes.
+The landing page and the one-command install (`/install.sh`, `/windows.txt`) are live.
 
 ## Can start now
 

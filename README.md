@@ -11,7 +11,7 @@
   <a href="https://github.com/fazin-ahamed/tandem/actions/workflows/build.yml"><img src="https://github.com/fazin-ahamed/tandem/actions/workflows/build.yml/badge.svg?branch=main" alt="Recorder and service checks"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-1b46d6" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-1b46d6" alt="Python 3.10 or later">
-  <img src="https://img.shields.io/badge/status-pilot-ffc53d" alt="Status: pilot">
+  <img src="https://img.shields.io/badge/status-beta-ffc53d" alt="Status: beta">
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
 Tandem is built for Hack Club's AI time tracking bounty. It is a separate project and isn't part of Hackatime.
 
 > [!NOTE]
-> Tandem is a pilot. Hosted accounts are invite-only, so use test data until the pilot's privacy checks are signed off.
+> Tandem is free. The hosted service at [app.tandem.fazin.surf](https://app.tandem.fazin.surf) is in beta: sign in with Hack Club, no invite needed. Expect rough edges.
 
 ## What counts as your time
 
@@ -79,7 +79,21 @@ The local dashboard shows your week by day and by project, which tools reported,
 
 ## Set up in one command
 
-You need Python 3.10 or later and Git.
+For the hosted service, paste one command. It installs the recorder for your user, lists the changes it wants to make and pairs this computer in your browser.
+
+```sh
+curl -fsSL https://app.tandem.fazin.surf/install.sh | sh     # Linux and macOS
+```
+
+```powershell
+irm https://app.tandem.fazin.surf/windows.txt | iex          # Windows
+```
+
+Unsigned macOS disk images and checksums are on the [releases page](https://github.com/fazin-ahamed/tandem/releases).
+
+### The earlier recorder, from source
+
+The rest of this README still describes the earlier Python recorder and Go service. You need Python 3.10 or later and Git.
 
 ```sh
 git clone https://github.com/fazin-ahamed/tandem.git
