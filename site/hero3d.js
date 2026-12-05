@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The hero mark as a ray-marched 3D object. The upper lane is you and the lower one your agent. On load they
 // arrive as two hollow lanes and join into the solid mark once, the lower one following. After that only small
-// movements stay: the mark sways, the pucks drift. A button stops them, and reduced motion never starts them.
+// movements stay: the mark sways, the pucks drift. Reduced motion never starts them, and phones get no mark.
 // Without WebGL, or if anything here fails, the flat SVG mark stays.
+
+const phone = matchMedia('(max-width: 639px)');
 
 const VERT = 'attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }';
 const FRAG = `
@@ -154,7 +156,7 @@ function start(hero) {
   // it arrives from two separate lanes, once
   const now = copy(reduced.matches ? MARK : APART);
   let arrive = reduced.matches ? 1 : 0, left = 1, phase = 0, last = 0, frame = 0, slow = 0, samples = 0;
-  let visible = true, paused = false, idle = 0, skip = false;
+  let visible = true, idle = 0, skip = false;
   // a drift that starts from zero, so nothing jumps when the arrival hands over to it
   const sway = (speed, offset) => Math.sin(idle * speed + offset) - Math.sin(offset);
 
@@ -223,7 +225,7 @@ function start(hero) {
     wake();
   }
   function wake() {
-    if (!frame && visible && !paused && !reduced.matches) frame = requestAnimationFrame(tick);
+    if (!frame && visible && !phone.matches && !reduced.matches) frame = requestAnimationFrame(tick);
   }
   function settle() {
     cancelAnimationFrame(frame);
@@ -243,17 +245,7 @@ function start(hero) {
     if (visible) wake();
     else { cancelAnimationFrame(frame); frame = last = 0; }
   }).observe(hero);
-  const still = hero.querySelector('.still');
-  still.hidden = reduced.matches;
-  still.addEventListener('click', () => {
-    paused = !paused;
-    still.setAttribute('aria-pressed', String(paused));
-    if (!paused) return wake();
-    cancelAnimationFrame(frame);
-    frame = last = 0;
-  });
   reduced.addEventListener('change', () => {
-    still.hidden = reduced.matches;
     if (reduced.matches) settle();
     else wake();
   });
@@ -261,7 +253,6 @@ function start(hero) {
     cancelAnimationFrame(frame);
     visible = false;
     canvas.remove();
-    still.hidden = true;
     hero.classList.remove('has-3d');
     document.documentElement.classList.remove('js3d');
   });
@@ -271,4 +262,10 @@ function start(hero) {
 }
 
 const hero = document.querySelector('.hero');
-if (!hero || !start(hero)) document.documentElement.classList.remove('js3d');
+function boot() {
+  if (phone.matches) return;
+  phone.removeEventListener('change', boot);
+  if (!hero || !start(hero)) document.documentElement.classList.remove('js3d');
+}
+phone.addEventListener('change', boot);
+boot();

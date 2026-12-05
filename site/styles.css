@@ -90,7 +90,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .go .btn { min-height: 52px; padding-inline: 24px; font-size: 17px; }
 .badge { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; margin-bottom: 26px; padding: 5px 6px 5px 18px; border: 1px solid #ffffff3d; border-radius: 99px; background: #0c143326; font-size: 14.5px; text-decoration: none; transition: background-color 150ms var(--ease); }
 .badge-go { flex: none; width: 30px; height: 30px; border-radius: 50%; background: #ffffff2e; position: relative; }
-.badge-go::after, .copy::after, .still::after { content: ''; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; background: currentColor; mask: var(--icon) center / contain no-repeat; }
+.badge-go::after, .copy::after { content: ''; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; background: currentColor; mask: var(--icon) center / contain no-repeat; }
 .badge-go { --icon: url(assets/icons/ui-arrow-down.svg); }
 @media (hover: hover) { .badge:hover { background: #0c14334d; } .badge:hover .badge-go::after { transform: translateY(2px); } }
 .badge-go::after { transition: transform 150ms var(--ease); }
@@ -123,16 +123,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .cmd { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 10px 12px 20px; border-radius: 14px; background: #0b2375; color: var(--white); }
 .cmd code { font: 500 14px/1.65 'JetBrains Mono', ui-monospace, monospace; overflow-wrap: break-word; min-width: 0; }
 .cmd code.shell::before { content: '$ '; color: #8ea6f5; }
-.copy, .still { position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--white); transition: background-color 150ms var(--ease), transform 150ms var(--ease); }
+.copy { position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--white); transition: background-color 150ms var(--ease), transform 150ms var(--ease); }
 .copy { --icon: url(assets/icons/ui-copy.svg); }
 .copy.is-done { --icon: url(assets/icons/ui-check.svg); color: var(--sun); }
-.copy:active, .still:active { transform: scale(.92); }
-@media (hover: hover) { .copy:hover, .still:hover { background: #ffffff24; } }
-
-/* the hero's movement can be stopped */
-.still { margin-left: auto; --icon: url(assets/icons/ui-pause.svg); }
-.still[aria-pressed="true"] { --icon: url(assets/icons/ui-play.svg); }
-.still[hidden] { display: none; }
+.copy:active { transform: scale(.92); }
+@media (hover: hover) { .copy:hover { background: #ffffff24; } }
 
 .nav-code { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border: 1px solid #ffffff3d; border-radius: var(--r-btn); background: #ffffff14; transition: background-color 150ms var(--ease), transform 150ms var(--ease); }
 .nav-code img { filter: brightness(0) invert(1); }
@@ -324,28 +319,26 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .logo-tile svg { width: 29px; height: 29px; }
   .nav-bar { padding: 6px; border-radius: 12px; }
   .nav-bar > .btn { min-height: 44px; padding-inline: 14px; font-size: 15px; }
-  .hero { padding: calc(var(--nav) + 8px) 0 0; background: radial-gradient(90vw 30svh at 78% 82%, #4673f6 0, #4673f600 72%), var(--brand); }
-  .hero h1 { font-size: 38px; }
-  .lead { margin-top: 12px; font-size: 16px; line-height: 1.42; }
+  .hero { height: auto; min-height: max(100svh, 640px); padding: calc(var(--nav) + 2svh) 0 132px; background: url(assets/skyline.svg) repeat-x center bottom -1px / 336px 210px, var(--melt), var(--brand); }
+  .hero h1 { font-size: clamp(38px, 11.4vw, 48px); }
+  .lead { margin-top: 2svh; font-size: clamp(16px, 4.6vw, 19px); line-height: 1.42; }
   .nav-signin { display: none; }
   .nav-code { margin-left: auto; width: 44px; height: 44px; }
-  .badge { gap: 8px; margin-bottom: 18px; padding-left: 14px; font-size: 13px; line-height: 1.3; }
-  .run { margin-top: 16px; }
+  .badge { gap: 8px; margin-bottom: 3.2svh; padding-left: 14px; font-size: 13px; line-height: 1.3; }
+  .run { margin-top: 4svh; }
   .run-tabs span { font-size: 15px; }
   .cmd { padding: 8px 6px 8px 14px; gap: 6px; }
   .cmd code { font-size: 12.5px; }
   .run > [data-run="prompt"] code { font-size: 12px; }
   .run-tabs label + label::before { padding-inline: 8px; }
-  .hero { height: max(100svh, 780px); }
-  .giant { left: auto; right: -12vw; bottom: 0; translate: none; width: min(80vw, 33svh); }
+  .giant, .giant-gl { display: none; }
   .badge { display: flex; justify-content: space-between; }
   .go .btn { flex: 1 1 100%; }
-  .still { position: absolute; z-index: 2; left: var(--gut); bottom: 28px; }
   .closing .wrap { gap: 24px; }
   #apps, #install { min-height: 200svh; }
   #apps > .wrap, #install > .wrap { align-self: stretch; display: flex; flex-direction: column; }
   #apps .split, #install .split { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 32px; }
-  .go { gap: 6px 14px; margin-top: 14px; }
+  .go { gap: 6px 14px; margin-top: 1.8svh; }
   .go .btn { min-height: 48px; font-size: 16px; }
   .get { padding: 16px; }
   .get > [data-system] { min-height: 0; }
