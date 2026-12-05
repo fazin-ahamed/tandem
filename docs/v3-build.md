@@ -286,7 +286,7 @@ Not run here: macOS and Windows (code, `lsof` parsing and manifests are untested
 
 ## CI
 
-`.github/workflows/build.yml` now runs the Rust tests with PostgreSQL, the dashboard checks and the new Docker build, and builds the recorder on Windows and macOS. These jobs haven't run yet, because the branch isn't pushed.
+`.github/workflows/build.yml` now runs the Rust tests with PostgreSQL, the dashboard checks and the new Docker build, and builds the recorder on Windows and macOS. All jobs passed on `35d304f` on 5 December 2026. The format check is pinned to rustfmt from Rust 1.99.1.
 
 ## Not done, and not something code alone can do
 
