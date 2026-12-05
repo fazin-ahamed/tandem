@@ -190,7 +190,7 @@
       <Problem error={linkFailure} />
       {#if member.data?.hackclub}
         <p>Connected. You can sign in with your Hack Club account. Verification: <strong>{verificationLabel(member.data.hackclub.verification_status)}</strong></p>
-        <p>Disconnecting keeps this account and its hours. You’ll then need an invite code from whoever runs this Tandem to sign in.</p>
+        <p>Disconnecting keeps this account and its hours. Signing in with Hack Club again would start a new account, so to return to this one you’d need a recovery code from whoever runs this Tandem.</p>
         <div class="actions" style="justify-content: flex-start">
           <button type="button" class="pill pill--danger" disabled={unlink.isPending} onclick={() => unlink.mutate()}>Disconnect Hack Club</button>
         </div>

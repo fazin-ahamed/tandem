@@ -165,7 +165,7 @@ Checks:
 
 ## Hack Club sign-in: operator setup
 
-Sign-in with Hack Club is off until the server has both a client ID and a client secret. Invite codes keep working either way.
+Sign-in with Hack Club is off until the server has both a client ID and a client secret. Once it is on, the sign-in page offers only Hack Club; an operator's code can still be entered at `/login?with=code`. The dashboard is labelled beta.
 
 1. In your Hack Club account settings, turn on developer mode. Then open the developer apps page in Hack Club Auth and create an app.
 2. Register `TANDEM_ORIGIN` plus `/api/v1/auth/hackclub/callback` as the redirect URI. For the planned Tandem Cloud Run cutover, register `https://app.tandem.fazin.surf/api/v1/auth/hackclub/callback`.

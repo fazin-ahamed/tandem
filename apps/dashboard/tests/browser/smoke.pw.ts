@@ -19,7 +19,7 @@ test('the sign-in page loads and the skip link moves focus to main content', asy
 });
 
 test('a sign-in attempt shows its error alert', async ({ page }) => {
-  await page.goto('/login');
+  await page.goto('/login?with=code');
   const input = page.getByLabel(/Sign-in code/);
   const submit = page.getByRole('button', { name: 'Sign in' });
   await expect(submit).toBeDisabled();
