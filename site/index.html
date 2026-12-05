@@ -36,7 +36,10 @@
 <link rel="modulepreload" href="assets/moments/moments.js">
 <link rel="modulepreload" href="assets/moments/lib.js">
 <link rel="modulepreload" href="assets/moments/pinned-chapters/moment.js">
+<script>document.documentElement.classList.add('js3d');setTimeout(()=>{if(!document.querySelector('.has-3d'))document.documentElement.classList.remove('js3d')},2000)</script>
 <script type="module" src="nav.js"></script>
+<script type="module" src="install.js"></script>
+<script type="module" src="hero3d.js"></script>
 <script type="module" src="assets/moments/moments.js"></script>
 </head>
 <body>
@@ -63,7 +66,8 @@
       </div>
     </nav>
     <a class="nav-signin" href="https://app.tandem.fazin.surf/login">Sign in</a>
-    <a class="btn btn--light" href="https://app.tandem.fazin.surf/setup">Get the beta</a>
+    <a class="nav-code" href="https://github.com/fazin-ahamed/tandem" aria-label="Tandem on GitHub"><img src="assets/icons/github-icon.svg" alt="" width="22" height="22"></a>
+    <a class="btn btn--light" href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up</a>
   </div>
 </header>
 
@@ -71,40 +75,26 @@
   <section class="hero" aria-labelledby="hero-h" data-enter>
     <div class="wrap hero-wrap">
       <div class="hero-text hero-copy">
+        <a class="badge" href="#week">Built for Hack Club’s AI time tracking bounty<span class="badge-go" aria-hidden="true"></span></a>
         <h1 id="hero-h">Time tracking for <b>building</b> with <b><i>AI agents</i></b></h1>
-        <p class="lead">You steer, your agent pedals. The time you put into a project counts. A run your agent does alone shows up hollow and adds nothing to your time.</p>
-        <div class="hero-actions">
-          <a class="btn btn--light" href="https://app.tandem.fazin.surf/setup">Download the beta</a>
-          <a class="btn btn--ghost" href="https://app.tandem.fazin.surf/login">Sign in with Hack Club</a>
-        </div>
-        <p class="fine">In beta and free, for Linux, Windows and macOS. Built for Hack Club’s AI time tracking bounty.</p>
-      </div>
-      <div class="stage" role="img" aria-label="An example day in Tandem: you and your agent ride a tandem bike above a timeline with two lanes. 5 hours 50 minutes are counted. The agent’s runs on its own are hatched and not counted.">
-        <div class="note">
-          <p class="note-top"><b>claude-code</b><span>pixel-garden</span></p>
-          <p>Ran 35m on its own. Shown on your day, not counted.</p>
-        </div>
-        <svg class="bike" viewBox="0 0 320 200" aria-hidden="true">
-          <path class="road" d="M4 193H316"/>
-          <g class="wheel"><circle class="tyre" cx="62" cy="150" r="39"/><path class="spoke" d="M29 150H95" transform="rotate(0 62 150)"/><path class="spoke" d="M29 150H95" transform="rotate(30 62 150)"/><path class="spoke" d="M29 150H95" transform="rotate(60 62 150)"/><path class="spoke" d="M29 150H95" transform="rotate(90 62 150)"/><path class="spoke" d="M29 150H95" transform="rotate(120 62 150)"/><path class="spoke" d="M29 150H95" transform="rotate(150 62 150)"/></g><g class="wheel"><circle class="tyre" cx="258" cy="150" r="39"/><path class="spoke" d="M225 150H291" transform="rotate(0 258 150)"/><path class="spoke" d="M225 150H291" transform="rotate(30 258 150)"/><path class="spoke" d="M225 150H291" transform="rotate(60 258 150)"/><path class="spoke" d="M225 150H291" transform="rotate(90 258 150)"/><path class="spoke" d="M225 150H291" transform="rotate(120 258 150)"/><path class="spoke" d="M225 150H291" transform="rotate(150 258 150)"/></g>
-          <path class="frame" d="M62 150H122L108 98L62 150M122 150H196L182 98H108M182 98L238 94M196 150L242 108M236 88L246 112L258 150"/>
-          <path class="bars" d="M236 88L233 76Q240 70 250 74M182 106L165 96L167 88M96 92H119M170 92H193"/>
-          <circle class="hub" cx="122" cy="150" r="9"/><circle class="hub" cx="196" cy="150" r="9"/>
-          <g class="rider rider--agent"><path class="limb" d="M110 86L137 112L124 139"/><path class="body" d="M108 83L122 62"/><path class="limb" d="M121 66L143 84L164 90"/><path class="antenna" d="M127 19V9"/><circle class="bulb" cx="127" cy="8" r="4.5"/><rect class="head" x="104" y="18" width="46" height="38" rx="13"/><circle class="eye" cx="127" cy="35" r="3.4"/><circle class="eye" cx="141" cy="35" r="3.4"/><path class="mouth" d="M128 45H140"/></g>
-          <g class="rider rider--you"><path class="limb" d="M184 86L214 112L197 163"/><path class="body" d="M182 83L199 60"/><path class="limb" d="M197 65L212 84L238 76"/><circle class="head" cx="207" cy="36" r="22"/><path class="hair" d="M187 28Q196 9 218 17Q210 24 187 28Z"/><circle class="eye" cx="209" cy="35" r="3.4"/><circle class="eye" cx="222" cy="35" r="3.4"/><path class="mouth" d="M209 45Q216 51 223 44"/></g>
-        </svg>
-        <div class="day">
-          <p class="day-top"><b>Timeline</b><span>5h 50m counted</span></p>
-          <p class="day-keys"><span class="k-you">Your time</span><span class="k-with">With your agent</span><span class="k-alone">Agent alone</span></p>
-          <div class="day-track">
-            <div class="day-hours"><span>09</span><span>12</span><span>15</span><span>18</span></div>
-            <span class="day-name">You</span>
-            <div class="day-lane"><i class="you" style="--x:2.78%;--w:10.19%;--n:0">55m</i><i class="with" style="--x:12.96%;--w:9.26%;--n:1">50m</i><i class="you" style="--x:30.56%;--w:13.89%;--n:3">1h15</i><i class="with" style="--x:55.56%;--w:15.74%;--n:4">1h25</i><i class="you" style="--x:77.78%;--w:15.74%;--n:6">1h25</i></div>
-            <span class="day-name">Agent</span>
-            <div class="day-lane"><i class="with" style="--x:12.96%;--w:9.26%;--n:1"></i><i class="alone" style="--x:22.22%;--w:6.48%;--n:2"></i><i class="with" style="--x:55.56%;--w:15.74%;--n:4"></i><i class="alone" style="--x:71.3%;--w:5.56%;--n:5"></i></div>
-            <span class="day-now"><span></span></span>
+        <p class="lead">One command sets it up. You steer, your agent pedals, and the time you put in gets counted.</p>
+        <div class="run">
+          <div class="run-tabs" role="radiogroup" aria-label="How to install">
+            <label><input type="radio" name="run" value="shell" checked><span>Linux &amp; macOS</span></label>
+            <label><input type="radio" name="run" value="windows"><span>Windows</span></label>
+            <label><input type="radio" name="run" value="prompt"><span>Prompt</span></label>
           </div>
+          <div class="cmd" data-run="shell"><code class="shell">curl -fsSL https://app.tandem.fazin.surf/<wbr>install.sh | sh</code><button type="button" class="copy" aria-label="Copy"></button></div>
+          <div class="cmd" data-run="windows"><code class="shell">irm https://app.tandem.fazin.surf/<wbr>windows.txt | iex</code><button type="button" class="copy" aria-label="Copy"></button></div>
+          <div class="cmd" data-run="prompt"><code>Install the Tandem time tracker for me. Run: curl -fsSL https://app.tandem.fazin.surf/install.sh | sh (on Windows: irm https://app.tandem.fazin.surf/windows.txt | iex). Show me the changes it lists. If I agree, run the installed tandem with setup --yes, and I’ll approve this computer in my browser.</code><button type="button" class="copy" aria-label="Copy"></button></div>
         </div>
+        <div class="go">
+          <a class="btn btn--light" href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up with Hack Club</a>
+          <button type="button" class="still" aria-label="Pause the animation" aria-pressed="false" hidden></button>
+        </div>
+      </div>
+      <div class="giant" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><use href="#mark"/></svg>
       </div>
     </div>
   </section>
@@ -154,7 +144,7 @@
             </figure>
           </li>
           <li class="mo-pc__step">
-            <h3>Leaves agent-only runs out</h3><p>A run your agent does alone shows as hollow dots on your dashboard. It adds zero seconds to your total.</p>
+            <h3>Agent-only runs don’t count</h3><p>A run your agent does alone shows as hollow dots on your dashboard. It adds zero seconds to your total.</p>
             <figure class="mo-pc__visual">
               <div class="viz viz--split" role="img" aria-label="A grid of dots: solid for your time, yellow for time with your agent, hollow for the agent alone">
                 <div class="matrix"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i></div>
@@ -200,21 +190,43 @@
   <section class="band band--ice install" id="install" aria-labelledby="install-h">
     <div class="wrap">
       <div class="head">
-        <h2 id="install-h">Start in a few minutes</h2>
+        <h2 id="install-h">Install the recorder with one command</h2>
         <p>Tandem is hosted. There’s no server for you to run.</p>
       </div>
       <div class="split">
         <ol class="setup">
-          <li><h3><b>1.</b> Sign in with Hack Club</h3><p>No invite code. Your first sign-in makes your account.</p></li>
-          <li><h3><b>2.</b> Add your computer</h3><p>Paste one command on Linux or Windows, or open a disk image on a Mac. The beta isn’t code-signed yet, so your system asks you once.</p></li>
-          <li><h3><b>3.</b> Approve it in your browser</h3><p>Setup connects the editors and coding agents it finds. In a terminal, it lists each change and asks first.</p></li>
-          <li><h3><b>4.</b> Work as usual</h3><code>tandem doctor</code><p>Projects appear as you work. This command shows what’s connected.</p></li>
+          <li><h3><b>1.</b> Run the installer</h3><p>It installs the recorder for your user and opens your browser.</p></li>
+          <li><h3><b>2.</b> Sign up and approve</h3><p>Continue with Hack Club, no invite code, then choose Approve. Your computer is paired.</p></li>
+          <li><h3><b>3.</b> Work as usual</h3><code>tandem doctor</code><p>Projects appear as you work. This command shows what’s connected.</p></li>
         </ol>
-        <div class="shot">
-          <picture>
-            <source media="(max-width: 1023px)" srcset="assets/first-run-phone.webp" width="1000" height="2040">
-            <img src="assets/first-run.webp" width="2520" height="1776" loading="lazy" alt="The Add this computer page: a tandem bike with the front seat empty, then steps to install, approve and work.">
-          </picture>
+        <div class="get" data-ui>
+          <div class="seg" role="radiogroup" aria-label="Your system">
+            <label><input type="radio" name="system" value="os-linux" checked><span>Linux</span></label>
+            <label><input type="radio" name="system" value="os-windows"><span>Windows</span></label>
+            <label><input type="radio" name="system" value="os-mac"><span>macOS</span></label>
+          </div>
+          <div data-system="linux">
+            <p>Paste into a terminal. No sudo.</p>
+            <div class="cmd"><code class="shell">curl -fsSL https://app.tandem.fazin.surf/<wbr>install.sh | sh</code><button type="button" class="copy" aria-label="Copy"></button></div>
+            <p class="small"><a href="https://app.tandem.fazin.surf/install.sh">Download the script to check it</a></p>
+          </div>
+          <div data-system="windows">
+            <p>Paste into PowerShell.</p>
+            <div class="cmd"><code class="shell">irm https://app.tandem.fazin.surf/<wbr>windows.txt | iex</code><button type="button" class="copy" aria-label="Copy"></button></div>
+            <p class="small">The beta isn’t code-signed, so Windows may warn you once. <a href="https://app.tandem.fazin.surf/windows.txt">Download the script to check it</a></p>
+          </div>
+          <div data-system="mac">
+            <p>Download the disk image, open it and double-click Tandem.</p>
+            <p class="get-files"><a class="btn btn--brand" href="https://github.com/fazin-ahamed/tandem/releases/download/v3.0.0-beta.2/tandem-recorder-aarch64-apple-darwin.dmg">Apple silicon</a><a class="btn btn--brand" href="https://github.com/fazin-ahamed/tandem/releases/download/v3.0.0-beta.2/tandem-recorder-x86_64-apple-darwin.dmg">Intel</a></p>
+            <p class="small">The beta isn’t signed with Apple. The first time, open System Settings, Privacy &amp; Security, then Open Anyway.</p>
+          </div>
+          <pre class="term" data-visual aria-label="Part of what tandem setup prints before it changes anything"><b>Tandem setup</b>
+Found on this computer:
+  <i>Claude Code</i>  add hooks to ~/.claude/settings.json
+  <i>Codex</i>        add hooks to ~/.codex/hooks.json
+  <i>VS Code</i>      install the Tandem extension
+<b>Go ahead?</b></pre>
+          <p class="get-first">Rather make your account first? <a href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up with Hack Club</a></p>
         </div>
       </div>
     </div>
@@ -229,10 +241,10 @@
         </div>
         <div class="faq">
           <div><h3>Does my agent’s time count?</h3><p>Your time with it does, including up to 5 minutes from its answer to your next prompt. A run it does alone is shown but adds nothing to your time.</p></div>
-          <div><h3>Which agents and editors work with Tandem?</h3><p>Claude Code, Codex, Cursor, Gemini CLI, Copilot CLI, Hermes, pi, oh-my-pi and opencode, plus VS Code and any editor with a WakaTime plugin.</p></div>
+          <div><h3>Which agents and editors does the recorder work with?</h3><p>Claude Code, Codex, Cursor, Gemini CLI, Copilot CLI, Hermes, pi, oh-my-pi and opencode, plus VS Code and any editor with a WakaTime plugin.</p></div>
           <div><h3>Is Tandem part of Hackatime?</h3><p>No. It’s a separate project built for Hack Club’s AI time tracking bounty. Your WakaTime plugins can point at it the same way.</p></div>
-          <div><h3>How long is my data kept?</h3><p>Detailed events are deleted after about a month. Your totals stay until you delete your account.</p></div>
-          <div><h3>Is it ready?</h3><p>It’s in beta and free. Expect rough edges, and tell us about them on GitHub.</p></div>
+          <div><h3>How long is dashboard data kept?</h3><p>Detailed events are deleted after about a month. Your totals stay until you delete your account.</p></div>
+          <div><h3>Is the beta recorder ready?</h3><p>Tandem is free. The beta still has rough edges, so tell us about them on GitHub.</p></div>
         </div>
       </div>
     </div>
@@ -244,7 +256,7 @@
     <div class="close-call">
     <div class="close-head">
       <h2 id="close-h">Start your first tracked week</h2>
-      <a class="btn btn--light btn--xl" href="https://app.tandem.fazin.surf/setup">Download the beta</a>
+      <a class="btn btn--light btn--xl" href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up with Hack Club</a>
     </div>
     <svg class="wordmark" viewBox="0 0 1280 300" aria-hidden="true">
       <use href="#mark" transform="translate(-11 14) scale(11.4)"/>
