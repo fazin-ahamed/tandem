@@ -9,9 +9,9 @@ Written 5 December 2026. Goal: a Hack Clubber installs Tandem in a few minutes w
 | Piece | State |
 | --- | --- |
 | Hack Club sign-in | Built and tested against a mock provider. No Hack Club app is registered. A first sign-in creates the account, so no invite is needed |
-| Dashboard | Labelled beta. Asks for a code only when Hack Club sign-in is off, or at `/login?with=code` |
-| Server | Not deployed. Scripts in [deploy/cloudrun-v3](../deploy/cloudrun-v3/README.md) |
-| Recorder | Release workflow builds five targets and drafts a release. No v3 release exists. Only the Linux installer has run |
+| Dashboard | Labelled beta. Has an **Add this computer** page and a day timeline. Asks for a code only when Hack Club sign-in is off, or at `/login?with=code` |
+| Server | Staging at `https://tandem-v3-lrsi2z5jhq-uc.a.run.app`, on a new Neon project `tandem-v3`. Deployed with [deploy/cloudrun-v3](../deploy/cloudrun-v3/README.md) |
+| Recorder | Pairs with the hosted service by default, and a double click runs setup. Release workflow builds five targets plus unsigned macOS `.dmg` files and drafts a release. No v3 release exists. Only the Linux installer has run |
 | Signing | None. macOS and Windows warn on first run |
 | VS Code extension | `poc/vscode`, not published |
 | Browser extension | `apps/browser-extension`, not in any store |
@@ -20,22 +20,20 @@ Written 5 December 2026. Goal: a Hack Clubber installs Tandem in a few minutes w
 
 Each step depends on the ones above it.
 
-### 1. A staging server
+### 1. A staging server (done)
 
 Deploy `tandem-v3` on its `run.app` address. The old service and `app.tandem.fazin.surf` stay as they are.
 
-- **Needs from the owner:** the Google Cloud project ID and a new Neon database.
-- **Done when:** the checks in the Cloud Run guide pass.
+- Cloud Run answers `/healthz` itself on `run.app` addresses, so the scripts check `/health`.
+- Still to run: the rest of the checks in the Cloud Run guide, signed in.
 
 ### 2. Install without Rust or flags
 
-Code work, none of it needing accounts:
+Built: the recorder's default server (`TANDEM_DEFAULT_SERVER` at build time), setup on a double click, the **Add this computer** page, `--version` printing the tag, and the macOS `.dmg`.
 
-1. Give the recorder a default server, so `tandem setup` pairs without `--server`. Keep the flag for self-hosters, and a way to set up without pairing.
-2. Add an "Add this computer" page to the dashboard: pick the system, show the download, read and run steps from [packaging](../packaging/README.md), and show when the first activity arrives. Show it on My week while no device is paired.
-3. Make `--version` print the release tag.
-4. Publish `v3.0.0-beta.1`. GitHub doesn't count a pre-release as "latest", so the page must pin `TANDEM_VERSION`.
+Left: publish `v3.0.0-beta.1`. The install page links to it, so its downloads don't work until then. GitHub doesn't count a pre-release as "latest", so the page pins `TANDEM_VERSION`.
 
+- Before the domain moves, build releases with `TANDEM_DEFAULT_SERVER=https://app.tandem.fazin.surf`, or change the default in `crates/daemon/src/upload.rs`.
 - **Done when:** a clean Linux user account goes from the page to counted time without a terminal command beyond the ones shown.
 
 ### 3. Real machines
@@ -73,8 +71,8 @@ The sign-in can be tried earlier on one computer with a `http://127.0.0.1:8080/a
 
 Only after steps 2, 3 and 6. Moving stops the old Python recorder from syncing, and old accounts and hours don't come across, so tell current users first and give them the install page. `cutover.sh rollback` undoes the domain change.
 
-Then update the landing page and README, which still say hosted Tandem uses invite codes.
+Then deploy the new landing page, which links to `app.tandem.fazin.surf`, and update the README, which still says hosted Tandem uses invite codes.
 
 ## Can start now
 
-Step 2, items 1 to 3. Goals with reminders (from the competitor comparison) need no new data and can run alongside.
+Publishing the beta release, then step 3. Goals with reminders (from the competitor comparison) need no new data and can run alongside.
