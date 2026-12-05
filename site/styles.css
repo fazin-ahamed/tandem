@@ -48,7 +48,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* nav: spread across the hero, gathered into a floating bar after it. Without script it just floats. */
 .nav { position: fixed; inset: 0 0 auto; z-index: 10; height: var(--nav); display: flex; align-items: center; justify-content: center; color: var(--white); pointer-events: none; }
-.nav-bar { position: relative; display: flex; align-items: center; gap: 10px; width: min(100% - 24px, 840px); padding: 8px; border: 1px solid #ffffff3d; border-radius: 14px; background: var(--brand); box-shadow: 0 22px 44px -22px #060d2ecc, inset 0 1px 0 #ffffff2e; pointer-events: auto;
+.nav-bar { position: relative; display: flex; align-items: center; gap: 10px; width: min(100% - 24px, 900px); padding: 8px; border: 1px solid #ffffff3d; border-radius: 14px; background: var(--brand); box-shadow: 0 22px 44px -22px #060d2ecc, inset 0 1px 0 #ffffff2e; pointer-events: auto;
   transition: width 560ms var(--settle), background-color 300ms var(--ease), border-color 300ms var(--ease), box-shadow 300ms var(--ease); }
 .nav.is-top .nav-bar { width: min(100% - 2 * var(--gut) + 18px, 1298px); border-color: transparent; background: transparent; box-shadow: none; }
 .skip { position: absolute; left: 7px; top: -100px; z-index: 2; padding: 12px 18px; border-radius: var(--r-btn); background: var(--white); color: var(--ink); font-weight: 600; }
@@ -68,6 +68,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .nav-ink { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 7px; background: #ffffff2b; opacity: 0; transition: transform 460ms var(--settle), width 460ms var(--settle), opacity 200ms var(--ease); }
 .nav-ink.is-on { opacity: 1; }
 .nav-bar > .btn { flex: none; }
+.nav-signin { flex: none; display: flex; align-items: center; min-height: 44px; padding-inline: 10px; font-size: 15.5px; font-weight: 600; text-decoration: none; }
+.nav-signin:hover { text-decoration: underline; text-underline-offset: 5px; }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding-inline: 22px; border-radius: var(--r-btn); font-weight: 600; text-decoration: none; transition: background-color 150ms var(--ease), transform 150ms var(--ease); }
 .btn--light { background: var(--white); color: var(--brand); }
@@ -80,8 +82,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* hero */
 /* The dot wave melts into the next section: its lower dots grow until they merge, over a soft fade to that colour. */
 .hero { --melt: linear-gradient(to top, #e9efff 0 56px, #e9efffe8 78px, #e9efffad 108px, #e9efff66 148px, #e9efff30 196px, #e9efff0f 248px, #e9efff00 300px) left bottom / 100% 100% no-repeat; position: relative; display: flex; align-items: center; min-height: max(100svh, 700px); padding: var(--nav) 0 200px; overflow: hidden; isolation: isolate; background: url(assets/skyline.svg) repeat-x center bottom -1px / 336px 210px, var(--melt), radial-gradient(58vw 70svh at 80% 46%, #4673f6 0, #4673f600 70%), var(--brand); color: var(--white); }
-.hero-wrap { z-index: 1; align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
-.hero h1 { max-width: 11.5em; font-size: clamp(42px, 5.5vw, 80px); line-height: 1.04; font-weight: 400; letter-spacing: -.035em; text-wrap: balance; }
+.hero-wrap { z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 48px; }
+.hero h1 { max-width: 11.5em; font-size: clamp(42px, 4.7vw, 70px); line-height: 1.04; font-weight: 400; letter-spacing: -.035em; text-wrap: balance; }
 .hero h1 b { font-weight: 800; }
 .lead { max-width: 29em; margin-top: 24px; font-size: clamp(19px, 1.7vw, 24px); line-height: 1.45; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 34px; }
@@ -90,11 +92,45 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (hover: hover) { .btn--ghost:hover { background: #ffffff1f; } }
 .fine { margin-top: 18px; color: #dbe4ff; font-size: 15px; }
 
-.giant { position: absolute; z-index: 0; top: calc(var(--nav) + 3.2svh); right: -7vw; width: min(51vw, 82svh); aspect-ratio: 1; fill: var(--white); pointer-events: none; }
-.giant > svg { width: 100%; height: 100%; overflow: visible; }
-.giant-gl { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; }
-.js3d .giant > svg, .has-3d .giant > svg { visibility: hidden; }
-
+/* the stage: two riders over one day */
+.stage { position: relative; align-self: center; width: 100%; max-width: 580px; justify-self: end; color: var(--ink); }
+.note { position: absolute; left: 0; top: 4%; z-index: 1; width: min(15.5rem, 46%); padding: 14px 16px; border-radius: 16px 16px 4px 16px; background: var(--white); box-shadow: 0 22px 44px -22px #060d2ecc; font-size: 15px; line-height: 1.4; }
+.note-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.note-top span, .day-top span { color: var(--muted); font: 500 12.5px 'JetBrains Mono', ui-monospace, monospace; }
+.bike { display: block; width: 60%; height: auto; margin: 0 2% -9px auto; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.road { stroke: #ffffff00; }
+.tyre { stroke: var(--white); stroke-width: 7; }
+.spoke { stroke: #ffffff66; stroke-width: 2; }
+.wheel { transform-box: fill-box; transform-origin: center; }
+.frame { stroke: var(--white); stroke-width: 7; }
+.bars, .limb { stroke: var(--ink); stroke-width: 8; }
+.hub { fill: var(--brand); stroke: var(--white); stroke-width: 5; }
+.body { stroke-width: 26; }
+.rider--you .body { stroke: var(--ice); }
+.rider--you .head { fill: var(--white); stroke: var(--ink); stroke-width: 4.5; }
+.hair { fill: var(--ink); stroke: var(--ink); stroke-width: 3; }
+.rider--agent .body { stroke: var(--sun); }
+.rider--agent .head { fill: var(--sun); stroke: var(--ink); stroke-width: 4.5; }
+.antenna { stroke: var(--ink); stroke-width: 4; }
+.bulb { fill: var(--sun); stroke: var(--ink); stroke-width: 3; }
+.eye { fill: var(--ink); }
+.mouth { stroke: var(--ink); stroke-width: 3.5; }
+.day { padding: 20px 22px 22px; border-radius: 22px; background: var(--white); box-shadow: 0 34px 60px -30px #060d2ee6; }
+.day-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 20px; }
+.day-keys { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--muted); font-size: 13px; }
+.day-keys span { display: flex; align-items: center; gap: 6px; }
+.day-keys span::before { content: ''; width: 16px; height: 10px; border-radius: 3px; background: var(--brand); }
+.day-keys .k-with::before { background: var(--sun); box-shadow: inset 0 0 0 1px var(--agent-edge); }
+.day-track { position: relative; display: grid; grid-template-columns: 3rem minmax(0, 1fr); align-items: center; gap: 8px 8px; margin-top: 16px; }
+.day-hours { grid-column: 2; display: flex; justify-content: space-between; color: var(--muted); font: 500 12px 'JetBrains Mono', ui-monospace, monospace; }
+.day-name { color: var(--muted); font-size: 13px; font-weight: 600; }
+.day-lane { position: relative; height: 40px; border-radius: 9px; background: var(--ice); }
+.day-lane i { position: absolute; top: 0; bottom: 0; left: var(--x); width: calc(var(--w) - 2px); display: grid; place-items: center; overflow: hidden; border-radius: 7px; background: var(--brand); color: var(--white); font: 600 11px 'JetBrains Mono', ui-monospace, monospace; transform-origin: left; }
+.day-lane i.with { background: var(--sun); color: var(--ink); box-shadow: inset 0 0 0 1px var(--agent-edge); }
+.day-lane i.alone, .day-keys .k-alone::before { background: repeating-linear-gradient(135deg, var(--brand-pale) 0 2px, var(--white) 2px 6px); box-shadow: inset 0 0 0 1.5px var(--brand-pale); }
+.day-now { position: absolute; top: 16px; bottom: -6px; left: calc(3rem + 8px); right: 0; pointer-events: none; }
+.day-now span { position: absolute; top: 0; bottom: 0; left: 93.52%; width: 2px; background: var(--ink); }
+.day-now span::before { content: ''; position: absolute; top: -4px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
 
 @media (prefers-reduced-motion: no-preference) {
   .m-enter [data-enter] .hero-copy > * { animation: rise 700ms var(--settle) backwards; }
@@ -102,6 +138,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .m-enter [data-enter] .hero-copy > :nth-child(3) { animation-delay: 160ms; }
   .m-enter [data-enter] .hero-copy > :nth-child(4) { animation-delay: 220ms; }
   @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+  .day-lane i { animation: fill 420ms var(--settle) calc(300ms + var(--n) * 240ms) backwards; }
+  .day-now { animation: sweep-in 2.1s linear 300ms backwards; }
+  .note { animation: rise 600ms var(--settle) 1.5s backwards; }
+  .wheel { animation: roll 2.4s linear infinite; }
+  .rider { animation: bob 900ms ease-in-out infinite alternate; }
+  .rider--agent { animation-delay: -450ms; }
+  @keyframes fill { from { transform: scaleX(0); } }
+  @keyframes sweep-in { from { clip-path: inset(0 100% 0 0); } }
+  @keyframes roll { to { transform: rotate(1turn); } }
+  @keyframes bob { to { transform: translateY(2.5px); } }
 }
 
 /* sections: one idea per screen */
@@ -202,7 +248,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .foot a:hover { text-decoration-color: currentColor; }
 
 @media (min-width: 1024px) and (max-width: 1279px) {
-  .giant { right: -16vw; width: 46vw; }
+  :root { --gut: 48px; }
+  .hero-wrap { gap: 28px; }
+  .note { top: 0; width: 44%; padding: 10px 12px; font-size: 13.5px; }
+  .bike { width: 52%; }
 }
 @media (max-width: 1100px) {
   .nav-track a { padding-inline: 10px; font-size: 15px; }
@@ -219,9 +268,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (max-width: 1023px) {
   :root { --gut: 32px; --nav: 72px; }
   .hero { flex-direction: column; align-items: stretch; justify-content: flex-start; min-height: 100svh; padding: calc(var(--nav) + 32px) 0 168px; background: url(assets/skyline.svg) repeat-x center bottom -1px / 336px 210px, var(--melt), radial-gradient(90vw 30svh at 78% 74%, #4673f6 0, #4673f600 72%), var(--brand); }
-  .hero-wrap { align-self: center; }
-  .giant-gl { top: var(--nav); height: calc(100% - var(--nav)); }
-  .giant { order: 1; position: relative; top: 0; right: auto; width: min(70vw, 34svh); margin: auto -2vw auto auto; }
+  .hero-wrap { grid-template-columns: minmax(0, 1fr); gap: 36px; align-self: center; }
+  .stage { justify-self: center; }
   .head--split { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .head--split p { justify-self: start; }
   .band, .closing { padding-block: calc(var(--nav) + 40px) 56px; }
@@ -244,7 +292,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .boundary li { padding-block: 5px; }
 }
 @media (min-width: 640px) and (max-width: 1023px) {
-  .giant { width: min(74vw, 36svh); }
   .counting:not(.is-live) .viz { height: min(18svh, 190px); min-height: 150px; }
   .counting .viz--split { gap: 12px; }
   .counting .matrix { grid-template-columns: repeat(12, 22px); gap: 7px; }
@@ -263,7 +310,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .hero-actions { flex-direction: column; gap: 8px; margin-top: 16px; }
   .hero-actions .btn { min-height: 48px; }
   .fine { margin-top: 8px; font-size: 13px; line-height: 1.45; }
-  .giant { width: min(54vw, 23svh); margin: auto 4vw auto auto; }
+  .nav-signin { margin-left: auto; padding-inline: 6px; font-size: 15px; }
+  .hero-wrap { gap: 28px; }
+  .note { position: static; width: 100%; margin-bottom: 14px; font-size: 14px; }
+  .bike { width: 66%; margin: 0 4% -6px auto; }
+  .day { padding: 16px 14px 18px; }
+  .day-top { font-size: 17px; }
+  .day-lane { height: 32px; }
+  .day-lane i { font-size: 0; }
   .split { grid-template-columns: minmax(0, 1fr); }
   #review, #install { min-height: 200svh; }
   #review > .wrap, #install > .wrap { align-self: stretch; display: flex; flex-direction: column; }
