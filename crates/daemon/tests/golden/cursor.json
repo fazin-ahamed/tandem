@@ -1,0 +1,473 @@
+[
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795906800000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "human.prompt.submit",
+      "occurred_at_ms": 1795906860000,
+      "payload": {
+        "turn_id": "#"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "cursor",
+      "source_version": "0.1.0"
+    },
+    "type": "human.prompt.submit"
+  },
+  {
+    "body": {
+      "actor": "agent",
+      "actor_basis": "native_agent_event",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "agent.run.start",
+      "occurred_at_ms": 1795906860000,
+      "payload": {
+        "harness": "cursor",
+        "model": "claude-opus-4-7-thinking-max"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "run_id": "r#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "cursor",
+      "source_version": "0.1.0"
+    },
+    "type": "agent.run.start"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795906860000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "agent",
+      "actor_basis": "native_agent_event",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "agent.tool.start",
+      "occurred_at_ms": 1795906919800,
+      "payload": {
+        "operation_id": "#",
+        "signature": "#",
+        "tool": "shell"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "run_id": "r#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "cursor",
+      "source_version": "0.1.0"
+    },
+    "type": "agent.tool.start"
+  },
+  {
+    "body": {
+      "actor": "agent",
+      "actor_basis": "native_agent_event",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "agent.tool.end",
+      "occurred_at_ms": 1795906920000,
+      "payload": {
+        "operation_id": "#",
+        "result": "unknown",
+        "tool": "shell"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "run_id": "r#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "cursor",
+      "source_version": "0.1.0"
+    },
+    "type": "agent.tool.end"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795906920000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "agent",
+      "actor_basis": "native_agent_event",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "agent.tool.start",
+      "occurred_at_ms": 1795906950000,
+      "payload": {
+        "operation_id": "#",
+        "signature": "#",
+        "tool": "shell"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "run_id": "r#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "cursor",
+      "source_version": "0.1.0"
+    },
+    "type": "agent.tool.start"
+  },
+  {
+    "body": {
+      "actor": "agent",
+      "actor_basis": "native_agent_event",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "agent.tool.end",
+      "occurred_at_ms": 1795906980000,
+      "payload": {
+        "operation_id": "#",
+        "result": "error",
+        "tool": "shell"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "run_id": "r#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "cursor",
+      "source_version": "0.1.0"
+    },
+    "type": "agent.tool.end"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795906980000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "agent",
+      "actor_basis": "native_agent_event",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "agent.tool.start",
+      "occurred_at_ms": 1795907036000,
+      "payload": {
+        "operation_id": "#",
+        "signature": "#",
+        "tool": "shell"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "run_id": "r#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "cursor",
+      "source_version": "0.1.0"
+    },
+    "type": "agent.tool.start"
+  },
+  {
+    "body": {
+      "actor": "agent",
+      "actor_basis": "native_agent_event",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "agent.tool.end",
+      "occurred_at_ms": 1795907040000,
+      "payload": {
+        "operation_id": "#",
+        "result": "error",
+        "tool": "shell"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "run_id": "r#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "cursor",
+      "source_version": "0.1.0"
+    },
+    "type": "agent.tool.end"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "human.intervention",
+      "occurred_at_ms": 1795907040000,
+      "payload": {
+        "kind": "interrupt"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "cursor",
+      "source_version": "0.1.0"
+    },
+    "type": "human.intervention"
+  },
+  {
+    "body": {
+      "actor": "agent",
+      "actor_basis": "native_agent_event",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "agent.run.end",
+      "occurred_at_ms": 1795907040000,
+      "payload": {
+        "status": "interrupted"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "run_id": "r#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "cursor",
+      "source_version": "0.1.0"
+    },
+    "type": "agent.run.end"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795907040000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795907100000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795907160000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795907220000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795907280000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795907340000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  }
+]

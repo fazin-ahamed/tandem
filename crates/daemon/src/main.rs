@@ -6,6 +6,7 @@ mod attribution;
 mod autostart;
 mod browser;
 mod checks;
+mod features;
 mod idle;
 mod json;
 mod local;
@@ -145,6 +146,12 @@ enum Do {
         #[arg(value_enum)]
         setting: Switch,
     },
+    /// Read closed feature labels from the prompt and patch text your tools already hand the recorder. Off
+    /// until you say so. `on` prints the whole of what a record holds before it switches anything.
+    Features {
+        #[arg(value_enum)]
+        setting: FeaturesSetting,
+    },
     /// Remove one tool's connection, and keep Tandem from connecting it by itself again.
     Disconnect {
         /// The tool's name, as `tandem doctor` lists it: claude, codex, code and so on.
@@ -181,6 +188,14 @@ enum Do {
 enum Switch {
     On,
     Off,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum FeaturesSetting {
+    On,
+    Off,
+    /// What the switch says, which rules wrote the records, and when they were agreed to.
+    Status,
 }
 
 pub fn now_ms() -> i64 {
@@ -335,6 +350,7 @@ pub fn print_status(store: &Store) -> Result<()> {
     if store.paused()? {
         println!("  paused     nothing is recorded until `tandem resume`");
     }
+    println!("{}", features::describe(store, now)?);
     for line in setup::describe_automatic(store, now)? {
         println!("{line}");
     }
@@ -579,6 +595,37 @@ fn run(cli: Cli) -> Result<bool> {
                     "Repository links are not sent. Projects are matched by name, as before."
                 }
             );
+        }
+        Do::Features { setting } => {
+            let store = open()?;
+            let now = now_ms();
+            match setting {
+                FeaturesSetting::On => {
+                    if features::on(&store) {
+                        println!(
+                            "Features are on already. `tandem features status` says since when."
+                        );
+                    } else {
+                        // The whole of a record is shown first: this command cannot switch anything on
+                        // without the person reading past it.
+                        features::disclose();
+                        atomically(&store, || features::enable(&store, now))?;
+                        println!(
+                            "\nOn. Each prompt and each patch a hook already receives now adds one closed \
+                             feature record."
+                        );
+                        println!("`tandem features off` stops it, and so does `tandem pause`.");
+                    }
+                }
+                FeaturesSetting::Off => {
+                    atomically(&store, || features::disable(&store, now))?;
+                    println!(
+                        "Off. No text is read for features again. Records already written hold no text, so \
+                         they stay."
+                    );
+                }
+                FeaturesSetting::Status => features::summary(&store, now)?,
+            }
         }
         Do::Pause => {
             let store = open()?;

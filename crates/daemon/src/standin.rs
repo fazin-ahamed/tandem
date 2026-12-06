@@ -46,6 +46,8 @@ pub struct Book {
     pub created: Vec<Value>,
     /// Every request as "METHOD path".
     pub requests: Vec<String>,
+    /// Every request body, in order. What left the machine, byte for byte, is what a privacy test reads.
+    pub bodies: Vec<String>,
     /// Status answered to repository link changes. 200 when set.
     pub link_status: u16,
     /// A batch containing this event ID is refused as a whole, as a malformed batch would be.
@@ -138,6 +140,7 @@ fn handle(mut stream: TcpStream, book: &Mutex<Book>) {
     };
     let mut book = book.lock().unwrap();
     book.requests.push(format!("{method} {path}"));
+    book.bodies.push(body.clone());
     // Faults are for event batches only, so a project lookup can't use up one meant for a batch.
     let fault = if path == "/api/v1/events/batch" {
         book.faults.pop_front()

@@ -39,16 +39,23 @@ particular installed build sends.
 
 ## Agent harnesses
 
-| Harness | Lifecycle | Prompt | Tool links | Decision | Reply length | File changes | Checks | Focus | Liveness | Preview | Attribution |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | yes | yes | yes | yes | yes | yes | yes | no | no | n/a | yes |
-| Codex | yes | yes | yes | yes | part | yes | part | no | no | n/a | yes |
-| Cursor agent | yes | yes | part | no | no | yes | part | no | no | n/a | yes |
-| Gemini CLI | yes | yes | no | no | no | no | no | no | no | n/a | yes |
-| GitHub Copilot CLI, Factory Droid, Qwen Code | yes | yes | no | no | no | no | no | no | no | n/a | yes |
-| Hermes Agent | yes | yes | no | no | no | no | no | no | no | n/a | yes |
-| opencode, Kilo, amp, pi, omp (Tandem plugin) | yes | yes | no | no | no | no | no | no | no | n/a | yes |
-| Anything else, through the generic adapter | part | no | no | no | no | no | no | no | no | n/a | yes |
+| Harness | Lifecycle | Prompt | Tool links | Decision | Reply length | File changes | Checks | Focus | Liveness | Preview | Attribution | Feature text |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | yes | yes | yes | yes | yes | yes | yes | no | no | n/a | yes | yes: prompt and patch |
+| Codex | yes | yes | yes | yes | part | yes | part | no | no | n/a | yes | yes: prompt and patch |
+| Cursor agent | yes | yes | part | no | no | yes | part | no | no | n/a | yes | yes: prompt and edit |
+| Gemini CLI | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
+| GitHub Copilot CLI, Factory Droid, Qwen Code | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
+| Hermes Agent | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
+| opencode, Kilo, amp, pi, omp (Tandem plugin) | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
+| Anything else, through the generic adapter | part | no | no | no | no | no | no | no | no | n/a | yes | no |
+
+"Feature text" is whether a report carries the words themselves, which is all a feature record can be derived from.
+Claude Code, Codex and Cursor are read: their payloads hold the prompt and the patch the tool was going to send
+anyway, and nothing new is collected. The others only say that a prompt happened. Gemini CLI, Copilot, Droid, Qwen,
+Hermes and the plugin sources are not wired, and none of them is documented here, or covered by a fixture, as carrying
+prompt or diff text, so there would be nothing to read even if the hook were added. Nothing is read unless
+`tandem features on` was run by hand: see [Privacy](#privacy).
 
 Focus, liveness and preview come from elsewhere, never from an agent harness:
 
@@ -178,15 +185,42 @@ Every run start also keeps which harness reported it and, when the harness names
 
 | Harness | Read and kept | Read and dropped |
 | --- | --- | --- |
-| Claude Code | session id as a hashed task, event name, the tool's category, a hash of its arguments, file paths as hashed resource ids, a command classified into a check with its verdict, reply length in words, token sums | prompt text, command text, patch text, tool results, file contents, transcript paths, the reply itself |
-| Codex | as above, plus the files an `apply_patch` header named | prompt text, patch hunks and contents, `last_assistant_message`, `tool_response`, `permission_mode` beyond the two values that mean "you decide", `workspace_cwd`, transcript paths |
-| Cursor | conversation id as a hashed task, event name, tool name as a category, a hash of the arguments, `failure_type`, `duration`, `exitCode`, edited file paths | prompt text, `tool_input` values, `tool_output` apart from `exitCode`, `model_id`, `cursor_version`, `session_id`, `user_email`, transcript paths, `generation_id` once a conversation id is present |
+| Claude Code | session id as a hashed task, event name, the tool's category, a hash of its arguments, file paths as hashed resource ids, a command classified into a check with its verdict, reply length in words, token sums; with `tandem features on`, one feature record of labels per prompt and per patch | prompt text, command text, patch text, tool results, file contents, transcript paths, the reply itself |
+| Codex | as above, plus the files an `apply_patch` header named, and, with the switch on, one feature record per prompt and per patch | prompt text, patch hunks and contents, `last_assistant_message`, `tool_response`, `permission_mode` beyond the two values that mean "you decide", `workspace_cwd`, transcript paths |
+| Cursor | conversation id as a hashed task, event name, tool name as a category, a hash of the arguments, `failure_type`, `duration`, `exitCode`, edited file paths | prompt text, `tool_input` values, `tool_output` apart from `exitCode`, `model_id`, `cursor_version`, `session_id`, `user_email`, transcript paths, `generation_id` once a conversation id is present; with the switch on, one feature record per prompt and per edit |
 | Plugins and adapters | session id as a hashed task, a phase, a project folder resolved to a project id | everything else, including prompts |
 | Editors and WakaTime | which file, what kind of activity, whether the window was focused, one idle number | file paths as text, branches, line and cursor positions, diff counts |
 
-Two tests hold this line: `no_reported_payload_leaves_a_canary_behind` replays every fixture in both sets, reads every
+Four tests hold this line: `no_reported_payload_leaves_a_canary_behind` replays every fixture in both sets, reads every
 row the daemon stored and the journal file itself, and fails if a canary appears anywhere; the recorder's Claude Code
-test checks the same way that no prompt, command, reply or file content is kept.
+test checks the same way that no prompt, command, reply or file content is kept;
+`switching_it_on_adds_records_and_writes_no_text` compares a run with the switch on against the same run with it off,
+row for row, and reads the journal file for the canary words; and `a_record_leaves_the_machine_and_its_words_do_not`
+replays a prompt and a patch that carry a live-format key, a token, an address, a name, a path and a passphrase, then
+reads every outbox row, every byte of the files in the state folder and every body posted to a local server, and looks
+for any run of four characters of that text that the recorder does not write for its own reasons.
+
+### What a feature record reads
+
+`tandem features on` is the only thing that makes the recorder read a prompt or a patch, and it prints every field a
+record can hold before it moves the switch. Nothing is on by default, the agreement is dated in the journal, and
+`tandem features off`, `tandem pause` and an excluded folder each stop the reading again, immediately.
+
+When it is on, the text is read in the hook process, turned into one record of closed labels and bounded numbers, and
+dropped: no identifier is derived from text, and the record's own id is a random uuid. A patch is read only from the
+diff the editor adapter already handed over, capped at 256 KiB and 20,000 lines, and never for a file the rules guard:
+a name holding `secret`, `token`, `password`, `credential` or `apikey`, one of the key and credential files
+(`id_rsa` and friends, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.htpasswd`), a key or certificate suffix
+(`.pem`, `.key`, `.p12`, `.pfx`, `.crt`, `.asc`, `.kdbx`), a binary suffix (`.png` through `.so`), a path with a
+control byte in it, or anything `projects::excluded` already keeps out, which covers `.env` and the build trees. A
+language or wording the rules do not reach is recorded as a missing flag, never as a negative label.
+
+The reading cannot hold a tool up. A hook waits at most 25 ms for an extractor; past that it writes a `source.health`
+note with the code `features-late`, keeps no record, and answers the harness as if nothing happened, at most one note
+per ten minutes. The other codes are `features-too-large` (text past the cap), `features-skipped` (a path the rules
+guard) and `features-refused` (a record that would not pass the server's decode).
+`a_hook_answers_within_its_bound_with_extraction_on` times 120 reports with the switch on against 120 with it off,
+and checks both against the same 50 ms p95 bound.
 
 ## Latency
 

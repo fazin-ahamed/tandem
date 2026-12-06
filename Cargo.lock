@@ -2990,6 +2990,7 @@ dependencies = [
  "sha2 0.10.9",
  "tandem-engine",
  "tandem-events",
+ "tandem-features",
  "tokio",
  "url",
  "uuid",
