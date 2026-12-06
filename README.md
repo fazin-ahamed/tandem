@@ -85,11 +85,13 @@ Tandem records when and where you worked, never what you typed. No prompt, comma
 | `migrations`, `policies` | Database schema and the crediting policies |
 | `site` | The landing page |
 | `deploy` | Docker deployment |
+| `crates/loadtest` | The capacity driver, its workload model and the cost model |
 | `packaging` | Installers |
 
 ## Documentation
 
 - [Build record and status](docs/v3-build.md)
+- [Capacity and cost](docs/capacity.md)
 - [Development](docs/development.md)
 - [Hosting](deploy/README.md)
 - [Launch plan](docs/launch-plan.md)
