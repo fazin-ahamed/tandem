@@ -84,7 +84,7 @@ Tandem records when and where you worked, never what you typed. No prompt, comma
 | `sdk/typescript` | The TypeScript SDK |
 | `migrations`, `policies` | Database schema and the crediting policies |
 | `site` | The landing page |
-| `deploy` | Cloud Run and Docker deployment |
+| `deploy` | Docker deployment |
 | `packaging` | Installers |
 
 ## Documentation

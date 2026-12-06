@@ -23,10 +23,7 @@ Each step depends on the ones above it.
 
 ### 1. A staging server (done)
 
-First deployed on its `run.app` address, which stopped answering once the domain moved.
-
-- Cloud Run answers `/healthz` itself on `run.app` addresses, so the scripts check `/health`.
-- Still to run: the rest of the checks in the Cloud Run guide, signed in.
+The hosted beta runs at `app.tandem.fazin.surf`. Its deploy scripts and notes are kept locally, not in the repository.
 
 ### 2. Install without Rust or flags (built)
 

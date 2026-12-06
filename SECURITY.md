@@ -135,20 +135,19 @@ Each item names the code that does the work.
 
 ## Known weaknesses
 
-1. **Cloud Run v3 needs staging verification.** The setup in `deploy/cloudrun-v3/` has local tests for deletion journal requests and forwarded address handling. Checks against an actual Cloud Run service and bucket are still to do.
-2. **Rate limits are per process and in memory.** Each instance counts on its own (`limits.rs` header). The numbers do not match the planned ones in PRD section 14.3, which suggested 60 requests a minute and 2,000 events a minute per device. The code allows 120 requests per device key in a burst, refilling at 2 a second.
-3. **Sign-out covers one session.** `logout` deletes the current session only. There is no list of sessions and no "sign out everywhere" (`crates/server/src/accounts.rs` `logout`). A stolen cookie works until it expires after 30 days or until the member deletes the account.
-4. **Device keys never expire.** Removing one is manual, in the dashboard. `tandem unpair` and `tandem uninstall` remove the key from the computer but do not revoke it on the server (`crates/daemon/src/upload.rs` `unpair`; `crates/daemon/src/setup.rs` `unpair_for_uninstall`).
-5. **Webhook signing secrets are kept in plain text.** Each delivery is signed with the secret, so the server needs it (`migrations/0001_v3.sql`, `webhooks` table; `crates/server/src/webhooks.rs` `create`, around line 426). Anyone who can read the database can forge webhooks to the app.
-6. **Dashboard styles allow inline styles.** `apps/dashboard/vite.config.ts` sets `style-src 'self' 'unsafe-inline'`.
-7. **Local keys share a trust boundary with the journal.** The three local keys are derived from a secret kept in the same SQLite file (`crates/daemon/src/store.rs` `meta`; `crates/daemon/src/local.rs` `Keys::of`). Any program running as your user can read the file and call the local server. The same is true of your files. Tandem does not defend against that.
-8. **The device key sits in the journal on computers without a keyring** (`crates/daemon/src/secrets.rs` `save`). It is protected only by the file's mode 0600.
-9. **Native messaging trusts the browser's origin argument.** Any program that runs `tandem` with the right origin can send activity requests (`native.rs` `chrome_origin`). Those requests only add time to your own journal, and the host sends back only status.
-10. **Hooks can wait on the journal lock.** The SQLite busy timeout is 1.5 seconds (`store.rs`, `busy_timeout`). PRD section 12.3 asked for a 50 ms target. This is not met.
-11. **Server logs can carry error text.** Database errors are logged with their message (`crates/server/src/error.rs`, `From<sqlx::Error>`). The code does not check that the text holds no personal data.
-12. **No SBOM and no code signing.** CI scans for secrets with gitleaks (`.github/workflows/build.yml`). Release binaries are unsigned.
-13. **No independent audit.** Nothing in the repository shows one.
-14. **Client address behind Caddy needs verification.** The `forwarded` mode uses the last `X-Forwarded-For` entry (`crates/server/src/limits.rs` `client`). Confirm header handling in a running Caddy deployment.
+1. **Rate limits are per process and in memory.** Each instance counts on its own (`limits.rs` header). The numbers do not match the planned ones in PRD section 14.3, which suggested 60 requests a minute and 2,000 events a minute per device. The code allows 120 requests per device key in a burst, refilling at 2 a second.
+2. **Sign-out covers one session.** `logout` deletes the current session only. There is no list of sessions and no "sign out everywhere" (`crates/server/src/accounts.rs` `logout`). A stolen cookie works until it expires after 30 days or until the member deletes the account.
+3. **Device keys never expire.** Removing one is manual, in the dashboard. `tandem unpair` and `tandem uninstall` remove the key from the computer but do not revoke it on the server (`crates/daemon/src/upload.rs` `unpair`; `crates/daemon/src/setup.rs` `unpair_for_uninstall`).
+4. **Webhook signing secrets are kept in plain text.** Each delivery is signed with the secret, so the server needs it (`migrations/0001_v3.sql`, `webhooks` table; `crates/server/src/webhooks.rs` `create`, around line 426). Anyone who can read the database can forge webhooks to the app.
+5. **Dashboard styles allow inline styles.** `apps/dashboard/vite.config.ts` sets `style-src 'self' 'unsafe-inline'`.
+6. **Local keys share a trust boundary with the journal.** The three local keys are derived from a secret kept in the same SQLite file (`crates/daemon/src/store.rs` `meta`; `crates/daemon/src/local.rs` `Keys::of`). Any program running as your user can read the file and call the local server. The same is true of your files. Tandem does not defend against that.
+7. **The device key sits in the journal on computers without a keyring** (`crates/daemon/src/secrets.rs` `save`). It is protected only by the file's mode 0600.
+8. **Native messaging trusts the browser's origin argument.** Any program that runs `tandem` with the right origin can send activity requests (`native.rs` `chrome_origin`). Those requests only add time to your own journal, and the host sends back only status.
+9. **Hooks can wait on the journal lock.** The SQLite busy timeout is 1.5 seconds (`store.rs`, `busy_timeout`). PRD section 12.3 asked for a 50 ms target. This is not met.
+10. **Server logs can carry error text.** Database errors are logged with their message (`crates/server/src/error.rs`, `From<sqlx::Error>`). The code does not check that the text holds no personal data.
+11. **No SBOM and no code signing.** CI scans for secrets with gitleaks (`.github/workflows/build.yml`). Release binaries are unsigned.
+12. **No independent audit.** Nothing in the repository shows one.
+13. **Client address behind Caddy needs verification.** The `forwarded` mode uses the last `X-Forwarded-For` entry (`crates/server/src/limits.rs` `client`). Confirm header handling in a running Caddy deployment.
 
 ## What this page does not claim
 

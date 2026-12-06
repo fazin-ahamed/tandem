@@ -89,7 +89,7 @@ The API suite (`crates/server/tests/api.rs`, 16 tests) runs against PostgreSQL 1
 **Not built yet in stage 2:**
 - Auditor evidence requests.
 - The rest of the Hackatime read API; only today's status bar is served.
-- A Scalar docs page (the OpenAPI document itself is served), Cloud Run files for the new server (its deletion journal needs a storage adapter there), load tests.
+- A Scalar docs page (the OpenAPI document itself is served), load tests.
 - Credit is copied into each new revision; store it in per-day chunks (PRD section 15) before long histories make that slow.
 
 ### Added after the first stage 2 pass
@@ -102,7 +102,7 @@ The API suite (`crates/server/tests/api.rs`, 16 tests) runs against PostgreSQL 1
 - **Source health** (`GET /api/v1/integrations`). Per device and source: when the server last received something, and the recorder's `source.health` reports (screen lock state, dropped data, newest 10 kept). A source with no coverage report has status `unknown`, never `ok`. The recorder is judged by its screen lock report.
 - **Sign in again before a sensitive action.** When Hack Club sign-in is enabled and linked, account deletion, export and Hack Club disconnection require a session less than 10 minutes old. Older sessions receive 403 `recent_sign_in_required`. Migration 0005 backdates existing sessions by their 30-day lifetime. The confirmation route (`/api/v1/auth/hackclub/start?reauth=true`) sends `prompt=login` and issues a new session after the linked identity confirms. Members who use invite codes alone can export and delete with their current session.
 - **Dashboard.** Settings has Source health, an Access log (paged) and the sign-in-again notice. My week has a collapsed Breakdown below the projects, which loads only when opened.
-- **Cloud Run.** The web service uses `serve --no-worker`. Reads of current hours process pending uploads, and new recorder events and WakaTime heartbeats notify open dashboards to refresh. A scheduled worker handles queued ledgers and webhooks in the background. The deploy scripts are in [deploy/cloudrun-v3](../deploy/cloudrun-v3/).
+- **Without a worker.** The web service uses `serve --no-worker`. Reads of current hours process pending uploads, and new recorder events and WakaTime heartbeats notify open dashboards to refresh. A scheduled worker handles queued ledgers and webhooks in the background.
 
 Integration tests cover the access log, breakdowns, source health, recent sign-in and refresh without a worker. Shared helpers are in `crates/server/tests/common/`.
 
@@ -168,7 +168,7 @@ Checks:
 Sign-in with Hack Club is off until the server has both a client ID and a client secret. Once it is on, the sign-in page offers only Hack Club; an operator's code can still be entered at `/login?with=code`. The dashboard is labelled beta.
 
 1. In your Hack Club account settings, turn on developer mode. Then open the developer apps page in Hack Club Auth and create an app.
-2. Register `TANDEM_ORIGIN` plus `/api/v1/auth/hackclub/callback` as the redirect URI. For the planned Tandem Cloud Run cutover, register `https://app.tandem.fazin.surf/api/v1/auth/hackclub/callback`.
+2. Register `TANDEM_ORIGIN` plus `/api/v1/auth/hackclub/callback` as the redirect URI. For the hosted beta, register `https://app.tandem.fazin.surf/api/v1/auth/hackclub/callback`.
 3. Give the server these settings (`deploy/v3/compose.yaml` passes them through, so set them on the host, never in the file):
 
 | Variable | Value |

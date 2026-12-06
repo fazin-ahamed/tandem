@@ -223,7 +223,7 @@ Deleting one project from the server is not possible in v3. Deleting your accoun
 - Anything running as your user can read your files, your local journal and the local keys that protect the local server. Tandem does not stop that.
 - Tandem cannot tell whether a person or an AI typed. Typing is only a timing signal.
 - Offline events are accepted for 30 days, and their times are not checked against any outside clock.
-- **Your host controls backup retention.** Deleted data can stay in a backup until the backup expires. The v3 [Docker Compose](deploy/v3/compose.yaml) and [Cloud Run](deploy/cloudrun-v3/) setups use a separate deletion journal to replay deletions after a database restore.
+- **Your host controls backup retention.** Deleted data can stay in a backup until the backup expires. The v3 [Docker Compose](deploy/v3/compose.yaml) setup uses a separate deletion journal to replay deletions after a database restore.
 - The v3 Caddyfile does not turn on an access log. Your hosting provider may keep its own logs.
 - Hack Club, WakaTime, your editor, and each agent tool have their own privacy terms. Tandem does not control them.
 - This page describes code. It is not a promise about how a hosted service is run, and it is not a legal document.

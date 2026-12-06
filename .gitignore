@@ -21,4 +21,4 @@
 **/.claude/.cc-writes
 
 # Local-only hosting notes
-/deploy/cloudrun-v3/README.md
+/deploy/cloudrun-v3/
