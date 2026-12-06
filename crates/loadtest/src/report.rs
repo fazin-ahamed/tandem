@@ -162,7 +162,8 @@ pub fn derive(report: &Report) -> Derived {
             .to_owned(),
         "backups are one dump of this run's database, grown to the model's month and kept 30 times"
             .to_owned(),
-        "monitoring volume was not measured at all, so its usage is zero and the cost model reports it unpriced"
+        "monitoring volume was not measured at all, so its usage is zero: a zero cost line there means nothing \
+         was counted, not that a provider was quoted for it"
             .to_owned(),
     ];
     if report.devices_per_member < model::PEAK_FACTORS[1] as u64 {
@@ -293,8 +294,14 @@ fn human_bytes(bytes: f64) -> String {
     }
 }
 
+/// The share of a target rate a phase held. Past double the target a percentage stops carrying information: the
+/// ceiling phase aims at a rate one device cannot reach because the limiter refuses it, so it says "681x".
 fn percent(ratio: f64) -> String {
-    format!("{:.1}%", ratio * 100.0)
+    if ratio > 2.0 {
+        format!("{ratio:.0}x")
+    } else {
+        format!("{:.1}%", ratio * 100.0)
+    }
 }
 
 fn line(phase: &Phase) -> String {

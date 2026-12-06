@@ -1140,12 +1140,12 @@ impl Driver {
             members.len() as u64,
             Some(format!(
                 "batches of up to {} events, the recorder's packed shape, paced at {:.0} requests a second in \
-                 total; each member replays {:.1} of its {:.1} planned tracked hours, the {} days of the model's \
-                 {} that this run covered",
+                 total; these members replay {:.1} of their {:.1} planned tracked hours, the {} newest days of the \
+                 model's {}",
                 model::MAX_BATCH_EVENTS,
                 self.opts.backfill_requests_per_second,
-                replayed_minutes as f64 / days as f64 / 60.0,
-                planned_minutes as f64 / 60.0,
+                replayed_minutes as f64 / 3600.0,
+                planned_minutes as f64 / 3600.0,
                 days,
                 REPLAY_DAYS + 1
             )),
