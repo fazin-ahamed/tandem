@@ -13,8 +13,45 @@ pub mod intake;
 pub mod release;
 pub mod runner;
 pub mod scheduler;
+pub mod worker;
 
-pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+/// One migration chain for the whole research database. sqlx refuses to run a migrator over a schema that
+/// carries versions it does not know, so the queue's tables live in the repository chain beside the registry
+/// tables a worker reads — a dedicated research database gets both from a single `migrate`, and a second
+/// chain would leave the worker unable to see either.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+
+/// Refuse a database that holds participant rows.
+///
+/// The migration chain is one chain, so a research database carries the product's tables whether it has
+/// ever seen a person or not: existence is not the test, a row is. A dedicated research database passes,
+/// and anything holding members stops here rather than at a query that could have read them.
+pub async fn ensure_research_database(db: &PgPool) -> Result<()> {
+    for (table, present, populated) in [
+        (
+            "users",
+            "SELECT to_regclass('public.users') IS NOT NULL",
+            "SELECT EXISTS (SELECT 1 FROM public.users LIMIT 1)",
+        ),
+        (
+            "events",
+            "SELECT to_regclass('public.events') IS NOT NULL",
+            "SELECT EXISTS (SELECT 1 FROM public.events LIMIT 1)",
+        ),
+    ] {
+        if !sqlx::query_scalar::<_, bool>(present).fetch_one(db).await? {
+            continue;
+        }
+        ensure!(
+            !sqlx::query_scalar::<_, bool>(populated)
+                .fetch_one(db)
+                .await?,
+            "refusing to research against a database holding participant {table} rows; point \
+             TANDEM_RESEARCH_DATABASE_URL at a dedicated research database"
+        );
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

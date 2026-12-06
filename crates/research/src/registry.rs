@@ -330,17 +330,6 @@ pub struct VerificationJob {
     pub updated_at: DateTime<Utc>,
 }
 
-/// A cycle the scheduler may hand to a worker, with the fence that authorizes its writes.
-#[derive(Debug, Clone)]
-pub struct CycleLease {
-    pub id: Uuid,
-    pub fence: i64,
-    pub band: String,
-    pub seed: i64,
-    pub budget_cpu_ms: i64,
-    pub budget_cases: i32,
-}
-
 /// The active pointer, if anything has ever been promoted.
 pub async fn current_pointer(db: &PgPool) -> Result<Option<ReleasePointer>> {
     Ok(sqlx::query_as(
@@ -884,24 +873,31 @@ impl NewCycle {
     pub const MAX_BUDGET_CPU_MS: i64 = 600_000;
     pub const MAX_BUDGET_CASES: i32 = 1_000;
 
+    /// The three bands the scheduler owes a share of the day to. An objective outside them asks a question no
+    /// band account keeps.
+    pub const BANDS: &'static [&'static str] = &["coverage", "integrity", "exploration"];
+
+    /// Every question a cycle row is allowed to freeze. The first three are the bands themselves; the rest are
+    /// runs asked for by name.
+    pub const OBJECTIVES: &'static [&'static str] = &[
+        "coverage",
+        "integrity",
+        "exploration",
+        "counterexample_repair",
+        "drift_check",
+        "smoke_suite",
+    ];
+
     pub fn validate(&self) -> Result<()> {
         check_digest("baseline_digest", &self.baseline_digest)?;
         check_digest("policy_digest", &self.policy_digest)?;
         ensure!(
-            matches!(
-                self.objective.as_str(),
-                "coverage"
-                    | "integrity"
-                    | "exploration"
-                    | "counterexample_repair"
-                    | "drift_check"
-                    | "smoke_suite"
-            ),
+            Self::OBJECTIVES.contains(&self.objective.as_str()),
             "unknown cycle objective {}",
             self.objective
         );
         ensure!(
-            matches!(self.band.as_str(), "coverage" | "integrity" | "exploration"),
+            Self::BANDS.contains(&self.band.as_str()),
             "unknown cycle band {}",
             self.band
         );
@@ -980,6 +976,321 @@ pub async fn record_spend(
     .execute(db)
     .await?;
     Ok(changed.rows_affected() == 1)
+}
+
+/// Why a cycle stopped short of an answer. The column takes only these strings, so a worker reports a
+/// reason from this list rather than a sentence it assembled out of an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CycleFailure {
+    /// The day's quota, or the cycle's own budget, ran out before the work did.
+    BudgetExhausted,
+    /// The runner exited non-zero, or produced something that was not a valid artifact.
+    RunnerFailed,
+    /// Isolation could not be shown, so nothing was run.
+    SandboxUnavailable,
+    /// The cycle was still running when its ceiling was reached.
+    Timeout,
+    /// The artifact contradicted a frozen input, so no result was written.
+    InvariantAlarm,
+    /// The scheduler paused research while this cycle held the lease.
+    PausedByScheduler,
+}
+
+impl CycleFailure {
+    /// Every reason the column accepts, so a caller can offer the list instead of guessing at it.
+    pub const ALL: &'static [Self] = &[
+        Self::BudgetExhausted,
+        Self::RunnerFailed,
+        Self::SandboxUnavailable,
+        Self::Timeout,
+        Self::InvariantAlarm,
+        Self::PausedByScheduler,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BudgetExhausted => "budget_exhausted",
+            Self::RunnerFailed => "runner_failed",
+            Self::SandboxUnavailable => "sandbox_unavailable",
+            Self::Timeout => "timeout",
+            Self::InvariantAlarm => "invariant_alarm",
+            Self::PausedByScheduler => "paused_by_scheduler",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "budget_exhausted" => Some(Self::BudgetExhausted),
+            "runner_failed" => Some(Self::RunnerFailed),
+            "sandbox_unavailable" => Some(Self::SandboxUnavailable),
+            "timeout" => Some(Self::Timeout),
+            "invariant_alarm" => Some(Self::InvariantAlarm),
+            "paused_by_scheduler" => Some(Self::PausedByScheduler),
+            _ => None,
+        }
+    }
+}
+
+/// Why an operator or the scheduler stopped a cycle rather than let it finish. A different list from
+/// `CycleFailure`: one is what the worker found, the other is who told it to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cancellation {
+    Operator,
+    Budget,
+    QueueDelay,
+    StorageWatermark,
+    Health,
+    AuthorizationExpired,
+    Deadline,
+}
+
+impl Cancellation {
+    /// Every reason the column accepts, so an operator asking a cycle to stop can be told the list.
+    pub const ALL: &'static [Self] = &[
+        Self::Operator,
+        Self::Budget,
+        Self::QueueDelay,
+        Self::StorageWatermark,
+        Self::Health,
+        Self::AuthorizationExpired,
+        Self::Deadline,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::Budget => "budget",
+            Self::QueueDelay => "queue_delay",
+            Self::StorageWatermark => "storage_watermark",
+            Self::Health => "health",
+            Self::AuthorizationExpired => "authorization_expired",
+            Self::Deadline => "deadline",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "operator" => Some(Self::Operator),
+            "budget" => Some(Self::Budget),
+            "queue_delay" => Some(Self::QueueDelay),
+            "storage_watermark" => Some(Self::StorageWatermark),
+            "health" => Some(Self::Health),
+            "authorization_expired" => Some(Self::AuthorizationExpired),
+            "deadline" => Some(Self::Deadline),
+            _ => None,
+        }
+    }
+}
+
+/// What a worker says a cycle did, in the single write that closes it.
+#[derive(Clone, Debug)]
+pub struct CycleOutcome {
+    /// The ceiling the worker charged, the evidence it produced if any, and why it stopped.
+    pub cpu_ms: i64,
+    pub cases: i32,
+    /// What the cycle found. On a close that fell short, this is what it managed to measure first.
+    pub result: Option<Value>,
+    /// Why there is no full answer, from the closed list the column takes.
+    pub failure: Option<CycleFailure>,
+}
+
+impl CycleOutcome {
+    /// A cycle that ran and answered.
+    pub fn completed(cpu_ms: i64, cases: i32, result: Value) -> Self {
+        Self {
+            cpu_ms,
+            cases,
+            result: Some(result),
+            failure: None,
+        }
+    }
+
+    /// A cycle that stopped short. What it spent is still charged, so a retry after a reclaimed lease
+    /// cannot quietly get a second full budget.
+    pub fn failed(cpu_ms: i64, cases: i32, failure: CycleFailure) -> Self {
+        Self {
+            cpu_ms,
+            cases,
+            result: None,
+            failure: Some(failure),
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.cpu_ms >= 0 && self.cases >= 0,
+            "a cycle cannot spend less than nothing"
+        );
+        ensure!(
+            self.result.is_some() || self.failure.is_some(),
+            "a cycle either reports what it found or why it did not"
+        );
+        if let Some(result) = &self.result {
+            ensure!(result.is_object(), "cycle evidence must be a json object");
+            crate::shadow::check_person_free("result", result)?;
+        }
+        Ok(())
+    }
+}
+
+/// The states a cycle may be closed into, which is every state except the two it moves through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CycleClose {
+    Completed,
+    Failed,
+    /// The cycle was cancelled while it ran: its partial evidence is charged and kept, and the row closes
+    /// as cancelled rather than as a completion nobody asked for.
+    Cancelled,
+}
+
+impl CycleClose {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// Close a cycle: spend, evidence and lease release in one compare-and-swap on the fence and the lease, so
+/// a worker whose lease lapsed while it ran commits nothing (I32). False means the row moved out from under
+/// it, or the charge would have carried it past its budget — which the column check would refuse anyway.
+pub async fn commit_cycle(
+    db: &PgPool,
+    id: Uuid,
+    fence: i64,
+    close: CycleClose,
+    outcome: &CycleOutcome,
+) -> Result<bool> {
+    outcome.validate()?;
+    // The close and what it carries have to agree, so `state` alone says whether there is an answer:
+    // a completed row always holds one, and a row that stopped short always names the reason it did.
+    match close {
+        CycleClose::Completed => ensure!(
+            outcome.result.is_some() && outcome.failure.is_none(),
+            "a completed cycle commits an answer and no failure"
+        ),
+        CycleClose::Failed => ensure!(
+            outcome.failure.is_some(),
+            "a failed cycle names the reason it fell short"
+        ),
+        CycleClose::Cancelled => ensure!(
+            outcome.failure.is_none(),
+            "a cancelled cycle reports the operator's reason, which is already on the row"
+        ),
+    }
+    let CycleOutcome {
+        cpu_ms,
+        cases,
+        result,
+        failure,
+    } = outcome;
+    // A cancelled row is closed by its cancellation, not by the worker, so only the spend and the partial
+    // evidence move; `state`, `cancelled` and `cancellation_reason` stay exactly as the operator left them.
+    // The other two closes are refused while the flag stands, so a worker that ignored the stop cannot turn
+    // a cancelled cycle into a completion nobody asked for.
+    let sql = match close {
+        CycleClose::Cancelled => {
+            "
+            UPDATE research_cycles SET state = 'cancelled', result = $3,
+                   spent_cpu_ms = spent_cpu_ms + $4, spent_cases = spent_cases + $5,
+                   lease_until = NULL, updated_at = clock_timestamp()
+             WHERE id = $1 AND fence = $2 AND state = 'running' AND cancelled = true
+               AND spent_cpu_ms + $4 <= budget_cpu_ms AND spent_cases + $5 <= budget_cases"
+        }
+        _ => {
+            "
+            UPDATE research_cycles SET state = $6, result = $3, failure = $7,
+                   spent_cpu_ms = spent_cpu_ms + $4, spent_cases = spent_cases + $5,
+                   lease_until = NULL, updated_at = clock_timestamp()
+             WHERE id = $1 AND fence = $2 AND state = 'running' AND cancelled = false
+               AND lease_until > clock_timestamp()
+               AND spent_cpu_ms + $4 <= budget_cpu_ms AND spent_cases + $5 <= budget_cases"
+        }
+    };
+    let changed = sqlx::query(sql)
+        .bind(id)
+        .bind(fence)
+        .bind(result)
+        .bind(cpu_ms)
+        .bind(cases)
+        .bind(close.as_str())
+        .bind(failure.map(CycleFailure::as_str))
+        .execute(db)
+        .await?;
+    Ok(changed.rows_affected() == 1)
+}
+
+/// Extend the lease on a cycle this worker still holds. False means it no longer does, and the run is over:
+/// nothing the caller does next is allowed to reach the registry.
+pub async fn renew_cycle(db: &PgPool, id: Uuid, fence: i64, seconds: i64) -> Result<bool> {
+    ensure!(
+        (1..=300).contains(&seconds),
+        "a cycle lease is renewed by between 1 and 300 seconds"
+    );
+    Ok(sqlx::query(
+        "UPDATE research_cycles SET lease_until = clock_timestamp() + make_interval(secs => $3),
+                updated_at = clock_timestamp()
+         WHERE id = $1 AND fence = $2 AND state = 'running' AND cancelled = false
+             AND lease_until > clock_timestamp()",
+    )
+    .bind(id)
+    .bind(fence)
+    .bind(seconds)
+    .execute(db)
+    .await?
+    .rows_affected()
+        == 1)
+}
+
+/// The narrow read a heartbeat needs: whether the row is still this worker's to run, and how much it may
+/// still spend. Flags and arithmetic only, so a poll loop never pulls a result blob it has no use for.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct CycleStatus {
+    pub state: String,
+    pub cancelled: bool,
+    pub cpu_left_ms: i64,
+    pub cases_left: i32,
+}
+
+pub async fn cycle_status(db: &PgPool, id: Uuid, fence: i64) -> Result<Option<CycleStatus>> {
+    Ok(sqlx::query_as(
+        "SELECT state, cancelled, budget_cpu_ms - spent_cpu_ms AS cpu_left_ms,
+                budget_cases - spent_cases AS cases_left
+         FROM research_cycles WHERE id = $1 AND fence = $2",
+    )
+    .bind(id)
+    .bind(fence)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Ask a live cycle to stop, with a reason from the list the column allows.
+///
+/// A queued or paused cycle becomes `cancelled` outright, since nobody is running it. A running cycle keeps
+/// its state and only gains the flag: the worker holding the fence sees it at its next heartbeat, finishes
+/// the cycle and commits what it found, so cancellation costs the partial evidence nothing. That is the
+/// cooperative cancellation the addendum asks for rather than a kill between two writes.
+pub async fn cancel_cycle(
+    db: &PgPool,
+    id: Uuid,
+    reason: Cancellation,
+) -> Result<Option<ResearchCycle>> {
+    Ok(sqlx::query_as(
+        "UPDATE research_cycles
+            SET cancelled = true, cancellation_reason = $2,
+                state = CASE WHEN state = 'running' THEN state ELSE 'cancelled' END,
+                lease_until = CASE WHEN state = 'running' THEN lease_until ELSE NULL END,
+                updated_at = clock_timestamp()
+         WHERE id = $1 AND state IN ('queued','running','paused') AND cancelled = false
+         RETURNING *",
+    )
+    .bind(id)
+    .bind(reason.as_str())
+    .fetch_optional(db)
+    .await?)
 }
 
 #[derive(Debug, Clone)]
@@ -1679,6 +1990,7 @@ impl EvaluationRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn digests_are_checked_before_they_reach_the_database() {
@@ -1789,5 +2101,81 @@ mod tests {
         };
         assert_eq!(cycle.cases_left(), 70);
         assert_eq!(cycle.cpu_left_ms(), 20_000);
+    }
+
+    /// Names from the first `CHECK (<column> IN (...))` list in the migration, as the database states them.
+    fn ddl_vocabulary(ddl: &str, column: &str) -> BTreeSet<String> {
+        let marker = format!("{column} IN (");
+        let start = ddl
+            .find(&marker)
+            .unwrap_or_else(|| panic!("the migration has no closed list for {column}"));
+        let rest = &ddl[start + marker.len()..];
+        let end = rest
+            .find(')')
+            .unwrap_or_else(|| panic!("unterminated vocabulary for {column}"));
+        rest[..end]
+            .split(',')
+            .map(|name| name.trim().trim_matches('\'').to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_cycle_vocabulary_is_the_migration_vocabulary() {
+        // The DDL is the authority; these enums are the same lists seen from Rust. A variant added here
+        // without its CHECK, or renamed by a letter, fails this test instead of failing inside a live cycle.
+        let ddl = include_str!("../../../migrations/0013_holdout_research_registry.sql");
+        let names = |list: &'static [CycleFailure]| -> BTreeSet<String> {
+            list.iter().map(|f| f.as_str().to_owned()).collect()
+        };
+        assert_eq!(names(CycleFailure::ALL), ddl_vocabulary(ddl, "failure"));
+        for failure in CycleFailure::ALL {
+            assert_eq!(
+                CycleFailure::parse(failure.as_str()),
+                Some(*failure),
+                "{} does not round-trip",
+                failure.as_str()
+            );
+        }
+        assert!(CycleFailure::parse("the_child_was_tired").is_none());
+
+        let reasons: BTreeSet<String> = Cancellation::ALL
+            .iter()
+            .map(|c| c.as_str().to_owned())
+            .collect();
+        assert_eq!(reasons, ddl_vocabulary(ddl, "cancellation_reason"));
+        for reason in Cancellation::ALL {
+            assert_eq!(
+                Cancellation::parse(reason.as_str()),
+                Some(*reason),
+                "{} does not round-trip",
+                reason.as_str()
+            );
+        }
+        // A failure reason is not a cancellation reason, however similar the words are.
+        assert_eq!(
+            reasons.intersection(&names(CycleFailure::ALL)).count(),
+            0,
+            "the two lists share a name, so a caller could not tell them apart"
+        );
+
+        // Every state a cycle may be closed into exists, and the ones left over are the transit states.
+        let states = ddl_vocabulary(ddl, "state");
+        let closes: BTreeSet<String> = [
+            CycleClose::Completed,
+            CycleClose::Failed,
+            CycleClose::Cancelled,
+        ]
+        .iter()
+        .map(|c| c.as_str().to_owned())
+        .collect();
+        assert!(closes.is_subset(&states));
+        let transit: BTreeSet<String> = states.difference(&closes).cloned().collect();
+        assert_eq!(
+            transit,
+            ["queued", "running", "paused"]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect::<BTreeSet<String>>()
+        );
     }
 }

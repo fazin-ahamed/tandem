@@ -18,6 +18,19 @@ use tandem_engine::{ENGINE_VERSION, Ledger, Policy, Span, compute, input_digest}
 /// The migration series the registry tables live in, shared with the server.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
+/// The variable a research worker sets before it enters the sandbox and looks for once inside. If it survives,
+/// the sandbox kept the worker's environment, and whatever the worker holds — database URLs included — is
+/// readable by the code it is running.
+pub const PROBE_CANARY: &str = "TANDEM_RESEARCH_CANARY";
+
+/// Files a sandboxed runner has no business seeing. These are the ordinary ones on any Linux machine, which is
+/// the point: a sandbox that hides them is hiding the host, not just a path we made up.
+pub const PROBE_HOST_PATHS: &[&str] = &["/etc/passwd", "/home", "/root", "/usr/bin"];
+
+/// The schema a report is written at, and the number a cycle row freezes alongside its seed and policy. Both
+/// sides read this one constant, so an artifact cannot be filed under a schema the writer never produced.
+pub const REPORT_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Signature {
@@ -410,7 +423,7 @@ pub fn run(seed: u64, limits: Limits) -> Result<Report> {
             .map(|candidate| candidate.rule)
     });
     Ok(Report {
-        schema_version: 1,
+        schema_version: REPORT_SCHEMA_VERSION,
         synthetic_only: true,
         seed,
         engine_version: ENGINE_VERSION.to_owned(),
@@ -445,7 +458,9 @@ impl Artifact {
         Ok(format!("sha256:{:x}", hash.finalize()))
     }
 
-    pub fn verify(&self) -> Result<()> {
+    /// The cheap half of `verify`: the engine the artifact claims and the digest it carries. A worker that
+    /// just ran the experiment charges its CPU once; re-running it here would bill the day's quota twice.
+    pub fn verify_integrity(&self) -> Result<()> {
         ensure!(
             self.report.engine_version == ENGINE_VERSION,
             "artifact uses a different engine version"
@@ -454,6 +469,13 @@ impl Artifact {
             self.digest == Self::digest(&self.report)?,
             "artifact digest mismatch"
         );
+        Ok(())
+    }
+
+    /// Integrity, and the whole experiment again. This is what an independent reader does: the report is
+    /// only evidence if someone else can produce the same bytes from the seed and limits it names.
+    pub fn verify(&self) -> Result<()> {
+        self.verify_integrity()?;
         ensure!(
             run(self.report.seed, self.report.limits)? == self.report,
             "artifact does not reproduce"

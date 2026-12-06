@@ -178,3 +178,21 @@ fn invalid_manifests_are_rejected_without_work() {
     assert_eq!(manifest(1).digest().unwrap(), manifest(1).digest().unwrap());
     assert_ne!(manifest(1).digest().unwrap(), manifest(2).digest().unwrap());
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_database_holding_participants_is_refused(db: PgPool) {
+    // One migration chain means the product's tables exist in a research database whether or not anyone
+    // has ever signed in. An empty schema passes; a single member stops the run.
+    tandem_research_jobs::ensure_research_database(&db)
+        .await
+        .expect("a fresh research database is a research database");
+    sqlx::query("INSERT INTO users (id, handle) VALUES ($1, 'someone')")
+        .bind(Uuid::new_v4())
+        .execute(&db)
+        .await
+        .unwrap();
+    let err = tandem_research_jobs::ensure_research_database(&db)
+        .await
+        .expect_err("a database with a member in it is not a research database");
+    assert!(err.to_string().contains("participant users rows"), "{err}");
+}

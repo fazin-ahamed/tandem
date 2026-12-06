@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tandem_research::MIGRATOR;
 use tandem_research::registry::{
-    self, HistoryEntry, NewApproval, NewCandidate, NewCounterexample, NewCycle, NewFinding,
-    NewHypothesis, NewSourceCapability, NewVerificationJob,
+    self, Cancellation, CycleClose, CycleFailure, CycleOutcome, HistoryEntry, NewApproval,
+    NewCandidate, NewCounterexample, NewCycle, NewFinding, NewHypothesis, NewSourceCapability,
+    NewVerificationJob,
 };
 use uuid::Uuid;
 
@@ -442,6 +443,509 @@ async fn a_cycle_is_one_row_per_frozen_question_and_its_budget_is_enforced(db: P
         .await
         .is_err()
     );
+}
+
+/// Take a cycle's lease the way the scheduler does: running, at this fence, with a live lease.
+async fn hold(db: &PgPool, id: Uuid, fence: i64) {
+    sqlx::query(
+        "UPDATE research_cycles SET state = 'running', fence = $2, attempts = $2,
+                lease_until = clock_timestamp() + interval '30 seconds'
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(fence)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn only_the_current_holder_of_a_cycle_can_close_it(db: PgPool) {
+    let (row, _) = registry::enqueue_cycle(&db, &cycle(21)).await.unwrap();
+    hold(&db, row.id, 1).await;
+
+    // A worker that was overtaken: the right row, the fence a previous attempt holds.
+    assert!(
+        !registry::commit_cycle(
+            &db,
+            row.id,
+            0,
+            CycleClose::Completed,
+            &CycleOutcome::completed(1_000, 2, json!({ "cases": 2 }))
+        )
+        .await
+        .unwrap()
+    );
+
+    // And one still at its own fence whose lease lapsed while it ran (I32): the row moved on without it.
+    sqlx::query("UPDATE research_cycles SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1")
+        .bind(row.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(
+        !registry::commit_cycle(
+            &db,
+            row.id,
+            1,
+            CycleClose::Completed,
+            &CycleOutcome::completed(1_000, 2, json!({ "cases": 2 }))
+        )
+        .await
+        .unwrap()
+    );
+    assert!(!registry::renew_cycle(&db, row.id, 1, 30).await.unwrap());
+    let still_open = registry::read_cycle(&db, row.id).await.unwrap().unwrap();
+    assert_eq!(still_open.state, "running");
+    assert_eq!(still_open.spent_cpu_ms, 0);
+    assert!(still_open.result.is_none());
+    assert!(still_open.failure.is_none());
+
+    // The heartbeat read agrees with what the writer will enforce, and knows nothing of a fence it
+    // was not handed.
+    let status = registry::cycle_status(&db, row.id, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.state, "running");
+    assert!(!status.cancelled);
+    assert_eq!((status.cpu_left_ms, status.cases_left), (5_000, 10));
+    assert!(
+        registry::cycle_status(&db, row.id, 7)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // A lease renewal is bounded, so a worker cannot park a row for an hour on one poll.
+    assert!(registry::renew_cycle(&db, row.id, 1, 0).await.is_err());
+    assert!(registry::renew_cycle(&db, row.id, 1, 301).await.is_err());
+
+    // Back inside its lease, the close lands once: spend, evidence and lease release in the same write.
+    sqlx::query("UPDATE research_cycles SET lease_until = clock_timestamp() + interval '1 second' WHERE id = $1")
+        .bind(row.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(registry::renew_cycle(&db, row.id, 1, 120).await.unwrap());
+    assert!(
+        registry::commit_cycle(
+            &db,
+            row.id,
+            1,
+            CycleClose::Completed,
+            &CycleOutcome::completed(
+                4_000,
+                8,
+                json!({ "artifact_digest": digest('1'), "cases": 8 })
+            )
+        )
+        .await
+        .unwrap()
+    );
+    let closed = registry::read_cycle(&db, row.id).await.unwrap().unwrap();
+    assert_eq!(closed.state, "completed");
+    assert_eq!((closed.spent_cpu_ms, closed.spent_cases), (4_000, 8));
+    assert_eq!(closed.cpu_left_ms(), 1_000);
+    assert_eq!(closed.cases_left(), 2);
+    assert!(closed.lease_until.is_none());
+    assert_eq!(closed.result.unwrap().0["cases"], json!(8));
+
+    // A retry of the write it never saw the reply to changes nothing, and neither does the next attempt.
+    assert!(
+        !registry::commit_cycle(
+            &db,
+            row.id,
+            1,
+            CycleClose::Failed,
+            &CycleOutcome::failed(1_000, 1, CycleFailure::Timeout)
+        )
+        .await
+        .unwrap()
+    );
+    sqlx::query("UPDATE research_cycles SET fence = 2 WHERE id = $1")
+        .bind(row.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(
+        !registry::commit_cycle(
+            &db,
+            row.id,
+            2,
+            CycleClose::Completed,
+            &CycleOutcome::completed(1, 1, json!({}))
+        )
+        .await
+        .unwrap()
+    );
+    let unchanged = registry::read_cycle(&db, row.id).await.unwrap().unwrap();
+    assert_eq!((unchanged.spent_cpu_ms, unchanged.spent_cases), (4_000, 8));
+    assert_eq!(unchanged.result.unwrap().0["cases"], json!(8));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_commit_is_within_budget_or_it_is_not_a_commit(db: PgPool) {
+    let (row, _) = registry::enqueue_cycle(&db, &cycle(22)).await.unwrap();
+    hold(&db, row.id, 1).await;
+
+    // A close that says neither what it found nor why it is missing never reaches the row.
+    for shape in [
+        CycleOutcome {
+            cpu_ms: -1,
+            cases: 0,
+            result: None,
+            failure: None,
+        },
+        CycleOutcome {
+            cpu_ms: 0,
+            cases: -5,
+            result: None,
+            failure: None,
+        },
+        CycleOutcome {
+            cpu_ms: 1,
+            cases: 1,
+            result: None,
+            failure: None,
+        },
+        CycleOutcome {
+            cpu_ms: 1,
+            cases: 1,
+            result: Some(json!({ "cases": 1 })),
+            failure: Some(CycleFailure::Timeout),
+        },
+        CycleOutcome {
+            cpu_ms: 1,
+            cases: 1,
+            result: Some(json!("an answer that is not an object")),
+            failure: None,
+        },
+        CycleOutcome {
+            cpu_ms: 1,
+            cases: 1,
+            result: Some(json!({ "handle": "someone" })),
+            failure: None,
+        },
+        CycleOutcome {
+            cpu_ms: 1,
+            cases: 1,
+            result: Some(json!({ "nested": [{ "user_id": "someone" }] })),
+            failure: None,
+        },
+    ] {
+        assert!(
+            registry::commit_cycle(&db, row.id, 1, CycleClose::Completed, &shape)
+                .await
+                .is_err(),
+            "accepted {shape:?}"
+        );
+    }
+    // A completion without an answer, and a failure without a reason, are the same lie in another shape.
+    assert!(
+        registry::commit_cycle(
+            &db,
+            row.id,
+            1,
+            CycleClose::Completed,
+            &CycleOutcome {
+                cpu_ms: 1,
+                cases: 1,
+                result: None,
+                failure: None,
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        registry::commit_cycle(
+            &db,
+            row.id,
+            1,
+            CycleClose::Failed,
+            &CycleOutcome {
+                cpu_ms: 1,
+                cases: 1,
+                result: None,
+                failure: None,
+            }
+        )
+        .await
+        .is_err()
+    );
+    // A failure may still carry what it learned before it stopped; that is evidence, not a contradiction.
+    assert!(
+        registry::commit_cycle(
+            &db,
+            row.id,
+            1,
+            CycleClose::Failed,
+            &CycleOutcome {
+                cpu_ms: 100,
+                cases: 1,
+                result: Some(json!({ "counterexamples": 0 })),
+                failure: Some(CycleFailure::RunnerFailed),
+            }
+        )
+        .await
+        .unwrap()
+    );
+    let failed = registry::read_cycle(&db, row.id).await.unwrap().unwrap();
+    assert_eq!(failed.state, "failed");
+    assert_eq!(failed.failure.as_deref(), Some("runner_failed"));
+
+    // A fresh cycle: each charge is refused whole rather than clamped to the ceiling.
+    let (open, _) = registry::enqueue_cycle(&db, &cycle(23)).await.unwrap();
+    hold(&db, open.id, 1).await;
+    for (close, over) in [
+        (
+            CycleClose::Completed,
+            CycleOutcome::completed(5_001, 5, json!({})),
+        ),
+        (
+            CycleClose::Completed,
+            CycleOutcome::completed(5_000, 11, json!({})),
+        ),
+        (
+            CycleClose::Failed,
+            CycleOutcome::failed(600_000, 0, CycleFailure::Timeout),
+        ),
+        (
+            CycleClose::Failed,
+            CycleOutcome::failed(1, 11, CycleFailure::RunnerFailed),
+        ),
+    ] {
+        assert!(
+            !registry::commit_cycle(&db, open.id, 1, close, &over)
+                .await
+                .unwrap(),
+            "{close:?} charged {over:?} past a 5 000 ms / 10 case budget"
+        );
+    }
+    // A cycle nobody asked to stop cannot close as stopped, and the row is untouched by the attempt.
+    assert!(
+        !registry::commit_cycle(
+            &db,
+            open.id,
+            1,
+            CycleClose::Cancelled,
+            &CycleOutcome::completed(1, 1, json!({}))
+        )
+        .await
+        .unwrap()
+    );
+    let untouched = registry::read_cycle(&db, open.id).await.unwrap().unwrap();
+    assert_eq!(untouched.state, "running");
+    assert_eq!(untouched.spent_cpu_ms, 0);
+    assert!(untouched.result.is_none());
+
+    // Heartbeat spend counts against the same ceiling, so the last close only has what is left.
+    assert!(
+        registry::record_spend(&db, open.id, 1, 4_000, 8)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        registry::cycle_status(&db, open.id, 1)
+            .await
+            .unwrap()
+            .unwrap()
+            .cpu_left_ms,
+        1_000
+    );
+    assert!(
+        !registry::commit_cycle(
+            &db,
+            open.id,
+            1,
+            CycleClose::Completed,
+            &CycleOutcome::completed(1_001, 1, json!({}))
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        !registry::commit_cycle(
+            &db,
+            open.id,
+            1,
+            CycleClose::Completed,
+            &CycleOutcome::completed(1_000, 3, json!({}))
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        registry::commit_cycle(
+            &db,
+            open.id,
+            1,
+            CycleClose::Completed,
+            &CycleOutcome::completed(1_000, 2, json!({ "cases": 10 }))
+        )
+        .await
+        .unwrap()
+    );
+    let spent = registry::read_cycle(&db, open.id).await.unwrap().unwrap();
+    assert_eq!((spent.spent_cpu_ms, spent.spent_cases), (5_000, 10));
+    assert_eq!(spent.cpu_left_ms(), 0);
+    assert_eq!(spent.cases_left(), 0);
+    assert_eq!(
+        registry::spent_cpu_today_ms(&db).await.unwrap(),
+        5_100,
+        "the day counts what cycles were charged, including the one that failed"
+    );
+    assert_eq!(registry::spent_cases_today(&db).await.unwrap(), 11);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_operator_stop_is_the_only_way_out_of_a_cancelled_cycle(db: PgPool) {
+    // A queued cycle has no holder, so the stop ends it on the spot.
+    let (queued, _) = registry::enqueue_cycle(&db, &cycle(31)).await.unwrap();
+    let stopped = registry::cancel_cycle(&db, queued.id, Cancellation::Operator)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stopped.state, "cancelled");
+    assert!(stopped.cancelled);
+    assert_eq!(
+        stopped.cancellation_reason.as_deref(),
+        Some("operator"),
+        "cancelled and its reason are one write, as the column check requires"
+    );
+    assert!(stopped.lease_until.is_none());
+    // Asking twice changes nothing the second time.
+    assert!(
+        registry::cancel_cycle(&db, queued.id, Cancellation::Deadline)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        registry::read_cycle(&db, queued.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .cancellation_reason
+            .as_deref(),
+        Some("operator")
+    );
+
+    // A running cycle keeps its state and only gains the flag; the holder finishes and commits what it found.
+    let (live, _) = registry::enqueue_cycle(&db, &cycle(32)).await.unwrap();
+    hold(&db, live.id, 3).await;
+    let flagged = registry::cancel_cycle(&db, live.id, Cancellation::Budget)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(flagged.state, "running");
+    assert!(flagged.cancelled);
+    assert!(flagged.lease_until.is_some());
+    assert!(
+        registry::cycle_status(&db, live.id, 3)
+            .await
+            .unwrap()
+            .unwrap()
+            .cancelled
+    );
+
+    // Under the flag the lease is frozen: no renewal, no further accrual, no new attempt.
+    assert!(!registry::renew_cycle(&db, live.id, 3, 30).await.unwrap());
+    assert!(
+        !registry::record_spend(&db, live.id, 3, 100, 1)
+            .await
+            .unwrap()
+    );
+
+    // The stop is authoritative. The holder may not close a cancelled cycle as a completion or a failure.
+    for close in [CycleClose::Completed, CycleClose::Failed] {
+        let outcome = match close {
+            CycleClose::Completed => CycleOutcome::completed(500, 1, json!({ "cases": 1 })),
+            _ => CycleOutcome::failed(500, 1, CycleFailure::RunnerFailed),
+        };
+        assert!(
+            !registry::commit_cycle(&db, live.id, 3, close, &outcome)
+                .await
+                .unwrap_or(false),
+            "{close:?} overwrote an operator stop"
+        );
+    }
+    // A stale fence cannot close it either, whatever the flag says.
+    assert!(
+        !registry::commit_cycle(
+            &db,
+            live.id,
+            2,
+            CycleClose::Cancelled,
+            &CycleOutcome::completed(500, 1, json!({}))
+        )
+        .await
+        .unwrap()
+    );
+
+    // What the holder may write is its spend and its partial evidence, once, at its own fence.
+    assert!(
+        registry::commit_cycle(
+            &db,
+            live.id,
+            3,
+            CycleClose::Cancelled,
+            &CycleOutcome::completed(
+                1_200,
+                2,
+                json!({ "cancelled_during_run": true, "wall_ms": 1_200 })
+            )
+        )
+        .await
+        .unwrap()
+    );
+    let closed = registry::read_cycle(&db, live.id).await.unwrap().unwrap();
+    assert_eq!(closed.state, "cancelled");
+    assert_eq!(closed.cancellation_reason.as_deref(), Some("budget"));
+    assert_eq!((closed.spent_cpu_ms, closed.spent_cases), (1_200, 2));
+    assert!(closed.lease_until.is_none());
+    assert!(closed.failure.is_none());
+    assert_eq!(
+        closed.result.unwrap().0["cancelled_during_run"],
+        json!(true),
+        "a stopped cycle keeps what it measured"
+    );
+    // And it closes once: the row is no longer running, so a second write finds nothing to update.
+    assert!(
+        !registry::commit_cycle(
+            &db,
+            live.id,
+            3,
+            CycleClose::Cancelled,
+            &CycleOutcome::completed(0, 0, json!({ "erased": true }))
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(
+        registry::read_cycle(&db, live.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .spent_cpu_ms,
+        1_200
+    );
+
+    // Every reason the column knows round-trips through the writer, and only those.
+    for (index, reason) in Cancellation::ALL.iter().enumerate() {
+        let (one, _) = registry::enqueue_cycle(&db, &cycle(50 + index as i64))
+            .await
+            .unwrap();
+        assert_eq!(
+            registry::cancel_cycle(&db, one.id, *reason)
+                .await
+                .unwrap()
+                .unwrap()
+                .cancellation_reason
+                .as_deref(),
+            Some(reason.as_str())
+        );
+    }
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

@@ -6,11 +6,13 @@ use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tandem_manifest::SigningKey;
 use tandem_manifest::sign::TrustedKey;
 use tandem_research::holdout::{self, Dimension, Draft, Member, Provenance, SourceKind};
-use tandem_research::{Artifact, Limits, run};
+use tandem_research::{Artifact, Limits, PROBE_CANARY, PROBE_HOST_PATHS, run};
 
 const MAX_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 /// A dataset list is digests and group keys, so even the largest legal one is text a laptop can read.
@@ -50,6 +52,18 @@ enum Command {
         edge_visits: u32,
         #[arg(long, default_value_t = 100)]
         timeout_ms: u64,
+    },
+    /// Report what the sandbox around this process actually enforces. The research worker runs this before it
+    /// measures anything, and treats an answer it cannot check as no answer at all.
+    Probe {
+        /// A value only this run knows. A report without it is a file left behind by an earlier probe.
+        #[arg(long)]
+        nonce: String,
+        /// A port the worker is listening on. Reaching it means the sandbox did not block the network.
+        #[arg(long)]
+        port: u16,
+        #[arg(long)]
+        output: PathBuf,
     },
     /// The holdout validator's own tools: plan a split, sign it, and check what someone else signed.
     /// None of these touch a database, because the validator's job is to decide membership before the
@@ -443,6 +457,83 @@ fn checked_against(body: &Value, rows: Vec<Member>) -> Result<Value> {
     Ok(said)
 }
 
+/// The soft limit filed under `label` in a `/proc/self/limits` body, or `None` where it reads `unlimited`.
+fn soft_limit(text: &str, label: &str) -> Result<Option<u64>> {
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix(label) else {
+            continue;
+        };
+        let value = rest
+            .split_whitespace()
+            .next()
+            .ok_or_else(|| anyhow!("the {label} line carries no limit"))?;
+        return Ok(match value {
+            "unlimited" | "infinity" => None,
+            other => Some(
+                other
+                    .parse::<u64>()
+                    .with_context(|| format!("{label} is not a number: {other}"))?,
+            ),
+        });
+    }
+    Err(anyhow!("nothing in the process limits is labeled {label}"))
+}
+
+/// How many cpus a list like `0`, `0-3` or `0,2,5-7` allows. One is what a pinned research worker asks for.
+fn cpu_count(list: &str) -> Result<u64> {
+    let mut total = 0_u64;
+    let mut named = 0_usize;
+    for part in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (low, high) = match part.split_once('-') {
+            Some((low, high)) => (low, high),
+            None => (part, part),
+        };
+        let low: u64 = low.parse().map_err(|_| anyhow!("not a cpu list: {list}"))?;
+        let high: u64 = high
+            .parse()
+            .map_err(|_| anyhow!("not a cpu list: {list}"))?;
+        ensure!(high >= low, "not a cpu list: {list}");
+        total += high - low + 1;
+        named += 1;
+    }
+    ensure!(named > 0, "not a cpu list: {list}");
+    Ok(total)
+}
+
+/// What this process may actually do, as the sandbox left it. Every field is read back from the kernel rather
+/// than repeated from the request. The worker adds the one check a child cannot make about itself: that this
+/// report landed in the directory the sandbox mounted for it, with the nonce only that run knew.
+fn probe(nonce: &str, port: u16) -> Result<Value> {
+    ensure!(
+        nonce.len() == 64 && nonce.bytes().all(|b| b.is_ascii_hexdigit()),
+        "a probe nonce is 64 hex characters"
+    );
+    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+    let reachable = TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok();
+    let status =
+        std::fs::read_to_string("/proc/self/status").context("cannot read /proc/self/status")?;
+    let allowed = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .ok_or_else(|| anyhow!("no cpu allowance in /proc/self/status"))?;
+    let limits =
+        std::fs::read_to_string("/proc/self/limits").context("cannot read /proc/self/limits")?;
+    Ok(json!({
+        "probe_version": 1,
+        "nonce": nonce,
+        "network_blocked": !reachable,
+        "environment_hidden": std::env::var_os(PROBE_CANARY).is_none(),
+        "host_paths_hidden": PROBE_HOST_PATHS
+            .iter()
+            .all(|path| !Path::new(path).exists()),
+        "allowed_cpus": cpu_count(allowed.trim())?,
+        "address_space_bytes": soft_limit(&limits, "Max address space")?,
+        "cpu_seconds": soft_limit(&limits, "Max cpu time")?,
+        "file_size_bytes": soft_limit(&limits, "Max file size")?,
+        "open_files": soft_limit(&limits, "Max open files")?,
+    }))
+}
+
 fn save(path: &Path, value: &impl serde::Serialize) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(value)?;
     ensure!(
@@ -543,6 +634,15 @@ fn main() -> Result<()> {
             println!(
                 "Conditional synthetic diagnostics only; no verified chronology, human attribution or production change."
             );
+        }
+        Command::Probe {
+            nonce,
+            port,
+            output,
+        } => {
+            let report = probe(&nonce, port)?;
+            save(&output, &report)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
         }
         Command::Holdout(command) => match command {
             Holdout::Plan { dataset } => {
@@ -729,6 +829,37 @@ mod tests {
             .add(&key.verifying_key(), "the validator", 0, None)
             .unwrap();
         store
+    }
+
+    #[test]
+    fn the_process_reports_the_limits_it_was_given_rather_than_the_ones_it_was_asked_for() {
+        let text = "Limit                     Soft Limit           Hard Limit           Units\n\
+                    Max cpu time              unlimited            unlimited            seconds\n\
+                    Max file size             16777216             16777216             bytes\n\
+                    Max open files            64                   1048576                files\n\
+                    Max address space         536870912            unlimited            bytes\n";
+        assert_eq!(soft_limit(text, "Max cpu time").unwrap(), None);
+        assert_eq!(soft_limit(text, "Max file size").unwrap(), Some(16_777_216));
+        assert_eq!(soft_limit(text, "Max open files").unwrap(), Some(64));
+        assert_eq!(
+            soft_limit(text, "Max address space").unwrap(),
+            Some(536_870_912)
+        );
+        // A label that is not there, and a limit that is not a number, are both errors rather than None.
+        assert!(soft_limit(text, "Max stack size").is_err());
+        assert!(soft_limit("Max cpu time   nonsense", "Max cpu time").is_err());
+        assert!(soft_limit("Max cpu time", "Max cpu time").is_err());
+    }
+
+    #[test]
+    fn one_allowed_cpu_is_what_a_pinned_cycle_looks_like() {
+        assert_eq!(cpu_count("0").unwrap(), 1);
+        assert_eq!(cpu_count("0-3").unwrap(), 4);
+        assert_eq!(cpu_count("0,2,5-7").unwrap(), 5);
+        assert_eq!(cpu_count(" 3 ").unwrap(), 1);
+        for bad in ["", ",", "3-1", "a", "0-", "-1", "0-1-2"] {
+            assert!(cpu_count(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
