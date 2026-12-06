@@ -25,7 +25,7 @@ pub const MAX_SOURCE_EVENTS: usize = 16;
 pub const MAX_INTENTS: usize = 4;
 pub const MAX_PROVENANCE: usize = 6;
 pub const MAX_EVALUATIONS: usize = 4;
-pub const MAX_STRUCTURAL: usize = 8;
+pub const MAX_STRUCTURAL: usize = 10;
 pub const MAX_INVESTIGATIONS: usize = 4;
 pub const MAX_RELEVANCE: usize = 6;
 pub const MAX_CONTINUITY: usize = 4;
@@ -293,7 +293,9 @@ labels!(StructuralChange {
     ConfigChanged,
     DependencyChanged,
     AssetChanged,
-    DesignChanged
+    DesignChanged,
+    /// A path whose category none of the rules above reach. A gap in the rules, not a claim.
+    Other
 });
 labels!(RevertIndicator {
     /// Lines went in and the same amount came out, so the net change is zero.
