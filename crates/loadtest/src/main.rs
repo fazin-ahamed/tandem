@@ -96,6 +96,9 @@ struct RunArgs {
     /// A command that dumps the run's database, with `{url}` where the URL goes, for the backup figure.
     #[arg(long)]
     dump_command: Option<String>,
+    /// Append the server's own log here, so a refusal in the report can be looked up instead of guessed at.
+    #[arg(long)]
+    server_log: Option<PathBuf>,
     /// Where the run's JSON and summary go.
     #[arg(long, default_value = "loadtest-runs")]
     out: PathBuf,
@@ -257,9 +260,15 @@ async fn run(args: RunArgs) -> Result<()> {
         args.variant,
         (args.scale * 100_000.0).round() as i64
     );
-    let mut started = server::Server::start(&binary, &admin, &name, args.keep)
-        .await
-        .with_context(|| format!("cannot start {} on {name}", binary.display()))?;
+    let mut started = server::Server::start(
+        &binary,
+        &admin,
+        &name,
+        args.keep,
+        args.server_log.as_deref(),
+    )
+    .await
+    .with_context(|| format!("cannot start {} on {name}", binary.display()))?;
     eprintln!("server on {}, database {name}", started.origin);
 
     let outcome = drive(&binary, &started, &args).await;
@@ -305,6 +314,7 @@ async fn drive(
         compat_share: args.compat_share,
         max_devices_per_member: args.max_devices_per_member,
         dump_command: args.dump_command.clone(),
+        server_log: server.log.clone(),
         deadline_seconds: args.deadline_seconds,
     };
     let driver = load::Driver::new(binary, server, opts)?;
@@ -315,5 +325,12 @@ async fn drive(
     let cost = cost::monthly_cost(&prices, &derived.usage, &invoices, &derived.basis);
     let paths = report::write(&report, &derived, &cost, &args.out)?;
     print!("{}", report::summary(&report, &derived, &cost));
+    let failed: u64 = report.phases.iter().map(|phase| phase.http_errors).sum();
+    if failed > 0 && server.log.is_none() {
+        eprintln!(
+            "note: {failed} requests failed and this run kept no server log, so the report can only name the \
+             status; rerun with --server-log to see what the server said about it"
+        );
+    }
     Ok(paths)
 }

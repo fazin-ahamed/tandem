@@ -65,6 +65,8 @@ pub struct Options {
     pub max_devices_per_member: u64,
     /// A command that dumps the run's database, with `{url}` where the URL goes.
     pub dump_command: Option<String>,
+    /// Where the server's own log was appended, when the run asked for one.
+    pub server_log: Option<std::path::PathBuf>,
     /// Stop the run after this many seconds.
     pub deadline_seconds: f64,
 }
@@ -88,6 +90,7 @@ impl Default for Options {
             compat_share: 4,
             max_devices_per_member: 40,
             dump_command: None,
+            server_log: None,
             deadline_seconds: 1500.0,
         }
     }

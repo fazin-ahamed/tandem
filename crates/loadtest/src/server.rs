@@ -19,6 +19,8 @@ pub struct Server {
     pub database: String,
     /// The URL an operator can point `psql` at while the server is still up.
     pub url: String,
+    /// Where the server's own log went, when `--server-log` asked for one.
+    pub log: Option<PathBuf>,
     maintenance: String,
 }
 
@@ -88,6 +90,7 @@ impl Server {
         admin: &str,
         name: &str,
         keep: bool,
+        log: Option<&Path>,
     ) -> anyhow::Result<Server> {
         // The name is interpolated into DDL below, so it can only be a plain identifier we generated.
         anyhow::ensure!(
@@ -151,6 +154,26 @@ impl Server {
         let port = free_port()?;
         let host = format!("127.0.0.1:{port}");
         let origin = format!("http://{host}");
+        // A run that keeps the server's log is a run that can say why a request failed: the server answers a
+        // database error with 503 and writes the sqlx error itself at error level, and this is where to read it.
+        // `O_APPEND` because both handles write to one file, and a buffered line has to land whole.
+        let (stdout, stderr) = match log {
+            Some(path) => {
+                let file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .with_context(|| format!("cannot write {}", path.display()))?;
+                (
+                    Stdio::from(
+                        file.try_clone()
+                            .context("cannot duplicate the log handle")?,
+                    ),
+                    Stdio::from(file),
+                )
+            }
+            None => (Stdio::null(), Stdio::null()),
+        };
         // `forwarded` because the run gives each simulated member their own X-Forwarded-For address, which is
         // the shape behind a proxy and the only way rate limits mean anything on one loopback port.
         let child = Command::new(binary)
@@ -172,8 +195,8 @@ impl Server {
                 "RUST_LOG",
                 std::env::var("RUST_LOG").unwrap_or_else(|_| "warn,sqlx=warn".into()),
             )
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(stdout)
+            .stderr(stderr)
             .spawn()
             .with_context(|| format!("cannot start {}", binary.display()))?;
         let server = Server {
@@ -182,6 +205,7 @@ impl Server {
             host,
             database: name.to_owned(),
             url,
+            log: log.map(PathBuf::from),
             maintenance,
         };
         if let Err(e) = server.wait_ready(Duration::from_secs(60)).await {
