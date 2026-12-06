@@ -9,6 +9,7 @@ use tandem_engine::{ENGINE_VERSION, Policy};
 use tandem_research::{Artifact, Limits};
 use uuid::Uuid;
 
+pub mod evidence;
 pub mod intake;
 pub mod release;
 pub mod runner;

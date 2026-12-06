@@ -21,7 +21,7 @@ use crate::runner::{self, Limits, MAX_ARTIFACT_BYTES};
 use crate::scheduler::{self, Dispatch, Hold, Pickup};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::path::{Path, PathBuf};
@@ -96,7 +96,7 @@ impl Worker {
 
 /// What a sandboxed child reported about itself. Every number here came out of the child's own `/proc`, so
 /// the proof is evidence rather than an assertion the worker made about itself.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proof {
     /// The digest of the snapshot that ran, tying the measurement to the code.
     pub runner_digest: String,

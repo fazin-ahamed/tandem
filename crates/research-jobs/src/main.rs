@@ -6,7 +6,8 @@ use sqlx::postgres::PgPoolOptions;
 use std::{path::PathBuf, time::Duration};
 use tandem_research::{Limits, registry};
 use tandem_research_jobs::{
-    MIGRATOR, Manifest, cancel, claim, ensure_research_database, get, runner, submit, worker,
+    MIGRATOR, Manifest, cancel, claim, ensure_research_database, evidence, get, runner, submit,
+    worker,
 };
 use uuid::Uuid;
 
@@ -85,6 +86,40 @@ enum Command {
         #[arg(long, default_value = "operator")]
         reason: String,
     },
+    /// Build the evidence pack for one candidate artifact: what research ran, what it cost, what an
+    /// independent evaluator measured, and what is still missing. Reads the registry and writes nothing.
+    Evidence {
+        #[arg(long)]
+        artifact: String,
+        /// JSON array of trusted keys, in the shape the registry holds them.
+        #[arg(long)]
+        trust: Option<PathBuf>,
+        /// A public key to trust, as hex. Repeatable.
+        #[arg(long)]
+        key: Vec<String>,
+    },
+}
+
+/// The trust store for one command, from a file of keys, keys given on the line, or both. A pack verified
+/// against an empty store reports every signature as broken, which is the honest answer and not a pass.
+fn trusted_store(trust: Option<&PathBuf>, keys: &[String]) -> Result<tandem_manifest::TrustStore> {
+    let mut store = match trust {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("could not read the trust file at {}", path.display()))?;
+            let listed = serde_json::from_str::<Vec<tandem_manifest::sign::TrustedKey>>(&text)?;
+            tandem_manifest::TrustStore::from_keys(listed).map_err(anyhow::Error::from)?
+        }
+        None => tandem_manifest::TrustStore::empty(),
+    };
+    for key in keys {
+        let key =
+            tandem_manifest::VerifyingKey::from_hex(key.trim()).map_err(anyhow::Error::from)?;
+        store
+            .add(&key, "given on the command line", 0, None)
+            .map_err(anyhow::Error::from)?;
+    }
+    Ok(store)
 }
 
 #[tokio::main]
@@ -222,6 +257,32 @@ async fn main() -> Result<()> {
             println!(
                 "Synthetic research only; a cycle the worker cannot isolate is refused, not run."
             );
+        }
+        Command::Evidence { artifact, trust, key } => {
+            let store = trusted_store(trust.as_ref(), &key)?;
+            let pack = evidence::build(&db, &store, &artifact, chrono::Utc::now().timestamp_millis())
+                .await?;
+            println!("{}", pack.to_json()?);
+            let blocking = pack.blocking();
+            println!(
+                "{} of {} checks passed; the pack is {} and {}.",
+                pack.checks.len() - blocking.len(),
+                pack.checks.len(),
+                pack.digest()?,
+                if blocking.is_empty() {
+                    "complete: nothing it reports is unexplained".to_owned()
+                } else {
+                    format!(
+                        "not ready: {}",
+                        blocking
+                            .iter()
+                            .map(|check| check.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+            );
+            println!("A pack is evidence for a reviewer, not release authority; the controller decides from the rows.");
         }
         Command::StopCycle { id, reason } => {
             let reason = registry::Cancellation::parse(&reason)
