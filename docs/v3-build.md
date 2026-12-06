@@ -176,19 +176,20 @@ Sign-in with Hack Club is off until the server has both a client ID and a client
 | `TANDEM_HACKCLUB_CLIENT_ID` | The app's client ID |
 | `TANDEM_HACKCLUB_CLIENT_SECRET` | The app's client secret. It's never printed, logged or sent to a browser |
 | `TANDEM_HACKCLUB_ISSUER` | Optional. Defaults to `https://auth.hackclub.com`. Must be https |
+| `TANDEM_SLACK_PROFILES` | Optional. The Cachet server Slack display names are read from. Defaults to `https://cachet.dunkirk.sh`; empty turns it off |
 
 Set both the ID and the secret, or neither. Setting one alone stops the server at start. Restart the server after changing them.
 
 What the server asks for and keeps:
 
-- Tandem requests `openid` for the account ID and `verification_status` for verification and eligibility.
+- Tandem requests `openid` for the account ID, `verification_status` for verification and eligibility, and `profile` and `slack_id` for the handle. The Hack Club app must have all four scopes ticked, or Hack Club refuses the sign-in.
 - It keeps the subject, the issuer, the verification status and whether the provider says the member is eligible, with the times they were linked and checked. Access, refresh and ID tokens are never stored.
 - The endpoints come from `{issuer}/.well-known/openid-configuration`, read once per server process. The ID token must be RS256 and signed by a key from the issuer's keys (fetched again once when a token names a key it doesn't have). Its issuer, audience, expiry, issue time, subject and nonce are all checked. Where there are several audiences, `azp` must be this client.
 - Sign-in is refused unless the state, the nonce and the browser's cookie all match, and each state works once for 10 minutes.
 
 Behaviour:
 
-- A first sign-in creates a member whose handle is random, like `builder-1a2b3c4d`, and never comes from the person's name. The member can change it in Settings. The old handle is kept nowhere.
+- A first sign-in creates a member whose handle comes from their Slack display name, or their first name. Taken names get a number. When neither can be spelled in a handle, it is random, like `builder-1a2b3c4d`; such a handle is replaced at a later sign-in once a name is available. The member can change it in Settings. The old handle is kept nowhere.
 - A signed-in member connects Hack Club from Settings. Each Hack Club account belongs to one member, and each member has one Hack Club account.
 - Disconnecting keeps the account and its hours. Once disconnected, the member needs an invite code to sign in again. Operators issue a code for an existing member with `tandem-server invite --existing HANDLE` after confirming account ownership.
 - Deleting the account removes the link. The deletion journal still applies, so restoring an older backup deletes the account and its link again, and a later Hack Club sign-in makes a new member rather than bringing the old one back.

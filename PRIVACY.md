@@ -80,7 +80,7 @@ A project is a folder. The server gets the folder name, not the full path. A fol
 
 ### Hack Club sign-in (optional)
 
-If the server has Hack Club sign-in turned on, you can link your Hack Club account from Settings. Tandem requests `openid` for your account ID and `verification_status` for verification and eligibility.
+If the server has Hack Club sign-in turned on, you can link your Hack Club account from Settings. Tandem requests `openid` for your account ID, `verification_status` for verification and eligibility, and `profile` and `slack_id` so your handle can be a name you recognise.
 
 Tandem keeps only:
 
@@ -88,7 +88,9 @@ Tandem keeps only:
 - your verification status and eligibility flag,
 - when you linked the account and when it was last checked.
 
-It does not keep your name, email address, Slack ID or any token. The sign-in token is checked and then thrown away. Disconnect in **Settings, Hack Club, Disconnect Hack Club**.
+When you first sign up, your handle is made from your Slack display name, or from your first name if there is no Slack name. To read the Slack name, the server sends your Slack ID to [Cachet](https://cachet.dunkirk.sh), a Slack profile cache run by a Hack Club member. A handle that looks like `builder-1a2b3c4d` is replaced the same way at your next sign-in. Change your handle in **Settings** at any time; it is only shown to others if you make your profile or leaderboard entry public.
+
+Hack Club also sends your full name with the `profile` permission. Tandem does not keep your name, email address, Slack ID or any token beyond the handle. The sign-in token is checked and then thrown away. Disconnect in **Settings, Hack Club, Disconnect Hack Club**.
 
 ### Dashboard
 
