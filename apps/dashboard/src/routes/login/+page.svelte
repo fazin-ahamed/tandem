@@ -4,9 +4,12 @@
   import { page } from '$app/state';
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
+  import Onboard from '#lib/components/Onboard.svelte';
   import { hackClubError } from '#lib/hackclub.ts';
+  import { installFirst, route, signUpFirst } from '#lib/onboard.ts';
   import { methods as methodsQuery, safeNext } from '#lib/queries.ts';
   import Problem from '#lib/ui/Problem.svelte';
+  import Icon from '#lib/ui/icons/Icon.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
 
   let code = $state('');
@@ -17,7 +20,7 @@
   // Someone on the way to adding a computer is likely new, so the page says what comes before and after.
   const pairing = $derived(next.startsWith('/pair'));
   const joining = $derived(pairing || next === '/setup');
-  const path = $derived(pairing ? ['Install', 'Sign up', 'Approve'] : ['Sign up', 'Install', 'Approve']);
+  const steps = $derived(!joining ? [] : pairing ? route(installFirst, 1) : route(signUpFirst, 0));
   // A server with Hack Club sign-in doesn't ask for a code. The form stays reachable at `?with=code`, for an operator's
   // recovery code, and is the only way in on a server without Hack Club.
   const asksCode = $derived(
@@ -34,23 +37,30 @@
 
 <svelte:head><title>{joining ? 'Sign up' : 'Sign in'} · Tandem</title></svelte:head>
 
-<main class="center" id="main" tabindex="-1">
-  <h1>{joining ? 'Sign up for Tandem' : 'Sign in'}</h1>
-  {#if joining}
-    <ol class="path" aria-label="Getting started">
-      {#each path as step (step)}<li aria-current={step === 'Sign up' ? 'step' : undefined}>{step}</li>{/each}
-    </ol>
-  {/if}
-  <p class="text-muted">Tandem is free. It’s in beta, so expect rough edges.</p>
+<Onboard {steps}>
+  <div class="onboard-head">
+    <h1>{joining ? 'Sign up for Tandem' : 'Sign in to Tandem'}</h1>
+    <p>{joining ? 'Free, with your Hack Club account. Already have one here? The same button signs you in.' : 'New here? The same button creates your account.'}</p>
+  </div>
   <Problem error={failure} />
   {#if methods.data?.hackclub}
-    <a class="pill pill--primary" href="/api/v1/auth/hackclub/start?next={encodeURIComponent(next)}" data-sveltekit-reload>{joining ? 'Continue with Hack Club' : 'Sign in with Hack Club'}</a>
-    <p class="text-muted">{joining ? 'Already have an account? The same button signs you in.' : 'New here? Your first sign-in creates your account.'}</p>
+    <a class="hc-button" href="/api/v1/auth/hackclub/start?next={encodeURIComponent(next)}" data-sveltekit-reload>
+      <!-- Hack Club's mark, from Simple Icons (CC0). -->
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#fff" /><path fill="#ec3750" d="M12 0C2.4 0 0 2.4 0 12s2.4 12 12 12 12-2.4 12-12S21.6 0 12 0zm4.5 19.5094h-3.3094V13.003c0-.975-.1875-1.6218-.8343-1.6218-.7125 0-1.575 1.003-1.575 2.625v5.503H7.5V4.9689l3.2906-.5625v5.428c.7125-.6468 1.7063-.928 2.7188-.928 2.1562 0 2.9906 1.4156 2.9906 3.628z" /></svg>
+      {joining ? 'Continue with Hack Club' : 'Sign in with Hack Club'}
+    </a>
+    <section class="shares" aria-labelledby="shares-title">
+      <h2 id="shares-title">What comes over from Hack Club</h2>
+      <ul>
+        <li><span class="shares-mark" aria-hidden="true">@</span><span><strong>Your Slack name</strong>It becomes your handle. Change it any time in Settings.</span></li>
+        <li><span class="shares-mark" aria-hidden="true"><Icon name="shield-check" size={20} /></span><span><strong>Account ID and verification</strong>So you can sign back in.</span></li>
+        <li><span class="shares-mark" aria-hidden="true"><Icon name="key-round" size={20} /></span><span><strong>No email, address or birthday</strong>Tandem doesn’t ask for them.</span></li>
+      </ul>
+    </section>
   {:else if methods.isPending && !asksCode}
-    <Skeleton height="3rem" />
+    <Skeleton height="3.5rem" />
   {/if}
   {#if asksCode}
-    <p class="text-muted">Paste your one-time sign-in code. Each code works once and lasts 15 minutes.</p>
     <form
       class="card panel stack-form"
       onsubmit={(event) => {
@@ -58,6 +68,7 @@
         signIn.mutate();
       }}
     >
+      <p>Paste your one-time sign-in code. Each code works once and lasts 15 minutes.</p>
       <label class="field">Sign-in code
         <input class="input code" bind:value={code} required type="password" autocomplete="one-time-code" spellcheck="false" />
       </label>
@@ -67,4 +78,5 @@
       </button>
     </form>
   {/if}
-</main>
+  <p class="onboard-foot">Tandem is free and in beta, so expect rough edges. <a href="https://github.com/fazin-ahamed/tandem/blob/v3/PRIVACY.md" rel="noreferrer">How your data is handled</a></p>
+</Onboard>

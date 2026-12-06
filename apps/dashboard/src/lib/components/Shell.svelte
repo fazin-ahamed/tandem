@@ -11,6 +11,8 @@
 
   const path = $derived(page.url.pathname);
   const bare = $derived(path === '/login' || path.startsWith('/u/') || path.startsWith('/oauth/'));
+  // The way-in pages bring their own frame, so the account app's header stays out of their way.
+  const framed = $derived(!['/login', '/pair', '/setup'].includes(path));
   const member = createQuery(() => ({ ...me(), enabled: !bare }));
   const client = useQueryClient();
 
@@ -31,19 +33,23 @@
 </script>
 
 <a class="skip-link" href="#main">Skip to main content</a>
-<div class="shell">
-  <header class="top">
-    <Brand />
-    {#if !bare}
-      <nav class="tabs" aria-label="Main">
-        {#each tabs as tab (tab.href)}
-          <a class="tab" href={tab.href} aria-current={tab.active(path) ? 'page' : undefined}>{tab.label}</a>
-        {/each}
-      </nav>
-    {/if}
-  </header>
+{#if framed}
+  <div class="shell">
+    <header class="top">
+      <Brand />
+      {#if !bare}
+        <nav class="tabs" aria-label="Main">
+          {#each tabs as tab (tab.href)}
+            <a class="tab" href={tab.href} aria-current={tab.active(path) ? 'page' : undefined}>{tab.label}</a>
+          {/each}
+        </nav>
+      {/if}
+    </header>
+    {@render children()}
+  </div>
+{:else}
   {@render children()}
-</div>
+{/if}
 <div aria-live="polite">
   {#if toasts.message}<div class="toast">{toasts.message}</div>{/if}
 </div>

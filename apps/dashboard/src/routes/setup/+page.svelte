@@ -3,14 +3,17 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
+  import Onboard from '#lib/components/Onboard.svelte';
   import TandemBike from '#lib/components/TandemBike.svelte';
-  import { keys } from '#lib/queries.ts';
+  import { route, signUpFirst } from '#lib/onboard.ts';
+  import { keys, me as meQuery } from '#lib/queries.ts';
   import { detect, download, editorCommand, installCommand, releasePage, RELEASE, systems, type System } from '#lib/setup.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import Problem from '#lib/ui/Problem.svelte';
   import { edgeParam, weekEdges } from '#lib/week.ts';
 
   const client = useQueryClient();
+  const who = createQuery(meQuery);
   let system = $state<System>(detect(navigator.userAgent));
 
   // Watch for the new computer while this page is open.
@@ -51,10 +54,10 @@
 
 <svelte:head><title>Add this computer · Tandem</title></svelte:head>
 
-<main class="page setup-page" id="main" tabindex="-1">
-  <div class="title-row">
+<Onboard wide steps={route(signUpFirst, added || arrived ? signUpFirst.length : 1)}>
+  <div class="onboard-head">
     <h1>Add this computer</h1>
-    <a class="pill" href="/">Back to my week</a>
+    <p>{#if who.data}Signed in as <strong>{who.data.handle}</strong>. <a href="/settings#account">Change your handle</a> or {/if}<a href="/">go to my week</a>.</p>
   </div>
 
   <section class="card arrival" data-state={arrived ? 'active' : added ? 'paired' : 'waiting'} aria-live="polite">
@@ -116,8 +119,8 @@
     </li>
   </ol>
 
-  <section class="card panel" aria-labelledby="plugin-title">
-    <h2 id="plugin-title">Only want editor time?</h2>
+  <details class="card panel editor-only">
+    <summary>Only want editor time?</summary>
     <p>Skip the recorder and use any WakaTime plugin, the way Hackatime works. Make a key, paste one command, restart your editor.</p>
     <form
       class="inline-form"
@@ -134,5 +137,5 @@
       <Copy label="editor setup command" text={editorCommand(system, editorKey.data.api_url, editorKey.data.api_key)} />
       <p class="notice">This key is shown once. The command keeps a copy of your old settings as <span class="code">.wakatime.cfg.bak</span>.</p>
     {/if}
-  </section>
-</main>
+  </details>
+</Onboard>

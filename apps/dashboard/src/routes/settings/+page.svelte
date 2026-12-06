@@ -202,7 +202,7 @@
         </div>
         {#if needsRecentSignIn(unlink.error)}{@render signAgain('/settings#hackclub')}{:else}<Problem error={unlink.error} />{/if}
       {:else}
-        <p>Connect your Hack Club account to sign in with it. Tandem keeps only the account’s ID and its verification status.</p>
+        <p>Connect your Hack Club account to sign in with it. Tandem keeps the account’s ID and its verification status.</p>
         <div class="actions" style="justify-content: flex-start">
           <a class="pill" href="/api/v1/auth/hackclub/start?link=true">Connect Hack Club</a>
         </div>
