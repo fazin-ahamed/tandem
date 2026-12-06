@@ -827,6 +827,13 @@ pub async fn export(
         "grants": one("SELECT jsonb_agg(to_jsonb(g)) FROM (SELECT g.id, a.name AS app, g.scopes, g.project_ids, g.created_at, g.revoked_at FROM grants g JOIN oauth_apps a ON a.id = g.app_id WHERE g.user_id = $1) g").await?,
         "access_log": one("SELECT jsonb_agg(to_jsonb(l)) FROM (SELECT grant_id, action, project_id, at FROM access_log WHERE user_id = $1) l").await?,
         "identities": one("SELECT jsonb_agg(to_jsonb(i)) FROM (SELECT issuer, subject, verification_status, ysws_eligible, linked_at, checked_at FROM identities WHERE user_id = $1) i").await?,
+        // The owner-only shadow ledger is Tandem holding data about this person too, so a subject access request
+        // has to hand it over. Nothing else in the API serves it (7.1, M47).
+        "shadow_revisions": one("SELECT jsonb_agg(to_jsonb(r) ORDER BY r.policy_id, r.revision) FROM (SELECT policy_id, revision, engine_digest, feature_digest, model_digest, calibration_digest, policy_digest, release_digest, input_digest, cutoff_ms, frozen_before_ms, total_ms, human_ms, delegated_ms, owned_ms, status, fallback_used, fallback_reason, created_at FROM shadow_ledger_releases WHERE user_id = $1) r").await?,
+        "shadow_spans": one("SELECT jsonb_agg(to_jsonb(s) ORDER BY s.policy_id, s.revision, s.start_ms) FROM (SELECT policy_id, revision, project_id, start_ms, end_ms, weight_ppm, human_ppm, delegated_ppm, reason, release_digest FROM weighted_credit_spans WHERE user_id = $1) s").await?,
+        "shadow_daily_totals": one("SELECT jsonb_agg(to_jsonb(d) ORDER BY d.policy_id, d.revision, d.day) FROM (SELECT policy_id, revision, day, project_id, total_ms, human_ms, delegated_ms, owned_ms FROM daily_weighted_totals WHERE user_id = $1) d").await?,
+        "shadow_objective_graphs": one("SELECT jsonb_agg(to_jsonb(g) ORDER BY g.policy_id, g.revision) FROM (SELECT policy_id, revision, graph_revision, horizon_ms, cutoff_ms, encode(digest, 'hex') AS digest, node_count, edge_count, objective_count, confidence_pm, created_at FROM objective_graphs WHERE user_id = $1) g").await?,
+        "shadow_objective_edges": one("SELECT jsonb_agg(to_jsonb(e) ORDER BY e.policy_id, e.revision, e.from_node, e.to_node) FROM (SELECT policy_id, revision, from_node, to_node, basis, hard, score_pm, proximity_pm, groups, confidence_pm FROM objective_edges WHERE user_id = $1) e").await?,
     });
     Ok((
         [

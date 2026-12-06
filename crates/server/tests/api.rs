@@ -339,6 +339,10 @@ async fn events_become_one_total_with_evidence(db: PgPool) {
     assert_eq!(time.status, 200, "{}", time.body);
     // Ten measured minutes. The conflicted heartbeat counts for neither version.
     assert_eq!(time.body["total_seconds"], 600, "{}", time.body);
+    assert_eq!(
+        time.body["total_milliseconds"], 600_000,
+        "the exact figure travels with the display one"
+    );
     assert_eq!(time.body["policy_id"], "strict-v1");
     assert_eq!(
         time.body["metric_definition"],
@@ -350,6 +354,7 @@ async fn events_become_one_total_with_evidence(db: PgPool) {
 
     let all = h.get(&format!("/api/v1/time?{}", window()), &member).await;
     assert_eq!(all.body["total_seconds"], 600);
+    assert_eq!(all.body["total_milliseconds"], 600_000);
     let days = h
         .get(
             &format!("/api/v1/projects/{project}/days?{}", window()),
@@ -363,6 +368,18 @@ async fn events_become_one_total_with_evidence(db: PgPool) {
         .map(|d| d["total_seconds"].as_i64().unwrap())
         .sum();
     assert!((599..=600).contains(&summed), "{}", days.body);
+    // The floored days can fall a second short of the total; the millisecond rows cannot.
+    let exact: i64 = days.body["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["total_milliseconds"].as_i64().unwrap())
+        .sum();
+    assert_eq!(exact, 600_000, "{}", days.body);
+    assert_eq!(
+        days.body["total_milliseconds"], exact,
+        "the envelope's total is the sum of its days"
+    );
     let evidence = h
         .get(
             &format!("/api/v1/projects/{project}/evidence?{}", window()),
@@ -374,6 +391,12 @@ async fn events_become_one_total_with_evidence(db: PgPool) {
         "{}",
         evidence.body
     );
+    assert_eq!(
+        evidence.body["credit"][0]["milliseconds"], 600_000,
+        "{}",
+        evidence.body
+    );
+    assert_eq!(evidence.body["total_milliseconds"], 600_000);
     assert_eq!(
         evidence.body["reasons"][0]["code"],
         "CONFLICTING_EVENT_PAYLOAD"
@@ -393,6 +416,11 @@ async fn events_become_one_total_with_evidence(db: PgPool) {
             none.body["status"].clone()
         ),
         (Value::Null, json!("unavailable"))
+    );
+    assert_eq!(
+        none.body["total_milliseconds"].as_i64().unwrap(),
+        0,
+        "no records is a null figure, not a fabricated one"
     );
 }
 

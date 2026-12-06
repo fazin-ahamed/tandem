@@ -3056,6 +3056,8 @@ dependencies = [
  "sqlx",
  "tandem-engine",
  "tandem-events",
+ "tandem-features",
+ "tandem-inference",
  "thiserror",
  "tokio",
  "tokio-stream",

@@ -21,6 +21,7 @@ pub mod overview;
 pub mod problems;
 pub mod reconcile;
 pub mod retention;
+pub mod shadow;
 pub mod stream;
 pub mod time;
 pub mod webhooks;
@@ -170,6 +171,7 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(time::project_days))
         .routes(routes!(time::project_evidence))
         .routes(routes!(time::project_analytics))
+        .routes(routes!(shadow::experimental_time))
         .routes(routes!(time::list_measurements, time::create_measurement))
         .routes(routes!(time::get_measurement))
         .routes(routes!(time::measurement_evidence))

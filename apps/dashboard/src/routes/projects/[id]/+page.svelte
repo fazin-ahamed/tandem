@@ -4,6 +4,7 @@
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap, type Schemas } from '#lib/api/client.ts';
   import { duration, monthDay, sourceName, spokenDuration } from '#lib/format.ts';
+  import { experimentalCard, gapWords, releaseWords } from '#lib/experimental.ts';
   import { keys } from '#lib/queries.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
@@ -29,6 +30,10 @@
   const days = createQuery(() => ({ queryKey: ['days', id, window], queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/days', { params })) }));
   const evidence = createQuery(() => ({ queryKey: ['evidence', id, window], queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/evidence', { params })) }));
   const analytics = createQuery(() => ({ queryKey: ['analytics', id, window], queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/analytics', { params })) }));
+  // Session-only, and a refusal is the normal answer for a member with no shadow pass yet, so a failure hides the
+  // card instead of reporting a problem about a figure nobody asked for.
+  const experimental = createQuery(() => ({ queryKey: ['experimental', id, window], retry: false, queryFn: () => unwrap(api.GET('/api/v1/experimental/time', { params: { query: { ...window, project: id } } })) }));
+  const card = $derived(experimentalCard(experimental.data));
 
   const client = useQueryClient();
   const update = createMutation(() => ({
@@ -185,6 +190,18 @@
         <p>Under a delegation policy still being studied, this range would count <strong>{duration(proposal.total_seconds)}</strong>, including <strong>{duration(proposal.delegated_seconds)}</strong> of agent work you directed and checked.</p>
         {#if proposal.pending_runs}<p>{proposal.pending_runs} directed {proposal.pending_runs === 1 ? 'run is' : 'runs are'} waiting for you to check the result.</p>{/if}
         <p>It isn’t published. Only you see it, and apps never receive it.</p>
+      </section>
+    {/if}
+
+    {#if card}
+      <section class="card panel stat--solo" aria-labelledby="experimental">
+        <h2 id="experimental">Experimental</h2>
+        <p>
+          Reading the same records with weights instead of a rule gives <strong>{duration(card.figure.total_seconds)}</strong>,
+          {gapWords(card.gap)}.
+        </p>
+        <p>{card.credited}% of the time it was shown was credited to you. {releaseWords(card)}</p>
+        <p class="rule">{experimental.data?.notice}</p>
       </section>
     {/if}
 

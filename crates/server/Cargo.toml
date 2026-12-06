@@ -9,6 +9,9 @@ rust-version.workspace = true
 [dependencies]
 tandem-events.workspace = true
 tandem-engine.workspace = true
+tandem-features.workspace = true
+# Not in [workspace.dependencies] yet, so it is named by path to keep the shared file untouched.
+tandem-inference = { path = "../inference" }
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true

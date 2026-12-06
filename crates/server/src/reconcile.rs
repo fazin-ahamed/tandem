@@ -138,7 +138,49 @@ pub async fn recompute(
         let published = ledger.policy_id == state.config.policy.id;
         publish(tx, user, &ledger, boundary, published, &inputs).await?;
     }
+    shadow_pass(state, tx, user, &events, cutoff, boundary, &inputs).await;
     Ok(())
+}
+
+/// The owner-only weighted ledger, after the published ones and inside a savepoint.
+///
+/// A rejected row aborts a PostgreSQL transaction, so without the savepoint a shadow failure would take the
+/// published revision with it. Instead the shadow's own writes are undone and the published work stands, which is
+/// what "shadow fails open" has to mean here (13.3, acceptance M22). Nothing published reads shadow tables, so a
+/// pass that never succeeds changes no figure anyone else can see (M47).
+async fn shadow_pass(
+    state: &AppState,
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    events: &[Event],
+    cutoff: i64,
+    boundary: i64,
+    inputs: &str,
+) {
+    if sqlx::query("SAVEPOINT shadow_ledger")
+        .execute(&mut **tx)
+        .await
+        .is_err()
+    {
+        return;
+    }
+    match crate::shadow::record(state, tx, user, events, cutoff, boundary, inputs).await {
+        Ok(revision) => {
+            tracing::debug!(user = %user, revision, "shadow ledger recorded");
+            let _ = sqlx::query("RELEASE SAVEPOINT shadow_ledger")
+                .execute(&mut **tx)
+                .await;
+        }
+        Err(error) => {
+            tracing::warn!(user = %user, %error, "shadow ledger skipped, published ledger unaffected");
+            let _ = sqlx::query("ROLLBACK TO SAVEPOINT shadow_ledger")
+                .execute(&mut **tx)
+                .await;
+            let _ = sqlx::query("RELEASE SAVEPOINT shadow_ledger")
+                .execute(&mut **tx)
+                .await;
+        }
+    }
 }
 
 /// Stores a ledger as a new revision only when its result changed.

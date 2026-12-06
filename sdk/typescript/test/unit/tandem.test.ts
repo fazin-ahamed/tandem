@@ -14,6 +14,7 @@ const timeResult = (total: number | null) => ({
   from: WINDOW.from,
   to: WINDOW.to,
   total_seconds: total,
+  total_milliseconds: (total ?? 0) * 1000,
   metric_definition: 'human_productive_time_estimate',
   policy_id: 'strict-v1',
   policy_digest: 'sha256:example',
@@ -31,6 +32,7 @@ describe('reads', () => {
     assert.equal(none.total_seconds, null, 'no usable records');
     const zero = await client.projects.time(PROJECT, WINDOW);
     assert.equal(zero.total_seconds, 0, 'a real zero');
+    assert.equal(zero.total_milliseconds, 0, 'the exact figure agrees with the display one');
     assert.equal(calls[0]?.url.pathname, `/api/v1/projects/${PROJECT}/time`);
     assert.equal(calls[0]?.url.searchParams.get('from'), WINDOW.from);
     assert.equal(calls[0]?.url.searchParams.get('to'), WINDOW.to);
@@ -94,11 +96,12 @@ describe('measurements and evidence', () => {
   });
 
   it('measurements.get and evidence.summary for a measurement and for a project', async () => {
-    const evidence = { status: 'supported', reasons: [], credit: [{ code: 'typing', explanation: 'Your edits', seconds: 60 }], sources: ['vscode'] };
+    const evidence = { status: 'supported', reasons: [], total_milliseconds: 60_000, credit: [{ code: 'typing', explanation: 'Your edits', seconds: 60, milliseconds: 60_000 }], sources: ['vscode'] };
     const { fetch, calls } = scriptedFetch([json(200, { id: MEASUREMENT }), json(200, evidence), json(200, evidence)]);
     const client = new Tandem({ baseUrl: ORIGIN, accessToken: TOKEN, fetch });
     assert.equal((await client.measurements.get(MEASUREMENT)).id, MEASUREMENT);
     assert.equal((await client.evidence.summary({ measurementId: MEASUREMENT })).credit[0]?.seconds, 60);
+    assert.equal((await client.evidence.summary({ projectId: PROJECT, ...WINDOW })).total_milliseconds, 60_000);
     await client.evidence.summary({ projectId: PROJECT, from: WINDOW.from, to: WINDOW.to });
     assert.equal(calls[1]?.url.pathname, `/api/v1/measurements/${MEASUREMENT}/evidence`);
     assert.equal(calls[2]?.url.pathname, `/api/v1/projects/${PROJECT}/evidence`);
@@ -178,5 +181,16 @@ describe('client-side checks run before any request', () => {
     await client.me.get();
     assert.equal(calls[0]?.headers.get('authorization'), 'Bearer old');
     assert.equal(calls[1]?.headers.get('authorization'), 'Bearer new');
+  });
+});
+
+describe('the owner-only comparison', () => {
+  it('is not reachable from the SDK, which authenticates as a program', async () => {
+    // The experimental read is session-only, so no bearer-authorized client can call it and no type is exported for it.
+    const surface = await import('../../src/index.js');
+    assert.deepEqual(Object.keys(surface).filter((name) => /experimental|shadow/i.test(name)), []);
+    const { fetch } = scriptedFetch([]);
+    const client = new Tandem({ baseUrl: ORIGIN, accessToken: TOKEN, fetch });
+    assert.deepEqual(Object.keys(client).filter((name) => /experimental|shadow/i.test(name)), []);
   });
 });
