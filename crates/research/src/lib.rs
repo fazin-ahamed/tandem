@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 pub mod candidate;
+pub mod evaluation;
 pub mod holdout;
 pub mod registry;
 pub mod scenario;
+pub mod shadow;
 pub mod temporal;
 
 use anyhow::{Result, ensure};

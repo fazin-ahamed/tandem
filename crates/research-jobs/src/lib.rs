@@ -9,6 +9,8 @@ use tandem_engine::{ENGINE_VERSION, Policy};
 use tandem_research::{Artifact, Limits};
 use uuid::Uuid;
 
+pub mod intake;
+pub mod release;
 pub mod runner;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");

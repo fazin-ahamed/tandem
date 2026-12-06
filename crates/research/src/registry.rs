@@ -1390,6 +1390,292 @@ pub async fn submit_verification_job(
     Ok((row, inserted.rows_affected() == 1))
 }
 
+/// A measured run, before it has a verdict. The frozen tuple (candidate, baseline, dataset, policy, metric,
+/// seed) is its identity, so a rerun of the same question is one row rather than a second number.
+#[derive(Debug, Clone)]
+pub struct NewEvaluationRun {
+    pub id: Uuid,
+    pub candidate_id: Uuid,
+    pub baseline_digest: String,
+    pub dataset_manifest_id: Uuid,
+    pub policy_digest: String,
+    pub metric_definition: String,
+    pub seed: i64,
+    pub case_count: i32,
+    pub results: Value,
+    pub resource: Value,
+}
+
+impl NewEvaluationRun {
+    pub const MAX_RESULTS_BYTES: usize = 65_536;
+    pub const MAX_RESOURCE_BYTES: usize = 8_192;
+    pub const MAX_CASES: i32 = 100_000;
+
+    pub fn validate(&self) -> Result<()> {
+        check_digest("baseline_digest", &self.baseline_digest)?;
+        check_digest("policy_digest", &self.policy_digest)?;
+        ensure!(
+            self.metric_definition.len() >= 1
+                && self.metric_definition.len() <= 40
+                && self
+                    .metric_definition
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase()
+                        || b.is_ascii_digit()
+                        || matches!(b, b'.' | b'_' | b'-')),
+            "metric_definition must be 1 to 40 characters from [a-z0-9._-]"
+        );
+        ensure!(
+            (0..=Self::MAX_CASES).contains(&self.case_count),
+            "case_count must be between 0 and {}",
+            Self::MAX_CASES
+        );
+        // Aggregate scores and resource counts only: the row is not allowed to carry case-level feedback
+        // back to the proposer, and it is never allowed to carry a person.
+        ensure!(
+            self.results.is_object() && self.resource.is_object(),
+            "evaluation results and resource must be objects"
+        );
+        let results = serde_json::to_string(&self.results)?;
+        ensure!(
+            results.len() <= Self::MAX_RESULTS_BYTES,
+            "evaluation results are {} bytes, the row holds {}",
+            results.len(),
+            Self::MAX_RESULTS_BYTES
+        );
+        let resource = serde_json::to_string(&self.resource)?;
+        ensure!(
+            resource.len() <= Self::MAX_RESOURCE_BYTES,
+            "evaluation resource is {} bytes, the row holds {}",
+            resource.len(),
+            Self::MAX_RESOURCE_BYTES
+        );
+        crate::shadow::check_person_free("results", &self.results)?;
+        crate::shadow::check_person_free("resource", &self.resource)?;
+        Ok(())
+    }
+}
+
+/// Record that a measurement started. Re-submitting the same frozen question returns the row that exists.
+pub async fn insert_evaluation_run(
+    db: &PgPool,
+    run: &NewEvaluationRun,
+) -> Result<(EvaluationRun, bool)> {
+    run.validate()?;
+    let inserted = sqlx::query(
+        "INSERT INTO evaluation_runs (id, candidate_id, baseline_digest, dataset_manifest_id, policy_digest,
+                metric_definition, seed, state, results, resource, case_count)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'running',$8,$9,$10)
+         ON CONFLICT (candidate_id, baseline_digest, dataset_manifest_id, policy_digest, metric_definition, seed)
+         DO NOTHING",
+    )
+    .bind(run.id)
+    .bind(run.candidate_id)
+    .bind(&run.baseline_digest)
+    .bind(run.dataset_manifest_id)
+    .bind(&run.policy_digest)
+    .bind(&run.metric_definition)
+    .bind(run.seed)
+    .bind(&run.results)
+    .bind(&run.resource)
+    .bind(run.case_count)
+    .execute(db)
+    .await?;
+    let row = evaluation_run_for(
+        db,
+        run.candidate_id,
+        &run.baseline_digest,
+        run.dataset_manifest_id,
+        &run.policy_digest,
+        &run.metric_definition,
+        run.seed,
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("the evaluation row disappeared"))?;
+    Ok((row, inserted.rows_affected() == 1))
+}
+
+async fn evaluation_run_for(
+    db: &PgPool,
+    candidate_id: Uuid,
+    baseline_digest: &str,
+    dataset_manifest_id: Uuid,
+    policy_digest: &str,
+    metric_definition: &str,
+    seed: i64,
+) -> Result<Option<EvaluationRun>> {
+    Ok(sqlx::query_as(
+        "SELECT * FROM evaluation_runs WHERE candidate_id = $1 AND baseline_digest = $2
+            AND dataset_manifest_id = $3 AND policy_digest = $4 AND metric_definition = $5 AND seed = $6",
+    )
+    .bind(candidate_id)
+    .bind(baseline_digest)
+    .bind(dataset_manifest_id)
+    .bind(policy_digest)
+    .bind(metric_definition)
+    .bind(seed)
+    .fetch_optional(db)
+    .await?)
+}
+
+pub async fn read_evaluation_run(db: &PgPool, id: Uuid) -> Result<Option<EvaluationRun>> {
+    Ok(
+        sqlx::query_as("SELECT * FROM evaluation_runs WHERE id = $1")
+            .bind(id)
+            .fetch_optional(db)
+            .await?,
+    )
+}
+
+/// Close a run with its verdict and the signed gate report that carries it. The artifact, candidate and
+/// policy bindings come out of the registry rows rather than from the caller, so a pass signed for another
+/// candidate cannot be filed here (I29). The corpus the report names is frozen into `results` at the same
+/// moment, which is what a later reader verifies against: at close the corpus is the report's own claim,
+/// and after it the row's.
+pub async fn finish_evaluation_run(
+    db: &PgPool,
+    id: Uuid,
+    state: &str,
+    signed: &tandem_manifest::Signed,
+    store: &tandem_manifest::TrustStore,
+    at_ms: i64,
+    ci: Option<(f64, f64)>,
+) -> Result<Option<EvaluationRun>> {
+    ensure!(
+        matches!(
+            state,
+            "passed" | "failed" | "inconclusive" | "cancelled" | "invalid_dataset"
+        ),
+        "unknown evaluation state {state}"
+    );
+    let run = read_evaluation_run(db, id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("no evaluation run with that id"))?;
+    if let Some((low, high)) = ci {
+        ensure!(low <= high, "the confidence interval is inverted");
+    }
+    if state == "cancelled" || state == "invalid_dataset" {
+        return Ok(sqlx::query_as(
+            "UPDATE evaluation_runs SET state = $2, finished_at = clock_timestamp()
+             WHERE id = $1 AND state = 'running' RETURNING *",
+        )
+        .bind(id)
+        .bind(state)
+        .fetch_optional(db)
+        .await?);
+    }
+    let candidate = read_candidate(db, run.candidate_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("the evaluation row points at no candidate"))?;
+    let report = crate::evaluation::GateReport::verify(
+        signed,
+        store,
+        at_ms,
+        &crate::evaluation::Bindings {
+            artifact_digest: candidate.artifact_digest.clone(),
+            policy_digest: run.policy_digest.clone(),
+            candidate_digest: candidate.config_digest.clone(),
+            corpus_digest: signed.body["corpus_digest"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned(),
+        },
+    )?;
+    check_digest("corpus_digest", &report.corpus_digest)?;
+    ensure!(
+        report.cases as i32 == run.case_count,
+        "the gate report scored {} cases and the row froze {}",
+        report.cases,
+        run.case_count
+    );
+    ensure!(
+        report.seed as i64 == run.seed,
+        "the gate report was run on seed {} and the row is frozen at {}",
+        report.seed,
+        run.seed
+    );
+    ensure!(
+        report.baseline_digest == run.baseline_digest,
+        "the gate report ran against a different baseline than the row froze"
+    );
+    ensure!(
+        report.policy_digest == run.policy_digest
+            && report.candidate_digest == candidate.config_digest,
+        "the gate report was made under different inputs than this row"
+    );
+    let claim_is_verdict = match state {
+        "passed" => report.claim == crate::evaluation::Claim::Improvement,
+        "failed" => report.claim == crate::evaluation::Claim::Regression,
+        _ => matches!(
+            report.claim,
+            crate::evaluation::Claim::Inconclusive | crate::evaluation::Claim::NoDifference
+        ),
+    };
+    ensure!(
+        claim_is_verdict,
+        "a run closing as {state} cannot carry a gate report claiming {:?}",
+        report.claim
+    );
+    Ok(sqlx::query_as(
+        "UPDATE evaluation_runs SET state = $2, finished_at = clock_timestamp(), report = $3,
+                report_digest = $4, signature = $5, ci_low = $6, ci_high = $7,
+                results = results || jsonb_build_object('corpus_digest', $8::text)
+         WHERE id = $1 AND state = 'running' RETURNING *",
+    )
+    .bind(id)
+    .bind(state)
+    .bind(&signed.body)
+    .bind(report.digest()?)
+    .bind(envelope(signed)?)
+    .bind(ci.map(|c| c.0))
+    .bind(ci.map(|c| c.1))
+    .bind(&report.corpus_digest)
+    .fetch_optional(db)
+    .await?)
+}
+
+impl EvaluationRun {
+    /// The verdict and the gate report behind it, re-verified from the row rather than from what a caller
+    /// says. The artifact, candidate and policy bindings come out of the registry; the corpus digest is the
+    /// one frozen into the row when the run closed.
+    pub async fn verified(
+        &self,
+        db: &PgPool,
+        store: &tandem_manifest::TrustStore,
+        at_ms: i64,
+    ) -> Result<crate::evaluation::GateReport> {
+        let signature = self
+            .signature
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("the evaluation row carries no signature"))?;
+        let corpus_digest = self
+            .results
+            .get("corpus_digest")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("the evaluation row never froze its corpus digest"))?;
+        let candidate = read_candidate(db, self.candidate_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("the evaluation row points at no candidate"))?;
+        let signed: tandem_manifest::Signed = serde_json::from_value(signature.0.clone())?;
+        let report = crate::evaluation::GateReport::verify(
+            &signed,
+            store,
+            at_ms,
+            &crate::evaluation::Bindings {
+                artifact_digest: candidate.artifact_digest,
+                policy_digest: self.policy_digest.clone(),
+                candidate_digest: candidate.config_digest,
+                corpus_digest: corpus_digest.to_owned(),
+            },
+        )?;
+        ensure!(
+            report.digest()? == self.report_digest.as_deref().unwrap_or(""),
+            "the stored report is not the report the row digests to"
+        );
+        Ok(report)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

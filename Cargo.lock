@@ -3127,6 +3127,7 @@ dependencies = [
  "sha2 0.10.9",
  "sqlx",
  "tandem-engine",
+ "tandem-manifest",
  "tandem-research",
  "tempfile",
  "tokio",

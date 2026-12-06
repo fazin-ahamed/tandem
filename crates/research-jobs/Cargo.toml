@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 tandem-research = { path = "../research" }
+tandem-manifest.workspace = true
 tandem-engine.workspace = true
 anyhow.workspace = true
 clap.workspace = true

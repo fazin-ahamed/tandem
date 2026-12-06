@@ -8,7 +8,9 @@ use std::{fs::File, io::Read, path::Path, process::Stdio, time::Duration};
 use tandem_research::Artifact;
 use tokio::process::Command;
 
-const MAX_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
+/// The most a single artifact may hold. `intake::Budget` reads the same number, so the listing check and the
+/// reader cannot disagree about what is too big.
+pub const MAX_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 pub fn binary_digest(path: &Path) -> Result<String> {
     let mut file = File::open(path)?;
