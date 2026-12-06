@@ -1,0 +1,20 @@
+{
+  "conversation_id": "cr-conversation-1",
+  "cwd": "__PROJECT__",
+  "cursor_version": "1.7.2",
+  "edits": [
+    {
+      "new_string": "let new_name = \"PROMPT-SECRET-CURSOR-2\"; // __EDIT_SECRET__",
+      "old_string": "let old_name = \"PROMPT-SECRET-CURSOR\";"
+    }
+  ],
+  "file_path": "__PROJECT__/lib.rs",
+  "generation_id": "cr-generation-1",
+  "hook_event_name": "afterFileEdit",
+  "model": "claude-opus-4-7-thinking-max",
+  "model_id": "claude-opus-4-7",
+  "session_id": "cr-conversation-1",
+  "transcript_path": "__HOME__/.cursor/projects/app/transcripts/cr-conversation-1.json",
+  "user_email": "__USER_EMAIL__",
+  "workspace_roots": ["__PROJECT__"]
+}

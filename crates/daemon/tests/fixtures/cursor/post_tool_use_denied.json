@@ -1,0 +1,20 @@
+{
+  "conversation_id": "cr-conversation-1",
+  "cwd": "__PROJECT__",
+  "cursor_version": "1.7.2",
+  "duration": 200,
+  "error_message": "The user denied this action __FAIL_SECRET__",
+  "failure_type": "permission_denied",
+  "generation_id": "cr-generation-1",
+  "hook_event_name": "postToolUseFailure",
+  "is_interrupt": false,
+  "model": "claude-opus-4-7-thinking-max",
+  "model_id": "claude-opus-4-7",
+  "session_id": "cr-conversation-1",
+  "tool_input": { "command": "rm -rf target __TEST_SECRET__" },
+  "tool_name": "Shell",
+  "tool_use_id": "cr-call-4",
+  "transcript_path": "__HOME__/.cursor/projects/app/transcripts/cr-conversation-1.json",
+  "user_email": "__USER_EMAIL__",
+  "workspace_roots": ["__PROJECT__"]
+}

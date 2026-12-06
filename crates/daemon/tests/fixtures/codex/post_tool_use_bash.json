@@ -1,0 +1,21 @@
+{
+  "cwd": "__PROJECT__",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-5.3-codex",
+  "permission_mode": "default",
+  "session_id": "cx-session-1",
+  "tool_input": {
+    "command": "cargo test -p cargo-core __TEST_SECRET__ -- --nocapture",
+    "workdir": "__PROJECT__"
+  },
+  "tool_name": "Bash",
+  "tool_response": {
+    "stdout": "__TEST_SECRET__ 12 passed; 0 failed",
+    "success": true
+  },
+  "tool_target_is_remote": false,
+  "tool_use_id": "cx-call-1",
+  "transcript_path": "__PROJECT__/.codex/sessions/cx-session-1.jsonl",
+  "turn_id": "cx-turn-1",
+  "workspace_cwd": "__PROJECT__"
+}

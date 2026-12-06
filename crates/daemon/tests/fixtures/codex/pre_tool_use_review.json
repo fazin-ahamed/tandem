@@ -1,0 +1,15 @@
+{
+  "cwd": "__PROJECT__",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5.3-codex",
+  "permission_mode": "default",
+  "review_only": true,
+  "session_id": "cx-session-1",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Update File: lib.rs\n@@\n-let old_name = \"PROMPT-SECRET-CODEX\";\n+let new_name = \"PROMPT-SECRET-CODEX-2\";\n*** End Patch"
+  },
+  "tool_name": "apply_patch",
+  "tool_use_id": "cx-call-9",
+  "transcript_path": "__PROJECT__/.codex/sessions/cx-session-1.jsonl",
+  "turn_id": "cx-turn-1"
+}
