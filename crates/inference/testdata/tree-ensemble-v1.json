@@ -1,0 +1,31 @@
+{
+  "schema": "tandem.tree-ensemble.v1",
+  "feature_schema_version": 1,
+  "features": ["human_edit_count", "human_active_ms", "agent_run_active", "focus_project_ms"],
+  "classes": ["eligible_human", "routine"],
+  "missing_default": [0.0, 0.0, 0.0, 0.0],
+  "base": [0.1, -0.1],
+  "trees": [
+    {
+      "kind": "oblivious",
+      "splits": [
+        { "feature": 0, "threshold": 0.5 },
+        { "feature": 2, "threshold": 0.5 }
+      ],
+      "leaves": [
+        [0.0, 0.0],
+        [-0.5, 0.5],
+        [1.0, -1.0],
+        [0.4, -0.4]
+      ]
+    },
+    {
+      "kind": "binary",
+      "nodes": [
+        { "feature": 1, "threshold": 30000.0, "left": 1, "right": 2 },
+        { "leaf": [-0.2, 0.2] },
+        { "leaf": [0.3, -0.3] }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+[package]
+name = "tandem-inference"
+description = "Frozen, deterministic inference for Tandem: content-addressed releases, validated estimators, calibration and a masked HSMM. No database, no network, no signing."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rand_chacha = { version = "0.9", default-features = false, features = ["std"] }
+rand_core = { version = "0.9", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tandem-events.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+proptest = "1"
