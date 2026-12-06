@@ -8,6 +8,9 @@ use tandem_events::{Envelope, Event};
 use uuid::Uuid;
 
 pub const MAX_EVENTS: usize = 64;
+/// What every generated envelope claims as its source. Production intake refuses this namespace, which is
+/// the point: a simulated hour must not be able to enter a member's ledger (M62, I16).
+pub const GENERATED_SOURCE: &str = "fixture";
 const START: i64 = 1_795_903_200_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,7 +103,7 @@ pub fn generate(seed: u64, family: Family, control: bool) -> Scenario {
     let project = random.uuid();
     let mut human = json!({
         "schema_version": 1, "event_id": event_id, "device_id": device, "boot_id": boot,
-        "source_id": "fixture", "source_version": "1", "sequence": 1,
+        "source_id": GENERATED_SOURCE, "source_version": "1", "sequence": 1,
         "event_type": "human.activity.span", "actor": "human", "actor_basis": "observed_interaction",
         "project_id": project, "project_basis": "explicit_mapping", "occurred_at_ms": at,
         "duration_ms": duration, "payload": {"surface": "editor", "activity": "edit"}
@@ -305,6 +308,27 @@ mod tests {
         assert_eq!(random.next(), 0xe220a8397b1dcdaf);
         assert_eq!(random.next(), 0x6e789e6aa1b965f4);
         assert_eq!(random.next(), 0x06c45d188009454f);
+    }
+
+    #[test]
+    fn what_the_generator_stamps_is_what_intake_refuses() {
+        // The two halves of M62 have to name the same thing: the simulator marks every generated envelope, and
+        // the reserved vocabulary is what the production ingest path turns away.
+        assert_eq!(
+            tandem_events::generated_source(GENERATED_SOURCE),
+            Some("fixture")
+        );
+        for family in FAMILIES {
+            let scenario = generate(7, family, false);
+            assert!(
+                scenario
+                    .observations
+                    .events
+                    .iter()
+                    .all(|e| e.source_id.as_str() == GENERATED_SOURCE),
+                "{family:?}"
+            );
+        }
     }
 
     #[test]

@@ -311,3 +311,63 @@ async fn event_retention_and_account_deletion_remove_receipts(db: PgPool) {
         .unwrap();
     assert_eq!(remaining, 0);
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_generated_source_id_never_becomes_a_measured_hour(db: PgPool) {
+    // M62, I16: the research simulator stamps `fixture` on the traces it generates. The generator's own
+    // envelopes stay parseable, so the wall has to be the intake path itself.
+    let h = Harness::new(db.clone());
+    let member = h.sign_in("generated-source").await;
+    let (device, id) = h.pair(&member).await;
+    let project = h.project(&device, "app").await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let mut batch = Vec::new();
+    for reserved in [
+        "fixture",
+        "synthetic",
+        "simulator",
+        "generator",
+        "fixture.slow_hardware",
+    ] {
+        let mut event = events.typing(recent(5), M, project);
+        event["source_id"] = json!(reserved);
+        batch.push(event);
+    }
+    // A source that only sounds like a reserved one is still an ordinary adapter.
+    let mut ordinary = events.typing(recent(4), M, project);
+    ordinary["source_id"] = json!("fixtures");
+    batch.push(ordinary);
+    let reply = h
+        .post("/api/v1/events/batch", &device, json!({"events": batch}))
+        .await;
+    assert_eq!(reply.status, 202, "{}", reply.body);
+    let results = reply.body["results"].as_array().unwrap();
+    assert_eq!(
+        statuses(&reply),
+        [
+            "rejected", "rejected", "rejected", "rejected", "rejected", "accepted"
+        ],
+        "{results:?}"
+    );
+    for result in results.iter().take(5) {
+        assert_eq!(
+            result["reason"].as_str().unwrap(),
+            "the source id is reserved for research generation",
+            "{result:?}"
+        );
+    }
+    let stored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM events WHERE source_id <> 'fixtures'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(stored, 0, "a refused event leaves nothing behind");
+    let kept: Vec<String> = sqlx::query_scalar("SELECT source_id FROM events")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(kept, ["fixtures"]);
+}

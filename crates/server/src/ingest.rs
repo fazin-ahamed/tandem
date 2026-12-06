@@ -181,6 +181,9 @@ pub async fn batch(
         let env = &event.envelope;
         let problem = if env.device_id != device {
             Some("the device ID doesn't match this key")
+        } else if tandem_events::generated_source(env.source_id.as_str()).is_some() {
+            // A trace from a generator namespace is research evidence, not a measured hour (M62, I16).
+            Some("the source id is reserved for research generation")
         } else if env.project_id.is_some_and(|p| !owned.contains(&p)) {
             Some("unknown project")
         } else if env.occurred_at_ms > now + tolerance {

@@ -17,6 +17,23 @@ pub const SCHEMA_VERSION: u32 = 1;
 const MAX_TIME_MS: i64 = 4_102_444_800_000;
 const DAY_MS: u64 = 86_400_000;
 
+/// Source namespaces that belong to research generation. `scenario::generate` stamps `fixture`, and a holdout
+/// corpus may name a generator family under the same namespaces. A trace a program made is evidence about a
+/// candidate, never a member's measured time, so production intake refuses it rather than letting a generated
+/// hour reach a ledger or a leaderboard (M62, I16). `Event::check` does not enforce it: the research simulator
+/// generates these envelopes and measures candidates against them, so the wall belongs to the ingest path.
+pub const GENERATED_SOURCES: &[&str] = &["fixture", "synthetic", "simulator", "generator"];
+
+/// The reserved namespace a source id sits in. `fixture` and `fixture.slow_hardware` match; `fixtures` and
+/// `prefixture` do not, so an ordinary adapter that happens to contain the word keeps working.
+pub fn generated_source(source_id: &str) -> Option<&'static str> {
+    GENERATED_SOURCES.iter().copied().find(|name| {
+        source_id
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.is_empty() || matches!(rest.as_bytes()[0], b'-' | b'_' | b'.'))
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Actor {
@@ -193,6 +210,43 @@ mod tests {
             json!({"turn_id": "t1", "prompt": "fix my bank app"}),
         );
         assert_eq!(Event::parse(&prompt), Err(Rejected::Payload));
+    }
+
+    #[test]
+    fn a_generated_source_namespace_is_recognized_exactly() {
+        for reserved in [
+            "fixture",
+            "synthetic",
+            "simulator",
+            "generator",
+            "fixture.slow_hardware",
+            "synthetic-2",
+        ] {
+            assert!(
+                generated_source(reserved).is_some(),
+                "{reserved} is a generator namespace"
+            );
+        }
+        // A name that only sounds like one of them is still an ordinary adapter.
+        for allowed in [
+            "fixtures",
+            "synthetical",
+            "generatorx",
+            "vscode",
+            "my.simulatorx",
+        ] {
+            assert_eq!(generated_source(allowed), None, "{allowed} is not reserved");
+        }
+        assert_eq!(generated_source("fixture"), Some("fixture"));
+        assert_eq!(generated_source("fixture.quiet_reading"), Some("fixture"));
+        // The envelopes themselves stay parseable: research measures candidates against exactly these.
+        let mut event = sample(
+            "editor.heartbeat",
+            "unknown",
+            json!({"language": "Rust", "write": true}),
+        );
+        event["source_id"] = json!("fixture");
+        assert!(Event::parse(&event).is_ok());
     }
 
     #[test]
