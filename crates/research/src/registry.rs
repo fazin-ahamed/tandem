@@ -32,6 +32,32 @@ pub fn check_digest(field: &str, value: &str) -> Result<()> {
     digest_shape(field, hex)
 }
 
+impl Candidate {
+    /// The class the controller derived, or none until it did.
+    pub fn derived(&self) -> Option<crate::candidate::EffectClass> {
+        self.derived_class.as_deref().and_then(|c| match c {
+            "C0" => Some(crate::candidate::EffectClass::C0),
+            "C1" => Some(crate::candidate::EffectClass::C1),
+            "C2" => Some(crate::candidate::EffectClass::C2),
+            "C3" => Some(crate::candidate::EffectClass::C3),
+            _ => None,
+        })
+    }
+
+    /// Why this row may not reach the release pointer, if it may not. The table holds the same rule as
+    /// a CHECK, so this is only the controller saying why before it hits the wall.
+    pub fn blocked(&self) -> Option<&'static str> {
+        if self.generated_by == "mutation_control" {
+            return Some("a mutation control is never promotable");
+        }
+        match self.derived() {
+            None => Some("no effect class has been derived for this candidate"),
+            Some(crate::candidate::EffectClass::C3) => Some("C3 is outside research authority"),
+            Some(_) => None,
+        }
+    }
+}
+
 /// A candidate version: the artifact bytes, the configuration that produced it, and what it claims to be.
 #[derive(Debug, Clone, serde::Deserialize, sqlx::FromRow)]
 pub struct Candidate {
@@ -725,6 +751,34 @@ pub struct NewCandidate {
 }
 
 impl NewCandidate {
+    /// A rule candidate out of the DSL validator. The config, its digest and the capability list all
+    /// come from the validated type, so nothing can register a config it did not pass, and the
+    /// self-label is the ceiling the configuration implies rather than a claim.
+    pub fn from_rules(
+        config: &crate::candidate::Config,
+        artifact_digest: &str,
+        generated_by: &str,
+        policy_id: &str,
+    ) -> Result<Self> {
+        Ok(Self {
+            id: Uuid::new_v4(),
+            artifact_digest: artifact_digest.to_owned(),
+            config_digest: config.digest()?,
+            parent_id: None,
+            generated_by: generated_by.to_owned(),
+            declared_class: config.ceiling().as_str().to_owned(),
+            config: config.to_json()?,
+            capabilities: config
+                .capabilities
+                .iter()
+                .map(|c| c.as_str().to_owned())
+                .collect(),
+            research_cycle_id: None,
+            policy_id: policy_id.to_owned(),
+            engine_version: tandem_engine::ENGINE_VERSION.to_owned(),
+        })
+    }
+
     pub fn validate(&self) -> Result<()> {
         check_digest("artifact_digest", &self.artifact_digest)?;
         check_digest("config_digest", &self.config_digest)?;
@@ -759,6 +813,26 @@ impl NewCandidate {
         );
         Ok(())
     }
+}
+
+/// Write the controller's verdict on a candidate row: the class it derived from the configuration and
+/// the measured output diff, and the state the row moves to. `declared_class` is left alone, so a wrong
+/// self-label stays visible next to the correct one.
+pub async fn classify_candidate(
+    db: &PgPool,
+    id: Uuid,
+    derived: crate::candidate::EffectClass,
+    state: CandidateState,
+) -> Result<Option<Candidate>> {
+    Ok(sqlx::query_as(
+        "UPDATE candidate_versions SET derived_class = $2, state = $3, updated_at = clock_timestamp()
+         WHERE id = $1 RETURNING *",
+    )
+    .bind(id)
+    .bind(derived.as_str())
+    .bind(state.as_str())
+    .fetch_optional(db)
+    .await?)
 }
 
 /// Submit a candidate. The artifact digest is its identity, so a second submission of the same bytes is one row.

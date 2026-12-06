@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+pub mod candidate;
 pub mod holdout;
 pub mod registry;
 pub mod scenario;
@@ -143,7 +144,7 @@ impl Limits {
     }
 }
 
-struct Budget {
+pub(crate) struct Budget {
     used: u32,
     limit: u32,
 }
@@ -283,6 +284,10 @@ pub struct Report {
     pub cases: Vec<CaseResult>,
     pub development_candidates: Vec<CandidateResult>,
     pub diagnostic_improvement: Option<DiagnosticRule>,
+    /// The bounded rule-parameter search. Additive: an artifact written before it existed still loads,
+    /// and a search that never finished is absent rather than empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_search: Option<candidate::SweepReport>,
 }
 
 pub fn run(seed: u64, limits: Limits) -> Result<Report> {
@@ -371,6 +376,24 @@ pub fn run(seed: u64, limits: Limits) -> Result<Report> {
             }
         }
     }
+    let mut search = None;
+    if cases.len() == limits.pairs as usize * 2 {
+        let observations: Vec<_> = cases
+            .iter()
+            .map(|case| case.scenario.observations.clone())
+            .collect();
+        let expected: Vec<_> = cases
+            .iter()
+            .map(|case| case.scenario.reference.conflicting_identities)
+            .collect();
+        let report = candidate::sweep(&observations, &expected, &mut budget)?;
+        // An unfinished search is recorded on the search itself. It does not overwrite a failure the
+        // cases already found, which is the more important fact.
+        if !report.completed && completion == Completion::NoFailureFound {
+            completion = Completion::BudgetExhausted;
+        }
+        search = Some(report);
+    }
     let improvement = candidates.first().and_then(|baseline| {
         candidates
             .iter()
@@ -396,6 +419,7 @@ pub fn run(seed: u64, limits: Limits) -> Result<Report> {
         cases,
         development_candidates: candidates,
         diagnostic_improvement: improvement,
+        candidate_search: search,
     })
 }
 
