@@ -8,6 +8,7 @@ pub mod auth;
 pub mod breakdown;
 pub mod compat;
 pub mod error;
+pub mod evidence_requests;
 pub mod gcs;
 pub mod hackclub;
 pub mod ingest;
@@ -172,6 +173,10 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(time::list_measurements, time::create_measurement))
         .routes(routes!(time::get_measurement))
         .routes(routes!(time::measurement_evidence))
+        .routes(routes!(evidence_requests::create))
+        .routes(routes!(evidence_requests::result))
+        .routes(routes!(evidence_requests::list))
+        .routes(routes!(evidence_requests::decide))
         .routes(routes!(breakdown::breakdown))
         .routes(routes!(access_log::access_log))
         .routes(routes!(integrations::integrations))

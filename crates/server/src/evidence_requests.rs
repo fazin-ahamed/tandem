@@ -1,0 +1,778 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Auditor evidence requests (PRD §14.3, addendum §5.3 and §8.1). A program reads one number and a status by
+//! default. When it wants more, it asks about a pin it made itself, and the intervals it is shown are chosen by the
+//! server from a seed drawn after that pin existed. The commitment to the seed is published when the request is
+//! made and the seed itself only comes with the result, so a program cannot pick which stretch of time it is shown
+//! and can still prove later that the sample was not swapped.
+//!
+//! What is beyond a summary (every interval, which devices reported, the ledger's findings) needs the member to
+//! approve the request, and an approval runs out. Every read is logged, and a revoked grant or an expired pin stops
+//! the read even when it began before the revocation.
+
+use crate::AppState;
+use crate::auth::Caller;
+use crate::error::{Problem, Result};
+use crate::time::{self, Interval};
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::Row;
+use sqlx::{Postgres, Transaction};
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+use tandem_engine::{Finding, Reason, Span};
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+/// How many intervals the random part of a sample holds.
+const SAMPLE: usize = 12;
+/// How many intervals are read for the reason they look unlike the rest.
+const RISK: usize = 3;
+/// How long an approval lasts unless the member picks another window.
+const APPROVAL_DAYS: i64 = 7;
+const MAX_DAYS: i64 = 30;
+/// Requests one program may hold open on one pin.
+const MAX_PER_PIN: i64 = 20;
+
+const PURPOSES: &[&str] = &["verification", "dispute", "audit"];
+const EXTRA: &[&str] = &["devices", "findings", "intervals"];
+
+/// Said with every result, because it is true of every sample.
+const NOTE: &str = "A sample shows only the intervals it holds. Sampling can miss problems and says nothing about \
+the intervals left out. A risk-selected interval was picked for looking unlike the rest, which is a reason to read \
+it, not a finding about you.";
+
+/// The reason codes that mean weaker evidence, so these intervals are read even when chance does not pick them.
+const RISK_REASONS: &[&str] = &[
+    "LEGACY_HEARTBEAT",
+    "TWO_SIDED_BRIDGE",
+    "BOUNDED_READ",
+    "UNKNOWN_ACTOR",
+    "MISSING_FOCUS",
+    "CLOCK_CONFLICT",
+    "CONFLICTING_EVENT_PAYLOAD",
+];
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewRequest {
+    /// The program's own key, 1 to 200 characters. The same key for the same app and pin gives back the request
+    /// that was made first instead of making a second one.
+    pub request_key: String,
+    /// Why the program is asking: `verification`, `dispute` or `audit`.
+    pub purpose: String,
+    /// What is asked for beyond the summary and the representative sample: `intervals`, `devices` or `findings`.
+    /// Each needs the owner's approval. A request that asks for none is answered as it arrives.
+    #[serde(default)]
+    pub extra: Vec<String>,
+}
+
+/// The default answer: one number and its status, exactly as pinned.
+#[derive(Serialize, ToSchema, Clone)]
+pub struct Summary {
+    pub total_seconds: Option<i64>,
+    /// `supported`, `limited`, `inconsistent` or `unavailable`.
+    pub status: String,
+    pub revision: String,
+    pub policy_id: String,
+    pub from: String,
+    pub to: String,
+    pub as_of: String,
+    /// A newer revision of the ledger exists. The pinned figure never changes.
+    pub superseded: bool,
+}
+
+/// One sampled interval, and why it is in the sample.
+#[derive(Serialize, ToSchema, Clone)]
+pub struct Sampled {
+    #[serde(flatten)]
+    pub interval: Interval,
+    /// `random`, drawn by the seed, or `risk`, picked for what it looks like.
+    pub selection: String,
+    /// What the reason code means, in one sentence.
+    pub explanation: String,
+}
+
+#[derive(Serialize, ToSchema, Clone)]
+pub struct Coverage {
+    pub intervals_total: usize,
+    /// The intervals handed over, of both kinds.
+    pub intervals_sampled: usize,
+    pub random: usize,
+    pub risk: usize,
+    /// The pinned range's own figure, in seconds.
+    pub seconds_total: i64,
+    pub seconds_sampled: i64,
+}
+
+#[derive(Serialize, ToSchema, Clone)]
+pub struct DeviceActivity {
+    pub device_id: Uuid,
+    /// Which sources reported from it. Never what they reported.
+    pub sources: Vec<String>,
+    pub events: i64,
+}
+
+#[derive(Serialize, ToSchema, Clone)]
+pub struct FindingView {
+    pub reason: String,
+    pub explanation: String,
+    /// RFC 3339, when the finding covers a stretch of time.
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub count: u32,
+}
+
+/// The evidence that needs the owner's approval. Each part is present only when it was asked for and approved.
+#[derive(Serialize, ToSchema, Clone, Default)]
+pub struct Details {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intervals: Option<Vec<Interval>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub devices: Option<Vec<DeviceActivity>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub findings: Option<Vec<FindingView>>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Request {
+    pub id: Uuid,
+    pub measurement_id: Uuid,
+    pub project_id: Uuid,
+    pub request_key: String,
+    pub purpose: String,
+    /// What still needs approval. Empty means the request was answered as it arrived.
+    pub extra: Vec<String>,
+    /// `ready`, `awaiting_owner`, `denied` or `expired`.
+    pub status: String,
+    pub created_at: String,
+    /// hex sha256(seed), published at request time. The seed itself comes with the result.
+    pub seed_commitment: String,
+    pub summary: Summary,
+    pub note: String,
+    /// The app's name. Only the owner's list and the owner's decision reply carry it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<String>,
+    /// Until when the extra evidence may be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approved_until: Option<String>,
+    /// hex of the seed. Revealed with the result, and it hashes to `seed_commitment`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample: Option<Vec<Sampled>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<Coverage>,
+    /// The pinned revision's evidence summary, in the shape `GET /api/v1/measurements/{id}/evidence` returns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<time::Evidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RequestPage {
+    pub requests: Vec<Request>,
+    pub next: Option<Uuid>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct Page {
+    /// The `next` of the previous page. Leave out for the newest requests.
+    pub before: Option<Uuid>,
+    /// 1 to 100. Defaults to 50.
+    pub limit: Option<i64>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Decision {
+    /// `approve` or `deny`.
+    pub decision: String,
+    /// How long an approval lasts, 1 to 30 days. Defaults to 7. A denial ignores it.
+    #[serde(default)]
+    pub days: Option<i64>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn iso(at: DateTime<Utc>) -> String {
+    at.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+/// splitmix64, so one seed and one revision always give one sample.
+fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Where interval `index` lands in the order this seed draws. The lowest ranks are sampled.
+fn rank(seed: &[u8], index: usize) -> u64 {
+    let start: [u8; 8] = seed[..8].try_into().expect("a seed holds 32 bytes");
+    mix(u64::from_le_bytes(start)
+        .wrapping_add((index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)))
+}
+
+fn status_of(
+    decision: Option<&str>,
+    until: Option<DateTime<Utc>>,
+    extra: &[String],
+) -> &'static str {
+    match decision {
+        Some("denied") => "denied",
+        Some("approved") => match until {
+            Some(until) if until > Utc::now() => "ready",
+            _ => "expired",
+        },
+        _ if extra.is_empty() => "ready",
+        _ => "awaiting_owner",
+    }
+}
+
+fn summary_of(response: &Value, superseded: bool) -> Result<Summary> {
+    let result: time::TimeResult = serde_json::from_value(response.clone()).map_err(|error| {
+        tracing::error!(%error, "stored pin unreadable");
+        Problem::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+            "Try again shortly.",
+        )
+    })?;
+    Ok(Summary {
+        total_seconds: result.total_seconds,
+        status: result.status,
+        revision: result.revision,
+        policy_id: result.policy_id,
+        from: result.from,
+        to: result.to,
+        as_of: result.as_of,
+        superseded,
+    })
+}
+
+/// The lowest ranks the seed draws.
+fn random_sample(seed: &[u8], len: usize) -> BTreeSet<usize> {
+    let mut order: Vec<(u64, usize)> = (0..len).map(|i| (rank(seed, i), i)).collect();
+    order.sort_unstable();
+    order.truncate(SAMPLE.min(len));
+    order.into_iter().map(|(_, i)| i).collect()
+}
+
+fn overlaps(finding: &FindingView, interval: &Interval) -> bool {
+    let (Some(start), Some(end)) = (finding.start.as_ref(), finding.end.as_ref()) else {
+        return false;
+    };
+    let (Ok(start), Ok(end)) = (start.parse::<DateTime<Utc>>(), end.parse::<DateTime<Utc>>())
+    else {
+        return false;
+    };
+    let (Ok(a), Ok(b)) = (
+        interval.start.parse::<DateTime<Utc>>(),
+        interval.end.parse::<DateTime<Utc>>(),
+    ) else {
+        return false;
+    };
+    a.timestamp_millis() < end.timestamp_millis() && b.timestamp_millis() > start.timestamp_millis()
+}
+
+/// The intervals that look least like the rest: ones the pinned revision found a reason to question, or, when it
+/// found none, the longest one. A reason to read them, not a verdict about anybody.
+fn risk_sample(intervals: &[Interval], findings: &[FindingView]) -> BTreeSet<usize> {
+    let questioned = |i: &Interval| {
+        RISK_REASONS.contains(&i.reason.as_str()) || findings.iter().any(|f| overlaps(f, i))
+    };
+    let mut picked: Vec<usize> = intervals
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| questioned(i))
+        .map(|(i, _)| i)
+        .collect();
+    if picked.is_empty() {
+        // Nothing to single out, so the stretch that carries the most credit is read.
+        picked = intervals
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, i)| (i.seconds, Reverse(i.project_id)))
+            .into_iter()
+            .map(|(i, _)| i)
+            .collect();
+    }
+    picked.sort_unstable();
+    picked.truncate(RISK);
+    picked.into_iter().collect()
+}
+
+fn explanation(reason: &str) -> String {
+    serde_json::from_value::<Reason>(Value::String(reason.to_owned()))
+        .map(|r| r.explain().to_owned())
+        .unwrap_or_default()
+}
+
+/// Records that a program read evidence, in the transaction that hands it over.
+async fn log_read(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    grant: Uuid,
+    action: &str,
+    project: Uuid,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO access_log (user_id, grant_id, app_name, action, project_id)
+         SELECT $1, $2, a.name, $3, $4 FROM grants g JOIN oauth_apps a ON a.id = g.app_id WHERE g.id = $2",
+    )
+    .bind(user)
+    .bind(grant)
+    .bind(action)
+    .bind(project)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// The request, its grant and its pin, shared-locked until `tx` ends. A revocation or an expiry committed before
+/// the lock is taken stops the read; one attempted after it waits for the read to finish and be logged.
+async fn locked(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    grant: Option<Uuid>,
+    app_read: bool,
+) -> Result<sqlx::postgres::PgRow> {
+    Ok(sqlx::query(
+        "SELECT r.id, r.user_id, r.measurement_id, r.project_id, r.request_key, r.purpose, r.extra, r.seed,
+                r.seed_commitment, r.decision, r.decided_at, r.approved_until, r.created_at,
+                m.response, m.policy_id, m.revision, m.from_ms, m.to_ms,
+                coalesce(a.name, 'an app') AS app_name,
+                coalesce(m.revision < (SELECT revision FROM current_ledgers c
+                    WHERE c.user_id = m.user_id AND c.policy_id = m.policy_id), false) AS superseded
+         FROM evidence_requests r
+         JOIN grants g ON g.id = r.grant_id AND g.revoked_at IS NULL
+         JOIN measurements m ON m.id = r.measurement_id AND m.expires_at > now()
+         LEFT JOIN oauth_apps a ON a.id = g.app_id
+         WHERE r.id = $1 AND ($2::uuid IS NULL OR r.grant_id = $2)
+           AND ($3::boolean IS NOT TRUE OR g.project_ids IS NULL OR r.project_id = ANY (g.project_ids))
+         FOR SHARE OF r, g, m",
+    )
+    .bind(id)
+    .bind(grant)
+    .bind(app_read)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(Problem::not_found)?)
+}
+
+/// What the program is told before the result is on the wire: the commitment, and one number.
+fn view(row: &sqlx::postgres::PgRow, for_owner: bool) -> Result<Request> {
+    let extra: Vec<String> = row.get("extra");
+    let decision: Option<String> = row.get("decision");
+    let until: Option<DateTime<Utc>> = row.get("approved_until");
+    let commitment: Vec<u8> = row.get("seed_commitment");
+    let response: Value = row.get("response");
+    Ok(Request {
+        status: status_of(decision.as_deref(), until, &extra).to_owned(),
+        id: row.get("id"),
+        measurement_id: row.get("measurement_id"),
+        project_id: row.get("project_id"),
+        request_key: row.get("request_key"),
+        purpose: row.get("purpose"),
+        extra,
+        created_at: iso(row.get::<DateTime<Utc>, _>("created_at")),
+        seed_commitment: hex(&commitment),
+        summary: summary_of(
+            &response,
+            row.try_get::<Option<bool>, _>("superseded")
+                .ok()
+                .flatten()
+                .unwrap_or(false),
+        )?,
+        note: NOTE.to_owned(),
+        app_name: for_owner.then(|| row.get::<String, _>("app_name")),
+        decision,
+        decided_at: row.get::<Option<DateTime<Utc>>, _>("decided_at").map(iso),
+        approved_until: until.map(iso),
+        seed: None,
+        sample: None,
+        coverage: None,
+        evidence: None,
+        details: None,
+    })
+}
+
+/// The program asks for targeted evidence on one of its own pins: that project, that range, no wider.
+#[utoipa::path(post, path = "/api/v1/measurements/{id}/evidence-requests", tag = "evidence",
+    params(("id" = Uuid, Path)), request_body = NewRequest,
+    responses((status = 201, body = Request),
+        (status = 403, description = "The app wasn't given the evidence scope."),
+        (status = 404, description = "No pin of yours, or it is gone."),
+        (status = 409, description = "That key was used for a different request, or too many are open.")),
+    security(("oauth" = ["evidence:read"])))]
+pub async fn create(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(measurement): Path<Uuid>,
+    Json(request): Json<NewRequest>,
+) -> Result<(StatusCode, Json<Request>)> {
+    let user = caller.reader("evidence:read")?;
+    let grant = caller
+        .grant()
+        .ok_or_else(|| Problem::forbidden("This is for a program's own pin."))?;
+    if !PURPOSES.contains(&request.purpose.as_str()) {
+        return Err(Problem::bad_request(format!(
+            "`purpose` is one of: {}.",
+            PURPOSES.join(", ")
+        )));
+    }
+    if request.extra.len() > EXTRA.len()
+        || request.extra.iter().any(|e| !EXTRA.contains(&e.as_str()))
+    {
+        return Err(Problem::bad_request(format!(
+            "`extra` holds up to {} of: {}.",
+            EXTRA.len(),
+            EXTRA.join(", ")
+        )));
+    }
+    if request.request_key.is_empty() || request.request_key.chars().count() > 200 {
+        return Err(Problem::bad_request(
+            "`request_key` needs 1 to 200 characters.",
+        ));
+    }
+    let mut extra = request.extra.clone();
+    extra.sort();
+    extra.dedup();
+    let digest =
+        Sha256::digest(json!([measurement, request.purpose, extra, user]).to_string()).to_vec();
+
+    let mut tx = state.db.begin().await?;
+    // The pin is read under a lock this transaction holds to its end, so it cannot expire or lose its grant
+    // between the check here and the request being written.
+    let pin = sqlx::query(
+        "SELECT m.user_id, m.project_id, m.grant_id, g.project_ids
+         FROM measurements m JOIN grants g ON g.id = m.grant_id
+         WHERE m.id = $1 AND m.expires_at > now() AND g.revoked_at IS NULL FOR SHARE OF m, g",
+    )
+    .bind(measurement)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(pin) = pin else {
+        return Err(Problem::not_found());
+    };
+    let project: Uuid = pin.get("project_id");
+    let creator: Option<Uuid> = pin.get("grant_id");
+    let allowed: Option<Vec<Uuid>> = pin.get("project_ids");
+    if pin.get::<Uuid, _>("user_id") != user
+        || creator != Some(grant)
+        || !caller.sees(project)
+        || allowed.as_ref().is_some_and(|a| !a.contains(&project))
+    {
+        return Err(Problem::not_found());
+    }
+
+    let id = match pin_or_request(&mut tx, grant, measurement, &request.request_key).await? {
+        Some(row) => {
+            if row.get::<Vec<u8>, _>("request_digest") != digest {
+                return Err(Problem::conflict(
+                    "idempotency_mismatch",
+                    "That request key was used for a different request.",
+                ));
+            }
+            row.get("id")
+        }
+        None => {
+            let open: Option<i64> = sqlx::query_scalar(
+                "SELECT count(*) FROM evidence_requests
+                 WHERE grant_id = $1 AND measurement_id = $2 AND decision IS NULL",
+            )
+            .bind(grant)
+            .bind(measurement)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if open.unwrap_or_default() >= MAX_PER_PIN {
+                return Err(Problem::conflict(
+                    "request_limit",
+                    format!("This pin already has {MAX_PER_PIN} requests waiting for its owner."),
+                ));
+            }
+            let id = Uuid::new_v4();
+            // Drawn now, after the pin existed, and hashed before anything is shown.
+            let seed: [u8; 32] = rand::random();
+            let commitment = Sha256::digest(seed).to_vec();
+            sqlx::query(
+                "INSERT INTO evidence_requests (id, user_id, grant_id, measurement_id, project_id, request_key,
+                    request_digest, purpose, extra, seed, seed_commitment)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+            )
+            .bind(id)
+            .bind(user)
+            .bind(grant)
+            .bind(measurement)
+            .bind(project)
+            .bind(&request.request_key)
+            .bind(&digest)
+            .bind(&request.purpose)
+            .bind(&extra)
+            .bind(seed.to_vec())
+            .bind(commitment)
+            .execute(&mut *tx)
+            .await?;
+            id
+        }
+    };
+    let row = locked(&mut tx, id, Some(grant), true).await?;
+    log_read(&mut tx, user, grant, "evidence.request", project).await?;
+    let reply = view(&row, false)?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(reply)))
+}
+
+async fn pin_or_request(
+    tx: &mut Transaction<'_, Postgres>,
+    grant: Uuid,
+    measurement: Uuid,
+    key: &str,
+) -> Result<Option<sqlx::postgres::PgRow>> {
+    Ok(sqlx::query(
+        "SELECT id, request_digest FROM evidence_requests
+         WHERE grant_id = $1 AND measurement_id = $2 AND request_key = $3",
+    )
+    .bind(grant)
+    .bind(measurement)
+    .bind(key)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
+/// The owner's list, newest first: which app asked, about which pin, and what is still waiting.
+#[utoipa::path(get, path = "/api/v1/evidence-requests", tag = "account", params(Page),
+    responses((status = 200, body = RequestPage)), security(("session" = [])))]
+pub async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(page): Query<Page>,
+) -> Result<Json<RequestPage>> {
+    let user = caller.member()?;
+    let limit = page.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err(Problem::bad_request("limit is 1 to 100."));
+    }
+    let before: Option<DateTime<Utc>> = match page.before {
+        Some(id) => Some(
+            sqlx::query_scalar(
+                "SELECT created_at FROM evidence_requests WHERE id = $1 AND user_id = $2",
+            )
+            .bind(id)
+            .bind(user)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(Problem::not_found)?,
+        ),
+        None => None,
+    };
+    let mut rows = sqlx::query(
+        "SELECT r.id, r.measurement_id, r.project_id, r.request_key, r.purpose, r.extra, r.seed_commitment,
+                r.decision, r.decided_at, r.approved_until, r.created_at, m.response, m.policy_id,
+                a.name AS app_name,
+                coalesce(m.revision < (SELECT revision FROM current_ledgers c
+                    WHERE c.user_id = m.user_id AND c.policy_id = m.policy_id), false) AS superseded
+         FROM evidence_requests r
+         JOIN grants g ON g.id = r.grant_id AND g.revoked_at IS NULL
+         JOIN measurements m ON m.id = r.measurement_id AND m.expires_at > now()
+         JOIN oauth_apps a ON a.id = g.app_id
+         WHERE r.user_id = $1 AND ($2::timestamptz IS NULL OR (r.created_at, r.id) < ($2, $3::uuid))
+         ORDER BY r.created_at DESC, r.id DESC LIMIT $4",
+    )
+    .bind(user)
+    .bind(before)
+    .bind(page.before)
+    .bind(limit + 1)
+    .fetch_all(&state.db)
+    .await?;
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next = more.then(|| rows.last().expect("a page has a last row").get("id"));
+    let requests = rows
+        .iter()
+        .map(|r| view(r, true))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Json(RequestPage { requests, next }))
+}
+
+/// The owner answers a request. An approval covers the listed evidence only, and it runs out.
+#[utoipa::path(post, path = "/api/v1/evidence-requests/{id}/decision", tag = "account",
+    params(("id" = Uuid, Path)), request_body = Decision,
+    responses((status = 200, body = Request),
+        (status = 404, description = "Not one of your requests.")),
+    security(("session" = [])))]
+pub async fn decide(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Decision>,
+) -> Result<Json<Request>> {
+    let user = caller.member()?;
+    if !matches!(body.decision.as_str(), "approve" | "deny") {
+        return Err(Problem::bad_request("`decision` is approve or deny."));
+    }
+    let days = body.days.unwrap_or(APPROVAL_DAYS);
+    if !(1..=MAX_DAYS).contains(&days) {
+        return Err(Problem::bad_request(format!(
+            "`days` is 1 to {MAX_DAYS}. Defaults to {APPROVAL_DAYS}."
+        )));
+    }
+    let mut tx = state.db.begin().await?;
+    let existing = locked(&mut tx, id, None, false).await?;
+    if existing.get::<Uuid, _>("user_id") != user {
+        return Err(Problem::not_found());
+    }
+    let approved = body.decision == "approve";
+    if approved && existing.get::<Vec<String>, _>("extra").is_empty() {
+        return Err(Problem::bad_request(
+            "This request asks for nothing beyond the summary, which needs no approval.",
+        ));
+    }
+    sqlx::query(
+        "UPDATE evidence_requests SET decision = $2, decided_at = now(), approved_until = $3 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(if approved { "approved" } else { "denied" })
+    .bind(approved.then(|| Utc::now() + Duration::days(days)))
+    .execute(&mut *tx)
+    .await?;
+    let row = locked(&mut tx, id, None, false).await?;
+    let reply = view(&row, true)?;
+    tx.commit().await?;
+    Ok(Json(reply))
+}
+
+/// The program reads its result: the seed, the sample it drew, and whatever the owner approved.
+#[utoipa::path(get, path = "/api/v1/evidence-requests/{id}", tag = "evidence", params(("id" = Uuid, Path)),
+    responses((status = 200, body = Request),
+        (status = 403, description = "The app wasn't given the evidence scope."),
+        (status = 404, description = "Not your request, its pin expired, or its grant was revoked.")),
+    security(("oauth" = ["evidence:read"])))]
+pub async fn result(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Request>> {
+    let user = caller.reader("evidence:read")?;
+    let grant = caller
+        .grant()
+        .ok_or_else(|| Problem::forbidden("This is for the program that made the request."))?;
+    let mut tx = state.db.begin().await?;
+    let row = locked(&mut tx, id, Some(grant), true).await?;
+    let project: Uuid = row.get("project_id");
+    let response: Value = row.get("response");
+    let policy_id: String = row.get("policy_id");
+    let revision: i64 = row.get("revision");
+    let seed: Vec<u8> = row.get("seed");
+    let decision: Option<String> = row.get("decision");
+    let mut reply = view(&row, false)?;
+    if decision.as_deref() != Some("denied") {
+        reply.seed = Some(hex(&seed));
+        let window = Span::new(row.get("from_ms"), row.get("to_ms"));
+        let ledger = time::current(&state, user, &policy_id, Some(revision)).await?;
+        let intervals = time::intervals(&state, user, &ledger, Some(project), window).await?;
+        let found = findings(&ledger, project, window);
+        let random = random_sample(&seed, intervals.len());
+        let risk = risk_sample(&intervals, &found);
+        let sampled: Vec<Sampled> = intervals
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| random.contains(i) || risk.contains(i))
+            .map(|(i, interval)| Sampled {
+                selection: if risk.contains(&i) { "risk" } else { "random" }.to_owned(),
+                explanation: explanation(&interval.reason),
+                interval: interval.clone(),
+            })
+            .collect();
+        reply.coverage = Some(Coverage {
+            intervals_total: intervals.len(),
+            intervals_sampled: sampled.len(),
+            random: sampled.iter().filter(|s| s.selection == "random").count(),
+            risk: sampled.iter().filter(|s| s.selection == "risk").count(),
+            seconds_total: response["total_seconds"].as_i64().unwrap_or(0),
+            seconds_sampled: sampled.iter().map(|s| s.interval.seconds).sum(),
+        });
+        reply.sample = Some(sampled);
+        reply.evidence = Some(time::evidence_for(&state, user, &ledger, project, window).await?);
+        if reply.status == "ready" && !reply.extra.is_empty() {
+            let mut details = Details::default();
+            for want in &reply.extra {
+                match want.as_str() {
+                    "intervals" => details.intervals = Some(intervals.clone()),
+                    "devices" => {
+                        details.devices = Some(devices(&mut tx, user, project, window).await?)
+                    }
+                    "findings" => details.findings = Some(found.clone()),
+                    _ => {}
+                }
+            }
+            reply.details = Some(details);
+        }
+    }
+    // Written while the locks are held, so an allowed read is in the member's log by the time the program has the
+    // answer.
+    log_read(&mut tx, user, grant, "evidence.read", project).await?;
+    tx.commit().await?;
+    Ok(Json(reply))
+}
+
+/// The findings of the pinned revision that reach into the pinned range. Reason codes and spans, never content.
+fn findings(ledger: &time::Current, project: Uuid, window: Span) -> Vec<FindingView> {
+    let all: Vec<Finding> =
+        serde_json::from_value(ledger.detail["findings"].clone()).unwrap_or_default();
+    all.into_iter()
+        .filter(|f| f.project == Some(project))
+        .filter_map(|f| {
+            let span = f.span.and_then(|s| s.clip(window))?;
+            Some(FindingView {
+                reason: f.reason.code().to_owned(),
+                explanation: f.reason.explain().to_owned(),
+                start: Some(time::rfc3339(span.start)),
+                end: Some(time::rfc3339(span.end)),
+                count: f.count,
+            })
+        })
+        .collect()
+}
+
+/// Which devices reported in the range. Empty once retention removes the raw events, which is why it is approved
+/// evidence and not part of the summary.
+async fn devices(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    project: Uuid,
+    window: Span,
+) -> Result<Vec<DeviceActivity>> {
+    let rows = sqlx::query(
+        "SELECT device_id, count(*) AS events, array_agg(DISTINCT source_id) AS sources
+         FROM events WHERE user_id = $1 AND project_id = $2 AND occurred_at_ms >= $3 AND occurred_at_ms < $4
+         GROUP BY device_id ORDER BY device_id",
+    )
+    .bind(user)
+    .bind(project)
+    .bind(window.start)
+    .bind(window.end)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| DeviceActivity {
+            device_id: r.get("device_id"),
+            sources: r.get("sources"),
+            events: r.get("events"),
+        })
+        .collect())
+}
