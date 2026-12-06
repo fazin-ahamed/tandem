@@ -25,13 +25,17 @@
 //! the events arrived (M34).
 
 use crate::AppState;
+use axum::Json;
+use axum::extract::{Query, State};
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tandem_engine::weighted::{
     Allocation, EstimateSegment, HardGate, LaneMass, LanePolicy, WeightedLedger, WeightedSpan,
     WeightedTotals,
 };
-use tandem_engine::{Reason, Span, DAY_MS, allocate};
+use tandem_engine::{DAY_MS, Reason, Span, allocate};
 use tandem_events::Event;
 use tandem_features::{Boundary, Graph, GraphOptions, ObsKind, SegmentOptions, Trace};
 use tandem_inference::segment::{
@@ -41,6 +45,7 @@ use tandem_inference::{
     BaselineModel, Coverage, EstimateStatus, Estimator, EstimatorConfig, Feature, HardGates,
     InferenceModel, PolicyMode, ReleaseId, SegmentInput, SourceKind,
 };
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 /// The owner-only shadow policy. It is deliberately not `strict-v1`, and `Config::new` refuses a shadow policy
@@ -122,8 +127,7 @@ pub fn select_release(
     if !release.release.is_complete() {
         return (*baseline, Some(FallbackReason::IncompleteRelease));
     }
-    if release.model_release != release.release
-        || release.feature_schema_version != schema.version
+    if release.model_release != release.release || release.feature_schema_version != schema.version
     {
         return (*baseline, Some(FallbackReason::IncompatibleSchema));
     }
@@ -541,10 +545,12 @@ fn segment_input(segment: &tandem_features::Segment, cutoff: i64) -> Option<Segm
         // The allocator resolves two projects claiming one instant, and reports it when it cannot. Zeroing
         // both here would hide the conflict instead of showing it.
         other_project_active: false,
-        unobserved_gap: features
-            .gaps
-            .iter()
-            .any(|gap| matches!(gap, tandem_features::Gap::Artifact | tandem_features::Gap::Tail)),
+        unobserved_gap: features.gaps.iter().any(|gap| {
+            matches!(
+                gap,
+                tandem_features::Gap::Artifact | tandem_features::Gap::Tail
+            )
+        }),
     };
     let mut input = SegmentInput::new(segment.start_ms, end_ms, *project)
         .with_coverage(coverage)
@@ -558,7 +564,11 @@ fn segment_input(segment: &tandem_features::Segment, cutoff: i64) -> Option<Segm
         Feature::AgentRunActive,
         if features.agent_ms > 0 { 1.0 } else { 0.0 },
     );
-    input = set(input, Feature::AgentRunOpCount, f64::from(features.tool_calls));
+    input = set(
+        input,
+        Feature::AgentRunOpCount,
+        f64::from(features.tool_calls),
+    );
     input = set(
         input,
         Feature::AgentFileChangeMs,
@@ -580,7 +590,12 @@ fn segment_input(segment: &tandem_features::Segment, cutoff: i64) -> Option<Segm
         f64::from(features.coverage.len() as u32),
     );
     input = set_ms(input, Feature::FocusProjectMs, features.human_ms, span);
-    input = set_ms(input, Feature::InteractionGapMs, features.unattended_ms, span);
+    input = set_ms(
+        input,
+        Feature::InteractionGapMs,
+        features.unattended_ms,
+        span,
+    );
     input = set_ms(input, Feature::QuietGapMs, features.away_ms, span);
     // The recorder reports no separate terminal, preview, repeated-op, pending or agent-context-per-window
     // counts. Marked missing rather than zero, so absence stays a fact and not a negative label (M27).
@@ -604,20 +619,34 @@ fn segment_input(segment: &tandem_features::Segment, cutoff: i64) -> Option<Segm
         input = input.with_missing(feature, MissingReason::OutOfWindow);
     }
     if let Some(window) = segment.windows.first() {
-        input = set(input, Feature::ContextEditCount30s, window.human_input as f64);
+        input = set(
+            input,
+            Feature::ContextEditCount30s,
+            window.human_input as f64,
+        );
     }
     if let Some(window) = segment.windows.get(1) {
-        input = set(input, Feature::ContextEditCount2m, window.human_input as f64);
+        input = set(
+            input,
+            Feature::ContextEditCount2m,
+            window.human_input as f64,
+        );
     }
     if let Some(window) = segment.windows.get(2) {
-        input = set(input, Feature::ContextEditCount10m, window.human_input as f64);
+        input = set(
+            input,
+            Feature::ContextEditCount10m,
+            window.human_input as f64,
+        );
     }
     Some(input)
 }
 
 /// A count, clamped into the feature's own bounds so one out-of-range number cannot reject the whole segment.
 fn set(mut input: SegmentInput, feature: Feature, value: f64) -> SegmentInput {
-    input.features.set(feature, FeatureValue::Observed(clamped(feature, value)));
+    input
+        .features
+        .set(feature, FeatureValue::Observed(clamped(feature, value)));
     input
 }
 
@@ -702,8 +731,8 @@ fn absence_gates(trace: &Trace, cutoff: i64) -> Vec<HardGate> {
             }
         } else if ended {
             if let Some(start) = open.take() {
-                if let Some(gate) = HardGate::absence(start, observation.occurred_at_ms.min(cutoff))
-                    .ok()
+                if let Some(gate) =
+                    HardGate::absence(start, observation.occurred_at_ms.min(cutoff)).ok()
                 {
                     gates.push(gate);
                 }
@@ -745,12 +774,17 @@ fn shadow_graph(graph: &Graph, cutoff: i64) -> ShadowGraph {
             groups: i64::from(edge.groups),
             confidence_pm: score,
         };
-        if seen.insert((row.from, row.to, row.basis.clone()), ()).is_some() {
+        if seen
+            .insert((row.from, row.to, row.basis.clone()), ())
+            .is_some()
+        {
             continue;
         }
         edges.push(row);
     }
-    edges.sort_by(|a, b| (&a.from, &a.to, a.basis.as_str()).cmp(&(&b.from, &b.to, b.basis.as_str())));
+    edges.sort_by(|a, b| {
+        (&a.from, &a.to, a.basis.as_str()).cmp(&(&b.from, &b.to, b.basis.as_str()))
+    });
     let mean = if graph.edges.is_empty() {
         0
     } else {
@@ -986,9 +1020,7 @@ async fn carry_forward(
         }
         spans.push(carried);
     }
-    spans.sort_by(|a, b| {
-        (a.start_ms, a.end_ms, a.project).cmp(&(b.start_ms, b.end_ms, b.project))
-    });
+    spans.sort_by(|a, b| (a.start_ms, a.end_ms, a.project).cmp(&(b.start_ms, b.end_ms, b.project)));
     Ok(())
 }
 
@@ -1014,8 +1046,11 @@ fn daily_from_spans(spans: &[StoredSpan]) -> Vec<ShadowDay> {
         let last = (span.end_ms - 1).div_euclid(DAY_MS);
         for index in first..=last {
             let day = index * DAY_MS;
-            let (credit, human, delegated, owned) =
-                credit_of(span, day.max(span.start_ms), (day + DAY_MS).min(span.end_ms));
+            let (credit, human, delegated, owned) = credit_of(
+                span,
+                day.max(span.start_ms),
+                (day + DAY_MS).min(span.end_ms),
+            );
             let entry = acc.entry((day, span.project)).or_default();
             entry.credit_ms += credit;
             entry.human_ms += human;
@@ -1043,8 +1078,7 @@ fn credit_of(span: &StoredSpan, from: i64, to: i64) -> (i64, i64, i64, i64) {
         return (0, 0, 0, 0);
     }
     let prefix = |t: i64| -> i64 {
-        let elapsed = i128::from(t.max(span.start_ms).min(span.end_ms))
-            - i128::from(span.start_ms);
+        let elapsed = i128::from(t.max(span.start_ms).min(span.end_ms)) - i128::from(span.start_ms);
         (elapsed * i128::from(span.weight_ppm as u32) / 1_000_000) as i64
     };
     let total = prefix(to) - prefix(from);
@@ -1054,12 +1088,7 @@ fn credit_of(span: &StoredSpan, from: i64, to: i64) -> (i64, i64, i64, i64) {
         (i128::from(total) * i128::from(span.human_ppm as u32) / i128::from(span.weight_ppm as u32))
             as i64
     };
-    (
-        total,
-        human,
-        total - human,
-        to - from,
-    )
+    (total, human, total - human, to - from)
 }
 
 /// Old shadow revisions are kept for as long as the current one is useful, then dropped. The spans are large,
@@ -1104,6 +1133,255 @@ pub async fn record(
     let pinned = signed_release(state, user);
     let pass = compute(user, events, cutoff, pinned.as_ref())?;
     write(tx, user, &pass, boundary, inputs).await
+}
+
+/// The revision an owner's read resolves to, with its spans rebuilt into a ledger so a range answer comes from
+/// the same prefix integral the stored totals came from. `None` when the member has no shadow pass yet.
+pub struct Revision {
+    pub revision: i64,
+    pub cutoff_ms: i64,
+    pub frozen_before_ms: i64,
+    pub status: String,
+    pub fallback_used: bool,
+    pub fallback_reason: Option<String>,
+    pub engine_digest: String,
+    pub feature_digest: String,
+    pub model_digest: String,
+    pub calibration_digest: String,
+    pub policy_digest: String,
+    pub release_digest: String,
+    pub as_of: DateTime<Utc>,
+    pub ledger: WeightedLedger,
+    /// Coarse confidence in the evidence graph the pass clustered, per mille. Null when no graph row was stored.
+    pub graph_confidence_pm: Option<i64>,
+}
+
+/// Reads the current shadow revision back out of the tables it was written to.
+pub async fn read(state: &AppState, user: Uuid) -> anyhow::Result<Option<Revision>> {
+    let row = sqlx::query(
+        "SELECT r.revision, r.cutoff_ms, r.frozen_before_ms, r.status, r.fallback_used, r.fallback_reason,
+                r.engine_digest, r.feature_digest, r.model_digest, r.calibration_digest, r.policy_digest,
+                r.release_digest, coalesce(c.as_of, r.created_at) AS as_of
+         FROM shadow_ledger_releases r
+         LEFT JOIN shadow_ledger_current c
+             ON (c.user_id, c.policy_id, c.revision) = (r.user_id, r.policy_id, r.revision)
+         WHERE r.user_id = $1 AND r.policy_id = $2 AND r.revision = coalesce(
+             (SELECT revision FROM shadow_ledger_current WHERE user_id = $1 AND policy_id = $2),
+             (SELECT max(revision) FROM shadow_ledger_releases WHERE user_id = $1 AND policy_id = $2))",
+    )
+    .bind(user)
+    .bind(POLICY_ID)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let revision: i64 = row.get("revision");
+    let rows = sqlx::query_as::<_, StoredSpan>(
+        "SELECT project_id AS project, start_ms, end_ms, weight_ppm, human_ppm, delegated_ppm, reason,
+                release_digest FROM weighted_credit_spans
+         WHERE user_id = $1 AND policy_id = $2 AND revision = $3",
+    )
+    .bind(user)
+    .bind(POLICY_ID)
+    .bind(revision)
+    .fetch_all(&state.db)
+    .await?;
+    // Rebuilding through the engine re-checks weights, lanes and disjointness, so a hand-edited row is an
+    // error here rather than a figure nobody can account for.
+    let cutoff_ms: i64 = row.get("cutoff_ms");
+    let ledger = ledger_from_rows(user, cutoff_ms, rows)?;
+    let graph = sqlx::query(
+        "SELECT confidence_pm::bigint AS confidence_pm FROM objective_graphs
+         WHERE user_id = $1 AND policy_id = $2 AND revision = $3",
+    )
+    .bind(user)
+    .bind(POLICY_ID)
+    .bind(revision)
+    .fetch_optional(&state.db)
+    .await?;
+    let confidence = graph.as_ref().map(|g| g.get::<i64, _>("confidence_pm"));
+    Ok(Some(Revision {
+        revision,
+        cutoff_ms,
+        frozen_before_ms: row.get("frozen_before_ms"),
+        status: row.get("status"),
+        fallback_used: row.get("fallback_used"),
+        fallback_reason: row.get("fallback_reason"),
+        engine_digest: row.get("engine_digest"),
+        feature_digest: row.get("feature_digest"),
+        model_digest: row.get("model_digest"),
+        calibration_digest: row.get("calibration_digest"),
+        policy_digest: row.get("policy_digest"),
+        release_digest: row.get("release_digest"),
+        as_of: row.get("as_of"),
+        graph_confidence_pm: confidence,
+        ledger,
+    }))
+}
+
+/// One release's five digests, so a reader can tell which frozen decision produced a number.
+#[derive(Serialize, ToSchema)]
+pub struct Release {
+    pub release_digest: String,
+    pub engine_digest: String,
+    pub feature_digest: String,
+    pub model_digest: String,
+    pub calibration_digest: String,
+    pub policy_digest: String,
+    /// True when a trained, approved model release decided. False for every revision written today: the only
+    /// release that exists is the fallback, so this figure is the baseline's, not a learned one (M42).
+    pub learned_model: bool,
+    pub fallback_reason: Option<String>,
+}
+
+/// The shadow figure, in its own fields so a reader cannot mistake it for the published one.
+#[derive(Serialize, ToSchema)]
+pub struct ShadowFigure {
+    pub policy_id: String,
+    /// `experimental_learned_human_time_estimate`. Never `human_directed_development_time_estimate`, which 7.1
+    /// reserves for a delegation policy an organizer approved, and never the published definition's name (M69).
+    pub metric_definition: String,
+    pub revision: String,
+    /// supported, limited, conflicting or unavailable. Coverage of the input, never a verdict about a person.
+    pub status: String,
+    pub as_of: String,
+    pub total_milliseconds: i64,
+    pub total_seconds: i64,
+    pub human_milliseconds: i64,
+    pub delegated_milliseconds: i64,
+    /// The owned mass the credit was taken from, which is the denominator of coverage.
+    pub owned_milliseconds: i64,
+    /// Credited mass over owned mass for this window, in parts per million.
+    pub credited_ppm: i64,
+    /// Credit exists before this instant only as carried-forward stretches: retention removed the detail.
+    pub frozen_before_ms: i64,
+    /// Coarse confidence in the evidence graph the pass clustered, per mille. Null when no graph was stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graph_confidence_pm: Option<i64>,
+    pub release: Release,
+}
+
+/// The same window read under the published policy and under the owner-only shadow policy.
+#[derive(Serialize, ToSchema)]
+pub struct Experimental {
+    /// Always `experimental`. The shadow figure is not the official metric, and no program pays from it (7.1).
+    pub label: &'static str,
+    pub official: bool,
+    pub usable_for_programs: bool,
+    pub notice: &'static str,
+    pub from: String,
+    pub to: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Uuid>,
+    /// The figure `GET /api/v1/time` gives, from the same code path.
+    pub strict: crate::time::TimeResult,
+    /// Null when this member has no shadow revision yet, which is the case until a reconcile pass has run.
+    pub learned: Option<ShadowFigure>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ExperimentalWindow {
+    /// RFC 3339, included.
+    pub from: DateTime<Utc>,
+    /// RFC 3339, excluded.
+    pub to: DateTime<Utc>,
+    /// Restrict both figures to one project. The member's own, or the answer is not found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<Uuid>,
+}
+
+impl ExperimentalWindow {
+    fn span(&self) -> crate::error::Result<Span> {
+        let window = Span::new(self.from.timestamp_millis(), self.to.timestamp_millis());
+        if window.is_empty() || window.len() > crate::time::MAX_WINDOW_MS {
+            return Err(crate::error::Problem::bad_request(
+                "`to` must be after `from`, at most 400 days later.",
+            ));
+        }
+        Ok(window)
+    }
+}
+
+/// The owner-only comparison (7.1, M47). Session credentials only: an app token and a device key cannot reach
+/// it, so no program route can ask for a shadow figure at all.
+#[utoipa::path(get, path = "/api/v1/experimental/time", tag = "hours", params(ExperimentalWindow),
+    responses((status = 200, body = Experimental)), security(("session" = [])))]
+pub async fn experimental_time(
+    State(state): State<AppState>,
+    caller: crate::auth::Caller,
+    Query(query): Query<ExperimentalWindow>,
+) -> crate::error::Result<Json<Experimental>> {
+    let user = caller.member()?;
+    let window = query.span()?;
+    if let Some(project) = query.project {
+        crate::time::owned_project(&state, &caller, user, project).await?;
+    }
+    let visible = crate::time::visible_projects(&state, &caller, user).await?;
+    let ledger = crate::time::current(&state, user, &state.config.policy.id, None).await?;
+    let strict =
+        crate::time::time_result(&state, user, query.project, &visible, window, &ledger).await?;
+    let learned = match read(&state, user).await.map_err(crate::time::internal)? {
+        Some(revision) => {
+            Some(figure(&revision, query.project, window).map_err(crate::time::internal)?)
+        }
+        None => None,
+    };
+    Ok(Json(Experimental {
+        label: LABEL,
+        official: false,
+        usable_for_programs: false,
+        notice: NOTICE,
+        from: strict.from.clone(),
+        to: strict.to.clone(),
+        project_id: query.project,
+        strict,
+        learned,
+    }))
+}
+
+/// The plain words the figure travels with, so a screenshot of a number cannot lose its label.
+pub const LABEL: &str = "experimental";
+pub const NOTICE: &str = "The learned figure is an experiment on your own data. It is not Tandem's official \
+     metric, it is not reviewed by anyone, and no program may be paid from it. The counted figure is \
+     unchanged and stays the one that counts.";
+
+fn figure(
+    revision: &Revision,
+    project: Option<Uuid>,
+    window: Span,
+) -> anyhow::Result<ShadowFigure> {
+    let totals = revision.ledger.totals(project, window);
+    let credited_ppm = if totals.owned_ms > 0 {
+        (totals.credit_ms.saturating_mul(1_000_000) / totals.owned_ms).min(1_000_000)
+    } else {
+        0
+    };
+    Ok(ShadowFigure {
+        policy_id: POLICY_ID.to_owned(),
+        metric_definition: METRIC_DEFINITION.to_owned(),
+        revision: format!("rev_{}", revision.revision),
+        status: revision.status.clone(),
+        as_of: revision.as_of.to_rfc3339_opts(SecondsFormat::Secs, true),
+        total_milliseconds: totals.credit_ms,
+        total_seconds: totals.credit_ms / 1000,
+        human_milliseconds: totals.human_ms,
+        delegated_milliseconds: totals.delegated_ms,
+        owned_milliseconds: totals.owned_ms,
+        credited_ppm,
+        frozen_before_ms: revision.frozen_before_ms,
+        graph_confidence_pm: revision.graph_confidence_pm,
+        release: Release {
+            release_digest: revision.release_digest.clone(),
+            engine_digest: revision.engine_digest.clone(),
+            feature_digest: revision.feature_digest.clone(),
+            model_digest: revision.model_digest.clone(),
+            calibration_digest: revision.calibration_digest.clone(),
+            policy_digest: revision.policy_digest.clone(),
+            learned_model: !revision.fallback_used,
+            fallback_reason: revision.fallback_reason.clone(),
+        },
+    })
 }
 
 #[cfg(test)]
@@ -1240,10 +1518,12 @@ mod tests {
     #[test]
     fn the_stored_reason_vocabulary_survives_a_round_trip() {
         let code = Reason::HumanEdit.code();
-        let back: Reason = serde_json::from_value(serde_json::Value::String(code.to_owned())).unwrap();
+        let back: Reason =
+            serde_json::from_value(serde_json::Value::String(code.to_owned())).unwrap();
         assert_eq!(back, Reason::HumanEdit);
         assert!(
-            serde_json::from_value::<Reason>(serde_json::Value::String("free text".into())).is_err()
+            serde_json::from_value::<Reason>(serde_json::Value::String("free text".into()))
+                .is_err()
         );
     }
 }

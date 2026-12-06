@@ -12,9 +12,9 @@ use sqlx::PgPool;
 use std::collections::BTreeMap;
 use tandem_engine::{Ledger, Policy, Span, WeightedLedger, compute};
 use tandem_events::Event;
+use tandem_inference::BaselineModel;
 use tandem_inference::{InferenceModel, ReleaseId};
 use tandem_server::{MIGRATOR, reconcile, shadow};
-use tandem_inference::BaselineModel;
 use uuid::Uuid;
 
 const HOUR: i64 = 3_600_000;
@@ -25,17 +25,15 @@ struct Current {
 }
 
 async fn shadow_current(db: &PgPool, user: Uuid) -> Option<Current> {
-    sqlx::query(
-        "SELECT revision FROM shadow_ledger_current WHERE user_id = $1 AND policy_id = $2",
-    )
-    .bind(user)
-    .bind(shadow::POLICY_ID)
-    .fetch_optional(db)
-    .await
-    .unwrap()
-    .map(|row| Current {
-        revision: row.get("revision"),
-    })
+    sqlx::query("SELECT revision FROM shadow_ledger_current WHERE user_id = $1 AND policy_id = $2")
+        .bind(user)
+        .bind(shadow::POLICY_ID)
+        .fetch_optional(db)
+        .await
+        .unwrap()
+        .map(|row| Current {
+            revision: row.get("revision"),
+        })
 }
 
 async fn releases(db: &PgPool, user: Uuid) -> Vec<Value> {
@@ -162,11 +160,13 @@ async fn member_id(db: &PgPool, handle: &str) -> Uuid {
 
 /// The strict ledger's current revision, to prove a shadow pass never moves it.
 async fn strict_revision(db: &PgPool, user: Uuid) -> i64 {
-    sqlx::query_scalar("SELECT revision FROM current_ledgers WHERE user_id = $1 AND policy_id = 'strict-v1'")
-        .bind(user)
-        .fetch_one(db)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "SELECT revision FROM current_ledgers WHERE user_id = $1 AND policy_id = 'strict-v1'",
+    )
+    .bind(user)
+    .fetch_one(db)
+    .await
+    .unwrap()
 }
 
 /// A window covering every day these tests write.
@@ -186,10 +186,14 @@ async fn a_reconcile_pass_records_a_shadow_revision(db: PgPool) {
     let (member_auth, user, device, mut events) = member(&h, "ada").await;
     let project = h.project(&device, "Orchard").await;
     let today = chrono::Utc::now().timestamp_millis();
-    send(&h, &device, vec![
-        day_activity(&mut events, today, 2, project),
-        day_activity(&mut events, today, 1, project),
-    ])
+    send(
+        &h,
+        &device,
+        vec![
+            day_activity(&mut events, today, 2, project),
+            day_activity(&mut events, today, 1, project),
+        ],
+    )
     .await;
     h.drain().await;
 
@@ -257,8 +261,7 @@ async fn a_reconcile_pass_records_a_shadow_revision(db: PgPool) {
     let rows = spans(&db, user, current.revision).await;
     assert!(!rows.is_empty());
     assert!(
-        rows.iter()
-            .all(|s| s.contains(shadow::BASELINE_RELEASE)),
+        rows.iter().all(|s| s.contains(shadow::BASELINE_RELEASE)),
         "one release per ledger: {rows:?}"
     );
 
@@ -309,12 +312,13 @@ async fn a_reconcile_pass_records_a_shadow_revision(db: PgPool) {
 
     // The published ledger is untouched by any of it.
     assert_eq!(strict_revision(&db, user).await, 1);
-    let time = h.get(&format!("/api/v1/time?{}", wide()), &member_auth).await;
+    let time = h
+        .get(&format!("/api/v1/time?{}", wide()), &member_auth)
+        .await;
     assert_eq!(time.status, 200, "{}", time.body);
     assert_eq!(time.body["policy_id"], "strict-v1");
     assert_eq!(
-        time.body["metric_definition"],
-        "human_productive_time_estimate",
+        time.body["metric_definition"], "human_productive_time_estimate",
         "the published name is not the experimental one"
     );
     assert_eq!(
@@ -345,7 +349,12 @@ async fn replaying_the_same_input_mints_no_new_revision(db: PgPool) {
     let (_, user, device, mut events) = member(&h, "ada").await;
     let project = h.project(&device, "Orchard").await;
     let today = chrono::Utc::now().timestamp_millis();
-    send(&h, &device, vec![day_activity(&mut events, today, 1, project)]).await;
+    send(
+        &h,
+        &device,
+        vec![day_activity(&mut events, today, 1, project)],
+    )
+    .await;
     h.drain().await;
     let first = releases(&db, user).await;
     let strict_before = strict_revision(&db, user).await;
@@ -373,7 +382,12 @@ async fn a_late_upload_makes_a_new_revision_and_mints_nothing(db: PgPool) {
     let old = today - 10 * DAY + 22 * HOUR;
 
     // The recorder was offline on day ten. Nothing may stand in for the hours it never saw (M36).
-    send(&h, &device, vec![day_activity(&mut events, today, 1, project)]).await;
+    send(
+        &h,
+        &device,
+        vec![day_activity(&mut events, today, 1, project)],
+    )
+    .await;
     h.drain().await;
     let before = releases(&db, user).await;
     let revision = before[0]["revision"].as_i64().unwrap();
@@ -428,10 +442,17 @@ async fn a_late_upload_never_moves_an_existing_pin(db: PgPool) {
     let (member_auth, user, device, mut events) = member(&h, "ada").await;
     let project = h.project(&device, "Orchard").await;
     let today = chrono::Utc::now().timestamp_millis();
-    send(&h, &device, vec![day_activity(&mut events, today, 3, project)]).await;
+    send(
+        &h,
+        &device,
+        vec![day_activity(&mut events, today, 3, project)],
+    )
+    .await;
     h.drain().await;
 
-    let time = h.get(&format!("/api/v1/time?{}", wide()), &member_auth).await;
+    let time = h
+        .get(&format!("/api/v1/time?{}", wide()), &member_auth)
+        .await;
     let pin = h
         .post(
             "/api/v1/measurements",
@@ -445,8 +466,16 @@ async fn a_late_upload_never_moves_an_existing_pin(db: PgPool) {
     let shadow_before = releases(&db, user).await;
 
     // A new observation lands, and with it a new evaluation of everything before it.
-    let mut later = Events { device: events.device, sequence: events.sequence };
-    send(&h, &device, vec![day_activity(&mut later, today, 1, project)]).await;
+    let mut later = Events {
+        device: events.device,
+        sequence: events.sequence,
+    };
+    send(
+        &h,
+        &device,
+        vec![day_activity(&mut later, today, 1, project)],
+    )
+    .await;
     h.drain().await;
 
     let again = h
@@ -456,7 +485,13 @@ async fn a_late_upload_never_moves_an_existing_pin(db: PgPool) {
         )
         .await;
     assert_eq!(again.status, 200, "{}", again.body);
-    for field in ["revision", "total_seconds", "policy_digest", "metric_definition", "as_of"] {
+    for field in [
+        "revision",
+        "total_seconds",
+        "policy_digest",
+        "metric_definition",
+        "as_of",
+    ] {
         assert_eq!(
             again.body[field], pinned[field],
             "a pin is the figure it was when it was made: {field} moved"
@@ -496,13 +531,34 @@ async fn deletion_and_export_cover_the_shadow_ledger(db: PgPool) {
 
     // A subject access request hands over the experimental figures too, since Tandem holds them (7.1).
     let exported = h
-        .get("/api/v1/export", &Auth { cookie: member_auth.cookie.clone(), origin: Some(ORIGIN), ..Default::default() })
+        .get(
+            "/api/v1/export",
+            &Auth {
+                cookie: member_auth.cookie.clone(),
+                origin: Some(ORIGIN),
+                ..Default::default()
+            },
+        )
         .await;
     assert_eq!(exported.status, 200, "{}", exported.body);
-    assert_eq!(exported.body["shadow_revisions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        exported.body["shadow_revisions"].as_array().unwrap().len(),
+        1
+    );
     assert!(!exported.body["shadow_spans"].as_array().unwrap().is_empty());
-    assert!(!exported.body["shadow_daily_totals"].as_array().unwrap().is_empty());
-    assert_eq!(exported.body["shadow_objective_graphs"].as_array().unwrap().len(), 1);
+    assert!(
+        !exported.body["shadow_daily_totals"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        exported.body["shadow_objective_graphs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let text = exported.body.to_string();
     for forbidden in ["raw_prompt", "diff_text", "command_text"] {
         assert!(!text.contains(forbidden), "the export names {forbidden}");
@@ -512,20 +568,46 @@ async fn deletion_and_export_cover_the_shadow_ledger(db: PgPool) {
     let done = h
         .delete(
             "/api/v1/account",
-            &Auth { cookie: member_auth.cookie.clone(), origin: Some(ORIGIN), ..Default::default() },
+            &Auth {
+                cookie: member_auth.cookie.clone(),
+                origin: Some(ORIGIN),
+                ..Default::default()
+            },
             json!({"confirm": "ada"}),
         )
         .await;
     assert_eq!(done.status, 204, "{}", done.body);
     for (table, sql) in [
-        ("shadow_ledger_releases", "SELECT count(*) FROM shadow_ledger_releases WHERE user_id = $1"),
-        ("shadow_ledger_current", "SELECT count(*) FROM shadow_ledger_current WHERE user_id = $1"),
-        ("weighted_credit_spans", "SELECT count(*) FROM weighted_credit_spans WHERE user_id = $1"),
-        ("daily_weighted_totals", "SELECT count(*) FROM daily_weighted_totals WHERE user_id = $1"),
-        ("objective_graphs", "SELECT count(*) FROM objective_graphs WHERE user_id = $1"),
-        ("objective_edges", "SELECT count(*) FROM objective_edges WHERE user_id = $1"),
+        (
+            "shadow_ledger_releases",
+            "SELECT count(*) FROM shadow_ledger_releases WHERE user_id = $1",
+        ),
+        (
+            "shadow_ledger_current",
+            "SELECT count(*) FROM shadow_ledger_current WHERE user_id = $1",
+        ),
+        (
+            "weighted_credit_spans",
+            "SELECT count(*) FROM weighted_credit_spans WHERE user_id = $1",
+        ),
+        (
+            "daily_weighted_totals",
+            "SELECT count(*) FROM daily_weighted_totals WHERE user_id = $1",
+        ),
+        (
+            "objective_graphs",
+            "SELECT count(*) FROM objective_graphs WHERE user_id = $1",
+        ),
+        (
+            "objective_edges",
+            "SELECT count(*) FROM objective_edges WHERE user_id = $1",
+        ),
     ] {
-        let left: i64 = sqlx::query_scalar(sql).bind(user).fetch_one(&db).await.unwrap();
+        let left: i64 = sqlx::query_scalar(sql)
+            .bind(user)
+            .fetch_one(&db)
+            .await
+            .unwrap();
         assert_eq!(left, 0, "{table} outlived the member");
     }
 }
@@ -539,11 +621,21 @@ fn shuffled_arrival_gives_the_same_shadow_ledger() {
     let other = Uuid::from_u128(5);
     let base = chrono::Utc::now().timestamp_millis() - 6 * DAY;
     let cutoff = base + 5 * DAY;
-    let mut events = Events { device: Uuid::from_u128(9), sequence: 0 };
+    let mut events = Events {
+        device: Uuid::from_u128(9),
+        sequence: 0,
+    };
     let mut built: Vec<Value> = Vec::new();
     built.push(events.typing(base + 20 * M, 25 * M, project));
     built.push(events.typing(base + 60 * M, 25 * M, other));
-    built.extend(events.run(base + 2 * HOUR, base + 3 * HOUR, project, "run-a", "claude", Some("m")));
+    built.extend(events.run(
+        base + 2 * HOUR,
+        base + 3 * HOUR,
+        project,
+        "run-a",
+        "claude",
+        Some("m"),
+    ));
     built.push(events.heartbeat(base + 4 * HOUR, project, "vscode", Some("Rust")));
     built.push(events.typing(base + 5 * M, 20 * M, project));
     built.push(events.typing(base + 90 * M, 15 * M, other));
@@ -573,7 +665,10 @@ fn shuffled_arrival_gives_the_same_shadow_ledger() {
             forward.content_digest(),
             "{label} arrival changed the digest"
         );
-        assert_eq!(pass.graph.digest, forward.graph.digest, "{label} graph moved");
+        assert_eq!(
+            pass.graph.digest, forward.graph.digest,
+            "{label} graph moved"
+        );
     }
 }
 
@@ -591,7 +686,10 @@ fn an_unusable_release_changes_the_status_and_nothing_else() {
         model_answered: true,
     };
     // A usable pointer is the only case that does not fall back.
-    assert_eq!(shadow::select_release(Some(&ok), &baseline, &schema), (complete, None));
+    assert_eq!(
+        shadow::select_release(Some(&ok), &baseline, &schema),
+        (complete, None)
+    );
 
     for (label, pinned, reason) in [
         (
@@ -640,11 +738,15 @@ async fn a_legacy_ledger_converted_at_full_weight_reads_the_same(db: PgPool) {
     let project = h.project(&device, "Orchard").await;
     let other = h.project(&device, "Harbor").await;
     let today = chrono::Utc::now().timestamp_millis();
-    send(&h, &device, vec![
-        day_activity(&mut events, today, 3, project),
-        day_activity(&mut events, today, 2, other),
-        events.typing(today - DAY + 8 * HOUR, 40 * M, project),
-    ])
+    send(
+        &h,
+        &device,
+        vec![
+            day_activity(&mut events, today, 3, project),
+            day_activity(&mut events, today, 2, other),
+            events.typing(today - DAY + 8 * HOUR, 40 * M, project),
+        ],
+    )
     .await;
     h.drain().await;
     let rows: Vec<Value> = sqlx::query_scalar(
@@ -653,7 +755,11 @@ async fn a_legacy_ledger_converted_at_full_weight_reads_the_same(db: PgPool) {
     .fetch_all(&db)
     .await
     .unwrap();
-    let parsed: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>().unwrap();
+    let parsed: Vec<Event> = rows
+        .iter()
+        .map(Event::parse)
+        .collect::<Result<_, _>>()
+        .unwrap();
     let cutoff = today + HOUR;
     let legacy: Ledger = compute(&parsed, &Policy::strict(), cutoff);
     let weighted = WeightedLedger::from_legacy(_user, &legacy).unwrap();
@@ -663,16 +769,25 @@ async fn a_legacy_ledger_converted_at_full_weight_reads_the_same(db: PgPool) {
     assert_eq!(weighted.spans.len(), legacy.spans.len());
     for (a, b) in weighted.spans.iter().zip(&legacy.spans) {
         assert_eq!(a.weight_ppm, 1_000_000);
-        assert_eq!((a.start_ms, a.end_ms, a.project), (b.span.start, b.span.end, b.project));
+        assert_eq!(
+            (a.start_ms, a.end_ms, a.project),
+            (b.span.start, b.span.end, b.project)
+        );
         assert_eq!(a.reason, b.reason);
-        assert_eq!(a.credit(window).owned_ms, b.span.clip(window).map(|s| s.len()).unwrap_or(0));
+        assert_eq!(
+            a.credit(window).owned_ms,
+            b.span.clip(window).map(|s| s.len()).unwrap_or(0)
+        );
     }
 
     // Totals, per project and per day agree to the millisecond.
     let strict = legacy.totals(None, window);
     let converted = weighted.totals(None, window);
     assert_eq!(converted.credit_ms, strict.credit_ms);
-    assert_eq!(converted.human_ms + converted.delegated_ms, strict.credit_ms);
+    assert_eq!(
+        converted.human_ms + converted.delegated_ms,
+        strict.credit_ms
+    );
     assert_eq!(converted.human_ms, strict.direct_ms + strict.inferred_ms);
     assert_eq!(converted.delegated_ms, strict.allowance_ms);
 
@@ -692,20 +807,24 @@ async fn a_legacy_ledger_converted_at_full_weight_reads_the_same(db: PgPool) {
     }
     for (project, totals) in weighted.by_project(window) {
         assert_eq!(
-            totals.credit_ms,
-            legacy_projects[&project],
+            totals.credit_ms, legacy_projects[&project],
             "project {project} differs"
         );
     }
     assert_eq!(legacy_projects.len(), weighted.by_project(window).len());
 
     // And the API still answers with the strict figure it answered with before any of this existed.
-    let time = h.get(&format!("/api/v1/time?{}", wide()), &member_auth).await;
+    let time = h
+        .get(&format!("/api/v1/time?{}", wide()), &member_auth)
+        .await;
     assert_eq!(time.status, 200, "{}", time.body);
     assert_eq!(
         time.body["total_seconds"].as_i64().unwrap(),
         strict.seconds(),
         "the published figure moved"
     );
-    assert_eq!(time.body["total_milliseconds"].as_i64().unwrap(), strict.credit_ms);
+    assert_eq!(
+        time.body["total_milliseconds"].as_i64().unwrap(),
+        strict.credit_ms
+    );
 }

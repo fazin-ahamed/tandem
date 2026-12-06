@@ -1316,6 +1316,64 @@
         ]
       }
     },
+    "/api/v1/experimental/time": {
+      "get": {
+        "tags": [
+          "hours"
+        ],
+        "summary": "The owner-only comparison (7.1, M47). Session credentials only: an app token and a device key cannot reach\nit, so no program route can ask for a shadow figure at all.",
+        "operationId": "experimental_time",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "RFC 3339, included.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "RFC 3339, excluded.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Restrict both figures to one project. The member's own, or the answer is not found.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Experimental"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/export": {
       "get": {
         "tags": [
@@ -3131,6 +3189,7 @@
           "date",
           "project_id",
           "total_seconds",
+          "total_milliseconds",
           "direct_seconds",
           "inferred_seconds"
         ],
@@ -3151,6 +3210,11 @@
             "type": "string",
             "format": "uuid"
           },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The day before it is floored. A day is one clip of the ledger, not a second rounding decision."
+          },
           "total_seconds": {
             "type": "integer",
             "format": "int64"
@@ -3161,21 +3225,50 @@
         "type": "object",
         "required": [
           "policy_id",
+          "policy_digest",
+          "metric_definition",
           "revision",
+          "status",
+          "provisional",
+          "as_of",
+          "total_milliseconds",
           "days"
         ],
         "properties": {
+          "as_of": {
+            "type": "string",
+            "description": "When the revision these days were read from was computed."
+          },
           "days": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Day"
             }
           },
+          "metric_definition": {
+            "type": "string"
+          },
+          "policy_digest": {
+            "type": "string"
+          },
           "policy_id": {
             "type": "string"
           },
+          "provisional": {
+            "type": "boolean",
+            "description": "New activity is waiting to be processed."
+          },
           "revision": {
             "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "The worst status among the projects the days cover. Coverage, never a verdict about a person."
+          },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Exact total across the window before flooring; add these instead of summing the floored days."
           }
         }
       },
@@ -3512,6 +3605,10 @@
         "type": "object",
         "required": [
           "status",
+          "metric_definition",
+          "total_milliseconds",
+          "policy_digest",
+          "provisional",
           "reasons",
           "credit",
           "sources",
@@ -3520,9 +3617,14 @@
           "policy_id",
           "from",
           "to",
-          "evaluated_at"
+          "evaluated_at",
+          "as_of"
         ],
         "properties": {
+          "as_of": {
+            "type": "string",
+            "description": "When the revision itself was computed. The evidence may be read later, but the numbers refer to this moment."
+          },
           "credit": {
             "type": "array",
             "items": {
@@ -3537,8 +3639,19 @@
           "from": {
             "type": "string"
           },
+          "metric_definition": {
+            "type": "string",
+            "description": "Which definition produced these seconds, so an evidence view cannot be read as a different metric."
+          },
+          "policy_digest": {
+            "type": "string"
+          },
           "policy_id": {
             "type": "string"
+          },
+          "provisional": {
+            "type": "boolean",
+            "description": "New activity is waiting to be processed."
           },
           "reasons": {
             "type": "array",
@@ -3566,6 +3679,11 @@
           },
           "to": {
             "type": "string"
+          },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Every credited millisecond in the window, before any reason was floored on its own."
           }
         }
       },
@@ -3741,6 +3859,62 @@
             "items": {
               "$ref": "#/components/schemas/EvidenceRequest"
             }
+          }
+        }
+      },
+      "Experimental": {
+        "type": "object",
+        "description": "The same window read under the published policy and under the owner-only shadow policy.",
+        "required": [
+          "label",
+          "official",
+          "usable_for_programs",
+          "notice",
+          "from",
+          "to",
+          "strict"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "Always `experimental`. The shadow figure is not the official metric, and no program pays from it (7.1)."
+          },
+          "learned": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ShadowFigure",
+                "description": "Null when this member has no shadow revision yet, which is the case until a reconcile pass has run."
+              }
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "official": {
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "strict": {
+            "$ref": "#/components/schemas/TimeResult",
+            "description": "The figure `GET /api/v1/time` gives, from the same code path."
+          },
+          "to": {
+            "type": "string"
+          },
+          "usable_for_programs": {
+            "type": "boolean"
           }
         }
       },
@@ -4725,7 +4899,8 @@
         "required": [
           "code",
           "explanation",
-          "seconds"
+          "seconds",
+          "milliseconds"
         ],
         "properties": {
           "code": {
@@ -4733,6 +4908,11 @@
           },
           "explanation": {
             "type": "string"
+          },
+          "milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The same amount before it is floored. Each reason is floored on its own, so adding these, unlike adding\n`seconds`, gives back `total_milliseconds`."
           },
           "seconds": {
             "type": "integer",
@@ -4789,6 +4969,49 @@
           "token": {
             "type": "string",
             "description": "Shown once. It can only send events and create projects."
+          }
+        }
+      },
+      "Release": {
+        "type": "object",
+        "description": "One release's five digests, so a reader can tell which frozen decision produced a number.",
+        "required": [
+          "release_digest",
+          "engine_digest",
+          "feature_digest",
+          "model_digest",
+          "calibration_digest",
+          "policy_digest",
+          "learned_model"
+        ],
+        "properties": {
+          "calibration_digest": {
+            "type": "string"
+          },
+          "engine_digest": {
+            "type": "string"
+          },
+          "fallback_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "feature_digest": {
+            "type": "string"
+          },
+          "learned_model": {
+            "type": "boolean",
+            "description": "True when a trained, approved model release decided. False for every revision written today: the only\nrelease that exists is the fallback, so this figure is the baseline's, not a learned one (M42)."
+          },
+          "model_digest": {
+            "type": "string"
+          },
+          "policy_digest": {
+            "type": "string"
+          },
+          "release_digest": {
+            "type": "string"
           }
         }
       },
@@ -4956,6 +5179,86 @@
           "with_agent",
           "agent_alone"
         ]
+      },
+      "ShadowFigure": {
+        "type": "object",
+        "description": "The shadow figure, in its own fields so a reader cannot mistake it for the published one.",
+        "required": [
+          "policy_id",
+          "metric_definition",
+          "revision",
+          "status",
+          "as_of",
+          "total_milliseconds",
+          "total_seconds",
+          "human_milliseconds",
+          "delegated_milliseconds",
+          "owned_milliseconds",
+          "credited_ppm",
+          "frozen_before_ms",
+          "release"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "credited_ppm": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Credited mass over owned mass for this window, in parts per million."
+          },
+          "delegated_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "frozen_before_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Credit exists before this instant only as carried-forward stretches: retention removed the detail."
+          },
+          "graph_confidence_pm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Coarse confidence in the evidence graph the pass clustered, per mille. Null when no graph was stored."
+          },
+          "human_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "metric_definition": {
+            "type": "string",
+            "description": "`experimental_learned_human_time_estimate`. Never `human_directed_development_time_estimate`, which 7.1\nreserves for a delegation policy an organizer approved, and never the published definition's name (M69)."
+          },
+          "owned_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The owned mass the credit was taken from, which is the denominator of coverage."
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "release": {
+            "$ref": "#/components/schemas/Release"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "supported, limited, conflicting or unavailable. Coverage of the input, never a verdict about a person."
+          },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_seconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "Source": {
         "type": "object",
@@ -5135,6 +5438,7 @@
         "required": [
           "from",
           "to",
+          "total_milliseconds",
           "metric_definition",
           "policy_id",
           "policy_digest",
@@ -5199,6 +5503,11 @@
           },
           "to": {
             "type": "string"
+          },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The same figure before it is floored, in milliseconds. Seconds are a display value: two halves of a\nrange can each round down and sum to one second less than the whole, and milliseconds cannot. Add these."
           },
           "total_seconds": {
             "type": [

@@ -562,6 +562,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/experimental/time": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The owner-only comparison (7.1, M47). Session credentials only: an app token and a device key cannot reach
+         *     it, so no program route can ask for a shadow figure at all.
+         */
+        get: operations["experimental_time"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/export": {
         parameters: {
             query?: never;
@@ -1202,13 +1222,31 @@ export interface components {
             inferred_seconds: number;
             /** Format: uuid */
             project_id: string;
+            /**
+             * Format: int64
+             * @description The day before it is floored. A day is one clip of the ledger, not a second rounding decision.
+             */
+            total_milliseconds: number;
             /** Format: int64 */
             total_seconds: number;
         };
         Days: {
+            /** @description When the revision these days were read from was computed. */
+            as_of: string;
             days: components["schemas"]["Day"][];
+            metric_definition: string;
+            policy_digest: string;
             policy_id: string;
+            /** @description New activity is waiting to be processed. */
+            provisional: boolean;
             revision: string;
+            /** @description The worst status among the projects the days cover. Coverage, never a verdict about a person. */
+            status: string;
+            /**
+             * Format: int64
+             * @description Exact total across the window before flooring; add these instead of summing the floored days.
+             */
+            total_milliseconds: number;
         };
         Decision: {
             /** Format: uuid */
@@ -1305,12 +1343,19 @@ export interface components {
             status: components["schemas"]["Outcome"];
         };
         Evidence: {
+            /** @description When the revision itself was computed. The evidence may be read later, but the numbers refer to this moment. */
+            as_of: string;
             /** @description Where the credited seconds in the window came from. */
             credit: components["schemas"]["ReasonCount"][];
             /** @description When the revision this evidence was read from was computed, from its stored cutoff. */
             evaluated_at: string;
             from: string;
+            /** @description Which definition produced these seconds, so an evidence view cannot be read as a different metric. */
+            metric_definition: string;
+            policy_digest: string;
             policy_id: string;
+            /** @description New activity is waiting to be processed. */
+            provisional: boolean;
             /** @description At most three, the most important first. */
             reasons: components["schemas"]["ReasonCount"][];
             /** @description The frozen revision this evidence was read from, unchanged by later retention. */
@@ -1323,6 +1368,11 @@ export interface components {
             sources: string[];
             status: string;
             to: string;
+            /**
+             * Format: int64
+             * @description Every credited millisecond in the window, before any reason was floored on its own.
+             */
+            total_milliseconds: number;
         };
         EvidenceDecision: {
             /**
@@ -1368,6 +1418,21 @@ export interface components {
             /** Format: uuid */
             next?: string | null;
             requests: components["schemas"]["EvidenceRequest"][];
+        };
+        /** @description The same window read under the published policy and under the owner-only shadow policy. */
+        Experimental: {
+            from: string;
+            /** @description Always `experimental`. The shadow figure is not the official metric, and no program pays from it (7.1). */
+            label: string;
+            learned?: null | components["schemas"]["ShadowFigure"];
+            notice: string;
+            official: boolean;
+            /** Format: uuid */
+            project_id?: string | null;
+            /** @description The figure `GET /api/v1/time` gives, from the same code path. */
+            strict: components["schemas"]["TimeResult"];
+            to: string;
+            usable_for_programs: boolean;
         };
         FindingView: {
             /** Format: int32 */
@@ -1696,6 +1761,12 @@ export interface components {
         ReasonCount: {
             code: string;
             explanation: string;
+            /**
+             * Format: int64
+             * @description The same amount before it is floored. Each reason is floored on its own, so adding these, unlike adding
+             *     `seconds`, gives back `total_milliseconds`.
+             */
+            milliseconds: number;
             /** Format: int64 */
             seconds: number;
         };
@@ -1717,6 +1788,21 @@ export interface components {
             device_id: string;
             /** @description Shown once. It can only send events and create projects. */
             token: string;
+        };
+        /** @description One release's five digests, so a reader can tell which frozen decision produced a number. */
+        Release: {
+            calibration_digest: string;
+            engine_digest: string;
+            fallback_reason?: string | null;
+            feature_digest: string;
+            /**
+             * @description True when a trained, approved model release decided. False for every revision written today: the only
+             *     release that exists is the fallback, so this figure is the baseline's, not a learned one (M42).
+             */
+            learned_model: boolean;
+            model_digest: string;
+            policy_digest: string;
+            release_digest: string;
         };
         RepoLink: {
             repo_url: string;
@@ -1779,6 +1865,48 @@ export interface components {
         };
         /** @enum {string} */
         SegmentKind: "you" | "with_agent" | "agent_alone";
+        /** @description The shadow figure, in its own fields so a reader cannot mistake it for the published one. */
+        ShadowFigure: {
+            as_of: string;
+            /**
+             * Format: int64
+             * @description Credited mass over owned mass for this window, in parts per million.
+             */
+            credited_ppm: number;
+            /** Format: int64 */
+            delegated_milliseconds: number;
+            /**
+             * Format: int64
+             * @description Credit exists before this instant only as carried-forward stretches: retention removed the detail.
+             */
+            frozen_before_ms: number;
+            /**
+             * Format: int64
+             * @description Coarse confidence in the evidence graph the pass clustered, per mille. Null when no graph was stored.
+             */
+            graph_confidence_pm?: number | null;
+            /** Format: int64 */
+            human_milliseconds: number;
+            /**
+             * @description `experimental_learned_human_time_estimate`. Never `human_directed_development_time_estimate`, which 7.1
+             *     reserves for a delegation policy an organizer approved, and never the published definition's name (M69).
+             */
+            metric_definition: string;
+            /**
+             * Format: int64
+             * @description The owned mass the credit was taken from, which is the denominator of coverage.
+             */
+            owned_milliseconds: number;
+            policy_id: string;
+            release: components["schemas"]["Release"];
+            revision: string;
+            /** @description supported, limited, conflicting or unavailable. Coverage of the input, never a verdict about a person. */
+            status: string;
+            /** Format: int64 */
+            total_milliseconds: number;
+            /** Format: int64 */
+            total_seconds: number;
+        };
         Source: {
             last_at: string;
             source_id: string;
@@ -1853,6 +1981,12 @@ export interface components {
             /** @description supported, limited, inconsistent or unavailable. Coverage, never a verdict about a person. */
             status: string;
             to: string;
+            /**
+             * Format: int64
+             * @description The same figure before it is floored, in milliseconds. Seconds are a display value: two halves of a
+             *     range can each round down and sum to one second less than the whole, and milliseconds cannot. Add these.
+             */
+            total_milliseconds: number;
             /**
              * Format: int64
              * @description Null when there are no usable records. Zero is a real zero.
@@ -2735,6 +2869,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    experimental_time: {
+        parameters: {
+            query: {
+                /** @description RFC 3339, included. */
+                from: string;
+                /** @description RFC 3339, excluded. */
+                to: string;
+                /** @description Restrict both figures to one project. The member's own, or the answer is not found. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Experimental"];
+                };
             };
         };
     };
