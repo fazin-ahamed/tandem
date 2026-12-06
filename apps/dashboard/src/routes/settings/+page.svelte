@@ -5,6 +5,7 @@
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap, type Schemas } from '#lib/api/client.ts';
   import { readLabel } from '#lib/access.ts';
+  import { extraLabel, purposeLabel, requestBadge, requestLine } from '#lib/evidence.ts';
   import { hackClubError, verificationLabel } from '#lib/hackclub.ts';
   import { sourceLines, statusBadge } from '#lib/integrations.ts';
   import { monthDay, sourceName, when } from '#lib/format.ts';
@@ -27,6 +28,13 @@
     queryKey: keys.accessLog,
     queryFn: ({ pageParam }) => unwrap(api.GET('/api/v1/access-log', { params: { query: { before: pageParam } } })),
     initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => last.next ?? undefined,
+  }));
+  const requests = createInfiniteQuery(() => ({
+    queryKey: keys.evidenceRequests,
+    queryFn: ({ pageParam }) =>
+      unwrap(api.GET('/api/v1/evidence-requests', { params: { query: { before: pageParam } } })),
+    initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
   }));
 
@@ -114,6 +122,15 @@
       toast('Access revoked. The app can’t read anything now.');
     },
   }));
+  const answer = createMutation(() => ({
+    mutationFn: ({ id, decision }: { id: string; decision: 'approve' | 'deny' }) =>
+      unwrap(api.POST('/api/v1/evidence-requests/{id}/decision', { params: { path: { id } }, body: { decision } })),
+    onSuccess: (_data, { decision }) => {
+      client.invalidateQueries({ queryKey: keys.evidenceRequests });
+      client.invalidateQueries({ queryKey: keys.accessLog });
+      toast(decision === 'approve' ? 'Approved for a week. The app can read that evidence until then.' : 'Denied. The app keeps only the figure it pinned.');
+    },
+  }));
 
   let deleting = $state(false);
   let confirm = $state('');
@@ -160,6 +177,7 @@
     <a class="range-tab" href="#account">Profile</a>
     <a class="range-tab" href="#editors">Setup</a>
     <a class="range-tab" href="#apps">Apps</a>
+    <a class="range-tab" href="#evidence">Evidence</a>
     <a class="range-tab" href="#data">Your data</a>
   </nav>
 
@@ -316,6 +334,44 @@
         {/each}
       </ul>
     {:else if !grants.error}
+      <Skeleton height="3rem" />
+    {/if}
+  </section>
+
+  <section class="card panel" id="evidence" aria-labelledby="evidence-title">
+    <h2 id="evidence-title">Evidence requests</h2>
+    <p>An app can ask to see the detail behind a figure it pinned of yours. By default it gets only that figure and its status. Approving opens what it listed, until the day shown, and every read it then makes appears in your access log below.</p>
+    <Problem error={requests.error ?? answer.error} retry={() => requests.refetch()} />
+    {#if requests.data}
+      <ul class="rows">
+        {#each requests.data.pages.flatMap((page) => page.requests) as request (request.id)}
+          {@const badge = requestBadge(request.status)}
+          <li>
+            <span>
+              <b>{request.app_name ?? 'An app'}</b>
+              <small>{purposeLabel(request.purpose)} · {requestLine(request)}</small>
+              {#if request.status === 'awaiting_owner'}<small>Approving opens {extraLabel(request.extra)}.</small>
+              {:else if request.approved_until}<small>Until {monthDay.format(new Date(request.approved_until))}.</small>{/if}
+              <small>Asked {when(request.created_at)} · pinned {monthDay.format(new Date(request.summary.from))}</small>
+            </span>
+            <span class="actions">
+              <span class="badge {badge.tone}" title={badge.hint}>{badge.label}</span>
+              {#if request.status === 'awaiting_owner'}
+                <button type="button" class="pill pill--small" disabled={answer.isPending} onclick={() => answer.mutate({ id: request.id, decision: 'deny' })}>Deny</button>
+                <button type="button" class="pill pill--small pill--primary" disabled={answer.isPending} onclick={() => answer.mutate({ id: request.id, decision: 'approve' })}>Approve for a week</button>
+              {/if}
+            </span>
+          </li>
+        {:else}
+          <li><span>No app has asked you for evidence.</span></li>
+        {/each}
+      </ul>
+      {#if requests.hasNextPage}
+        <div class="actions" style="justify-content: flex-start">
+          <button type="button" class="pill" disabled={requests.isFetchingNextPage} onclick={() => requests.fetchNextPage()}>Show older requests</button>
+        </div>
+      {/if}
+    {:else if !requests.error}
       <Skeleton height="3rem" />
     {/if}
   </section>

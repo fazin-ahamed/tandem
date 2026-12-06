@@ -8,6 +8,7 @@ pub mod auth;
 pub mod breakdown;
 pub mod compat;
 pub mod error;
+pub mod evidence_requests;
 pub mod gcs;
 pub mod hackclub;
 pub mod ingest;
@@ -172,6 +173,10 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(time::list_measurements, time::create_measurement))
         .routes(routes!(time::get_measurement))
         .routes(routes!(time::measurement_evidence))
+        .routes(routes!(evidence_requests::create_evidence_request))
+        .routes(routes!(evidence_requests::read_evidence_request))
+        .routes(routes!(evidence_requests::list_evidence_requests))
+        .routes(routes!(evidence_requests::decide_evidence_request))
         .routes(routes!(breakdown::breakdown))
         .routes(routes!(access_log::access_log))
         .routes(routes!(integrations::integrations))
@@ -190,6 +195,13 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(compat::heartbeat))
         .routes(routes!(compat::bulk))
         .routes(routes!(compat::today))
+        .routes(routes!(compat::this_user))
+        .routes(routes!(compat::day_summaries))
+        .routes(routes!(compat::project_totals))
+        .routes(routes!(compat::category_stats))
+        .routes(routes!(compat::day_durations))
+        .routes(routes!(compat::day_heartbeats))
+        .routes(routes!(compat::lifetime_total))
         .routes(routes!(webhooks::list, webhooks::create))
         .routes(routes!(webhooks::remove))
         .routes(routes!(webhooks::ping))

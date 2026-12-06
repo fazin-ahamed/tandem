@@ -31,8 +31,8 @@ pub struct Read {
     pub id: i64,
     /// The app's name when it read. Kept after its access is revoked or the app is deleted. Null for older reads.
     pub app_name: Option<String>,
-    /// What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read, analytics.read,
-    /// measurement.create or measurement.read.
+    /// What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read,
+    /// evidence.request, analytics.read, measurement.create or measurement.read.
     pub action: String,
     pub project_id: Option<Uuid>,
     /// The project's name, while the project exists.

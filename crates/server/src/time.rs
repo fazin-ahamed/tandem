@@ -19,7 +19,7 @@ use tandem_engine::{Policy, Reason, Run, Span, Status};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-const MAX_WINDOW_MS: i64 = 400 * 86_400_000;
+pub(crate) const MAX_WINDOW_MS: i64 = 400 * 86_400_000;
 const MEASUREMENT_DAYS: i64 = 90;
 
 #[derive(Deserialize, IntoParams)]
@@ -168,6 +168,56 @@ pub async fn credit(
     Ok(rows.iter().map(|r| (r.get("kind"), r.get("ms"))).collect())
 }
 
+/// One credited stretch of one revision, clipped to the range it was read with.
+#[derive(Serialize, ToSchema, Clone, Debug, PartialEq, Eq)]
+pub struct Interval {
+    pub project_id: Uuid,
+    /// RFC 3339, included.
+    pub start: String,
+    /// RFC 3339, excluded.
+    pub end: String,
+    /// direct or inferred.
+    pub kind: String,
+    pub reason: String,
+    pub seconds: i64,
+}
+
+/// The credited intervals of `ledger` inside `window`, in an order that only depends on the ledger: earliest first,
+/// then project, kind and reason. A sample drawn from this list is the same sample every time.
+pub async fn intervals(
+    state: &AppState,
+    user: Uuid,
+    ledger: &Current,
+    project: Option<Uuid>,
+    window: Span,
+) -> Result<Vec<Interval>> {
+    let rows = sqlx::query(
+        "SELECT project_id, lower(span * int8range($5, $6)) AS a, upper(span * int8range($5, $6)) AS b, kind, reason
+         FROM credit_spans WHERE user_id = $1 AND policy_id = $2 AND revision = $3
+           AND ($4::uuid IS NULL OR project_id = $4) AND span && int8range($5, $6)
+         ORDER BY a, project_id, kind, reason",
+    )
+    .bind(user)
+    .bind(&ledger.policy_id)
+    .bind(ledger.revision)
+    .bind(project)
+    .bind(window.start)
+    .bind(window.end)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| Interval {
+            project_id: r.get("project_id"),
+            start: rfc3339(r.get::<i64, _>("a")),
+            end: rfc3339(r.get::<i64, _>("b")),
+            kind: r.get("kind"),
+            reason: r.get("reason"),
+            seconds: (r.get::<i64, _>("b") - r.get::<i64, _>("a")) / 1000,
+        })
+        .collect())
+}
+
 async fn provisional(state: &AppState, user: Uuid) -> Result<bool> {
     Ok(
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dirty_users WHERE user_id = $1)")
@@ -177,7 +227,7 @@ async fn provisional(state: &AppState, user: Uuid) -> Result<bool> {
     )
 }
 
-fn rfc3339(ms: i64) -> String {
+pub(crate) fn rfc3339(ms: i64) -> String {
     Utc.timestamp_millis_opt(ms)
         .single()
         .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true))
@@ -441,7 +491,7 @@ pub struct Evidence {
     pub evaluated_at: String,
 }
 
-async fn evidence_for(
+pub(crate) async fn evidence_for(
     state: &AppState,
     user: Uuid,
     ledger: &Current,

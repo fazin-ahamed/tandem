@@ -222,19 +222,48 @@ async fn seed(db: &PgPool, handle: &str, policy: &str, spans: &[(i64, i64)]) -> 
         .execute(db)
         .await
         .unwrap();
+    // Credit lives in per-day chunks (migration 0011), and `credit_spans` is a view of them, so seeded history
+    // opens one chunk per day its spans start on.
+    let mut days: std::collections::BTreeMap<i64, Vec<(i64, i64)>> = Default::default();
     for (start, end) in spans {
+        days.entry(start.div_euclid(DAY_MS) * DAY_MS)
+            .or_default()
+            .push((*start, *end));
+    }
+    for (day, mut rows) in days {
+        rows.sort_unstable();
+        let digest = rows
+            .iter()
+            .map(|(start, end)| format!("{project}|{start}|{end}|direct|test"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let digest = <sha2::Sha256 as sha2::Digest>::digest(digest).to_vec();
         sqlx::query(
-            "INSERT INTO credit_spans (user_id, policy_id, revision, project_id, span, kind, reason)
-             VALUES ($1, $2, 1, $3, int8range($4, $5), 'direct', 'test')",
+            "INSERT INTO credit_chunks (user_id, policy_id, day, from_revision, to_revision, digest)
+             VALUES ($1, $2, $3, 1, NULL, $4)",
         )
         .bind(user)
         .bind(policy)
-        .bind(project)
-        .bind(start)
-        .bind(end)
+        .bind(day)
+        .bind(&digest)
         .execute(db)
         .await
         .unwrap();
+        for (start, end) in rows {
+            sqlx::query(
+                "INSERT INTO credit_chunk_spans (user_id, policy_id, day, from_revision, project_id, span, kind, reason)
+                 VALUES ($1, $2, $3, 1, $4, int8range($5, $6), 'direct', 'test')",
+            )
+            .bind(user)
+            .bind(policy)
+            .bind(day)
+            .bind(project)
+            .bind(start)
+            .bind(end)
+            .execute(db)
+            .await
+            .unwrap();
+        }
     }
     user
 }

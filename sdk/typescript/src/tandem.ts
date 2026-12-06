@@ -8,6 +8,7 @@ import type {
   CallOptions,
   Days,
   Evidence,
+  EvidenceRequest,
   Measurement,
   Me,
   Project,
@@ -67,6 +68,15 @@ export interface MeasurementInput {
   idempotencyKey?: string;
 }
 
+/** What a program asks for. Only `evidence:read` is needed, and the owner approves the `extra` items. */
+export interface EvidenceRequestInput {
+  /** Your own key, 1 to 200 characters. Sending it again for the same app and pin returns the first request. */
+  requestKey: string;
+  purpose: 'verification' | 'dispute' | 'audit';
+  /** What you want beyond the pinned figure and the representative sample. Each one waits for the owner. */
+  extra?: ('intervals' | 'devices' | 'findings')[];
+}
+
 /**
  * Entry point. Every method maps to one server route in apps/dashboard/openapi.json. Responses keep the server's
  * snake_case field names. Only `total_seconds` (`number | null`) needs a null check.
@@ -93,6 +103,15 @@ export class Tandem {
       target: { measurementId: string } | { projectId: string; from: Date | string; to: Date | string },
       call?: CallOptions,
     ): Promise<Evidence>;
+    /** The owner's side (their list and their answer) is session-only and has no SDK method. */
+    readonly requests: {
+      create(
+        measurementId: string,
+        input: EvidenceRequestInput,
+        call?: CallOptions,
+      ): Promise<EvidenceRequest>;
+      get(id: string, call?: CallOptions): Promise<EvidenceRequest>;
+    };
   };
 
   readonly #transport: Transport;
@@ -148,6 +167,22 @@ export class Tandem {
           windowQuery({ from: target.from, to: target.to }),
           call,
         );
+      },
+      requests: {
+        create: async (measurementId, input, call) => {
+          const key = input.requestKey;
+          if (key.length < 1 || key.length > 200) {
+            throw new TandemError({ code: 'invalid_argument', message: 'requestKey is 1 to 200 characters.' });
+          }
+          const body: Record<string, unknown> = { request_key: key, purpose: input.purpose };
+          if (input.extra !== undefined) body['extra'] = input.extra;
+          // A repeated requestKey answers with the request made first, so a retry cannot open a second one.
+          return this.#transport.send(
+            { method: 'POST', path: `/api/v1/measurements/${assertUuid(measurementId, 'measurement id')}/evidence-requests`, json: body, retryable: true },
+            call,
+          ) as Promise<EvidenceRequest>;
+        },
+        get: async (id, call) => get<EvidenceRequest>(`/api/v1/evidence-requests/${assertUuid(id, 'evidence request id')}`, undefined, call),
       },
     };
   }

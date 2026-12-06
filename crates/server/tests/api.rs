@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tandem_engine::Policy;
+use tandem_server::ingest::MAX_BATCH;
 use tandem_server::journal::Journal;
-use tandem_server::limits::ClientAddress;
+use tandem_server::limits::{ClientAddress, Rate};
 use tandem_server::{AppState, Config, MIGRATOR, accounts, app, reconcile, retention, webhooks};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -1096,10 +1097,17 @@ async fn the_database_refuses_overlapping_credit(db: PgPool) {
     .execute(&h.state.db)
     .await
     .unwrap();
+    // Credit is stored per UTC day since migration 0011, and a chunk refuses two spans that take the same moment.
+    sqlx::query("INSERT INTO credit_chunks (user_id, policy_id, day, from_revision, digest) VALUES ($1, 'strict-v1', 0, 1, $2)")
+        .bind(user)
+        .bind(vec![0u8; 32])
+        .execute(&h.state.db)
+        .await
+        .unwrap();
     let insert = |a: i64, b: i64| {
         let db = h.state.db.clone();
         async move {
-            sqlx::query("INSERT INTO credit_spans VALUES ($1, 'strict-v1', 1, $2, int8range($3, $4), 'direct', 'HUMAN_EDIT')")
+            sqlx::query("INSERT INTO credit_chunk_spans (user_id, policy_id, day, from_revision, project_id, span, kind, reason) VALUES ($1, 'strict-v1', 0, 1, $2, int8range($3, $4), 'direct', 'HUMAN_EDIT')")
                 .bind(user)
                 .bind(Uuid::new_v4())
                 .bind(a)
@@ -1113,6 +1121,15 @@ async fn the_database_refuses_overlapping_credit(db: PgPool) {
     assert!(
         insert(5, 15).await.is_err(),
         "another project can't take the same moment"
+    );
+    // The view is read-only, so credit can only arrive as chunks.
+    assert!(
+        sqlx::query("INSERT INTO credit_spans VALUES ($1, 'strict-v1', 1, $2, int8range(0, 5), 'direct', 'HUMAN_EDIT')")
+            .bind(user)
+            .bind(Uuid::new_v4())
+            .execute(&h.state.db)
+            .await
+            .is_err()
     );
 }
 
@@ -1804,6 +1821,27 @@ async fn the_dashboard_is_served_beside_the_api(db: PgPool) {
             .unwrap()
             .contains("immutable")
     );
+    // The API reference is the same shell at another path, under the same policy.
+    let docs = h.get("/docs", &Auth::default()).await;
+    assert_eq!(docs.status, 200);
+    assert!(docs.body.as_str().unwrap().contains("shell"));
+    let csp = docs.headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        csp,
+        "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'"
+    );
+    assert!(
+        !csp.contains("unsafe-inline") && !csp.contains("unsafe-eval"),
+        "the page policy was widened: {csp}"
+    );
+    // The page reads the document from this same origin, so no CDN and no wider connect-src is needed.
+    let document = h.get("/api/v1/openapi.json", &Auth::default()).await;
+    assert_eq!(document.status, 200, "{}", document.body);
+    assert!(document.body["paths"]["/api/v1/events/batch"].is_object());
+    assert!(document.body["paths"]["/api/compat/wakatime/v1/users/current/durations"].is_object());
     let missing = h.get("/api/v1/nothing", &Auth::default()).await;
     assert_eq!(
         (missing.status, missing.body["code"].clone()),
@@ -1862,8 +1900,164 @@ fn the_openapi_document_lists_the_routes_and_no_submissions() {
             }
         }
     }
+    // A duplicated operationId makes the generated client point one route at another's types, so each is unique.
+    let mut ids: Vec<&str> = json["paths"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|operations| operations.as_object().unwrap().values())
+        .filter_map(|operation| operation["operationId"].as_str())
+        .collect();
+    let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+    assert_eq!(ids.len(), unique.len(), "duplicated operationIds: {ids:?}");
+    ids.sort_unstable();
+    assert!(
+        unique.contains("create_evidence_request") && unique.contains("list_evidence_requests"),
+        "evidence routes missing: {ids:?}"
+    );
+    // Two `ToSchema` types with the same name share one component, so one route silently describes the other's body.
+    let mut declared: Vec<(String, String)> = Vec::new();
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let file = path.file_name().unwrap().to_string_lossy().into_owned();
+        let source = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = source.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            if !line.starts_with("#[derive(") || !line.contains("ToSchema") {
+                continue;
+            }
+            // The derived type is the first declaration after the attribute; enums register a component too.
+            let name = lines[at + 1..].iter().take(8).find_map(|next| {
+                let trimmed = next.trim();
+                let rest = [
+                    "pub struct ",
+                    "struct ",
+                    "pub enum ",
+                    "enum ",
+                    "pub union ",
+                    "union ",
+                ]
+                .iter()
+                .find_map(|kw| trimmed.strip_prefix(kw))?;
+                let name = rest
+                    .split(['<', '(', '{', ' ', ':'])
+                    .next()
+                    .filter(|n| !n.is_empty())?;
+                Some(name.to_owned())
+            });
+            if let Some(name) = name {
+                declared.push((name, file.clone()));
+            }
+        }
+    }
+    let mut sorted = declared.clone();
+    sorted.sort();
+    let clash = sorted
+        .windows(2)
+        .filter(|w| w[0].0 == w[1].0)
+        .map(|w| (w[0].0.clone(), w[0].1.clone(), w[1].1.clone()))
+        .collect::<Vec<_>>();
+    assert!(clash.is_empty(), "duplicate schema names: {clash:?}");
+    assert!(
+        declared.iter().any(|(n, _)| n == "EvidenceDecision")
+            && declared.iter().any(|(n, _)| n == "Decision"),
+        "the scanner found too little: {declared:?}"
+    );
     assert!(
         Config::new(ORIGIN, Policy::diminishing()).is_err(),
         "a shadow policy can't be published"
+    );
+}
+
+/// A client that was offline gathers what it missed and sends it in one go. Over the limit, the batch is refused whole:
+/// a retry after a lost response can never leave half of it stored. At the limit it is taken, all of it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_batch_over_the_limit_is_refused_without_storing_any_of_it(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("oversized").await;
+    let (device, id) = h.pair(&member).await;
+    let project = h.project(&device, "Queue").await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let over = (0..=MAX_BATCH)
+        .map(|i| events.typing(recent(1 + i as i64 % 30), M, project))
+        .collect::<Vec<_>>();
+    let reply = h
+        .post("/api/v1/events/batch", &device, json!({"events": over}))
+        .await;
+    assert_eq!(reply.status, 400, "{}", reply.body);
+    assert_eq!(reply.body["code"], "invalid_request");
+    assert_eq!(
+        reply.body["detail"],
+        format!("Send 1 to {MAX_BATCH} events.")
+    );
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+        .fetch_one(&h.state.db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0, "a refused batch stores none of its events");
+
+    let fits = (0..MAX_BATCH)
+        .map(|i| events.typing(recent(1 + i as i64 % 30), M, project))
+        .collect::<Vec<_>>();
+    let reply = h
+        .post("/api/v1/events/batch", &device, json!({"events": fits}))
+        .await;
+    assert_eq!(reply.status, 202, "{}", reply.body);
+    let statuses = statuses(&reply);
+    assert!(
+        statuses.iter().all(|s| s == "accepted"),
+        "a full batch is taken whole: {statuses:?}"
+    );
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+        .fetch_one(&h.state.db)
+        .await
+        .unwrap();
+    assert_eq!(stored, MAX_BATCH as i64);
+}
+
+/// A client that retries without backing off is stopped by the limiter before its requests reach a handler, and the
+/// answer tells it how long to wait. Every request here arrives as one client address, which is what a single busy
+/// device looks like to the process.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_client_that_retries_in_a_tight_loop_is_made_to_wait(db: PgPool) {
+    let mut config = Config::new(ORIGIN, Policy::strict()).unwrap();
+    // A bucket that empties in a few requests and takes an hour to refill, so the loop reaches the limit without
+    // spending seconds on a hundred reads.
+    config.limits.client = Rate {
+        per_second: 1.0 / 3600.0,
+        burst: 6.0,
+    };
+    let state = AppState::new(db, config);
+    let h = Harness {
+        app: app(state.clone()),
+        state,
+    };
+    let member = h.sign_in("burst").await;
+    let (device, _) = h.pair(&member).await;
+    let mut refused = None;
+    for _ in 0..12 {
+        let reply = h.get("/api/v1/time?window=7d", &device).await;
+        if reply.status == StatusCode::TOO_MANY_REQUESTS {
+            refused = Some(reply);
+            break;
+        }
+    }
+    let reply = refused.expect("a loop of reads is turned away");
+    assert_eq!(reply.body["code"], "rate_limited");
+    assert_eq!(reply.body["status"], 429);
+    let wait = reply.headers["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!(
+        (1..=3600).contains(&wait),
+        "the refusal carries a real wait, got {wait}"
     );
 }
