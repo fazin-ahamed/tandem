@@ -275,7 +275,7 @@ waits of 2.01 to 6.99 s against a pool of 20 connections with a 10 s acquire tim
 (`crates/server/src/main.rs:113-114`), and no error-level line anywhere. sqlx warns about an acquire that eventually
 succeeds and stays silent about one that times out, which is the shape an unlogged 503 would have. So the claim is
 bounded: at 4x the replay runs the pool to its limit, and on one pass that produced a 41-request tail of 503s and on
-the next produced none. Reproduce it with the command in the next section plus `--server-log`, and read the log.
+the next produced none. Bottleneck item 6 states what that costs the deployment, with the command that reads the log.
 
 ### Reads against the 300 ms stats target (p50 / p95, milliseconds)
 
@@ -752,11 +752,11 @@ accumulation; one that converges is cache warming. That longer run has not been 
 ### 6. The replay is as concurrent as the member count, and the pool is 20 connections
 
 This is the 503 finding from the measured results, stated as a bottleneck. The driver spawns one task per member and
-paces each task's round at `members / requests_per_second`, so at scale 0.01 with the 4x rate target and a backfill
-target of 20 requests a second, 155 ingest requests can be open at once (`crates/loadtest/src/load.rs:1085-1097`).
-The server answers them with a pool of 20 connections and a 10 s acquire timeout (`crates/server/src/main.rs:113-114`).
-So 155 concurrent writes queue behind 20 slots. Nothing about the database is the limit at this size: the same runs
-used at most 24 of the container's 100 `max_connections` backends.
+paces each task's round at `members / requests_per_second` (`crates/loadtest/src/load.rs:1085-1097`), so at the
+default `--backfill-requests-per-second 200` with 155 members each member starts a new round every 0.775 s and up to
+155 ingest requests are open at once. The server answers them with a pool of 20 connections and a 10 s acquire timeout
+(`crates/server/src/main.rs:113-114`), so 155 concurrent writes queue behind 20 slots. Nothing about the database is
+the limit at this size: the same runs used at most 24 of the container's 100 `max_connections` backends.
 
 The log says so directly. The 4x pass run with `--server-log` holds **1,234** slow-acquire warnings, waits of **2.01
 to 6.99 s**, median 3.28 s, p90 5.71 s, p99 6.84 s. sqlx warns at its default 2 s threshold, and the lowest wait in
@@ -767,8 +767,9 @@ The pass before it, same seed and same flags, reported **41** of those 11,408 re
 events, 0.35% of the replay. sqlx logs nothing when an acquire times out and the handler maps the error to 503
 (`crates/server/src/error.rs:72-80`), so the silence in the log is consistent with those 41 being timeouts rather than
 a different database error, but it is consistency, not proof: the logged pass is the one that lost nothing. What is
-solid is the pressure and its shape: the ingest path can be driven to multi-second queueing at the timeout boundary
-by 155 members, which is 1% of the population, and one pass in four of that condition produced a tail of refusals.
+solid is the pressure and its shape: 155 members, 1% of the reference population, are enough to drive the ingest path
+into multi-second queueing at the timeout boundary, and of the three 4x passes two lost replay requests (24 whose
+status was not recorded, then 41 recorded as 503) while the logged pass lost none.
 
 ```sh
 # 1,234 waits over 2 s, the longest 6.99 s, in the kept log
@@ -780,10 +781,11 @@ grep -o 'acquired_after_secs=[0-9.]*' /tmp/4x-plain.log | cut -d= -f2 | sort -n 
 Two consequences for the deployment, both arithmetic on a constant rather than a measurement. First, the pool cap is
 independent of population, so reference-scale 15,488 members do not get more parallel database work than these 155
 did: they get a longer queue. At scale 1 the same pacing puts 15,488 requests in flight against 20 connections.
-Second, `--backfill-requests-per-second` is the only knob that bounds in-flight ingest in the harness today, and no
-variant was run at a rate low enough to make the waits disappear, so the 503 tail has not been separated from the
-replay's own shape. Both are worth a run: raise `max_connections`, or pace the replay below the pool, and see whether
-the tail moves. If it does, this is the first thing to change before any claim about reference-scale ingest.
+Second, `--backfill-requests-per-second` is the only knob in the harness that bounds in-flight ingest, and only one
+pass ever kept a log: the 4x one, where the waits are present. Whether a slower replay makes them disappear, or merely
+lengthens the queue, is unmeasured, so the 503 tail has not been separated from the replay's own shape. Both are worth
+a run: raise `max_connections`, or pace the replay below the pool, and see whether the tail moves. If it does, this is
+the first thing to change before any claim about reference-scale ingest.
 
 ### What the runs did not show as a bottleneck
 
@@ -799,7 +801,8 @@ the tail moves. If it does, this is the first thing to change before any claim a
   the finding named below, not a pass.
 - **The database never ran out of connections:** 24 PostgreSQL backends at peak against the container's
   `max_connections = 100`. The server's own side of that link is a different story, and it is the 503 finding above:
-  its pool is capped at 20 (`crates/server/src/main.rs:113-114`), which 155 members at 4x were enough to exhaust.
+  its pool is capped at 20 (`crates/server/src/main.rs:113-114`), which 155 members at 4x were enough to make callers
+  wait multiple seconds on, and one pass was enough to push past its timeout.
 - **Cache behaviour was reasonable for a machine that small:** 98.5% (1x), 97.9% (2x) and 96.7% (4x) of block reads
   were served from shared memory, with `shared_buffers` left at PostgreSQL's 128 MB default. The 4x run also
   spilled: 483 temporary files and 2.32 GB of temp traffic, against 141 files and 709 MB at 2x and 19 files and 82 MB
