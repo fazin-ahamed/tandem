@@ -255,9 +255,11 @@ impl ObjectiveId {
     /// Derived from the exact member set, so the same members always name the same objective and a
     /// merge or a split necessarily changes the name.
     pub fn of(members: &[Uuid]) -> Self {
+        let mut ordered = members.to_vec();
+        ordered.sort_unstable();
         let mut hasher = Sha256::new();
         hasher.update(ID_PREFIX.as_bytes());
-        for member in members {
+        for member in &ordered {
             hasher.update(member.as_bytes());
         }
         let digest = hasher.finalize();
@@ -410,11 +412,29 @@ pub fn build_graph_online(
     options: &GraphOptions,
     previous: Option<&Graph>,
 ) -> Graph {
-    let prefix: Vec<Observation> = observations
+    let mut prefix: Vec<Observation> = observations
         .iter()
         .filter(|observation| observation.occurred_at_ms <= cutoff_ms)
         .cloned()
         .collect();
+    // The index windows follow canonical order, so an event that arrived late still lands in the
+    // same place it would have in a finalized trace.
+    prefix.sort_by(|a, b| {
+        (
+            a.occurred_at_ms,
+            a.end_ms,
+            a.source_id.as_str(),
+            a.sequence,
+            a.event_id,
+        )
+            .cmp(&(
+                b.occurred_at_ms,
+                b.end_ms,
+                b.source_id.as_str(),
+                b.sequence,
+                b.event_id,
+            ))
+    });
     build_from(&prefix, options, previous)
 }
 
@@ -469,7 +489,9 @@ fn build_from(
         if !edge.hard {
             let left = degree.get(&edge.from).copied().unwrap_or(0);
             let right = degree.get(&edge.to).copied().unwrap_or(0);
-            if left >= options.max_degree && right >= options.max_degree {
+            // Neither end may carry more than `max_degree` soft links, so an event keeps its best
+            // few candidates and a hub cannot accumulate the whole trace.
+            if left >= options.max_degree || right >= options.max_degree {
                 continue;
             }
             *degree.entry(edge.from).or_default() += 1;

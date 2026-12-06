@@ -16,6 +16,7 @@ pub fn project(n: u128) -> Uuid {
     Uuid::from_u128(n)
 }
 
+#[derive(Clone)]
 /// One event under construction. Defaults are the ones an adapter would actually send, and every
 /// generated id is unique to the sequence so two fixtures never share an anchor by accident.
 pub struct Ev {
@@ -60,6 +61,12 @@ impl Ev {
 
     pub fn actor(mut self, actor: &'static str) -> Self {
         self.actor = actor;
+        self
+    }
+
+    /// How the actor was established. `inferred_correlation` marks a reported time, not a measured one.
+    pub fn actor_basis(mut self, basis: &'static str) -> Self {
+        self.actor_basis = basis;
         self
     }
 
