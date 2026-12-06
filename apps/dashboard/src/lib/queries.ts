@@ -14,6 +14,10 @@ export const keys = {
   accessLog: ['access-log'] as const,
   evidenceRequests: ['evidence-requests'] as const,
   docs: ['docs'] as const,
+  // The operator page. `me.operator` says whether asking is worth it; the routes refuse anyone else.
+  opsHealth: ['ops', 'health'] as const,
+  opsCoverage: ['ops', 'coverage'] as const,
+  opsResearch: ['ops', 'research'] as const,
 };
 
 export const me = () => ({ queryKey: keys.me, queryFn: () => unwrap(api.GET('/api/v1/me')) });

@@ -27,8 +27,8 @@ use sqlx::types::Json;
 use std::collections::{BTreeMap, BTreeSet};
 use tandem_manifest::TrustStore;
 use tandem_research::holdout;
+use tandem_research::privacy::check_person_free;
 use tandem_research::registry::{self, Candidate, ResearchCycle};
-use tandem_research::shadow;
 use uuid::Uuid;
 
 use crate::release;
@@ -399,7 +399,7 @@ pub async fn build(
 
     // A pack is meant to be handed to somebody else. Participant detail in it is a breach, not a finding,
     // so this refuses rather than reporting.
-    shadow::check_person_free("evidence pack", &serde_json::to_value(&pack)?)
+    check_person_free("evidence pack", &serde_json::to_value(&pack)?)
         .context("the evidence pack cannot be published as it stands")?;
     Ok(pack)
 }
@@ -460,7 +460,10 @@ async fn cycles(db: &PgPool, candidate: &Candidate) -> Result<Vec<CycleEvidence>
     Ok(rows.into_iter().map(CycleEvidence::from).collect())
 }
 
-async fn counterexamples(db: &PgPool, candidate: &Candidate) -> Result<Vec<CounterexampleEvidence>> {
+async fn counterexamples(
+    db: &PgPool,
+    candidate: &Candidate,
+) -> Result<Vec<CounterexampleEvidence>> {
     let rows = sqlx::query_as::<_, (Uuid, String, String, bool, String, Option<Uuid>, i64, Value)>(
         "SELECT id, failure_digest, status, minimized, split, cycle_id, expires_at_ms, reproduction
            FROM counterexamples
@@ -475,7 +478,16 @@ async fn counterexamples(db: &PgPool, candidate: &Candidate) -> Result<Vec<Count
     Ok(rows
         .into_iter()
         .map(
-            |(id, failure_digest, status, minimized, split, cycle_id, expires_at_ms, reproduction)| {
+            |(
+                id,
+                failure_digest,
+                status,
+                minimized,
+                split,
+                cycle_id,
+                expires_at_ms,
+                reproduction,
+            )| {
                 CounterexampleEvidence {
                     id,
                     failure_digest,
@@ -493,7 +505,19 @@ async fn counterexamples(db: &PgPool, candidate: &Candidate) -> Result<Vec<Count
 
 async fn hypotheses(db: &PgPool, cycles: &[CycleEvidence]) -> Result<Vec<HypothesisEvidence>> {
     let ids: Vec<Uuid> = cycles.iter().map(|cycle| cycle.id).collect();
-    let rows = sqlx::query_as::<_, (Uuid, String, String, i32, Option<f64>, Option<f64>, Option<String>, Option<Uuid>)>(
+    let rows = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            String,
+            i32,
+            Option<f64>,
+            Option<f64>,
+            Option<String>,
+            Option<Uuid>,
+        ),
+    >(
         "SELECT id, claim, status, sample_count, ci_low, ci_high, method, cycle_id
            FROM hypotheses WHERE cycle_id = ANY($1) ORDER BY created_at, id LIMIT 64",
     )
@@ -522,7 +546,12 @@ async fn hypotheses(db: &PgPool, cycles: &[CycleEvidence]) -> Result<Vec<Hypothe
 /// Every closed measurement of this candidate, with its gate report re-verified from the row's own
 /// signature. A run still `running` is not evidence and is left out; a closed run whose signature does not
 /// hold is kept, and reported as broken.
-async fn gates(db: &PgPool, candidate: &Candidate, store: &TrustStore, at_ms: i64) -> Result<Vec<GateEvidence>> {
+async fn gates(
+    db: &PgPool,
+    candidate: &Candidate,
+    store: &TrustStore,
+    at_ms: i64,
+) -> Result<Vec<GateEvidence>> {
     let runs = sqlx::query_as::<_, registry::EvaluationRun>(
         "SELECT * FROM evaluation_runs WHERE candidate_id = $1 AND state <> 'running'
           ORDER BY finished_at DESC NULLS LAST, started_at DESC LIMIT 8",
@@ -542,9 +571,11 @@ async fn gates(db: &PgPool, candidate: &Candidate, store: &TrustStore, at_ms: i6
             Ok(report) => (Some(report), None),
             Err(error) => (None, Some(error.to_string())),
         };
-        let measured = report.as_ref().map(|report| release::Measured::of(report, candidate));
+        let measured = report
+            .as_ref()
+            .map(|report| release::Measured::of(report, candidate));
         let corpus_digest = string_field(&run.results.0, "corpus_digest")
-        .or_else(|| report.as_ref().map(|report| report.corpus_digest.clone()));
+            .or_else(|| report.as_ref().map(|report| report.corpus_digest.clone()));
         gates.push(GateEvidence {
             run_id: run.id,
             state: run.state,
@@ -559,7 +590,15 @@ async fn gates(db: &PgPool, candidate: &Candidate, store: &TrustStore, at_ms: i6
             claim: report
                 .as_ref()
                 .map(|report| report.claim.as_str().to_owned())
-                .or_else(|| string_field(&run.report.clone().map(|Json(row)| row).unwrap_or(Value::Null), "claim")),
+                .or_else(|| {
+                    string_field(
+                        &run.report
+                            .clone()
+                            .map(|Json(row)| row)
+                            .unwrap_or(Value::Null),
+                        "claim",
+                    )
+                }),
             blocks: report
                 .as_ref()
                 .map(|report| report.blocks.clone())
@@ -582,7 +621,10 @@ async fn approval(
     store: &TrustStore,
     at_ms: i64,
 ) -> Result<Option<ApprovalEvidence>> {
-    let Some(gate) = gates.iter().find(|gate| gate.verified && gate.report_digest.is_some()) else {
+    let Some(gate) = gates
+        .iter()
+        .find(|gate| gate.verified && gate.report_digest.is_some())
+    else {
         return Ok(None);
     };
     let Some(row) = registry::approval_for_evidence(
@@ -615,13 +657,15 @@ async fn approval(
 }
 
 async fn pointer(db: &PgPool, candidate: &Candidate) -> Result<Option<PointerEvidence>> {
-    Ok(registry::current_pointer(db).await?.map(|pointer| PointerEvidence {
-        artifact_digest: pointer.artifact_digest.clone(),
-        estimator_version: pointer.estimator_version,
-        revision: pointer.revision,
-        approval_id: pointer.approval_id,
-        is_current_candidate: pointer.artifact_digest == candidate.artifact_digest,
-    }))
+    Ok(registry::current_pointer(db)
+        .await?
+        .map(|pointer| PointerEvidence {
+            artifact_digest: pointer.artifact_digest.clone(),
+            estimator_version: pointer.estimator_version,
+            revision: pointer.revision,
+            approval_id: pointer.approval_id,
+            is_current_candidate: pointer.artifact_digest == candidate.artifact_digest,
+        }))
 }
 
 /// The dataset the release measurement was made on, as the validator's rows describe it.
@@ -712,7 +756,10 @@ fn class_declared(candidate: &Candidate) -> Check {
     match candidate.derived() {
         Some(derived) if derived.as_str() == candidate.declared_class => Check::pass(
             "class_declared_matches",
-            format!("the candidate labelled {} and the controller agrees", candidate.declared_class),
+            format!(
+                "the candidate labelled {} and the controller agrees",
+                candidate.declared_class
+            ),
         ),
         Some(derived) => Check::fail(
             "class_declared_matches",
@@ -761,7 +808,11 @@ fn cycles_closed(cycles: &[CycleEvidence]) -> Check {
     } else {
         Check::fail(
             "cycles_closed",
-            format!("{} cited cycle(s) are still open: {}", open.len(), open.join(", ")),
+            format!(
+                "{} cited cycle(s) are still open: {}",
+                open.len(),
+                open.join(", ")
+            ),
         )
     }
 }
@@ -781,7 +832,9 @@ fn states(cycles: &[CycleEvidence]) -> String {
 fn spend_within_budget(cycles: &[CycleEvidence]) -> Check {
     let over: Vec<String> = cycles
         .iter()
-        .filter(|cycle| cycle.spent_cpu_ms > cycle.budget_cpu_ms || cycle.spent_cases > cycle.budget_cases)
+        .filter(|cycle| {
+            cycle.spent_cpu_ms > cycle.budget_cpu_ms || cycle.spent_cases > cycle.budget_cases
+        })
         .map(|cycle| {
             format!(
                 "{} spent {}ms/{} cases against {}ms/{}",
@@ -810,7 +863,10 @@ fn sandbox_measured(cycles: &[CycleEvidence]) -> Check {
         .iter()
         .filter(|cycle| cycle.state == "completed")
         .collect();
-    let missing = completed.iter().filter(|cycle| cycle.sandbox.is_none()).count();
+    let missing = completed
+        .iter()
+        .filter(|cycle| cycle.sandbox.is_none())
+        .count();
     if completed.is_empty() {
         return Check::fail(
             "sandbox_measured",
@@ -820,7 +876,10 @@ fn sandbox_measured(cycles: &[CycleEvidence]) -> Check {
     if missing > 0 {
         return Check::fail(
             "sandbox_measured",
-            format!("{missing} of {} completed cycle(s) filed no sandbox measurement", completed.len()),
+            format!(
+                "{missing} of {} completed cycle(s) filed no sandbox measurement",
+                completed.len()
+            ),
         );
     }
     let bad: Vec<String> = completed
@@ -858,8 +917,13 @@ fn sandbox_measured(cycles: &[CycleEvidence]) -> Check {
     }
 }
 
-fn counterexample_filed(gates: &[GateEvidence], counterexamples: &[CounterexampleEvidence]) -> Check {
-    let claims = gates.iter().any(|gate| gate.claim.as_deref() == Some("improvement"));
+fn counterexample_filed(
+    gates: &[GateEvidence],
+    counterexamples: &[CounterexampleEvidence],
+) -> Check {
+    let claims = gates
+        .iter()
+        .any(|gate| gate.claim.as_deref() == Some("improvement"));
     let filed = counterexamples
         .iter()
         .filter(|row| row.status != "invalidated")
@@ -896,12 +960,17 @@ fn cost_within_quota(cost: &Cost) -> Check {
             ),
         );
     }
-    if cost.spent_today_cpu_ms > cost.day_cpu_ceiling_ms || cost.spent_today_cases > cost.day_case_ceiling {
+    if cost.spent_today_cpu_ms > cost.day_cpu_ceiling_ms
+        || cost.spent_today_cases > cost.day_case_ceiling
+    {
         return Check::fail(
             "cost_within_quota",
             format!(
                 "today has already cost {}ms / {} cases against a ceiling of {}ms / {} cases",
-                cost.spent_today_cpu_ms, cost.spent_today_cases, cost.day_cpu_ceiling_ms, cost.day_case_ceiling
+                cost.spent_today_cpu_ms,
+                cost.spent_today_cases,
+                cost.day_cpu_ceiling_ms,
+                cost.day_case_ceiling
             ),
         );
     }
@@ -944,7 +1013,10 @@ fn gate_measured(gates: &[GateEvidence]) -> Check {
     if gate.corpus_digest.is_none() {
         return Check::fail(
             "gate_measured",
-            format!("the run {} does not name the corpus it measured", gate.run_id),
+            format!(
+                "the run {} does not name the corpus it measured",
+                gate.run_id
+            ),
         );
     }
     Check::pass(
@@ -973,7 +1045,9 @@ fn holdout_discipline(attestation: &Attestation, at_ms: i64) -> Check {
     if attestation.contaminated {
         return Check::fail(
             "holdout_discipline",
-            format!("{id} shares a trace, participant group or generator family with another partition"),
+            format!(
+                "{id} shares a trace, participant group or generator family with another partition"
+            ),
         );
     }
     if attestation.status.as_deref() == Some("invalidated") {
@@ -981,7 +1055,10 @@ fn holdout_discipline(attestation: &Attestation, at_ms: i64) -> Check {
             "holdout_discipline",
             format!(
                 "{id} was invalidated: {}",
-                attestation.invalidation_reason.as_deref().unwrap_or("no reason recorded")
+                attestation
+                    .invalidation_reason
+                    .as_deref()
+                    .unwrap_or("no reason recorded")
             ),
         );
     }
@@ -1078,9 +1155,12 @@ fn approval_current(
     candidate: &Candidate,
 ) -> Check {
     let Some(row) = approval else {
-        let needs_human = gates
-            .iter()
-            .any(|gate| gate.verified && (gate.changes_credit == Some(true) || gate.changes_status == Some(true) || gate.changes_policy == Some(true)));
+        let needs_human = gates.iter().any(|gate| {
+            gate.verified
+                && (gate.changes_credit == Some(true)
+                    || gate.changes_status == Some(true)
+                    || gate.changes_policy == Some(true))
+        });
         return Check::fail(
             "approval_current",
             if needs_human {
@@ -1118,7 +1198,9 @@ fn approval_current(
             "approval {} ({}{}, class {}) verifies against the trust store as it stands now and expires at {}",
             row.id,
             row.approver_kind,
-            row.approver_id.map(|id| format!(" {id}")).unwrap_or_default(),
+            row.approver_id
+                .map(|id| format!(" {id}"))
+                .unwrap_or_default(),
             row.effect_class,
             row.expires_at_ms,
         ),

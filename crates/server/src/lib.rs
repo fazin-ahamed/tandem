@@ -17,6 +17,7 @@ pub mod journal;
 pub mod leaderboard;
 pub mod limits;
 pub mod oauth;
+pub mod ops;
 pub mod overview;
 pub mod problems;
 pub mod reconcile;
@@ -62,6 +63,9 @@ pub struct Config {
     pub dashboard: Option<std::path::PathBuf>,
     /// Sign in with Hack Club. None turns its routes off.
     pub hackclub: Option<hackclub::Settings>,
+    /// The handles allowed to read `/api/v1/ops/`. Empty by default, which is the same as saying nobody: a
+    /// deployment has to name its operators on purpose (`TANDEM_OPERATORS`).
+    pub operators: Vec<String>,
 }
 
 impl Config {
@@ -92,6 +96,7 @@ impl Config {
             recompute_on_read: false,
             dashboard: None,
             hackclub: None,
+            operators: Vec::new(),
         })
     }
 
@@ -209,6 +214,12 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(webhooks::ping))
         .routes(routes!(webhooks::deliveries))
         .routes(routes!(webhooks::resend))
+        // The operator surface. Every route here checks the handle against `Config::operators` itself, so an
+        // empty list - the default - is the same as the routes not existing.
+        .routes(routes!(ops::health))
+        .routes(routes!(ops::coverage))
+        .routes(routes!(ops::research))
+        .routes(routes!(ops::set_hold))
         .split_for_parts();
     let components = doc.components.get_or_insert_default();
     components.add_security_scheme(

@@ -3,6 +3,7 @@
 pub mod candidate;
 pub mod evaluation;
 pub mod holdout;
+pub mod privacy;
 pub mod registry;
 pub mod scenario;
 pub mod shadow;
@@ -30,6 +31,13 @@ pub const PROBE_HOST_PATHS: &[&str] = &["/etc/passwd", "/home", "/root", "/usr/b
 /// The schema a report is written at, and the number a cycle row freezes alongside its seed and policy. Both
 /// sides read this one constant, so an artifact cannot be filed under a schema the writer never produced.
 pub const REPORT_SCHEMA_VERSION: u32 = 1;
+
+/// What one day of research may cost, all bands together: the addendum's initial quota of 2 CPU-hours a day,
+/// and the case ceiling that follows from it (2 h ÷ 10 min cycles × 1 000 cases). A cycle's own ceilings are
+/// per cycle (`registry::NewCycle`), so a day holds at most twelve of the largest cycles the registry accepts.
+/// The scheduler refuses past them and the ops page reports against them, from this one place.
+pub const DAILY_CPU_MS: i64 = 7_200_000;
+pub const DAILY_CASES: i64 = 12_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

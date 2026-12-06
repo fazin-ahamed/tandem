@@ -258,10 +258,19 @@ async fn main() -> Result<()> {
                 "Synthetic research only; a cycle the worker cannot isolate is refused, not run."
             );
         }
-        Command::Evidence { artifact, trust, key } => {
+        Command::Evidence {
+            artifact,
+            trust,
+            key,
+        } => {
             let store = trusted_store(trust.as_ref(), &key)?;
-            let pack = evidence::build(&db, &store, &artifact, chrono::Utc::now().timestamp_millis())
-                .await?;
+            let pack = evidence::build(
+                &db,
+                &store,
+                &artifact,
+                chrono::Utc::now().timestamp_millis(),
+            )
+            .await?;
             println!("{}", pack.to_json()?);
             let blocking = pack.blocking();
             println!(
@@ -282,7 +291,9 @@ async fn main() -> Result<()> {
                     )
                 }
             );
-            println!("A pack is evidence for a reviewer, not release authority; the controller decides from the rows.");
+            println!(
+                "A pack is evidence for a reviewer, not release authority; the controller decides from the rows."
+            );
         }
         Command::StopCycle { id, reason } => {
             let reason = registry::Cancellation::parse(&reason)

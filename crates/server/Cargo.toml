@@ -10,6 +10,8 @@ rust-version.workspace = true
 tandem-events.workspace = true
 tandem-engine.workspace = true
 tandem-features.workspace = true
+# The ops page reports research quotas and person-free-checks its answers with the research crate's own rules.
+tandem-research.workspace = true
 # Not in [workspace.dependencies] yet, so it is named by path to keep the shared file untouched.
 tandem-inference = { path = "../inference" }
 anyhow.workspace = true

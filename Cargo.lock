@@ -3211,6 +3211,7 @@ dependencies = [
  "tandem-events",
  "tandem-features",
  "tandem-inference",
+ "tandem-research",
  "thiserror",
  "tokio",
  "tokio-stream",

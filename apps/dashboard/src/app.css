@@ -301,7 +301,7 @@ a { color: var(--brand); text-underline-offset: .2em; }
   .shell { width: 100%; margin: 0; padding: .75rem .75rem 2rem; border: 0; border-radius: 0; box-shadow: none; }
   body { background: var(--shell); }
   .top { grid-template-columns: minmax(0, 1fr); }
-  .tabs { justify-self: stretch; justify-content: space-between; gap: .15rem; }
+  .tabs { justify-self: stretch; justify-content: space-between; gap: .15rem; flex-wrap: wrap; }
   .tab { flex: 1; padding-inline: .2rem; min-height: 44px; font-size: .9rem; white-space: nowrap; }
   .stats { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
   .stat { padding: .9rem 1rem; }

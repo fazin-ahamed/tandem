@@ -157,6 +157,11 @@ const TAGS: Record<string, { title: string; blurb: string }> = {
     blurb: 'Pinned figures: a program keeps the number it read, and later data cannot change it.',
   },
   oauth: { title: 'OAuth', blurb: 'Authorization code with PKCE, tokens, grants and revocation.' },
+  ops: {
+    title: 'Operations',
+    blurb:
+      'The machine’s own health, for the handles this Tandem names at start-up: arrivals, reconciliation, source coverage, the research program and its pause. Counts, versions and digests only, never a member’s rows, and no release authority.',
+  },
   projects: { title: 'Projects', blurb: 'Creating, renaming, archiving and linking a repository.' },
   public: { title: 'Public pages', blurb: 'What anyone can read about a member who shares their total.' },
 };

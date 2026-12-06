@@ -1184,9 +1184,19 @@ async fn seed_pins(db: &PgPool, f: &Fixture) -> BTreeMap<String, String> {
     .execute(db)
     .await
     .unwrap();
+    // `credit_spans` is a view over the per-day chunks since 0011, so the pinned span is written the way a
+    // publish writes it: an open chunk for the day the span starts on, with the span inside it.
     sqlx::query(
-        "INSERT INTO credit_spans (user_id, policy_id, revision, project_id, span, kind, reason)
-         VALUES ($1, 'strict', 7, $2, int8range(1795900000000, 1795903600000), 'direct', 'activity')",
+        "INSERT INTO credit_chunks (user_id, policy_id, day, from_revision, to_revision, digest)
+         VALUES ($1, 'strict', 1795824000000, 7, NULL, sha256('seeded chunk'::bytea))",
+    )
+    .bind(user)
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO credit_chunk_spans (user_id, policy_id, day, from_revision, project_id, span, kind, reason)
+         VALUES ($1, 'strict', 1795824000000, 7, $2, int8range(1795900000000, 1795903600000), 'direct', 'activity')",
     )
     .bind(user)
     .bind(project)
@@ -1218,6 +1228,8 @@ async fn snapshot(db: &PgPool) -> BTreeMap<String, String> {
         "ledgers",
         "current_ledgers",
         "credit_spans",
+        "credit_chunks",
+        "credit_chunk_spans",
         "events",
     ] {
         let row: (i64, Option<String>) = sqlx::query_as(sqlx::AssertSqlSafe(format!(

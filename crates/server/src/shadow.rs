@@ -1303,6 +1303,75 @@ impl ExperimentalWindow {
     }
 }
 
+/// The shadow lane as an operator sees it: how much of it exists, which estimator release produced it and how
+/// it graded itself. It counts the lane and never lists a member, because coverage is the thing worth reading
+/// and a ranking of people is not (M47).
+#[derive(Clone, Serialize, ToSchema)]
+pub struct Lane {
+    pub policy_id: String,
+    pub metric_definition: String,
+    pub revisions: i64,
+    /// Accounts that have a shadow revision at all. A coverage number, not a leaderboard.
+    pub covered_accounts: i64,
+    /// How many revisions graded themselves `supported`, `limited`, `conflicting` or `unavailable`.
+    pub statuses: BTreeMap<String, i64>,
+    /// Why a revision came from the fallback rather than a loaded model release. `no_release` is the honest
+    /// answer on a deployment with nothing trained.
+    pub fallback_reasons: BTreeMap<String, i64>,
+    pub latest_at: Option<String>,
+}
+
+async fn counted(
+    db: &sqlx::PgPool,
+    sql: &'static str,
+) -> crate::error::Result<BTreeMap<String, i64>> {
+    Ok(sqlx::query(sql)
+        .bind(POLICY_ID)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|row| (row.get::<String, _>("key"), row.get::<i64, _>("count")))
+        .collect())
+}
+
+/// The lane summary for the operator page. None means the shadow ledger has never been written, which is a
+/// fact about the deployment rather than an empty table to explain.
+pub async fn lane(db: &sqlx::PgPool) -> crate::error::Result<Option<Lane>> {
+    let row = sqlx::query(
+        "SELECT count(*)::bigint AS revisions, count(DISTINCT user_id)::bigint AS covered,
+                max(created_at) AS latest_at
+         FROM shadow_ledger_releases WHERE policy_id = $1",
+    )
+    .bind(POLICY_ID)
+    .fetch_one(db)
+    .await?;
+    let revisions: i64 = row.get("revisions");
+    if revisions == 0 {
+        return Ok(None);
+    }
+    Ok(Some(Lane {
+        policy_id: POLICY_ID.to_owned(),
+        metric_definition: METRIC_DEFINITION.to_owned(),
+        revisions,
+        covered_accounts: row.get("covered"),
+        statuses: counted(
+            db,
+            "SELECT status AS key, count(*)::bigint AS count FROM shadow_ledger_releases
+             WHERE policy_id = $1 GROUP BY status",
+        )
+        .await?,
+        fallback_reasons: counted(
+            db,
+            "SELECT coalesce(fallback_reason, 'decided_by_model') AS key, count(*)::bigint AS count
+             FROM shadow_ledger_releases WHERE policy_id = $1 GROUP BY fallback_reason",
+        )
+        .await?,
+        latest_at: row
+            .get::<Option<DateTime<Utc>>, _>("latest_at")
+            .map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true)),
+    }))
+}
+
 /// The owner-only comparison (7.1, M47). Session credentials only: an app token and a device key cannot reach
 /// it, so no program route can ask for a shadow figure at all.
 #[utoipa::path(get, path = "/api/v1/experimental/time", tag = "hours", params(ExperimentalWindow),

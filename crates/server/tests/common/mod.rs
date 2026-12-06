@@ -78,6 +78,28 @@ impl Harness {
         }
     }
 
+    /// A harness with an operator list, which a deployment has to set on purpose. The rate budget is the wide
+    /// one, because the ops tests read every route of a page and then some.
+    pub fn operators(db: PgPool, handles: &[&str]) -> Self {
+        let mut config = Config::new(ORIGIN, Policy::strict()).unwrap();
+        config.operators = handles.iter().map(|h| (*h).to_owned()).collect();
+        let room = tandem_server::limits::Rate {
+            per_second: 100_000.0,
+            burst: 100_000.0,
+        };
+        config.limits = tandem_server::limits::Limits {
+            total: room,
+            client: room,
+            credential: room,
+            ..Default::default()
+        };
+        let state = AppState::new(db, config);
+        Harness {
+            app: app(state.clone()),
+            state,
+        }
+    }
+
     pub async fn send(&self, method: &str, path: &str, auth: &Auth, body: String) -> Reply {
         self.send_with(method, path, auth, body, &[]).await
     }

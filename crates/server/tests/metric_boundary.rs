@@ -358,22 +358,41 @@ async fn a_shadow_figure_names_itself_experimental(db: PgPool) {
     );
 }
 
-/// M47, statically: the shadow tables are SQL in exactly two modules, one of which owns the only route that
-/// reads them. A new route that joined them would have to be added to this list on purpose.
+/// M47, statically: the tables that hold an experimental figure, and the tables that hold the research program's
+/// own rows, are SQL in the modules that own them and nowhere else. A new route that joined one of them quietly
+/// is what this catches; adding a module to these lists has to be a decision.
 #[test]
-fn shadow_tables_are_named_by_exactly_two_modules() {
-    let tables = [
-        "shadow_ledger_releases",
-        "shadow_ledger_current",
-        "weighted_credit_spans",
-        "daily_weighted_totals",
-        "objective_graphs",
-        "objective_edges",
+fn private_tables_are_named_only_by_their_owning_modules() {
+    let groups: &[(&str, &[&str], BTreeSet<&str>)] = &[
+        (
+            "the shadow ledger",
+            &[
+                "shadow_ledger_releases",
+                "shadow_ledger_current",
+                "weighted_credit_spans",
+                "daily_weighted_totals",
+                "objective_graphs",
+                "objective_edges",
+            ],
+            BTreeSet::from(["shadow.rs", "accounts.rs"]),
+        ),
+        (
+            "the research registry",
+            &[
+                "candidate_versions",
+                "counterexamples",
+                "evaluation_runs",
+                "research_cycles",
+                "research_scheduler",
+                "release_pointers",
+                "release_history",
+                "source_capabilities",
+            ],
+            BTreeSet::from(["ops.rs"]),
+        ),
     ];
-    let allowed: BTreeSet<&str> = BTreeSet::from(["shadow.rs", "accounts.rs"]);
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut found = BTreeSet::new();
-    let mut offenders = Vec::new();
+    let mut scanned = Vec::new();
     for entry in std::fs::read_dir(src).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().and_then(|e| e.to_str()) != Some("rs") {
@@ -396,26 +415,33 @@ fn shadow_tables_are_named_by_exactly_two_modules() {
             })
             .collect::<Vec<&str>>()
             .join("\n");
-        if tables.iter().any(|t| sql.contains(t)) {
-            found.insert(name.clone());
-            if !allowed.contains(name.as_str()) {
-                offenders.push(name);
+        scanned.push((name, sql));
+    }
+    for (what, tables, allowed) in groups {
+        let mut found = BTreeSet::new();
+        let mut offenders = Vec::new();
+        for (name, sql) in &scanned {
+            if tables.iter().any(|t| sql.contains(t)) {
+                found.insert(name.clone());
+                if !allowed.contains(name.as_str()) {
+                    offenders.push(name.clone());
+                }
             }
         }
+        assert!(
+            offenders.is_empty(),
+            "{what} is read in SQL by modules that do not own it: {offenders:?}"
+        );
+        assert_eq!(
+            found,
+            allowed
+                .iter()
+                .copied()
+                .map(str::to_owned)
+                .collect::<BTreeSet<_>>(),
+            "{what} should still be named by its owners, and only by them: {found:?}"
+        );
     }
-    assert!(
-        offenders.is_empty(),
-        "these modules read shadow tables in SQL: {offenders:?}"
-    );
-    assert_eq!(
-        found,
-        allowed
-            .iter()
-            .copied()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>(),
-        "both the writer and the owner's export should still be here: {found:?}"
-    );
 }
 
 /// M47, dynamically: every route the API advertises, read with each credential a program can hold. None of them
@@ -462,6 +488,16 @@ async fn no_other_route_carries_a_shadow_figure(db: PgPool) {
         "learned",
         "experimental",
         RESERVED,
+        // The research program's own rows: what it found, what it queued, and whether an operator held it. These
+        // belong to the operator page and to no member's or program's answer.
+        "candidate_versions",
+        "counterexamples",
+        "evaluation_runs",
+        "research_cycles",
+        "research_scheduler",
+        "release_pointers",
+        "source_capabilities",
+        "operator_hold",
     ];
     let is_shadow_trace = |body: &Value| {
         let text = body.to_string();
@@ -606,6 +642,44 @@ async fn no_other_route_carries_a_shadow_figure(db: PgPool) {
             "the experimental route answered a {who}: {:?}",
             refused.body
         );
+    }
+
+    // The operator routes are the documented exception to the rule above, so they need their own check: their job
+    // is to say which estimator versions are running, which means they name the shadow policy. What protects a
+    // member is not the vocabulary there but the handle list, and an empty list - the default - refuses every
+    // credential, including the owner's own session.
+    for path in [
+        "/api/v1/ops/health",
+        "/api/v1/ops/coverage",
+        "/api/v1/ops/research",
+    ] {
+        assert!(
+            paths.iter().any(|listed| listed == path),
+            "the document should list {path}: {paths:?}"
+        );
+        let operation = &doc["paths"][path]["get"];
+        assert_eq!(
+            operation["security"].as_array().map(|s| s
+                .iter()
+                .filter_map(|o| o.as_object().map(|m| m.keys().next().cloned()))
+                .flatten()
+                .collect::<Vec<_>>()),
+            Some(vec!["session".to_owned()]),
+            "{path}"
+        );
+        for (who, caller) in [
+            ("app", bearer(&token)),
+            ("device", device.clone()),
+            ("member", member.clone()),
+        ] {
+            let refused = h.get(path, &caller).await;
+            assert_eq!(
+                (refused.status.as_u16(), refused.body["code"].clone()),
+                (403, json!("forbidden")),
+                "{path} answered a {who} on a deployment with no operators: {}",
+                refused.body
+            );
+        }
     }
 
     // A second member's shadow revision exists and stays out of the first member's every answer, including the

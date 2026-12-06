@@ -66,6 +66,10 @@ enum Command {
             default_value = "https://cachet.dunkirk.sh"
         )]
         slack_profiles: String,
+        /// Handles allowed to read `/api/v1/ops/`, comma separated. Empty by default, which means nobody: an
+        /// operator is added on purpose, and removing the name takes the access back at the next start.
+        #[arg(long, env = "TANDEM_OPERATORS", default_value = "")]
+        operators: String,
     },
     /// Recompute ledgers and send webhooks in a separate process.
     Worker {
@@ -167,6 +171,7 @@ async fn main() -> anyhow::Result<()> {
             hackclub_client_secret,
             hackclub_issuer,
             slack_profiles,
+            operators,
         } => {
             MIGRATOR.run(&db).await.context("migration failed")?;
             let mut config = Config::new(&origin, Policy::strict())?;
@@ -185,6 +190,38 @@ async fn main() -> anyhow::Result<()> {
                 );
             }
             config.dashboard = dashboard;
+            // A handle is a slug, and a name that cannot be one is a typo rather than an operator. Better to
+            // refuse to start than to run with an ops page nobody can reach.
+            let mut handles = Vec::new();
+            for handle in operators.split(',') {
+                let handle = handle.trim().to_lowercase();
+                if handle.is_empty() {
+                    continue;
+                }
+                anyhow::ensure!(
+                    handle
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                        && handle.len() >= 3
+                        && handle.len() <= 32
+                        && handle
+                            .starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+                        && handle.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit()),
+                    "TANDEM_OPERATORS holds {handle}, which is not a handle shape Tandem accepts"
+                );
+                if !handles.contains(&handle) {
+                    handles.push(handle);
+                }
+            }
+            config.operators = handles;
+            for handle in &config.operators {
+                if !accounts::exists(&db, handle).await? {
+                    tracing::warn!(
+                        handle,
+                        "TANDEM_OPERATORS names a handle with no account here, so it grants nothing"
+                    );
+                }
+            }
             config.recompute_on_read = no_worker;
             if client_address == "forwarded" {
                 config.client_address = ClientAddress::Forwarded;

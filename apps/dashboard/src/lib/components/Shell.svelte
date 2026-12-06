@@ -24,13 +24,15 @@
     return () => stream.close();
   });
 
-  const tabs = [
+  const tabs = $derived([
     { href: '/', label: 'My week', active: (p: string) => p === '/' || p.startsWith('/projects') },
     { href: '/leaderboard', label: 'Leaderboard', active: (p: string) => p === '/leaderboard' },
     { href: '/settings', label: 'Settings', active: (p: string) => p === '/settings' },
     { href: '/developers', label: 'Developers', active: (p: string) => p === '/developers' },
     { href: '/docs', label: 'API', active: (p: string) => p === '/docs' },
-  ];
+    // Named by the server at start-up, and never by a member. The page checks again when it reads.
+    ...(member.data?.operator ? [{ href: '/ops', label: 'Operations', active: (p: string) => p === '/ops' }] : []),
+  ]);
 </script>
 
 <a class="skip-link" href="#main">Skip to main content</a>

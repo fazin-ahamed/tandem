@@ -2038,6 +2038,132 @@
         }
       }
     },
+    "/api/v1/ops/coverage": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "description": "What the sources actually deliver: contracts, availability and the fields they populate. Operator only.",
+        "operationId": "coverage",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsCoverage"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an operator."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ops/health": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "description": "Ingestion and reconciliation health, plus the state of the research queue. Operator only.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an operator."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ops/research": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "description": "The research program: candidates and their gates, counterexamples, estimator versions, the day's cost against its ceiling and the pause switch. Operator only.",
+        "operationId": "research",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Research"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an operator."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ops/research/hold": {
+      "post": {
+        "tags": [
+          "ops"
+        ],
+        "description": "Pause or resume research only. The switch is the scheduler's own operator hold, so a restart keeps it.",
+        "operationId": "set_hold",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Hold"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Switch"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an operator."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/overview": {
       "get": {
         "tags": [
@@ -3076,6 +3202,112 @@
         },
         "additionalProperties": false
       },
+      "Candidate": {
+        "type": "object",
+        "required": [
+          "id",
+          "artifact_digest",
+          "declared_class",
+          "state",
+          "generated_by",
+          "engine_version",
+          "updated_at"
+        ],
+        "properties": {
+          "artifact_digest": {
+            "type": "string"
+          },
+          "declared_class": {
+            "type": "string",
+            "description": "What the proposer called it, kept beside the truth so a wrong label stays visible."
+          },
+          "derived_class": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the controller derived from the capabilities and the measured output diff. Only this gates."
+          },
+          "engine_version": {
+            "type": "string"
+          },
+          "gate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Gate",
+                "description": "The newest finished evaluation for this candidate, or null when no gate has run."
+              }
+            ]
+          },
+          "generated_by": {
+            "type": "string",
+            "description": "`rule_search`, `parameter_sweep`, `hand_written`, `mutation_control` or `baseline`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "description": "`submitted`, `validated`, `rejected`, `evaluating`, `shadow`, `promoted`, `retired` or `cancelled`."
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "Capability": {
+        "type": "object",
+        "required": [
+          "source_kind",
+          "contracts",
+          "available",
+          "degraded",
+          "absent",
+          "unknown",
+          "transport_verified"
+        ],
+        "properties": {
+          "absent": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "available": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "contracts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "degraded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_observed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_kind": {
+            "type": "string",
+            "description": "One of the source kinds the registry accepts: device_key, wakatime_compat, adapter, git_host,\nprogram_feedback."
+          },
+          "transport_verified": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Claims backed by observed traffic rather than a client's own word."
+          },
+          "unknown": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "CapabilityReport": {
         "type": "object",
         "required": [
@@ -3114,6 +3346,23 @@
           "stale"
         ]
       },
+      "Channel": {
+        "type": "object",
+        "required": [
+          "channel",
+          "events_last_day"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "`device_key`, `wakatime_compat` or `unattributed`, which is intake that predates the provenance column."
+          },
+          "events_last_day": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "CheckOutcome": {
         "type": "string",
         "enum": [
@@ -3141,6 +3390,54 @@
             "items": {
               "$ref": "#/components/schemas/ScopeInfo"
             }
+          }
+        }
+      },
+      "Counterexample": {
+        "type": "object",
+        "required": [
+          "id",
+          "signature",
+          "status",
+          "split",
+          "minimized",
+          "failure_digest",
+          "opened_at",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "failure_digest": {
+            "type": "string"
+          },
+          "fixture_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minimized": {
+            "type": "boolean"
+          },
+          "opened_at": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string",
+            "description": "The failure's shape, from the closed signature list."
+          },
+          "split": {
+            "type": "string",
+            "description": "Which partition it was found in. A release-split one is the validator's to see."
+          },
+          "status": {
+            "type": "string"
           }
         }
       },
@@ -3579,6 +3876,42 @@
           }
         }
       },
+      "Estimator": {
+        "type": "object",
+        "required": [
+          "policy_id",
+          "metric_definition",
+          "policy_digest",
+          "aggregable",
+          "valid_from"
+        ],
+        "properties": {
+          "aggregable": {
+            "type": "boolean",
+            "description": "Whether a ledger built under this definition can be added to another one."
+          },
+          "metric_definition": {
+            "type": "string",
+            "description": "The metric definition this epoch was approved under."
+          },
+          "policy_digest": {
+            "type": "string"
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "valid_from": {
+            "type": "string"
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for the definition in force now."
+          }
+        }
+      },
       "EventResult": {
         "type": "object",
         "required": [
@@ -3918,6 +4251,23 @@
           }
         }
       },
+      "Field": {
+        "type": "object",
+        "required": [
+          "field",
+          "contracts_claiming_it"
+        ],
+        "properties": {
+          "contracts_claiming_it": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "field": {
+            "type": "string",
+            "description": "A field name from the capability vocabulary, and how many source contracts say they populate it."
+          }
+        }
+      },
       "FindingView": {
         "type": "object",
         "required": [
@@ -3973,6 +4323,44 @@
             ],
             "format": "int64",
             "description": "The time the dropped events covered, when the recorder said."
+          }
+        }
+      },
+      "Gate": {
+        "type": "object",
+        "required": [
+          "state",
+          "cases"
+        ],
+        "properties": {
+          "cases": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "ci_high": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "ci_low": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The interval the estimate came with. A gate that shows a point without its interval is not readable."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`running`, `passed`, `failed`, `inconclusive`, `cancelled` or `invalid_dataset`."
           }
         }
       },
@@ -4060,11 +4448,98 @@
           }
         }
       },
+      "Health": {
+        "type": "object",
+        "required": [
+          "notice",
+          "at",
+          "ingest",
+          "reconcile",
+          "research"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "ingest": {
+            "$ref": "#/components/schemas/Ingest"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "reconcile": {
+            "$ref": "#/components/schemas/Reconcile"
+          },
+          "research": {
+            "$ref": "#/components/schemas/ResearchQueue"
+          }
+        }
+      },
+      "Hold": {
+        "type": "object",
+        "required": [
+          "hold"
+        ],
+        "properties": {
+          "hold": {
+            "type": "boolean",
+            "description": "True stops research dispatching, false lets the gauges decide again. It says nothing about anything\nelse: ingestion, reads and streams keep running either way (I41)."
+          }
+        },
+        "additionalProperties": false
+      },
       "Independence": {
         "type": "string",
         "enum": [
           "unknown"
         ]
+      },
+      "Ingest": {
+        "type": "object",
+        "required": [
+          "events_last_hour",
+          "events_last_day",
+          "accounts_last_day",
+          "devices_total",
+          "devices_seen_last_day",
+          "sign_ins_last_day"
+        ],
+        "properties": {
+          "accounts_last_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Accounts with at least one arriving event in the last day. A count, never a list."
+          },
+          "devices_seen_last_day": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "devices_total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "events_last_day": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "events_last_hour": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Events accepted in the last hour, counted by arrival time."
+          },
+          "last_received_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the newest event arrived, or null when nothing ever has."
+          },
+          "sign_ins_last_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions that signed in during the last day."
+          }
+        }
       },
       "Interval": {
         "type": "object",
@@ -4149,6 +4624,63 @@
         },
         "additionalProperties": false
       },
+      "Lane": {
+        "type": "object",
+        "description": "The shadow lane as an operator sees it: how much of it exists, which estimator release produced it and how\nit graded itself. It counts the lane and never lists a member, because coverage is the thing worth reading\nand a ranking of people is not (M47).",
+        "required": [
+          "policy_id",
+          "metric_definition",
+          "revisions",
+          "covered_accounts",
+          "statuses",
+          "fallback_reasons"
+        ],
+        "properties": {
+          "covered_accounts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Accounts that have a shadow revision at all. A coverage number, not a leaderboard."
+          },
+          "fallback_reasons": {
+            "type": "object",
+            "description": "Why a revision came from the fallback rather than a loaded model release. `no_release` is the honest\nanswer on a deployment with nothing trained.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "latest_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metric_definition": {
+            "type": "string"
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "revisions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "statuses": {
+            "type": "object",
+            "description": "How many revisions graded themselves `supported`, `limited`, `conflicting` or `unavailable`.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "Link": {
         "type": "object",
         "description": "The Hack Club account linked to a member, for the member's own settings.",
@@ -4223,6 +4755,13 @@
               "null"
             ],
             "description": "Whether the member is on the leaderboard, shown to the signed-in member only."
+          },
+          "operator": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this sign-in may read `/api/v1/ops/`, which is a server setting and not something a member\nchooses. Only a browser session is told: an app's token never runs the machine."
           },
           "public": {
             "type": [
@@ -4409,6 +4948,42 @@
         },
         "additionalProperties": false
       },
+      "OpsCoverage": {
+        "type": "object",
+        "required": [
+          "notice",
+          "at",
+          "capabilities",
+          "channels",
+          "fields"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            }
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Field"
+            }
+          },
+          "notice": {
+            "type": "string"
+          }
+        }
+      },
       "Outcome": {
         "type": "string",
         "enum": [
@@ -4521,6 +5096,40 @@
           "week",
           "month"
         ]
+      },
+      "Pointer": {
+        "type": "object",
+        "required": [
+          "artifact_digest",
+          "estimator_version",
+          "policy_digest",
+          "revision",
+          "promoted_at"
+        ],
+        "properties": {
+          "artifact_digest": {
+            "type": "string"
+          },
+          "estimator_version": {
+            "type": "string"
+          },
+          "policy_digest": {
+            "type": "string"
+          },
+          "previous_artifact_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "promoted_at": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "ProblemLoop": {
         "type": "object",
@@ -4844,6 +5453,57 @@
           }
         }
       },
+      "Quota": {
+        "type": "object",
+        "required": [
+          "cpu_ms_today",
+          "cpu_ms_ceiling",
+          "cases_today",
+          "cases_ceiling",
+          "bands",
+          "states"
+        ],
+        "properties": {
+          "bands": {
+            "type": "object",
+            "description": "Cycles dispatched today, by band, against the 40/40/20 floors.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "cases_ceiling": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cases_today": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_ms_ceiling": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_ms_today": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "states": {
+            "type": "object",
+            "description": "Where the waiting cycles are, by state.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "RanBy": {
         "type": "string",
         "enum": [
@@ -4915,6 +5575,58 @@
             "description": "The same amount before it is floored. Each reason is floored on its own, so adding these, unlike adding\n`seconds`, gives back `total_milliseconds`."
           },
           "seconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Reconcile": {
+        "type": "object",
+        "required": [
+          "queue_depth",
+          "queue_overdue",
+          "ledgers",
+          "open_chunks",
+          "webhook_pending",
+          "webhook_failed_last_day"
+        ],
+        "properties": {
+          "last_pass_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When a ledger was last rewritten, or null on a server that has never reconciled."
+          },
+          "ledgers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "oldest_due_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open_chunks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days whose credit chunk is still open, which is what a pin may still move."
+          },
+          "queue_depth": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "queue_overdue": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Work in the queue whose due time has passed: what the worker is behind on right now."
+          },
+          "webhook_failed_last_day": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "webhook_pending": {
             "type": "integer",
             "format": "int64"
           }
@@ -5015,6 +5727,41 @@
           }
         }
       },
+      "ReleaseEvent": {
+        "type": "object",
+        "required": [
+          "action",
+          "reason",
+          "estimator_version",
+          "to_artifact_digest",
+          "at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`promote` or `rollback`."
+          },
+          "at": {
+            "type": "string"
+          },
+          "estimator_version": {
+            "type": "string"
+          },
+          "from_artifact_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "The closed reason list: gate_passed, preauthorized_c0, slo_regression, invariant_failure,\nsignature_mismatch, unauthorized_access, anomalous_missingness, approved_drift, operator_decision."
+          },
+          "to_artifact_digest": {
+            "type": "string"
+          }
+        }
+      },
       "RepoLink": {
         "type": "object",
         "required": [
@@ -5026,6 +5773,126 @@
           }
         },
         "additionalProperties": false
+      },
+      "Research": {
+        "type": "object",
+        "required": [
+          "notice",
+          "at",
+          "history",
+          "candidates",
+          "counterexamples",
+          "estimators",
+          "quota",
+          "switch"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            }
+          },
+          "counterexamples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Counterexample"
+            },
+            "description": "Open counterexamples first, newest first, bounded: a list of shapes, not traces."
+          },
+          "estimators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Estimator"
+            },
+            "description": "Every approved metric definition, published and shadow-named, with the window it covers."
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseEvent"
+            }
+          },
+          "lane": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Lane",
+                "description": "The shadow lane in aggregate: how much of it exists and how it graded itself. Never a member."
+              }
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "pointer": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Pointer",
+                "description": "What the controller would answer with now, or null before the first promotion."
+              }
+            ]
+          },
+          "quota": {
+            "$ref": "#/components/schemas/Quota"
+          },
+          "switch": {
+            "$ref": "#/components/schemas/Switch"
+          }
+        }
+      },
+      "ResearchQueue": {
+        "type": "object",
+        "required": [
+          "queued",
+          "running",
+          "paused",
+          "expired_leases",
+          "completed_last_day",
+          "refused_last_day",
+          "sandbox_refusals_last_day"
+        ],
+        "properties": {
+          "completed_last_day": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expired_leases": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Cycles still marked running whose lease has lapsed. The next tick reclaims them under a higher fence."
+          },
+          "paused": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refused_last_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Cycles that ended with a refusal from the closed vocabulary in the last day."
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sandbox_refusals_last_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Refusals that said the sandbox could not be proven, which is the one worth reading first."
+          }
+        }
       },
       "RevokeRequest": {
         "type": "object",
@@ -5430,6 +6297,53 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "Switch": {
+        "type": "object",
+        "required": [
+          "operator_hold",
+          "paused",
+          "consecutive_health_failures",
+          "updated_at"
+        ],
+        "properties": {
+          "automatic_hold": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The automatic hold in force, from `queue_delay`, `storage_watermark` or `health`, if any."
+          },
+          "consecutive_health_failures": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "observed_queue_delay_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "observed_storage_used_pct": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "operator_hold": {
+            "type": "boolean",
+            "description": "True because an operator said so. This one outranks the gauges."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Whether research is dispatching right now, which is either hold."
+          },
+          "updated_at": {
+            "type": "string"
           }
         }
       },

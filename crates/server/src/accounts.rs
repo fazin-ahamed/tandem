@@ -218,6 +218,10 @@ pub struct Me {
     /// Whether the member is on the leaderboard, shown to the signed-in member only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leaderboard: Option<bool>,
+    /// Whether this sign-in may read `/api/v1/ops/`, which is a server setting and not something a member
+    /// chooses. Only a browser session is told: an app's token never runs the machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operator: Option<bool>,
     /// The linked Hack Club account, shown to the signed-in member only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hackclub: Option<hackclub::Link>,
@@ -233,6 +237,8 @@ pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me
             .fetch_one(&state.db)
             .await?;
     let member = matches!(caller.credential, Credential::Session);
+    let handle: String = row.get("handle");
+    let operator = member.then(|| crate::ops::listed(&state, &handle));
     let hackclub = match member {
         true => hackclub::linked(&state.db, user).await?,
         false => None,
@@ -240,11 +246,12 @@ pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me
     time::log_access(&state, &caller, "profile.read", None).await?;
     Ok(Json(Me {
         id: user,
-        handle: row.get("handle"),
+        handle,
         display_name: row.get("display_name"),
         public: member.then(|| row.get("public")),
         share_total: member.then(|| row.get("share_total")),
         leaderboard: member.then(|| row.get("leaderboard")),
+        operator,
         hackclub,
     }))
 }

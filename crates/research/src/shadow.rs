@@ -21,50 +21,14 @@ use sqlx::PgPool;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-/// The same vocabulary `jsonb_holds_no_person_keys` enforces in 0012, so the Rust writer refuses what the
-/// database would refuse and says which word it refused on.
-pub const BANNED_KEYS: &[&str] = &[
-    "user_id",
-    "handle",
-    "member",
-    "participant",
-    "email",
-    "device_id",
-    "prompt",
-    "code",
-    "command",
-    "command_text",
-    "file_path",
-    "diff",
-    "free_text",
-];
+/// The person-free rule lives in its own module because the registry and the evidence pack check with it too.
+/// Re-exported here so the shadow writer and its tests keep naming one thing.
+pub use crate::privacy::{BANNED_KEYS, check_person_free};
 
 pub const MAX_SUMMARY_BYTES: usize = 4_096;
 /// One case's credited time, bounded the way the column bounds it.
 pub const MAX_CASE_MS: i64 = 86_400_000;
 pub const MAX_ORDINAL: u32 = 99_999;
-
-pub fn check_person_free(field: &str, value: &Value) -> Result<()> {
-    match value {
-        Value::Object(entries) => {
-            for (key, child) in entries {
-                ensure!(
-                    !BANNED_KEYS.contains(&key.as_str()),
-                    "{field} may not carry a {key} key"
-                );
-                check_person_free(field, child)?;
-            }
-            Ok(())
-        }
-        Value::Array(items) => {
-            for child in items {
-                check_person_free(field, child)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NewShadowRun {

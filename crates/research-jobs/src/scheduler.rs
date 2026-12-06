@@ -28,11 +28,9 @@ use uuid::Uuid;
 /// picked ahead of one that is not, and a band that is ahead never takes work from one that is behind.
 pub const FLOORS: [(&str, u32); 3] = [("coverage", 40), ("integrity", 40), ("exploration", 20)];
 
-/// What one day of research may cost, all bands together: the addendum's initial quota of 2 CPU-hours a day,
-/// and the case ceiling that follows from it (2 h ÷ 10 min cycles × 1 000 cases). `NewCycle`'s own ceilings are
-/// per cycle, so a day holds at most twelve of the largest cycles the registry will accept.
-pub const DAILY_CPU_MS: i64 = 7_200_000;
-pub const DAILY_CASES: i64 = 12_000;
+/// What one day of research may cost, in cpu and cases. The ceilings live with the research vocabulary so the
+/// ops page and the scheduler cannot drift apart on how big a day is allowed to be.
+pub use tandem_research::{DAILY_CASES, DAILY_CPU_MS};
 
 /// How long a dispatched cycle is leased before another worker may reclaim it.
 pub const LEASE_SECONDS: i64 = 30;
