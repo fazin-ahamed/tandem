@@ -389,6 +389,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/evidence-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The owner's list, newest first: which app asked, about which pin, and what is still waiting. */
+        get: operations["list_evidence_requests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evidence-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The program reads its result: the seed, the sample it drew, and whatever the owner approved. */
+        get: operations["read_evidence_request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evidence-requests/{id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The owner answers a request. An approval covers the listed evidence only, and it runs out. */
+        post: operations["decide_evidence_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/export": {
         parameters: {
             query?: never;
@@ -563,6 +614,23 @@ export interface paths {
         get: operations["measurement_evidence"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/measurements/{id}/evidence-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The program asks for targeted evidence on one of its own pins: that project, that range, no wider. */
+        post: operations["create_evidence_request"];
         delete?: never;
         options?: never;
         head?: never;
@@ -989,6 +1057,20 @@ export interface components {
             redirect_host: string;
             scopes: components["schemas"]["ScopeInfo"][];
         };
+        Coverage: {
+            /** @description The intervals handed over, of both kinds. */
+            intervals_sampled: number;
+            intervals_total: number;
+            random: number;
+            risk: number;
+            /** Format: int64 */
+            seconds_sampled: number;
+            /**
+             * Format: int64
+             * @description The pinned range's own figure, in seconds.
+             */
+            seconds_total: number;
+        };
         Day: {
             /** @description UTC date. */
             date: string;
@@ -1042,6 +1124,12 @@ export interface components {
             /** Format: int32 */
             last_status?: number | null;
         };
+        /** @description The evidence that needs the owner's approval. Each part is present only when it was asked for and approved. */
+        Details: {
+            devices?: components["schemas"]["DeviceActivity"][] | null;
+            findings?: components["schemas"]["FindingView"][] | null;
+            intervals?: components["schemas"]["Interval"][] | null;
+        };
         Device: {
             /** Format: date-time */
             created_at: string;
@@ -1051,6 +1139,14 @@ export interface components {
             /** Format: date-time */
             last_seen_at?: string | null;
             platform: string;
+        };
+        DeviceActivity: {
+            /** Format: uuid */
+            device_id: string;
+            /** Format: int64 */
+            events: number;
+            /** @description Which sources reported from it. Never what they reported. */
+            sources: string[];
         };
         DeviceHealth: {
             /** Format: uuid */
@@ -1106,6 +1202,60 @@ export interface components {
             status: string;
             to: string;
         };
+        EvidenceDecision: {
+            /**
+             * Format: int64
+             * @description How long an approval lasts, 1 to 30 days. Defaults to 7. A denial ignores it.
+             */
+            days?: number | null;
+            /** @description `approve` or `deny`. */
+            decision: string;
+        };
+        EvidenceRequest: {
+            /** @description The app's name. Only the owner's list and the owner's decision reply carry it. */
+            app_name?: string | null;
+            /** @description Until when the extra evidence may be read. */
+            approved_until?: string | null;
+            coverage?: null | components["schemas"]["Coverage"];
+            created_at: string;
+            decided_at?: string | null;
+            decision?: string | null;
+            details?: null | components["schemas"]["Details"];
+            evidence?: null | components["schemas"]["Evidence"];
+            /** @description What still needs approval. Empty means the request was answered as it arrived. */
+            extra: string[];
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            measurement_id: string;
+            note: string;
+            /** Format: uuid */
+            project_id: string;
+            purpose: string;
+            request_key: string;
+            sample?: components["schemas"]["Sampled"][] | null;
+            /** @description hex of the seed. Revealed with the result, and it hashes to `seed_commitment`. */
+            seed?: string | null;
+            /** @description hex sha256(seed), published at request time. The seed itself comes with the result. */
+            seed_commitment: string;
+            /** @description `ready`, `awaiting_owner`, `denied` or `expired`. */
+            status: string;
+            summary: components["schemas"]["Summary"];
+        };
+        EvidenceRequestPage: {
+            /** Format: uuid */
+            next?: string | null;
+            requests: components["schemas"]["EvidenceRequest"][];
+        };
+        FindingView: {
+            /** Format: int32 */
+            count: number;
+            end?: string | null;
+            explanation: string;
+            reason: string;
+            /** @description RFC 3339, when the finding covers a stretch of time. */
+            start?: string | null;
+        };
         Gap: {
             at: string;
             /** @description `dropped-age` (too old to send), `dropped-size` (over the size limit) or another code the recorder sent. */
@@ -1139,6 +1289,20 @@ export interface components {
         };
         /** @enum {string} */
         Independence: "unknown";
+        /** @description One credited stretch of one revision, clipped to the range it was read with. */
+        Interval: {
+            /** @description RFC 3339, excluded. */
+            end: string;
+            /** @description direct or inferred. */
+            kind: string;
+            /** Format: uuid */
+            project_id: string;
+            reason: string;
+            /** Format: int64 */
+            seconds: number;
+            /** @description RFC 3339, included. */
+            start: string;
+        };
         Join: {
             joined: boolean;
         };
@@ -1209,6 +1373,20 @@ export interface components {
             confidential?: boolean;
             name: string;
             redirect_uris: string[];
+        };
+        NewEvidenceRequest: {
+            /**
+             * @description What is asked for beyond the summary and the representative sample: `intervals`, `devices` or `findings`.
+             *     Each needs the owner's approval. A request that asks for none is answered as it arrives.
+             */
+            extra?: string[];
+            /** @description Why the program is asking: `verification`, `dispute` or `audit`. */
+            purpose: string;
+            /**
+             * @description The program's own key, 1 to 200 characters. The same key for the same app and pin gives back the request
+             *     that was made first instead of making a second one.
+             */
+            request_key: string;
         };
         NewProject: {
             name: string;
@@ -1379,8 +1557,8 @@ export interface components {
         RanBy: "you" | "agent" | "unclear";
         Read: {
             /**
-             * @description What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read, analytics.read,
-             *     measurement.create or measurement.read.
+             * @description What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read,
+             *     evidence.request, analytics.read, measurement.create or measurement.read.
              */
             action: string;
             /** @description The app's name when it read. Kept after its access is revoked or the app is deleted. Null for older reads. */
@@ -1443,6 +1621,13 @@ export interface components {
              */
             prompts: number;
             result: components["schemas"]["CheckOutcome"];
+        };
+        /** @description One sampled interval, and why it is in the sample. */
+        Sampled: components["schemas"]["Interval"] & {
+            /** @description What the reason code means, in one sentence. */
+            explanation: string;
+            /** @description `random`, drawn by the seed, or `risk`, picked for what it looks like. */
+            selection: string;
         };
         ScopeInfo: {
             description: string;
@@ -1512,6 +1697,20 @@ export interface components {
             rank?: number | null;
             /** Format: int64 */
             seconds: number;
+        };
+        /** @description The default answer: one number and its status, exactly as pinned. */
+        Summary: {
+            as_of: string;
+            from: string;
+            policy_id: string;
+            revision: string;
+            /** @description `supported`, `limited`, `inconsistent` or `unavailable`. */
+            status: string;
+            /** @description A newer revision of the ledger exists. The pinned figure never changes. */
+            superseded: boolean;
+            to: string;
+            /** Format: int64 */
+            total_seconds?: number | null;
         };
         TimeResult: {
             as_of: string;
@@ -2159,6 +2358,97 @@ export interface operations {
             };
         };
     };
+    list_evidence_requests: {
+        parameters: {
+            query?: {
+                /** @description The `next` of the previous page. Leave out for the newest requests. */
+                before?: string;
+                /** @description 1 to 100. Defaults to 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRequestPage"];
+                };
+            };
+        };
+    };
+    read_evidence_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRequest"];
+                };
+            };
+            /** @description The app wasn't given the evidence scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not your request, its pin expired, or its grant was revoked. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decide_evidence_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvidenceDecision"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRequest"];
+                };
+            };
+            /** @description Not one of your requests. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     export: {
         parameters: {
             query?: never;
@@ -2437,6 +2727,52 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Evidence"];
                 };
+            };
+        };
+    };
+    create_evidence_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewEvidenceRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRequest"];
+                };
+            };
+            /** @description The app wasn't given the evidence scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No pin of yours, or it is gone. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description That key was used for a different request, or too many are open. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

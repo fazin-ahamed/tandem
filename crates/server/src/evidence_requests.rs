@@ -59,7 +59,7 @@ const RISK_REASONS: &[&str] = &[
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct NewRequest {
+pub struct NewEvidenceRequest {
     /// The program's own key, 1 to 200 characters. The same key for the same app and pin gives back the request
     /// that was made first instead of making a second one.
     pub request_key: String,
@@ -139,7 +139,7 @@ pub struct Details {
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct Request {
+pub struct EvidenceRequest {
     pub id: Uuid,
     pub measurement_id: Uuid,
     pub project_id: Uuid,
@@ -179,8 +179,8 @@ pub struct Request {
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct RequestPage {
-    pub requests: Vec<Request>,
+pub struct EvidenceRequestPage {
+    pub requests: Vec<EvidenceRequest>,
     pub next: Option<Uuid>,
 }
 
@@ -196,7 +196,7 @@ pub struct Page {
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Decision {
+pub struct EvidenceDecision {
     /// `approve` or `deny`.
     pub decision: String,
     /// How long an approval lasts, 1 to 30 days. Defaults to 7. A denial ignores it.
@@ -374,13 +374,13 @@ async fn locked(
 }
 
 /// What the program is told before the result is on the wire: the commitment, and one number.
-fn view(row: &sqlx::postgres::PgRow, for_owner: bool) -> Result<Request> {
+fn view(row: &sqlx::postgres::PgRow, for_owner: bool) -> Result<EvidenceRequest> {
     let extra: Vec<String> = row.get("extra");
     let decision: Option<String> = row.get("decision");
     let until: Option<DateTime<Utc>> = row.get("approved_until");
     let commitment: Vec<u8> = row.get("seed_commitment");
     let response: Value = row.get("response");
-    Ok(Request {
+    Ok(EvidenceRequest {
         status: status_of(decision.as_deref(), until, &extra).to_owned(),
         id: row.get("id"),
         measurement_id: row.get("measurement_id"),
@@ -412,18 +412,18 @@ fn view(row: &sqlx::postgres::PgRow, for_owner: bool) -> Result<Request> {
 
 /// The program asks for targeted evidence on one of its own pins: that project, that range, no wider.
 #[utoipa::path(post, path = "/api/v1/measurements/{id}/evidence-requests", tag = "evidence",
-    params(("id" = Uuid, Path)), request_body = NewRequest,
-    responses((status = 201, body = Request),
+    params(("id" = Uuid, Path)), request_body = NewEvidenceRequest,
+    responses((status = 201, body = EvidenceRequest),
         (status = 403, description = "The app wasn't given the evidence scope."),
         (status = 404, description = "No pin of yours, or it is gone."),
         (status = 409, description = "That key was used for a different request, or too many are open.")),
     security(("oauth" = ["evidence:read"])))]
-pub async fn create(
+pub async fn create_evidence_request(
     State(state): State<AppState>,
     caller: Caller,
     Path(measurement): Path<Uuid>,
-    Json(request): Json<NewRequest>,
-) -> Result<(StatusCode, Json<Request>)> {
+    Json(request): Json<NewEvidenceRequest>,
+) -> Result<(StatusCode, Json<EvidenceRequest>)> {
     let user = caller.reader("evidence:read")?;
     let grant = caller
         .grant()
@@ -555,12 +555,12 @@ async fn pin_or_request(
 
 /// The owner's list, newest first: which app asked, about which pin, and what is still waiting.
 #[utoipa::path(get, path = "/api/v1/evidence-requests", tag = "account", params(Page),
-    responses((status = 200, body = RequestPage)), security(("session" = [])))]
-pub async fn list(
+    responses((status = 200, body = EvidenceRequestPage)), security(("session" = [])))]
+pub async fn list_evidence_requests(
     State(state): State<AppState>,
     caller: Caller,
     Query(page): Query<Page>,
-) -> Result<Json<RequestPage>> {
+) -> Result<Json<EvidenceRequestPage>> {
     let user = caller.member()?;
     let limit = page.limit.unwrap_or(50);
     if !(1..=100).contains(&limit) {
@@ -605,21 +605,21 @@ pub async fn list(
         .iter()
         .map(|r| view(r, true))
         .collect::<Result<Vec<_>>>()?;
-    Ok(Json(RequestPage { requests, next }))
+    Ok(Json(EvidenceRequestPage { requests, next }))
 }
 
 /// The owner answers a request. An approval covers the listed evidence only, and it runs out.
 #[utoipa::path(post, path = "/api/v1/evidence-requests/{id}/decision", tag = "account",
-    params(("id" = Uuid, Path)), request_body = Decision,
-    responses((status = 200, body = Request),
+    params(("id" = Uuid, Path)), request_body = EvidenceDecision,
+    responses((status = 200, body = EvidenceRequest),
         (status = 404, description = "Not one of your requests.")),
     security(("session" = [])))]
-pub async fn decide(
+pub async fn decide_evidence_request(
     State(state): State<AppState>,
     caller: Caller,
     Path(id): Path<Uuid>,
-    Json(body): Json<Decision>,
-) -> Result<Json<Request>> {
+    Json(body): Json<EvidenceDecision>,
+) -> Result<Json<EvidenceRequest>> {
     let user = caller.member()?;
     if !matches!(body.decision.as_str(), "approve" | "deny") {
         return Err(Problem::bad_request("`decision` is approve or deny."));
@@ -657,15 +657,15 @@ pub async fn decide(
 
 /// The program reads its result: the seed, the sample it drew, and whatever the owner approved.
 #[utoipa::path(get, path = "/api/v1/evidence-requests/{id}", tag = "evidence", params(("id" = Uuid, Path)),
-    responses((status = 200, body = Request),
+    responses((status = 200, body = EvidenceRequest),
         (status = 403, description = "The app wasn't given the evidence scope."),
         (status = 404, description = "Not your request, its pin expired, or its grant was revoked.")),
     security(("oauth" = ["evidence:read"])))]
-pub async fn result(
+pub async fn read_evidence_request(
     State(state): State<AppState>,
     caller: Caller,
     Path(id): Path<Uuid>,
-) -> Result<Json<Request>> {
+) -> Result<Json<EvidenceRequest>> {
     let user = caller.reader("evidence:read")?;
     let grant = caller
         .grant()

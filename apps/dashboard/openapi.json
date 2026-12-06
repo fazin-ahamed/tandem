@@ -857,6 +857,149 @@
         ]
       }
     },
+    "/api/v1/evidence-requests": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The owner's list, newest first: which app asked, about which pin, and what is still waiting.",
+        "operationId": "list_evidence_requests",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the previous page. Leave out for the newest requests.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceRequestPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/evidence-requests/{id}": {
+      "get": {
+        "tags": [
+          "evidence"
+        ],
+        "summary": "The program reads its result: the seed, the sample it drew, and whatever the owner approved.",
+        "operationId": "read_evidence_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app wasn't given the evidence scope."
+          },
+          "404": {
+            "description": "Not your request, its pin expired, or its grant was revoked."
+          }
+        },
+        "security": [
+          {
+            "oauth": [
+              "evidence:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/evidence-requests/{id}/decision": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The owner answers a request. An approval covers the listed evidence only, and it runs out.",
+        "operationId": "decide_evidence_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not one of your requests."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/export": {
       "get": {
         "tags": [
@@ -1282,6 +1425,64 @@
           {
             "session": []
           },
+          {
+            "oauth": [
+              "evidence:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/measurements/{id}/evidence-requests": {
+      "post": {
+        "tags": [
+          "evidence"
+        ],
+        "summary": "The program asks for targeted evidence on one of its own pins: that project, that range, no wider.",
+        "operationId": "create_evidence_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewEvidenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app wasn't given the evidence scope."
+          },
+          "404": {
+            "description": "No pin of yours, or it is gone."
+          },
+          "409": {
+            "description": "That key was used for a different request, or too many are open."
+          }
+        },
+        "security": [
           {
             "oauth": [
               "evidence:read"
@@ -2569,6 +2770,45 @@
           }
         }
       },
+      "Coverage": {
+        "type": "object",
+        "required": [
+          "intervals_total",
+          "intervals_sampled",
+          "random",
+          "risk",
+          "seconds_total",
+          "seconds_sampled"
+        ],
+        "properties": {
+          "intervals_sampled": {
+            "type": "integer",
+            "description": "The intervals handed over, of both kinds.",
+            "minimum": 0
+          },
+          "intervals_total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "random": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "risk": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seconds_sampled": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "seconds_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The pinned range's own figure, in seconds."
+          }
+        }
+      },
       "Day": {
         "type": "object",
         "required": [
@@ -2747,6 +2987,39 @@
           }
         }
       },
+      "Details": {
+        "type": "object",
+        "description": "The evidence that needs the owner's approval. Each part is present only when it was asked for and approved.",
+        "properties": {
+          "devices": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/DeviceActivity"
+            }
+          },
+          "findings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/FindingView"
+            }
+          },
+          "intervals": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Interval"
+            }
+          }
+        }
+      },
       "Device": {
         "type": "object",
         "required": [
@@ -2776,6 +3049,31 @@
           },
           "platform": {
             "type": "string"
+          }
+        }
+      },
+      "DeviceActivity": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "sources",
+          "events"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "events": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Which sources reported from it. Never what they reported."
           }
         }
       },
@@ -2955,6 +3253,215 @@
           }
         }
       },
+      "EvidenceDecision": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long an approval lasts, 1 to 30 days. Defaults to 7. A denial ignores it."
+          },
+          "decision": {
+            "type": "string",
+            "description": "`approve` or `deny`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "EvidenceRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "measurement_id",
+          "project_id",
+          "request_key",
+          "purpose",
+          "extra",
+          "status",
+          "created_at",
+          "seed_commitment",
+          "summary",
+          "note"
+        ],
+        "properties": {
+          "app_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app's name. Only the owner's list and the owner's decision reply carry it."
+          },
+          "approved_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when the extra evidence may be read."
+          },
+          "coverage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Coverage"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "details": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Details"
+              }
+            ]
+          },
+          "evidence": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Evidence",
+                "description": "The pinned revision's evidence summary, in the shape `GET /api/v1/measurements/{id}/evidence` returns."
+              }
+            ]
+          },
+          "extra": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What still needs approval. Empty means the request was answered as it arrived."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "measurement_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "request_key": {
+            "type": "string"
+          },
+          "sample": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Sampled"
+            }
+          },
+          "seed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "hex of the seed. Revealed with the result, and it hashes to `seed_commitment`."
+          },
+          "seed_commitment": {
+            "type": "string",
+            "description": "hex sha256(seed), published at request time. The seed itself comes with the result."
+          },
+          "status": {
+            "type": "string",
+            "description": "`ready`, `awaiting_owner`, `denied` or `expired`."
+          },
+          "summary": {
+            "$ref": "#/components/schemas/Summary"
+          }
+        }
+      },
+      "EvidenceRequestPage": {
+        "type": "object",
+        "required": [
+          "requests"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRequest"
+            }
+          }
+        }
+      },
+      "FindingView": {
+        "type": "object",
+        "required": [
+          "reason",
+          "explanation",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "end": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, when the finding covers a stretch of time."
+          }
+        }
+      },
       "Gap": {
         "type": "object",
         "required": [
@@ -3068,6 +3575,43 @@
         "enum": [
           "unknown"
         ]
+      },
+      "Interval": {
+        "type": "object",
+        "description": "One credited stretch of one revision, clipped to the range it was read with.",
+        "required": [
+          "project_id",
+          "start",
+          "end",
+          "kind",
+          "reason",
+          "seconds"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "description": "RFC 3339, excluded."
+          },
+          "kind": {
+            "type": "string",
+            "description": "direct or inferred."
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "start": {
+            "type": "string",
+            "description": "RFC 3339, included."
+          }
+        }
       },
       "Join": {
         "type": "object",
@@ -3319,6 +3863,31 @@
             "items": {
               "type": "string"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewEvidenceRequest": {
+        "type": "object",
+        "required": [
+          "request_key",
+          "purpose"
+        ],
+        "properties": {
+          "extra": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What is asked for beyond the summary and the representative sample: `intervals`, `devices` or `findings`.\nEach needs the owner's approval. A request that asks for none is answered as it arrives."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "Why the program is asking: `verification`, `dispute` or `audit`."
+          },
+          "request_key": {
+            "type": "string",
+            "description": "The program's own key, 1 to 200 characters. The same key for the same app and pin gives back the request\nthat was made first instead of making a second one."
           }
         },
         "additionalProperties": false
@@ -3803,7 +4372,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read, analytics.read,\nmeasurement.create or measurement.read."
+            "description": "What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read,\nevidence.request, analytics.read, measurement.create or measurement.read."
           },
           "app_name": {
             "type": [
@@ -3973,6 +4542,31 @@
             "$ref": "#/components/schemas/CheckOutcome"
           }
         }
+      },
+      "Sampled": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Interval"
+          },
+          {
+            "type": "object",
+            "required": [
+              "selection",
+              "explanation"
+            ],
+            "properties": {
+              "explanation": {
+                "type": "string",
+                "description": "What the reason code means, in one sentence."
+              },
+              "selection": {
+                "type": "string",
+                "description": "`random`, drawn by the seed, or `risk`, picked for what it looks like."
+              }
+            }
+          }
+        ],
+        "description": "One sampled interval, and why it is in the sample."
       },
       "ScopeInfo": {
         "type": "object",
@@ -4171,6 +4765,51 @@
           },
           "seconds": {
             "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Summary": {
+        "type": "object",
+        "description": "The default answer: one number and its status, exactly as pinned.",
+        "required": [
+          "status",
+          "revision",
+          "policy_id",
+          "from",
+          "to",
+          "as_of",
+          "superseded"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`supported`, `limited`, `inconsistent` or `unavailable`."
+          },
+          "superseded": {
+            "type": "boolean",
+            "description": "A newer revision of the ledger exists. The pinned figure never changes."
+          },
+          "to": {
+            "type": "string"
+          },
+          "total_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64"
           }
         }

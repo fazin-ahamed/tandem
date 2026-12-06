@@ -1862,6 +1862,72 @@ fn the_openapi_document_lists_the_routes_and_no_submissions() {
             }
         }
     }
+    // A duplicated operationId makes the generated client point one route at another's types, so each is unique.
+    let mut ids: Vec<&str> = json["paths"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|operations| operations.as_object().unwrap().values())
+        .filter_map(|operation| operation["operationId"].as_str())
+        .collect();
+    let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+    assert_eq!(ids.len(), unique.len(), "duplicated operationIds: {ids:?}");
+    ids.sort_unstable();
+    assert!(
+        unique.contains("create_evidence_request") && unique.contains("list_evidence_requests"),
+        "evidence routes missing: {ids:?}"
+    );
+    // Two `ToSchema` types with the same name share one component, so one route silently describes the other's body.
+    let mut declared: Vec<(String, String)> = Vec::new();
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let file = path.file_name().unwrap().to_string_lossy().into_owned();
+        let source = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = source.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            if !line.starts_with("#[derive(") || !line.contains("ToSchema") {
+                continue;
+            }
+            // The derived type is the first declaration after the attribute; enums register a component too.
+            let name = lines[at + 1..].iter().take(8).find_map(|next| {
+                let trimmed = next.trim();
+                let rest = [
+                    "pub struct ",
+                    "struct ",
+                    "pub enum ",
+                    "enum ",
+                    "pub union ",
+                    "union ",
+                ]
+                .iter()
+                .find_map(|kw| trimmed.strip_prefix(kw))?;
+                let name = rest
+                    .split(['<', '(', '{', ' ', ':'])
+                    .next()
+                    .filter(|n| !n.is_empty())?;
+                Some(name.to_owned())
+            });
+            if let Some(name) = name {
+                declared.push((name, file.clone()));
+            }
+        }
+    }
+    let mut sorted = declared.clone();
+    sorted.sort();
+    let clash = sorted
+        .windows(2)
+        .filter(|w| w[0].0 == w[1].0)
+        .map(|w| (w[0].0.clone(), w[0].1.clone(), w[1].1.clone()))
+        .collect::<Vec<_>>();
+    assert!(clash.is_empty(), "duplicate schema names: {clash:?}");
+    assert!(
+        declared.iter().any(|(n, _)| n == "EvidenceDecision")
+            && declared.iter().any(|(n, _)| n == "Decision"),
+        "the scanner found too little: {declared:?}"
+    );
     assert!(
         Config::new(ORIGIN, Policy::diminishing()).is_err(),
         "a shadow policy can't be published"
