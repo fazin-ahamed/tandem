@@ -19,7 +19,7 @@ use tandem_engine::{Policy, Reason, Run, Span, Status};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-const MAX_WINDOW_MS: i64 = 400 * 86_400_000;
+pub(crate) const MAX_WINDOW_MS: i64 = 400 * 86_400_000;
 const MEASUREMENT_DAYS: i64 = 90;
 
 #[derive(Deserialize, IntoParams)]

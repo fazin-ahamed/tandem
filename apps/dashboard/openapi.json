@@ -9,6 +9,32 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/compat/wakatime/v1/users/current": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "Who the key belongs to. A compat key never reads an email address, and `id` is your Tandem member id.",
+        "operationId": "this_user",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
     "/api/compat/wakatime/v1/users/current/heartbeats": {
       "post": {
         "tags": [
@@ -68,6 +94,125 @@
         ]
       }
     },
+    "/api/compat/wakatime/v1/users/current/projects": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "Projects with counted time in the range, each with its share.",
+        "operationId": "project_totals",
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "description": "UTC date such as `2026-12-01`, included. Defaults to seven days before `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "UTC date such as `2026-12-06`, included. Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
+    "/api/compat/wakatime/v1/users/current/stats/{category}": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "What WakaTime's stats page asks for. Only `projects` is answered: Tandem has no file paths, branches or dependency\nlists to group by, and it won't publish a language or editor split here as if it were the same measurement.",
+        "operationId": "category_stats",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "path",
+            "description": "Only `projects`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "UTC date such as `2026-12-01`, included. Defaults to seven days before `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "UTC date such as `2026-12-06`, included. Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
     "/api/compat/wakatime/v1/users/current/statusbar/today": {
       "get": {
         "tags": [
@@ -75,6 +220,61 @@
         ],
         "summary": "Today's published total (UTC day), in the shape `wakatime-cli --today` reads.",
         "operationId": "today",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
+    "/api/compat/wakatime/v1/users/current/summaries": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "One entry per UTC day, each with that day's projects. `languages`, `editors`, `machines`, `branches` and\n`dependencies` are empty: heartbeats keep no file paths or branches, and an editor or language split lives on the\nnative `GET /api/v1/breakdown`, which attributes the same published seconds.",
+        "operationId": "day_summaries",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "UTC date such as `2026-12-01`, included. Defaults to seven days before `to`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "UTC date such as `2026-12-06`, included. Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project's days.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",

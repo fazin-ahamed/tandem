@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/compat/wakatime/v1/users/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who the key belongs to. A compat key never reads an email address, and `id` is your Tandem member id. */
+        get: operations["this_user"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/compat/wakatime/v1/users/current/heartbeats": {
         parameters: {
             query?: never;
@@ -36,6 +53,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/compat/wakatime/v1/users/current/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Projects with counted time in the range, each with its share. */
+        get: operations["project_totals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compat/wakatime/v1/users/current/stats/{category}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What WakaTime's stats page asks for. Only `projects` is answered: Tandem has no file paths, branches or dependency
+         *     lists to group by, and it won't publish a language or editor split here as if it were the same measurement.
+         */
+        get: operations["category_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/compat/wakatime/v1/users/current/statusbar/today": {
         parameters: {
             query?: never;
@@ -45,6 +99,27 @@ export interface paths {
         };
         /** Today's published total (UTC day), in the shape `wakatime-cli --today` reads. */
         get: operations["today"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compat/wakatime/v1/users/current/summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One entry per UTC day, each with that day's projects. `languages`, `editors`, `machines`, `branches` and
+         *     `dependencies` are empty: heartbeats keep no file paths or branches, and an editor or language split lives on the
+         *     native `GET /api/v1/breakdown`, which attributes the same published seconds.
+         */
+        get: operations["day_summaries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1771,6 +1846,25 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    this_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     heartbeat: {
         parameters: {
             query?: never;
@@ -1813,9 +1907,90 @@ export interface operations {
             };
         };
     };
+    project_totals: {
+        parameters: {
+            query?: {
+                /** @description UTC date such as `2026-12-01`, included. Defaults to seven days before `end`. */
+                start?: string;
+                /** @description UTC date such as `2026-12-06`, included. Defaults to today. */
+                end?: string;
+                /** @description Only this project. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    category_stats: {
+        parameters: {
+            query?: {
+                /** @description UTC date such as `2026-12-01`, included. Defaults to seven days before `end`. */
+                start?: string;
+                /** @description UTC date such as `2026-12-06`, included. Defaults to today. */
+                end?: string;
+                /** @description Only this project. */
+                project?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Only `projects`. */
+                category: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     today: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    day_summaries: {
+        parameters: {
+            query?: {
+                /** @description UTC date such as `2026-12-01`, included. Defaults to seven days before `to`. */
+                from?: string;
+                /** @description UTC date such as `2026-12-06`, included. Defaults to today. */
+                to?: string;
+                /** @description Only this project's days. */
+                project?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
