@@ -365,7 +365,7 @@ pub async fn build(
     checks.push(counterexample_filed(&gates, &counterexamples));
     checks.push(cost_within_quota(&cost));
     checks.push(gate_measured(&gates));
-    checks.push(holdout_discipline(&attestation, at_ms));
+    checks.push(holdout_discipline(&attestation, &gates, at_ms));
     checks.push(independent_validation(&gates, &attestation, &candidate));
     checks.push(approval_current(&approval, &gates, &candidate));
 
@@ -519,7 +519,7 @@ async fn hypotheses(db: &PgPool, cycles: &[CycleEvidence]) -> Result<Vec<Hypothe
         ),
     >(
         "SELECT id, claim, status, sample_count, ci_low, ci_high, method, cycle_id
-           FROM hypotheses WHERE cycle_id = ANY($1) ORDER BY created_at, id LIMIT 64",
+           FROM research_hypotheses WHERE cycle_id = ANY($1) ORDER BY created_at, id LIMIT 64",
     )
     .bind(&ids)
     .fetch_all(db)
@@ -621,9 +621,13 @@ async fn approval(
     store: &TrustStore,
     at_ms: i64,
 ) -> Result<Option<ApprovalEvidence>> {
+    // A sealed report whose signature no longer holds still has an approval row, and the pack has to say the
+    // row does not stand rather than that no row was ever filed. Those are different refusals, and the
+    // difference is what an operator needs to see after a revocation.
     let Some(gate) = gates
         .iter()
         .find(|gate| gate.verified && gate.report_digest.is_some())
+        .or_else(|| gates.iter().find(|gate| gate.report_digest.is_some()))
     else {
         return Ok(None);
     };
@@ -1035,11 +1039,17 @@ fn gate_measured(gates: &[GateEvidence]) -> Check {
     )
 }
 
-fn holdout_discipline(attestation: &Attestation, at_ms: i64) -> Check {
+fn holdout_discipline(attestation: &Attestation, gates: &[GateEvidence], at_ms: i64) -> Check {
     let Some(id) = attestation.dataset_manifest_id else {
         return Check::fail(
             "holdout_discipline",
-            "the measurement names no dataset manifest, so nothing shows the test data was held out",
+            if gates.is_empty() {
+                "the measurement names no dataset manifest, so nothing shows the test data was held out"
+            } else {
+                // The run row does name a manifest. Only a report that verifies makes that a claim the pack
+                // can repeat, so the dataset's own discipline goes unreported rather than laundered.
+                "no gate report on file verifies, so the dataset its run names is not vouched for here"
+            },
         );
     };
     if attestation.contaminated {
