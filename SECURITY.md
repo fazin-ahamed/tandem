@@ -135,7 +135,7 @@ Each item names the code that does the work.
 
 ## Known weaknesses
 
-1. **Cloud Run v3 needs staging verification.** The setup in `deploy/cloudrun-v3/` has local tests for deletion journal requests and forwarded address handling. The guide lists checks for an actual Cloud Run service and bucket.
+1. **Cloud Run v3 needs staging verification.** The setup in `deploy/cloudrun-v3/` has local tests for deletion journal requests and forwarded address handling. Checks against an actual Cloud Run service and bucket are still to do.
 2. **Rate limits are per process and in memory.** Each instance counts on its own (`limits.rs` header). The numbers do not match the planned ones in PRD section 14.3, which suggested 60 requests a minute and 2,000 events a minute per device. The code allows 120 requests per device key in a burst, refilling at 2 a second.
 3. **Sign-out covers one session.** `logout` deletes the current session only. There is no list of sessions and no "sign out everywhere" (`crates/server/src/accounts.rs` `logout`). A stolen cookie works until it expires after 30 days or until the member deletes the account.
 4. **Device keys never expire.** Removing one is manual, in the dashboard. `tandem unpair` and `tandem uninstall` remove the key from the computer but do not revoke it on the server (`crates/daemon/src/upload.rs` `unpair`; `crates/daemon/src/setup.rs` `unpair_for_uninstall`).

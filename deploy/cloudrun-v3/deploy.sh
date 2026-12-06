@@ -167,5 +167,5 @@ else
   echo "Tandem v3 did not answer /health at $url (HTTP $status). Check its logs in the Cloud Console before going on."
 fi
 echo "Next: create a one-time sign-in code with  ./deploy/cloudrun-v3/admin.sh $project $region invite YOUR-HANDLE"
-echo "Then run the checks in deploy/cloudrun-v3/README.md before moving the domain."
+echo "Then check the new service before moving the domain."
 [ "$status" = 200 ]
