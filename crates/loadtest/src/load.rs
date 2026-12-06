@@ -1144,8 +1144,8 @@ impl Driver {
                  model's {}",
                 model::MAX_BATCH_EVENTS,
                 self.opts.backfill_requests_per_second,
-                replayed_minutes as f64 / 3600.0,
-                planned_minutes as f64 / 3600.0,
+                replayed_minutes as f64 / 60.0,
+                planned_minutes as f64 / 60.0,
                 days,
                 REPLAY_DAYS + 1
             )),
