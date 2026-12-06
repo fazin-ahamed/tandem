@@ -134,7 +134,7 @@ pub fn select_release(
 }
 
 /// One weighted span as it is stored, ready to rebuild a [`WeightedLedger`] from.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
 pub struct StoredSpan {
     pub project: Uuid,
     pub start_ms: i64,
