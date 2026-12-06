@@ -17,11 +17,13 @@ CREATE TABLE policy_epochs (
     valid_from_ms bigint NOT NULL CHECK (valid_from_ms >= 0),
     valid_to_ms bigint,
     CHECK (valid_to_ms IS NULL OR valid_to_ms > valid_from_ms),
-    -- The name a response reports for figures computed under this definition. `strict_human_time` is what
-    -- `strict-v1` means today; `human_directed_development_time_estimate` is reserved for a delegation policy an
-    -- organizer approved (7.1), and relabeling strict time with it is what this column exists to make visible.
+    -- The metric definition this epoch puts in force, from a closed vocabulary. `human_productive_time_estimate`
+    -- is what `strict-v1` already reports and is not changed here.
+    -- `human_directed_development_time_estimate` is the name 7.1 reserves for a delegation policy an organizer
+    -- approved, so it may only ever appear on an epoch, never on a shadow figure. Relabeling strict time with it
+    -- is what this column exists to make visible.
     metric_definition text NOT NULL CHECK (metric_definition IN (
-        'strict_human_time', 'human_directed_development_time_estimate'
+        'strict_human_time', 'human_productive_time_estimate', 'human_directed_development_time_estimate'
     )),
     -- The digest of the policy definition in force, so two epochs that disagree are provably different.
     policy_digest text NOT NULL CHECK (char_length(policy_digest) BETWEEN 1 AND 128),

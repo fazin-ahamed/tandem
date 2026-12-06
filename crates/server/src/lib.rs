@@ -21,6 +21,7 @@ pub mod overview;
 pub mod problems;
 pub mod reconcile;
 pub mod retention;
+pub mod shadow;
 pub mod stream;
 pub mod time;
 pub mod webhooks;
