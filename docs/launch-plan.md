@@ -14,7 +14,7 @@ Written 5 December 2026. Goal: a Hack Clubber installs Tandem in a few minutes w
 | Recorder | `v3.0.0-beta.2` pre-release: five targets plus unsigned macOS `.dmg` files, pairing with `app.tandem.fazin.surf` by default. Only the Linux installer has run |
 | Landing page | `tandem.fazin.surf` shows the new page, with the install command in the hero |
 | Signing | None. macOS and Windows warn on first run |
-| VS Code extension | `poc/vscode`, not published |
+| VS Code extension | `apps/vscode-extension`, not published |
 | Browser extension | `apps/browser-extension`, not in any store |
 
 ## Order of work

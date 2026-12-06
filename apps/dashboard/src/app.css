@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
-   Tandem's design system. The component styles below the theme are carried over from the recorder's dashboard
-   (Tandem_Dashboard.html), so the account app looks the same. Tailwind adds utilities on top, without its reset. */
+   Tandem's design system. The component styles below the theme are carried over from the first recorder dashboard, so the account app looks the same. Tailwind adds utilities on top, without its reset. */
 @layer theme, components, utilities;
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities);

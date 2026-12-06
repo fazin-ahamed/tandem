@@ -9,7 +9,7 @@ This tracks what's built from the [PRD/TRD v3](../Tandem_PRD_TRD.md), the [integ
 - Follow the Rust stack. Use Svelte only because it can reproduce the current interface exactly.
 - Bring the team's `@fsquare/ui` library over to Svelte (Bits UI), restyled to Tandem. The owner confirmed on 30 November 2026 that its BoardUI-based parts may be used; BoardUI's MIT notice stays in [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md).
 
-The Python recorder and Go service keep running until each replacement passes the same checks. Nothing here is deployed.
+The Python recorder and Go service were removed when `v3` became `main`; they remain in git history before that commit.
 
 ## Stages
 
@@ -18,7 +18,7 @@ The Python recorder and Go service keep running until each replacement passes th
 | 1. Time engine (`crates/engine`, `crates/events`) | **Built and tested** |
 | 2. Server (Axum, SQLx, PostgreSQL job queue, OAuth, SSE, measurements) | **Built and tested.** Gaps below |
 | 3. Dashboard (SvelteKit, Bits UI, same look) | **Built and checked in a browser.** Gaps below |
-| 4. Recorder daemon and CLI (Rust, `crates/daemon`) | **Built and tested on Linux with simulated input.** Gaps below. The live product still uses the Python recorder |
+| 4. Recorder daemon and CLI (Rust, `crates/daemon`) | **Built and tested on Linux with simulated input.** Gaps below. It is the recorder the hosted beta pairs with |
 | 5. TypeScript SDK, installers, research loop (addendum phases A and B), landing copy, removing the Go and Python code | **SDK built** ([sdk/typescript](../sdk/typescript/README.md), not published). **Installers and release builds written** ([packaging](../packaging/README.md)); only the Linux installer has run, and nothing is released. The rest is not started |
 
 ## Stage 1: what exists

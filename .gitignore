@@ -3,10 +3,6 @@
 /tandem-server
 /build/
 /dist/
-/poc/vscode/*.vsix
-__pycache__/
-*.py[cod]
-*.spec
 *.sqlite3*
 .env
 .env.*
@@ -17,8 +13,6 @@ __pycache__/
 /.hallmark/
 .taste-skill/
 /.superdesign/
-# setup.sh installs the editor extension from this package, so a clone needs it
-!/poc/vscode/tandem-recorder.vsix
 
 # Rust build output
 /target/

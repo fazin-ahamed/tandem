@@ -63,4 +63,4 @@ Kairos models reading and typing in more detail than Tandem does. Tandem's diffe
 
 ## Before anyone relies on it
 
-The 30-minute limit and the rules above are starting choices, not measured ones. Check them in the [pilot](../Tandem_Plan.md#10-research-and-release-gates): have observers mark when builders were stuck on a problem and who made each attempt, then compare. Count missed loops, false loops and wrong authors, for beginners and experienced builders alike.
+The 30-minute limit and the rules above are starting choices, not measured ones. Check them in a pilot: have observers mark when builders were stuck on a problem and who made each attempt, then compare. Count missed loops, false loops and wrong authors, for beginners and experienced builders alike.

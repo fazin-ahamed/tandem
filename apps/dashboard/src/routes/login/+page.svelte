@@ -78,5 +78,5 @@
       </button>
     </form>
   {/if}
-  <p class="onboard-foot">Tandem is free and in beta, so expect rough edges. <a href="https://github.com/fazin-ahamed/tandem/blob/v3/PRIVACY.md" rel="noreferrer">How your data is handled</a></p>
+  <p class="onboard-foot">Tandem is free and in beta, so expect rough edges. <a href="https://github.com/fazin-ahamed/tandem/blob/main/PRIVACY.md" rel="noreferrer">How your data is handled</a></p>
 </Onboard>

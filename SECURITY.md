@@ -1,6 +1,6 @@
 # Security policy
 
-This page covers vulnerability reporting, security controls and known weaknesses in Tandem v3. The live pilot runs the older Go service.
+This page covers vulnerability reporting, security controls and known weaknesses in Tandem. It covers the current code on `main`.
 
 ## Reporting a vulnerability
 
@@ -21,10 +21,8 @@ Please:
 
 | Version | Status |
 | --- | --- |
-| `v3` branch | In development. Not deployed, not released. Fixes land here. |
-| `main` branch | The live older service (`server/`, Go) and the Python recorder (`poc/`). Security fixes are made here when the problem exists in this code. |
-
-The repository has no tagged releases at `4732f6b`.
+| `main` branch | The code the hosted beta runs. Fixes land here. |
+| Latest `v3.*` release | The recorder builds. Pre-releases are unsigned. |
 
 ## Scope
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Problem loops: how a failing check got worked through. A port of `poc/struggle.py`.
+//! Problem loops: how a failing check got worked through. A port of the old Python recorder's `struggle.py`.
 //!
 //! A loop opens when a test, build or lint check fails. An attempt is a change followed by another run of that
 //! check. It is yours when you did part of it: edited by hand, sent your agent a prompt, or ran the check

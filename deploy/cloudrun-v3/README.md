@@ -1,5 +1,7 @@
 # Tandem v3 on Google Cloud Run
 
+> **Status.** The move from the old Go service is done: `app.tandem.fazin.surf` points at `tandem-v3` since 5 December 2026, and the Go code is removed from the repository. Parts of this guide describe that migration and the Go service it left running. Check the Google Cloud console for the old `tandem` resources and delete them when you no longer need the rollback.
+
 [Back to the Cloud Run guide for the current service](../README.md)
 
 This puts the new Tandem (the Rust server in `crates/server` with its dashboard) on Google Cloud Run next to the live Go service, without touching it. It has three stages:

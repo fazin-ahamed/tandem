@@ -2,7 +2,7 @@
 
 Tandem counts how much time you spend building on each project. This page says what it collects, what leaves your computer, what it keeps and for how long, who can see it, and how to turn things off.
 
-> **Status.** v3 is in development. The live pilot runs the Go service in `server/` and uses the Python recorder in `poc/`. Its privacy details are in the [README](README.md#privacy).
+> **Status.** Tandem is in beta. The hosted service at app.tandem.fazin.surf runs this version.
 
 ## The short version
 
@@ -10,7 +10,7 @@ Tandem counts how much time you spend building on each project. This page says w
 - Tandem does not keep your code, file contents, prompts, AI replies, terminal commands, keystrokes, window titles, or web addresses and page titles.
 - Full file paths are not kept on the server. One exception is a WakaTime plugin set up from the dashboard. Its path reaches the server, then gets thrown away. See [WakaTime plugins](#wakatime-plugins).
 - Some features are on by default. Each one is listed below with the command or screen that turns it off.
-- The live service's accounts are invite only. In v3, if the server turns on Hack Club sign-in, anyone with a Hack Club account can create an account. The README asks you to use test data until the pilot's privacy checks are signed off.
+- On the hosted service, anyone with a Hack Club account can create an account. A server can also be run with sign-in codes only, and Hack Club sign-in is off unless its operator turns it on.
 
 ## Where the data comes from
 

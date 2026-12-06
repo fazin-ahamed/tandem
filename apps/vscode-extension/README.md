@@ -1,6 +1,6 @@
 # Tandem Recorder
 
-`./setup.sh` (or `setup.ps1`) installs this extension into VS Code, VSCodium, Cursor, Windsurf and other VS Code editors it finds. It connects to the recorder on this computer by itself. Work in any git project and the time appears on your dashboard.
+`tandem setup` installs this extension into VS Code, VSCodium, Cursor, Windsurf and other VS Code editors it finds. It connects to the recorder on this computer by itself. Work in any git project and the time appears on your dashboard.
 
 To connect by hand, for example to a recorder with a custom data folder, copy the editor code from **Connect VS Code** in your dashboard. Then run **Tandem: Connect Recorder** from the Command Palette.
 
@@ -14,4 +14,4 @@ Install version 0.6.0 from the current recorder bundle. When you return to the e
 
 **Tandem: Project Signals** in VS Code User Settings is off by default. Enable it to estimate reading between nearby changes in the visible part of a focused editor, and count success or failure for folder-scoped build and test tasks. Paths go only to the recorder on this device for project matching. Commands, output, task names and visible line ranges stay in the editor. Inferred time can sync for paired projects. Task counts stay on this device and add zero elapsed time.
 
-The Tandem recorder distribution includes corresponding source and the GNU AGPLv3 license. See `source/poc/vscode/` in the Windows ZIP or `poc/vscode/` in the source distribution.
+The Tandem recorder distribution includes corresponding source and the GNU AGPLv3 license. The source is `apps/vscode-extension/` in the repository.

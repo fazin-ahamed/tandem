@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The loop cases from `poc/test_struggle.py`, on envelope v1 events.
+//! The loop cases from the old Python recorder's `test_struggle.py`, on envelope v1 events.
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

@@ -2,8 +2,6 @@
 
 The recorder for the [v3 server](../../docs/v3-build.md). It's one program, `tandem`, that follows your editors and coding agents, keeps a local journal and sends it to the server you pair with.
 
-The live product still uses the [Python recorder](../../poc/README.md). Don't run both: this one's `setup` replaces the other's hooks and sign-in entry. Run the Python recorder's `uninstall` first.
-
 ## Set up
 
 Tandem is a hosted service, so there's no server to run. [The installer](../../packaging/README.md) puts `tandem` on your machine, and `tandem setup` pairs it with the hosted service in your browser. There's no v3 release yet; until there is, build it with Rust 1.90 or later:

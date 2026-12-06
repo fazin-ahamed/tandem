@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Recognises test, build and lint commands, and whether their exit status shows that the check passed or failed.
-//! A port of `poc/checks.py`, held to the same answers by `tests/checks-parity.json`.
+//! A port of the old Python recorder's `checks.py`, held to the same answers by `tests/checks-parity.json`.
 //!
 //! The command text stays with the caller. What comes out is a tool name from a fixed list, a hash that tells one
 //! target from another, and pass, fail or ran.
@@ -431,7 +431,7 @@ pub fn observed(command: &str, exit_code: Option<i64>) -> Option<Check> {
 mod tests {
     use super::*;
 
-    /// Cases answered by `poc/checks.py`, so both recorders read a command the same way.
+    /// Cases answered by the old Python recorder's `checks.py`, so both recorders read a command the same way.
     #[test]
     fn answers_match_the_python_recorder() {
         let cases: Vec<(

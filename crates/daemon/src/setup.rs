@@ -27,10 +27,10 @@ const INSTALLED: &str = ".installed-by-tandem-setup";
 const BEGIN: &str = "# tandem setup (begin)";
 const END: &str = "# tandem setup (end)";
 const EXTENSION_ID: &str = "tandem.tandem-recorder";
-const EXTENSION: &[u8] = include_bytes!("../../../poc/vscode/tandem-recorder.vsix");
-const PI_PLUGIN: &str = include_str!("../../../poc/adapters/tandem.ts");
-const OPENCODE_PLUGIN: &str = include_str!("../../../poc/adapters/opencode.js");
-const AMP_PLUGIN: &str = include_str!("../../../poc/adapters/amp.ts");
+const EXTENSION: &[u8] = include_bytes!("../../../apps/vscode-extension/tandem-recorder.vsix");
+const PI_PLUGIN: &str = include_str!("../../../apps/adapters/tandem.ts");
+const OPENCODE_PLUGIN: &str = include_str!("../../../apps/adapters/opencode.js");
+const AMP_PLUGIN: &str = include_str!("../../../apps/adapters/amp.ts");
 const CLAUDE_TURNS: [&str; 3] = ["UserPromptSubmit", "Stop", "SessionEnd"];
 /// Reported in the background, so the agent never waits for Tandem.
 const CLAUDE_TOOLS: [&str; 4] = [

@@ -8,16 +8,15 @@ Open an issue with your operating system, the tool you were using, what you expe
 
 ## Run the checks
 
-You need Python 3.10 or later and Node.js 22. The service needs Go 1.26.
+You need Rust 1.90 or later, Node.js 22 and pnpm.
 
 ```sh
-python3 -m unittest discover -s poc -v        # recorder and setup
-node --test poc/vscode/test_extension.cjs     # VS Code extension
-(cd server && go test ./...)                  # sync and review service
-python3 poc/pilot_replay.py                   # counted time against fixed synthetic work
+cargo test --locked                           # engine, recorder, server, research
+node --test apps/vscode-extension/test_extension.cjs   # VS Code extension
+(cd apps/dashboard && pnpm check && pnpm test)         # dashboard
 ```
 
-Database tests for the service run only when `TANDEM_TEST_DATABASE_URL` points to a disposable PostgreSQL database. [Development](docs/development.md) has the rest.
+The server tests run only when `TANDEM_TEST_DATABASE_URL` points to a disposable PostgreSQL database. [Development](docs/development.md) has the rest.
 
 Use temporary folders and made-up activity in tests. The setup tests use a throwaway home folder, so they leave your real settings alone.
 
@@ -26,14 +25,14 @@ Use temporary folders and made-up activity in tests. The setup tests use a throw
 These rules decide what goes into someone's total, so every change needs evidence.
 
 - Add a test that shows the seconds before and after your change.
-- Run the pilot replay and explain any difference in its output.
+- Run `cargo test -p tandem-engine` and explain any change to the reference or acceptance tests.
 - Keep agent-only time at zero.
 - Keep prompt text, reply text, code and keystrokes out of everything the recorder receives or stores.
-- Update the [recorder guide](poc/README.md#interpret-the-report) and the rules table in the [README](README.md#the-rules).
+- Update the [policy files](policies/) and the [productive struggle guide](docs/productive-struggle.md).
 
 ## Add a tool
 
-Add its connection in `poc/tandem_setup.py`, with any plugin under `poc/adapters/`, and cover it in `poc/test_setup.py`. Say in your pull request whether you ran it against the real tool, and which version.
+Add its connection in `crates/daemon/src/setup.rs`, with any plugin under `apps/adapters/`, and cover it in `crates/daemon/tests`. Say in your pull request whether you ran it against the real tool, and which version.
 
 ## License
 

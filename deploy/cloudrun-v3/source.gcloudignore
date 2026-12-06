@@ -14,7 +14,6 @@ build/
 dist/
 graphify-out/
 tandem-state/
-poc/
 site/
 packaging/
 sdk/

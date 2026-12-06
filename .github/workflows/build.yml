@@ -8,91 +8,23 @@ permissions:
   contents: read
 
 jobs:
-  recorder:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, windows-2022, macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+  vscode-extension:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: '3.12'
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      - run: python -m unittest discover -s poc -v
-      - run: node --test poc/vscode/test_extension.cjs
-      - name: Package the editor extension
-        shell: bash
+      - run: node --test apps/vscode-extension/test_extension.cjs
+      - name: Package the extension
         run: |
           mkdir -p build/vscode
-          cp poc/vscode/{package.json,extension.cjs,README.md} LICENSE build/vscode/
+          cp apps/vscode-extension/{package.json,extension.cjs,README.md} LICENSE build/vscode/
           cd build/vscode
-          npx --yes @vscode/vsce@3.7.1 package --no-dependencies --allow-missing-repository --out ../../poc/vscode/tandem-recorder.vsix
-      - name: Build the Linux input helper
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libwayland-dev
-          mkdir -p build/wayland
-          # Pinned copy from wayland-protocols 1.41. The helper needs version 2, newer than Ubuntu ships.
-          protocol=poc/ext-idle-notify-v1.xml
-          wayland-scanner client-header "$protocol" build/wayland/ext-idle-notify-v1.h
-          wayland-scanner private-code "$protocol" build/wayland/ext-idle-notify-v1.c
-          cc -O2 -fPIC -shared -Ibuild/wayland poc/tandem_idle.c build/wayland/ext-idle-notify-v1.c -lwayland-client -o poc/tandem-idle.so
-      - run: python -m pip install pyinstaller==6.17.0
-      - name: Package the recorder
-        shell: bash
-        run: |
-          platform=()
-          if [ "$RUNNER_OS" = Linux ]; then platform=(--add-data 'poc/tandem-idle.so:.'); fi
-          python -m PyInstaller --noconfirm --onedir --name tandem --add-data 'Tandem_Dashboard.html:.' --add-data 'poc/dashboard.js:poc' --add-data 'poc/vscode/tandem-recorder.vsix:poc/vscode' --add-data 'poc/adapters:poc/adapters' "${platform[@]}" poc/tandem.py
-      - name: Smoke-test the packaged recorder
-        run: python poc/smoke_bundle.py
-      - name: Archive corresponding recorder source
-        shell: bash
-        run: |
-          tar -czf dist/tandem-source.tar.gz LICENSE README.md Tandem_Dashboard.html setup.sh setup.ps1 poc/*.py poc/adapters poc/dashboard.js poc/README.md poc/tandem_idle.c poc/ext-idle-notify-v1.xml poc/vscode/{extension.cjs,package.json,README.md,test_extension.cjs} .github/workflows/build.yml
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: tandem-${{ matrix.os }}
-          path: |
-            dist/tandem/
-            dist/tandem-source.tar.gz
-            poc/README.md
-            LICENSE
-
-  service:
-    runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_PASSWORD: fixture
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 2s
-          --health-retries 8
-    env:
-      TANDEM_TEST_DATABASE_URL: postgres://postgres:fixture@127.0.0.1:5432/postgres?sslmode=disable
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
-      - run: go test -race -v ./...
-        working-directory: server
-      - run: go vet ./...
-        working-directory: server
-      - run: docker build -f server/Dockerfile -t tandem-test .
+          npx --yes @vscode/vsce@3.7.1 package --no-dependencies --allow-missing-repository --out ../../tandem-recorder.vsix
 
   v3:
     runs-on: ubuntu-24.04

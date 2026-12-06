@@ -4,9 +4,15 @@
 
 ## Build and verify
 
-- Local checks use `python -m unittest discover -s poc -v`. Install the WakaTime CLI to include the dual-receiver transport test.
-- Service checks use `cd server && go test -race -v ./...`. Set `TANDEM_TEST_DATABASE_URL` to a disposable PostgreSQL database to exercise auth, sync, grants and concurrent awards. Set `TANDEM_RUN_SCALE=1` to include the reference workload. The suite creates and drops an isolated schema.
-- Build the hosted service with `docker build -f server/Dockerfile -t tandem .`. Set `DATABASE_URL`, set `TANDEM_ORIGIN` to your reverse proxy's HTTPS origin, and mount a private persistent journal directory at `TANDEM_DELETION_DIR`. The container runs as UID and GID 65532. It needs read and write access to that directory. Preserve the public `Host` header and expose only the proxy. The image serves its source archive at `/source`.
-- Run `python3 server/benchmark/run.py` on a Linux Docker host with OpenSSL to reproduce the reference HTTPS capacity check. It creates and removes disposable containers with synthetic data. [Benchmark runner](../server/benchmark/run.py)
-- Run `python3 poc/pilot_replay.py` to compare the recorder and a capped-heartbeat baseline against fixed synthetic work intervals. The replay prints matched, missed, idle, and wrong-project seconds. [Replay runner](../poc/pilot_replay.py)
-- The build workflow packages a console recorder for Linux, Windows, and macOS. Use the entire bundle from the same OS and architecture. The recorder offers opt-in sign-in startup. Signing and physical low-spec validation remain release gates. [Build workflow](../.github/workflows/build.yml)
+- Rust: `cargo test --locked`. The server tests need a disposable PostgreSQL 17: set `DATABASE_URL` and `TANDEM_TEST_DATABASE_URL` to it, for example `docker run -d --rm -e POSTGRES_PASSWORD=test -p 127.0.0.1:55439:5432 postgres:17-alpine`. Format with the toolchain CI pins: `cargo +1.99.1 fmt --all --check`.
+- Dashboard: `cd apps/dashboard && pnpm install && pnpm check && pnpm test && pnpm build`. After changing an API route, run `pnpm api` to regenerate `openapi.json` and `src/lib/api/schema.d.ts`. `pnpm test:browser` runs the Playwright checks.
+- SDK: `cd sdk/typescript && pnpm install && pnpm test`.
+- Browser extension: `cd apps/browser-extension && pnpm install && pnpm typecheck && pnpm test && pnpm build`.
+- VS Code extension: `node --test apps/vscode-extension/test_extension.cjs`. The recorder embeds the packaged `apps/vscode-extension/tandem-recorder.vsix`, so repackage it (`npx @vscode/vsce package --no-dependencies`) when `extension.cjs` changes.
+- Run the server locally: `cargo run -p tandem-server -- serve`, with `DATABASE_URL` set. See [the build record](v3-build.md) for every setting.
+- The build workflow runs all of the above, a Docker build of the server image, dependency and licence checks, and a secret scan.
+- Release: tag `v3.X.Y`. The release workflow builds the recorder for five targets and drafts the GitHub release. See [packaging](../packaging/README.md).
+
+## Where things are
+
+See [the README](../README.md#repository) for the layout and [the build record](v3-build.md) for what each stage covers and what is untested.
