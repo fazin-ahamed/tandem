@@ -151,7 +151,8 @@ impl Event {
         // A record describes one event, so it may not point at another one or at another project.
         if let Payload::FeatureRecord(record) = &payload {
             record.validate().map_err(Rejected::Feature)?;
-            if record.event_id != envelope.event_id || envelope.project_id != Some(record.project_id)
+            if record.event_id != envelope.event_id
+                || envelope.project_id != Some(record.project_id)
             {
                 return Err(Rejected::FeatureIdentity);
             }

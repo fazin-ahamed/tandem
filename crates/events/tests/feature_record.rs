@@ -5,9 +5,7 @@
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use tandem_events::Payload;
-use tandem_events::feature::{
-    Intent, MAX_INTENTS, MAX_MISSING, MAX_SOURCE_EVENTS, RecordError,
-};
+use tandem_events::feature::{Intent, MAX_INTENTS, MAX_MISSING, MAX_SOURCE_EVENTS, RecordError};
 use tandem_events::{Event, Rejected};
 use uuid::Uuid;
 
@@ -128,8 +126,14 @@ fn arbitrary_strings_are_not_valid_labels() {
         ("extractor_id", json!("../local-intent-v1")),
         ("extractor_id", json!("local-intent-v0")),
         ("extractor_digest", json!("sha256:example")),
-        ("extractor_digest", json!("md5:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
-        ("extractor_digest", json!("sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")),
+        (
+            "extractor_digest",
+            json!("md5:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        ),
+        (
+            "extractor_digest",
+            json!("sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+        ),
         ("project_id", json!("project-uuid")),
         ("event_id", json!("opaque-event-id")),
         ("observed_at_ms", json!("yesterday")),
@@ -188,7 +192,11 @@ fn set(body: &mut Value, path: &str, value: Value) {
 #[test]
 fn oversized_arrays_are_rejected() {
     let mut body = record();
-    body["source_event_ids"] = json!((0..MAX_SOURCE_EVENTS + 1).map(|i| format!("op-{i}")).collect::<Vec<_>>());
+    body["source_event_ids"] = json!(
+        (0..MAX_SOURCE_EVENTS + 1)
+            .map(|i| format!("op-{i}"))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(
         accept(body),
         Err(Rejected::Feature(RecordError::TooManyItems {
@@ -202,7 +210,10 @@ fn oversized_arrays_are_rejected() {
     body["features"]["intent"] = json!(["plan", "implement", "debug", "explain", "compare"]);
     assert_eq!(
         accept(body.clone()),
-        Err(Rejected::Feature(RecordError::TooManyItems { field: "intent", max: MAX_INTENTS }))
+        Err(Rejected::Feature(RecordError::TooManyItems {
+            field: "intent",
+            max: MAX_INTENTS
+        }))
     );
 
     // A repeated label is a second vote for one observation, so it is refused.
@@ -210,7 +221,9 @@ fn oversized_arrays_are_rejected() {
     body["features"]["intent"] = json!(["debug", "debug"]);
     assert_eq!(
         accept(body),
-        Err(Rejected::Feature(RecordError::RepeatedLabel { field: "intent" }))
+        Err(Rejected::Feature(RecordError::RepeatedLabel {
+            field: "intent"
+        }))
     );
 
     let mut body = record();
@@ -235,7 +248,10 @@ fn oversized_arrays_are_rejected() {
     );
     assert_eq!(
         accept(body),
-        Err(Rejected::Feature(RecordError::TooManyItems { field: "missing", max: MAX_MISSING }))
+        Err(Rejected::Feature(RecordError::TooManyItems {
+            field: "missing",
+            max: MAX_MISSING
+        }))
     );
 }
 
@@ -286,7 +302,9 @@ fn a_record_that_contradicts_itself_is_refused() {
     body["missing"] = json!(["composition_ms", "intent"]);
     assert_eq!(
         accept(body),
-        Err(Rejected::Feature(RecordError::Contradiction { field: "intent" }))
+        Err(Rejected::Feature(RecordError::Contradiction {
+            field: "intent"
+        }))
     );
 
     let mut body = record();
@@ -294,14 +312,18 @@ fn a_record_that_contradicts_itself_is_refused() {
     body["missing"] = json!(["composition_ms"]);
     assert_eq!(
         accept(body),
-        Err(Rejected::Feature(RecordError::Contradiction { field: "composition_ms" }))
+        Err(Rejected::Feature(RecordError::Contradiction {
+            field: "composition_ms"
+        }))
     );
 
     let mut body = record();
     body["features"]["structural_confidence"] = json!(0);
     assert_eq!(
         accept(body),
-        Err(Rejected::Feature(RecordError::ConfidenceRequired { field: "structural" }))
+        Err(Rejected::Feature(RecordError::ConfidenceRequired {
+            field: "structural"
+        }))
     );
 
     // The bucket has to agree with the count it summarizes.
@@ -320,7 +342,10 @@ fn a_record_that_contradicts_itself_is_refused() {
     assert_eq!(accept(body), Err(Rejected::Feature(RecordError::Schema(1))));
     let mut body = record();
     body["feature_schema_version"] = json!(7);
-    assert_eq!(accept(body), Err(Rejected::Feature(RecordError::FeatureSchema(7))));
+    assert_eq!(
+        accept(body),
+        Err(Rejected::Feature(RecordError::FeatureSchema(7)))
+    );
     let mut body = record();
     body["observed_at_ms"] = json!(4_102_444_800_001_i64);
     assert_eq!(accept(body), Err(Rejected::Feature(RecordError::Time)));
@@ -391,5 +416,8 @@ fn an_empty_or_wrongly_typed_payload_for_another_event_type_still_fails() {
         Payload::parse("agent.run.liveness", &json!({})),
         Ok(Payload::Liveness(_))
     ));
-    assert_eq!(Payload::parse("feature.record", &record()).map(|p| p.event_type()), Ok("feature.record"));
+    assert_eq!(
+        Payload::parse("feature.record", &record()).map(|p| p.event_type()),
+        Ok("feature.record")
+    );
 }

@@ -60,9 +60,9 @@ impl ExtractorId {
         let named = name.len() >= 2
             && name.len() <= 26
             && name.starts_with(|c: char| c.is_ascii_lowercase())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+            && name.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
+            });
         let versioned = !digits.is_empty()
             && digits.len() <= 3
             && !digits.starts_with('0')
@@ -97,8 +97,11 @@ impl ExtractorDigest {
     pub fn new(value: impl Into<String>) -> Option<Self> {
         let value = value.into();
         let hex = value.strip_prefix("sha256:")?;
-        (hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
-            .then(|| ExtractorDigest(value))
+        (hex.len() == 64
+            && hex
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+        .then(|| ExtractorDigest(value))
     }
 
     pub fn of(bytes: &[u8]) -> Self {
@@ -125,7 +128,8 @@ impl From<&[u8]> for ExtractorDigest {
 impl<'de> Deserialize<'de> for ExtractorDigest {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = String::deserialize(deserializer)?;
-        Self::new(value).ok_or_else(|| serde::de::Error::custom("extractor digest pattern not allowed"))
+        Self::new(value)
+            .ok_or_else(|| serde::de::Error::custom("extractor digest pattern not allowed"))
     }
 }
 
@@ -151,7 +155,11 @@ impl Confidence {
 
     /// Only a quantized level can exist, so a caller cannot put an unbounded number on the wire.
     pub const fn new(ppm: u16) -> Option<Self> {
-        if ppm <= Self::MAX && ppm % Self::STEP == 0 { Some(Confidence(ppm)) } else { None }
+        if ppm <= Self::MAX && ppm % Self::STEP == 0 {
+            Some(Confidence(ppm))
+        } else {
+            None
+        }
     }
 
     /// Nearest allowed level to `numerator / denominator`. Integer arithmetic only, so the same
@@ -160,7 +168,8 @@ impl Confidence {
         if denominator == 0 {
             return Self::NONE;
         }
-        let ppm = (u64::from(numerator) * 1_000 + u64::from(Self::STEP / 2)) / u64::from(denominator);
+        let ppm =
+            (u64::from(numerator) * 1_000 + u64::from(Self::STEP / 2)) / u64::from(denominator);
         let ppm = ppm.min(u64::from(Self::MAX)) as u32;
         let steps = ((ppm + u32::from(Self::STEP / 2)) / u32::from(Self::STEP)).min(8);
         Self::new((steps * u32::from(Self::STEP)) as u16).expect("a step multiple is always valid")
@@ -192,7 +201,8 @@ impl<'de> Deserialize<'de> for Confidence {
         // Reading as u16 first means a float, a string or an out-of-range number is rejected here
         // rather than rounded into a value.
         let value = u16::deserialize(deserializer)?;
-        Self::new(value).ok_or_else(|| serde::de::Error::custom("confidence is not a quantized level"))
+        Self::new(value)
+            .ok_or_else(|| serde::de::Error::custom("confidence is not a quantized level"))
     }
 }
 
@@ -348,7 +358,11 @@ states!(EvidenceOrigin {
     DeviceObserver,
     UserReport
 });
-states!(EvidenceMode { Unknown, Observed, Inferred });
+states!(EvidenceMode {
+    Unknown,
+    Observed,
+    Inferred
+});
 states!(ClockQuality {
     /// Not reported by the adapter.
     Unknown,
@@ -533,7 +547,11 @@ impl FeatureRecord {
             return Err(RecordError::Time);
         }
         let f = &self.features;
-        label_set(&self.source_event_ids, "source_event_ids", MAX_SOURCE_EVENTS)?;
+        label_set(
+            &self.source_event_ids,
+            "source_event_ids",
+            MAX_SOURCE_EVENTS,
+        )?;
         label_set(&f.intent, "intent", MAX_INTENTS)?;
         label_set(&f.provenance, "provenance", MAX_PROVENANCE)?;
         label_set(&f.evaluation, "evaluation", MAX_EVALUATIONS)?;
@@ -565,44 +583,62 @@ impl FeatureRecord {
             return Err(RecordError::Contradiction { field: "intent" });
         }
         if missing(MissingField::Provenance) && !f.provenance.is_empty() {
-            return Err(RecordError::Contradiction { field: "provenance" });
+            return Err(RecordError::Contradiction {
+                field: "provenance",
+            });
         }
         if missing(MissingField::CompositionMs)
             && f.provenance.contains(&Provenance::MeasuredComposition)
         {
-            return Err(RecordError::Contradiction { field: "composition_ms" });
+            return Err(RecordError::Contradiction {
+                field: "composition_ms",
+            });
         }
         if missing(MissingField::Evaluation) && !f.evaluation.is_empty() {
-            return Err(RecordError::Contradiction { field: "evaluation" });
+            return Err(RecordError::Contradiction {
+                field: "evaluation",
+            });
         }
         if missing(MissingField::Similarity) && f.similarity_bucket != SimilarityBucket::Unknown {
-            return Err(RecordError::Contradiction { field: "similarity" });
+            return Err(RecordError::Contradiction {
+                field: "similarity",
+            });
         }
         if missing(MissingField::Continuity) && !f.continuity.is_empty() {
-            return Err(RecordError::Contradiction { field: "continuity" });
+            return Err(RecordError::Contradiction {
+                field: "continuity",
+            });
         }
         if missing(MissingField::Investigation) && !f.investigation.is_empty() {
-            return Err(RecordError::Contradiction { field: "investigation" });
+            return Err(RecordError::Contradiction {
+                field: "investigation",
+            });
         }
         if missing(MissingField::ExecutionRelevance) && !f.execution_relevance.is_empty() {
-            return Err(RecordError::Contradiction { field: "execution_relevance" });
+            return Err(RecordError::Contradiction {
+                field: "execution_relevance",
+            });
         }
         if missing(MissingField::StructuralChange)
-            && (
-                !f.structural.is_empty()
-                    || f.dependency_changed
-                    || f.revert.is_some()
-                    || f.added_bucket.is_some()
-                    || f.removed_bucket.is_some()
-            )
+            && (!f.structural.is_empty()
+                || f.dependency_changed
+                || f.revert.is_some()
+                || f.added_bucket.is_some()
+                || f.removed_bucket.is_some())
         {
-            return Err(RecordError::Contradiction { field: "structural" });
+            return Err(RecordError::Contradiction {
+                field: "structural",
+            });
         }
         if missing(MissingField::ConstraintCount) && f.constraint_count > 0 {
-            return Err(RecordError::Contradiction { field: "constraint_count" });
+            return Err(RecordError::Contradiction {
+                field: "constraint_count",
+            });
         }
         if missing(MissingField::ClockQuality) && f.evidence.clock != ClockQuality::Unknown {
-            return Err(RecordError::Contradiction { field: "clock_quality" });
+            return Err(RecordError::Contradiction {
+                field: "clock_quality",
+            });
         }
         Ok(())
     }
