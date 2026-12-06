@@ -40,7 +40,13 @@ impl BaselineModel {
     pub fn new(policy_digest: Digest, schema: FeatureSchema) -> Self {
         let rules = rules_digest();
         BaselineModel {
-            release: ReleaseId::from_parts(rules, schema.digest(), rules, Digest::ZERO, policy_digest),
+            release: ReleaseId::from_parts(
+                rules,
+                schema.digest(),
+                rules,
+                Digest::ZERO,
+                policy_digest,
+            ),
             schema,
         }
     }
@@ -153,9 +159,18 @@ mod tests {
     fn the_table_answers_every_input() {
         let baseline = BaselineModel::strict();
         let cases: Vec<(SegmentInput, StateClass)> = vec![
-            (segment().with_feature(Feature::HumanEditCount, 2.0), StateClass::EligibleHuman),
-            (segment().with_feature(Feature::HumanActiveMs, 1000.0), StateClass::EligibleHuman),
-            (segment().with_feature(Feature::AgentRunActive, 1.0), StateClass::Routine),
+            (
+                segment().with_feature(Feature::HumanEditCount, 2.0),
+                StateClass::EligibleHuman,
+            ),
+            (
+                segment().with_feature(Feature::HumanActiveMs, 1000.0),
+                StateClass::EligibleHuman,
+            ),
+            (
+                segment().with_feature(Feature::AgentRunActive, 1.0),
+                StateClass::Routine,
+            ),
             (segment(), StateClass::Unknown),
             (
                 segment().with_gates(HardGates {
@@ -204,7 +219,9 @@ mod tests {
         assert_eq!(baseline.masses(&remote).get(StateClass::Unknown), 1.0);
         let remote_with_activity = remote.with_feature(Feature::HumanActiveMs, 5000.0);
         assert_eq!(
-            baseline.masses(&remote_with_activity).get(StateClass::EligibleHuman),
+            baseline
+                .masses(&remote_with_activity)
+                .get(StateClass::EligibleHuman),
             1.0,
             "linked remote activity is the one thing that can speak for a locked device"
         );

@@ -67,15 +67,9 @@ impl ReleaseId {
     /// One digest for logs and ledger rows, so a release fits in a column.
     pub fn fingerprint(&self) -> Digest {
         let mut builder = crate::digest::DigestBuilder::new();
-        for (name, part) in [
-            "engine",
-            "feature",
-            "model",
-            "calibration",
-            "policy",
-        ]
-        .into_iter()
-        .zip(self.parts())
+        for (name, part) in ["engine", "feature", "model", "calibration", "policy"]
+            .into_iter()
+            .zip(self.parts())
         {
             builder.digest(name, &part);
         }
@@ -289,7 +283,11 @@ impl ReleaseManifest {
 
     /// Check bytes against the manifest and hand back an artifact that is safe to interpret.
     /// Nothing downstream can read a file this refused, so a tampered artifact never loads (M43).
-    pub fn verify(&self, kind: ArtifactKind, bytes: &[u8]) -> Result<VerifiedArtifact, ArtifactError> {
+    pub fn verify(
+        &self,
+        kind: ArtifactKind,
+        bytes: &[u8],
+    ) -> Result<VerifiedArtifact, ArtifactError> {
         let reference = self
             .artifact(kind)
             .ok_or(ArtifactError::MissingArtifact(kind))?;
@@ -395,4 +393,3 @@ pub fn engine_digest() -> Digest {
         .number("reasons", i128::from(crate::estimate::REASON_CODES_VERSION));
     builder.finish()
 }
-

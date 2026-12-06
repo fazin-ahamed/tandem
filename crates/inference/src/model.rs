@@ -10,8 +10,8 @@ use crate::baseline::BaselineModel;
 use crate::calibrate::{AbstainReason, Select, SelectivePrediction};
 use crate::digest::Digest;
 use crate::estimate::{
-    EstimateSource, EstimateStatus, MassBreakdown, PPM_UNIT, ReasonCode, SegmentEstimate, StateClass,
-    quantize_masses,
+    EstimateSource, EstimateStatus, MassBreakdown, PPM_UNIT, ReasonCode, SegmentEstimate,
+    StateClass, quantize_masses,
 };
 use crate::release::ReleaseId;
 use crate::segment::{Feature, FeatureSchema, SegmentInput};
@@ -165,11 +165,19 @@ impl<'m> Estimator<'m> {
             None => Err(()),
         };
         let (masses, reasons, produced_by) = match reasons {
-            Ok(reasons) => (self.fallback.masses(input), reasons, EstimateSource::ApprovedFallback),
+            Ok(reasons) => (
+                self.fallback.masses(input),
+                reasons,
+                EstimateSource::ApprovedFallback,
+            ),
             Err(()) => match self.model {
                 None => {
                     let reasons = vec![ReasonCode::ModelUnavailable, ReasonCode::BaselineFallback];
-                    (self.fallback.masses(input), reasons, EstimateSource::ApprovedFallback)
+                    (
+                        self.fallback.masses(input),
+                        reasons,
+                        EstimateSource::ApprovedFallback,
+                    )
                 }
                 Some(model) => self.consult(model, input),
             },
@@ -294,7 +302,9 @@ impl<'m> Estimator<'m> {
         let mut masses = masses;
         let mut reasons = reasons;
 
-        if self.config.policy == PolicyMode::Strict && masses.get(StateClass::EligibleDelegated) > 0.0 {
+        if self.config.policy == PolicyMode::Strict
+            && masses.get(StateClass::EligibleDelegated) > 0.0
+        {
             // A strict figure reports no delegation: the mass moves to a class strict does not credit.
             let moved = masses.get(StateClass::EligibleDelegated);
             masses.set(StateClass::EligibleDelegated, 0.0);
@@ -332,7 +342,8 @@ impl<'m> Estimator<'m> {
         }
 
         // Credit cannot exceed what was observed, and time nobody saw is unknown rather than absent.
-        let credited = masses.get(StateClass::EligibleHuman) + masses.get(StateClass::EligibleDelegated);
+        let credited =
+            masses.get(StateClass::EligibleHuman) + masses.get(StateClass::EligibleDelegated);
         if credited > observed + f64::EPSILON {
             if observed <= 0.0 {
                 masses.set(StateClass::EligibleHuman, 0.0);
@@ -483,14 +494,24 @@ mod tests {
             Err(InferenceError::EmptyOutput)
         );
         assert_eq!(
-            validate_masses(&MassBreakdown::new([0.0, 0.0, 0.0, 0.0, f64::INFINITY, 0.0])),
+            validate_masses(&MassBreakdown::new([
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                f64::INFINITY,
+                0.0
+            ])),
             Err(InferenceError::NotFinite)
         );
         // A sum a hair over one from float addition is still one segment.
         // Six sixths, added in order, is still one segment.
         assert!(validate_masses(&MassBreakdown::new([1.0 / 6.0; 6])).is_ok());
         assert!(
-            validate_masses(&MassBreakdown::new([0.5, 0.25, 0.125, 0.0625, 0.03125, 0.03124])).is_ok()
+            validate_masses(&MassBreakdown::new([
+                0.5, 0.25, 0.125, 0.0625, 0.03125, 0.03124
+            ]))
+            .is_ok()
         );
     }
 
@@ -533,7 +554,7 @@ mod tests {
             eligible_delegated_ppm: 0,
             unknown_ppm: 100_000,
             coverage: crate::segment::Coverage::full(crate::segment::SourceCoverage::from_kinds([
-                crate::segment::SourceKind::Editor
+                crate::segment::SourceKind::Editor,
             ])),
             status: EstimateStatus::Supported,
             produced_by: EstimateSource::LearnedModel,

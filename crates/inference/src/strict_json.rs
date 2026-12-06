@@ -34,9 +34,15 @@ impl std::fmt::Display for JsonError {
             JsonError::Empty => f.write_str("the document is empty"),
             JsonError::TooDeep => f.write_str("the document nests too deeply"),
             JsonError::TrailingInput => f.write_str("bytes follow the JSON value"),
-            JsonError::DuplicateKey(key) => write!(f, "the key {key:?} appears twice in one object"),
+            JsonError::DuplicateKey(key) => {
+                write!(f, "the key {key:?} appears twice in one object")
+            }
             JsonError::KeyTooLong(key) => {
-                write!(f, "the key {:?} is longer than {MAX_KEY_LEN} bytes", &key[..key.len().min(24)])
+                write!(
+                    f,
+                    "the key {:?} is longer than {MAX_KEY_LEN} bytes",
+                    &key[..key.len().min(24)]
+                )
             }
             JsonError::Parse(detail) => write!(f, "not valid JSON: {detail}"),
         }
@@ -227,7 +233,10 @@ pub fn sniff(bytes: &[u8]) -> Sniffed {
     if bytes.starts_with(b"ARROW1") || bytes.starts_with(b"\xff\xff\xff\xff\x00\x00\x00") {
         return Sniffed::ArrowIpc;
     }
-    if bytes.starts_with(&[0x78, 0x9c]) || bytes.starts_with(&[0x78, 0x01]) || bytes.starts_with(&[0x78, 0xda]) {
+    if bytes.starts_with(&[0x78, 0x9c])
+        || bytes.starts_with(&[0x78, 0x01])
+        || bytes.starts_with(&[0x78, 0xda])
+    {
         return Sniffed::Zlib;
     }
     if is_pickle(bytes) {
@@ -259,10 +268,8 @@ fn is_pickle(bytes: &[u8]) -> bool {
     if bytes.first() == Some(&0x80) && bytes.len() > 1 && (2..=7).contains(&bytes[1]) {
         return true;
     }
-    matches!(
-        bytes.first(),
-        Some(b'.' | b'p' | b'q' | b'r' | b'i' | b'c')
-    ) && bytes.iter().take(64).any(|b| *b == b'\n')
+    matches!(bytes.first(), Some(b'.' | b'p' | b'q' | b'r' | b'i' | b'c'))
+        && bytes.iter().take(64).any(|b| *b == b'\n')
         && (bytes.starts_with(b"cos\n")
             || bytes.starts_with(b"cpickle\n")
             || bytes.starts_with(b"c__reduce__")
@@ -288,7 +295,10 @@ mod tests {
 
     #[test]
     fn reads_a_clean_document() {
-        let doc = Doc { a: 3, b: "x".into() };
+        let doc = Doc {
+            a: 3,
+            b: "x".into(),
+        };
         let bytes = canonical(&doc);
         assert_eq!(from_slice::<Doc>(&bytes).unwrap(), doc);
         assert_eq!(bytes, br#"{"a":3,"b":"x"}"#);
@@ -332,7 +342,10 @@ mod tests {
     #[test]
     fn depth_is_capped() {
         let deep = format!("{}{}", "[".repeat(MAX_DEPTH + 1), "]".repeat(MAX_DEPTH + 1));
-        assert_eq!(from_str::<serde_json::Value>(&deep).unwrap_err(), JsonError::TooDeep);
+        assert_eq!(
+            from_str::<serde_json::Value>(&deep).unwrap_err(),
+            JsonError::TooDeep
+        );
     }
 
     #[test]

@@ -123,7 +123,10 @@ impl Feature {
     }
 
     pub fn index(self) -> usize {
-        Feature::ALL.into_iter().position(|f| f == self).expect("closed vocabulary")
+        Feature::ALL
+            .into_iter()
+            .position(|f| f == self)
+            .expect("closed vocabulary")
     }
 
     /// Inclusive bounds. A flag feature only ever holds 0 or 1, which keeps a model from reading a
@@ -308,7 +311,8 @@ impl Coverage {
         let observed_ppm = if segment_ms <= 0 {
             0
         } else {
-            let ratio = i128::from(observed_ms.clamp(0, segment_ms)) * i128::from(crate::estimate::PPM_UNIT)
+            let ratio = i128::from(observed_ms.clamp(0, segment_ms))
+                * i128::from(crate::estimate::PPM_UNIT)
                 / i128::from(segment_ms);
             ratio.clamp(0, i128::from(crate::estimate::PPM_UNIT)) as u32
         };
@@ -372,7 +376,10 @@ impl FeatureVector {
 
     /// Replace or insert, keeping the vector ordered by feature index.
     pub fn set(&mut self, feature: Feature, value: FeatureValue) {
-        match self.entries.binary_search_by_key(&feature.index(), |&(f, _)| f.index()) {
+        match self
+            .entries
+            .binary_search_by_key(&feature.index(), |&(f, _)| f.index())
+        {
             Ok(at) => self.entries[at] = (feature, value),
             Err(at) => self.entries.insert(at, (feature, value)),
         }
@@ -535,7 +542,10 @@ impl fmt::Display for SegmentError {
             SegmentError::TooLong => f.write_str("a segment is longer than a day"),
             SegmentError::ProjectMissing => f.write_str("a segment needs a project"),
             SegmentError::SchemaVersion { expected, found } => {
-                write!(f, "features use schema {found}, the release expects {expected}")
+                write!(
+                    f,
+                    "features use schema {found}, the release expects {expected}"
+                )
             }
             SegmentError::FeatureNotAllowed(name) => {
                 write!(f, "the feature {name:?} is not in this release's schema")
@@ -549,7 +559,9 @@ impl fmt::Display for SegmentError {
             SegmentError::NotFinite(name) => {
                 write!(f, "the feature {name:?} is not a finite number")
             }
-            SegmentError::CoverageOutOfRange => f.write_str("coverage must be within one million ppm"),
+            SegmentError::CoverageOutOfRange => {
+                f.write_str("coverage must be within one million ppm")
+            }
         }
     }
 }
@@ -710,7 +722,8 @@ mod tests {
     fn validation_refuses_values_the_vocabulary_cannot_hold() {
         let schema = FeatureSchema::v1();
         let good = SegmentInput::new(0, 1000, project());
-        good.validate(&schema).expect("an empty segment is still a segment");
+        good.validate(&schema)
+            .expect("an empty segment is still a segment");
         assert_eq!(
             good.clone().with_end(-1).validate(&schema),
             Err(SegmentError::TimeOrder)
@@ -724,16 +737,14 @@ mod tests {
             Err(SegmentError::ProjectMissing)
         );
 
-        let nan = SegmentInput::new(0, 1000, project()).with_feature(
-            Feature::InteractionGapMs,
-            f64::NAN,
-        );
+        let nan =
+            SegmentInput::new(0, 1000, project()).with_feature(Feature::InteractionGapMs, f64::NAN);
         assert_eq!(
             nan.validate(&schema),
             Err(SegmentError::NotFinite("interaction_gap_ms"))
         );
-        let huge = SegmentInput::new(0, 1000, project())
-            .with_feature(Feature::HumanEditCount, 1e12);
+        let huge =
+            SegmentInput::new(0, 1000, project()).with_feature(Feature::HumanEditCount, 1e12);
         assert_eq!(
             huge.validate(&schema),
             Err(SegmentError::FeatureOutOfRange("human_edit_count"))
@@ -806,12 +817,23 @@ mod tests {
         assert_ne!(wide.digest(), narrow.digest());
         assert_ne!(
             narrow.digest(),
-            FeatureSchema::new(FEATURE_SCHEMA_VERSION + 1, vec![Feature::HumanEditCount, Feature::AgentRunActive])
-                .unwrap()
-                .digest()
+            FeatureSchema::new(
+                FEATURE_SCHEMA_VERSION + 1,
+                vec![Feature::HumanEditCount, Feature::AgentRunActive]
+            )
+            .unwrap()
+            .digest()
         );
         assert_eq!(
-            FeatureSchema::new(FEATURE_SCHEMA_VERSION, vec![Feature::HumanEditCount, Feature::HumanEditCount, Feature::AgentRunActive]).unwrap_err(),
+            FeatureSchema::new(
+                FEATURE_SCHEMA_VERSION,
+                vec![
+                    Feature::HumanEditCount,
+                    Feature::HumanEditCount,
+                    Feature::AgentRunActive
+                ]
+            )
+            .unwrap_err(),
             SegmentError::DuplicateFeature("human_edit_count")
         );
     }

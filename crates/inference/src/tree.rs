@@ -160,7 +160,10 @@ impl TreeEnsemble {
 
     /// Load through a manifest-verified artifact, the only path a server should use. The release's model
     /// part must be the digest the manifest promised, so a swapped file cannot claim a real release.
-    pub fn from_artifact(artifact: &VerifiedArtifact, release: ReleaseId) -> Result<Self, TreeError> {
+    pub fn from_artifact(
+        artifact: &VerifiedArtifact,
+        release: ReleaseId,
+    ) -> Result<Self, TreeError> {
         if artifact.kind() != ArtifactKind::TreeEnsemble {
             return Err(TreeError::Invalid("the artifact is not the tree ensemble"));
         }
@@ -215,7 +218,9 @@ impl TreeEnsemble {
 
         let mut classes = Vec::with_capacity(raw.classes.len());
         for name in &raw.classes {
-            classes.push(StateClass::from_name(name).ok_or_else(|| TreeError::UnknownClass(name.clone()))?);
+            classes.push(
+                StateClass::from_name(name).ok_or_else(|| TreeError::UnknownClass(name.clone()))?,
+            );
         }
         if classes
             .iter()
@@ -227,7 +232,9 @@ impl TreeEnsemble {
 
         let mut features = Vec::with_capacity(raw.features.len());
         for name in &raw.features {
-            features.push(Feature::from_name(name).ok_or_else(|| TreeError::UnknownFeature(name.clone()))?);
+            features.push(
+                Feature::from_name(name).ok_or_else(|| TreeError::UnknownFeature(name.clone()))?,
+            );
         }
         if features
             .iter()
@@ -355,7 +362,11 @@ fn format_fixed(value: f64) -> String {
     let scaled = (value * 1e9).round();
     let sign = if scaled < 0.0 { "-" } else { "" };
     let magnitude = scaled.abs() as i128;
-    format!("{sign}{}.{:09}", magnitude / 1_000_000_000, magnitude % 1_000_000_000)
+    format!(
+        "{sign}{}.{:09}",
+        magnitude / 1_000_000_000,
+        magnitude % 1_000_000_000
+    )
 }
 
 fn build_tree(raw: &RawTree, classes: usize, features: usize) -> Result<Tree, TreeError> {
@@ -373,7 +384,9 @@ fn build_tree(raw: &RawTree, classes: usize, features: usize) -> Result<Tree, Tr
             let mut splits = Vec::with_capacity(depth);
             for split in &raw.splits {
                 if split.feature as usize >= features {
-                    return Err(TreeError::Invalid("a split points outside the feature list"));
+                    return Err(TreeError::Invalid(
+                        "a split points outside the feature list",
+                    ));
                 }
                 if !split.threshold.is_finite() {
                     return Err(TreeError::Invalid("a split threshold is not finite"));
@@ -517,7 +530,11 @@ fn route<'a>(
                         left,
                         right,
                     } => {
-                        index = if value(*feature) > *threshold { *right } else { *left };
+                        index = if value(*feature) > *threshold {
+                            *right
+                        } else {
+                            *left
+                        };
                     }
                 }
             }
@@ -579,7 +596,10 @@ mod tests {
 
         let quiet = features(&[]);
         let scores = ensemble.scores(&quiet);
-        assert!((scores[0] + 0.1).abs() < 1e-12, "every route falls left: {scores:?}");
+        assert!(
+            (scores[0] + 0.1).abs() < 1e-12,
+            "every route falls left: {scores:?}"
+        );
         assert!((scores[1] - 0.1).abs() < 1e-12, "{scores:?}");
     }
 
@@ -591,7 +611,10 @@ mod tests {
             (Feature::HumanActiveMs, 45_000.0),
         ]);
         let masses = ensemble.masses(&direct);
-        assert_eq!(masses.quantized().iter().sum::<u32>(), crate::estimate::PPM_UNIT);
+        assert_eq!(
+            masses.quantized().iter().sum::<u32>(),
+            crate::estimate::PPM_UNIT
+        );
         assert_eq!(masses.get(StateClass::Unknown), 0.0);
         assert_eq!(masses.get(StateClass::Absence), 0.0);
         assert_eq!(masses.get(StateClass::EligibleDelegated), 0.0);
@@ -621,7 +644,10 @@ mod tests {
                 (Feature::HumanActiveMs, 45_000.0),
                 (Feature::AgentRunActive, 1.0),
             ],
-            vec![(Feature::HumanEditCount, 0.5), (Feature::HumanActiveMs, 30_000.0)],
+            vec![
+                (Feature::HumanEditCount, 0.5),
+                (Feature::HumanActiveMs, 30_000.0),
+            ],
             vec![],
         ]
         .into_iter()
@@ -714,7 +740,10 @@ mod tests {
     #[test]
     fn a_missing_feature_takes_the_route_the_exporter_recorded() {
         let ensemble = golden();
-        let explicit = features(&[(Feature::HumanEditCount, 1.0), (Feature::AgentRunActive, 0.0)]);
+        let explicit = features(&[
+            (Feature::HumanEditCount, 1.0),
+            (Feature::AgentRunActive, 0.0),
+        ]);
         let implied = features(&[(Feature::HumanEditCount, 1.0)]);
         assert_eq!(
             ensemble.scores(&explicit),
@@ -752,12 +781,18 @@ mod tests {
                     "\"missing_default\": [0.0, 0.0]",
                 ),
             ),
-            ("unknown class", GOLDEN_ARTIFACT.replace("\"eligible_human\"", "\"engaged\"")),
+            (
+                "unknown class",
+                GOLDEN_ARTIFACT.replace("\"eligible_human\"", "\"engaged\""),
+            ),
             (
                 "unknown feature",
                 GOLDEN_ARTIFACT.replace("\"human_edit_count\"", "\"keyboard_clicks\""),
             ),
-            ("duplicate class", GOLDEN_ARTIFACT.replace("\"routine\"", "\"eligible_human\"")),
+            (
+                "duplicate class",
+                GOLDEN_ARTIFACT.replace("\"routine\"", "\"eligible_human\""),
+            ),
             (
                 "oblivious leaf count",
                 GOLDEN_ARTIFACT.replace("        [0.4, -0.4]\n", ""),
@@ -784,7 +819,10 @@ mod tests {
                     "{ \"feature\": 9, \"threshold\": 30000.0",
                 ),
             ),
-            ("leaf arity", GOLDEN_ARTIFACT.replace("[1.0, -1.0]", "[1.0, -1.0, 0.0]")),
+            (
+                "leaf arity",
+                GOLDEN_ARTIFACT.replace("[1.0, -1.0]", "[1.0, -1.0, 0.0]"),
+            ),
             (
                 "leaf is not finite",
                 GOLDEN_ARTIFACT.replace("[0.3, -0.3]", "[1e999, -0.3]"),
@@ -793,8 +831,14 @@ mod tests {
                 "threshold is not finite",
                 GOLDEN_ARTIFACT.replace("30000.0", "1e999"),
             ),
-            ("no trees", GOLDEN_ARTIFACT.replace("\"trees\": [", "\"trees\": []")),
-            ("extra field", GOLDEN_ARTIFACT.replace("\"base\":", "\"learning_rate\": 0.1, \"base\":")),
+            (
+                "no trees",
+                GOLDEN_ARTIFACT.replace("\"trees\": [", "\"trees\": []"),
+            ),
+            (
+                "extra field",
+                GOLDEN_ARTIFACT.replace("\"base\":", "\"learning_rate\": 0.1, \"base\":"),
+            ),
         ];
         for (name, text) in cases {
             let error = TreeEnsemble::from_json(text.as_bytes())
@@ -814,7 +858,10 @@ mod tests {
         let other = input.with_schema_version(2);
         assert_eq!(
             ensemble.predict(&other),
-            Err(InferenceError::IncompatibleSchema { expected: 1, found: 2 })
+            Err(InferenceError::IncompatibleSchema {
+                expected: 1,
+                found: 2
+            })
         );
         assert_eq!(
             ensemble.release().model_digest,

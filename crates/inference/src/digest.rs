@@ -4,8 +4,8 @@
 //! Every digest travels as 32 bytes and reads as lowercase hex. The `sha256:` prefix the engine
 //! uses in strings is accepted on input and dropped on output, so one type serves both crates.
 
-use serde::de::{Deserialize, Deserializer, Visitor};
 use serde::Serialize;
+use serde::de::{Deserialize, Deserializer, Visitor};
 use sha2::{Digest as _, Sha256};
 use std::fmt;
 use std::str::FromStr;
@@ -54,8 +54,12 @@ impl Digest {
         let bytes = text.as_bytes();
         let mut out = [0u8; DIGEST_LEN];
         for (i, pair) in bytes.chunks_exact(2).enumerate() {
-            let hi = (pair[0] as char).to_digit(16).ok_or(DigestError::Character)?;
-            let lo = (pair[1] as char).to_digit(16).ok_or(DigestError::Character)?;
+            let hi = (pair[0] as char)
+                .to_digit(16)
+                .ok_or(DigestError::Character)?;
+            let lo = (pair[1] as char)
+                .to_digit(16)
+                .ok_or(DigestError::Character)?;
             out[i] = ((hi << 4) | lo) as u8;
         }
         Ok(Digest(out))
@@ -141,7 +145,10 @@ impl DigestBuilder {
     }
 
     pub fn text(&mut self, name: &str, value: &str) -> &mut Self {
-        self.raw(name.as_bytes()).raw([0]).raw(value.as_bytes()).raw([0])
+        self.raw(name.as_bytes())
+            .raw([0])
+            .raw(value.as_bytes())
+            .raw([0])
     }
 
     pub fn number(&mut self, name: &str, value: i128) -> &mut Self {
@@ -216,7 +223,11 @@ mod tests {
         a.text("engine", "1").digest("model", &digest);
         let mut b = DigestBuilder::new();
         b.digest("model", &digest).text("engine", "1");
-        assert_ne!(a.finish(), b.finish(), "the order of parts is part of a digest");
+        assert_ne!(
+            a.finish(),
+            b.finish(),
+            "the order of parts is part of a digest"
+        );
 
         let mut c = DigestBuilder::new();
         c.text("engine", "1").digest("model", &digest);

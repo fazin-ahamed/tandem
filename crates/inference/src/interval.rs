@@ -22,7 +22,10 @@ impl Interval {
     }
 
     pub fn intersects(self, other: Self) -> Option<Self> {
-        Interval::new(self.start_ms.max(other.start_ms), self.end_ms.min(other.end_ms))
+        Interval::new(
+            self.start_ms.max(other.start_ms),
+            self.end_ms.min(other.end_ms),
+        )
     }
 
     pub fn contains(self, at_ms: i64) -> bool {
@@ -107,7 +110,10 @@ mod tests {
 
     /// Built directly, past the constructor, to show `normalize` drops it.
     fn degenerate(start: i64, end: i64) -> Interval {
-        Interval { start_ms: start, end_ms: end }
+        Interval {
+            start_ms: start,
+            end_ms: end,
+        }
     }
 
     #[test]

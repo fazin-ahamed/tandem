@@ -382,10 +382,7 @@ reasons!(
         "STRICT_POLICY_HUMAN_ONLY",
         "This policy credits human time only, so delegated mass is not reported."
     ),
-    DirectActivity = (
-        "DIRECT_ACTIVITY",
-        "Observed activity supports engagement."
-    ),
+    DirectActivity = ("DIRECT_ACTIVITY", "Observed activity supports engagement."),
     AgentRunOnly = (
         "AGENT_RUN_ONLY",
         "Only agent execution was observed, which this policy does not credit."
@@ -519,7 +516,10 @@ mod tests {
         let sure = MassBreakdown::from_scores(&[500.0, 0.0, 0.0, 0.0, 0.0, 0.0]).unwrap();
         assert_eq!(quantize_ppm(sure.get(StateClass::EligibleHuman)), 1_000_000);
         assert!(sure.uncertainty_ppm() < 1000);
-        assert_eq!(MassBreakdown::from_scores(&[f64::NAN, 0.0, 0.0, 0.0, 0.0, 0.0]), None);
+        assert_eq!(
+            MassBreakdown::from_scores(&[f64::NAN, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            None
+        );
         assert_eq!(MassBreakdown::from_scores(&[0.0, 0.0]), None);
     }
 
@@ -557,7 +557,9 @@ mod tests {
         ];
         let mut codes: Vec<&str> = all.iter().map(|r| r.code()).collect();
         assert!(
-            codes.iter().all(|c| c.to_uppercase() == *c && !c.is_empty()),
+            codes
+                .iter()
+                .all(|c| c.to_uppercase() == *c && !c.is_empty()),
             "codes read as screaming snake case"
         );
         codes.sort_unstable();
@@ -580,13 +582,9 @@ mod tests {
 
     #[test]
     fn an_estimate_reports_its_lanes_in_milliseconds() {
-        let input = SegmentInput::new(0, 2000, Uuid::from_u128(3))
-            .with_coverage(Coverage::from_milliseconds(
-                1500,
-                2000,
-                SourceCoverageLike::two(),
-                1,
-            ));
+        let input = SegmentInput::new(0, 2000, Uuid::from_u128(3)).with_coverage(
+            Coverage::from_milliseconds(1500, 2000, SourceCoverageLike::two(), 1),
+        );
         let mut estimate = SegmentEstimate::unavailable(&input, release());
         estimate.status = EstimateStatus::Limited;
         estimate.eligible_human_ppm = 500_000;

@@ -212,8 +212,8 @@ impl Block {
 /// Weighted pool-adjacent-violators isotonic regression (9.2, 9.4).
 ///
 /// Examples are sorted by prediction, ties broken by caller order, so the fit does not depend on an
-/// unstable sort. Returns `(thresholds, values, weighted mean squared error)`: apply it with
-/// [`apply_isotonic`] or through a [`Calibration`].
+/// unstable sort. Returns `(thresholds, values, weighted mean squared error)`; a [`Calibration`] of
+/// [`CalibrationMap::Isotonic`] applies that pair.
 pub fn isotonic_fit(examples: &[Example]) -> Option<(Vec<f64>, Vec<f64>, f64)> {
     if examples.is_empty() || examples.len() > MAX_EXAMPLES {
         return None;
@@ -236,7 +236,8 @@ pub fn isotonic_fit(examples: &[Example]) -> Option<(Vec<f64>, Vec<f64>, f64)> {
             weight,
             len: 1,
         });
-        while blocks.len() > 1 && blocks[blocks.len() - 2].rate() > blocks[blocks.len() - 1].rate() {
+        while blocks.len() > 1 && blocks[blocks.len() - 2].rate() > blocks[blocks.len() - 1].rate()
+        {
             let last = blocks.pop()?;
             let prev = blocks.last_mut()?;
             prev.positive_ms += last.positive_ms;
@@ -296,8 +297,8 @@ pub fn temperature_fit(examples: &[Example]) -> Option<(f64, f64, f64)> {
         for example in examples {
             let q = apply_temperature(scale, example.predicted).clamp(1e-15, 1.0 - 1e-15);
             let target = if example.label { 1.0 } else { 0.0 };
-            total += example.weight_ms as f64
-                * -(target * q.ln() + (1.0 - target) * (1.0 - q).ln());
+            total +=
+                example.weight_ms as f64 * -(target * q.ln() + (1.0 - target) * (1.0 - q).ln());
         }
         total / weight
     };
@@ -481,7 +482,9 @@ pub fn overlap_metrics(predicted: &[Interval], actual: &[Interval]) -> Option<Ov
 
 /// A ratio scaled to ppm, rounded rather than truncated so 0.1 is 100_000 and not 99_999.
 fn ppm_from(ratio: f64) -> u32 {
-    (ratio * f64::from(PPM_UNIT)).round().clamp(0.0, f64::from(u32::MAX)) as u32
+    (ratio * f64::from(PPM_UNIT))
+        .round()
+        .clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
 /// The same at one part in a thousand, for numbers whose natural scale is small.
@@ -715,10 +718,14 @@ mod tests {
 
     #[test]
     fn isotonic_is_monotone_and_finds_a_clean_split() {
-        let mut examples: Vec<Example> = (0..40).map(|i| ex(i as f64 / 100.0, false, 1000)).collect();
+        let mut examples: Vec<Example> =
+            (0..40).map(|i| ex(i as f64 / 100.0, false, 1000)).collect();
         examples.extend((50..90).map(|i| ex(i as f64 / 100.0, true, 1000)));
         let (thresholds, values, mse) = isotonic_fit(&examples).expect("a fit");
-        assert!(values.windows(2).all(|w| w[1] >= w[0]), "monotone: {values:?}");
+        assert!(
+            values.windows(2).all(|w| w[1] >= w[0]),
+            "monotone: {values:?}"
+        );
         assert!(thresholds.windows(2).all(|w| w[1] > w[0]), "edges ascend");
         assert_eq!(values.len(), thresholds.len() + 1);
         assert_eq!(values[0], 0.0);
@@ -736,12 +743,17 @@ mod tests {
         examples.push(ex(0.9, true, 1000));
         let (thresholds, values, _) = isotonic_fit(&examples).expect("a fit");
         assert_eq!(values.len(), thresholds.len() + 1);
-        assert!(values[0] < 0.5, "the heavy negative must dominate: {values:?}");
+        assert!(
+            values[0] < 0.5,
+            "the heavy negative must dominate: {values:?}"
+        );
     }
 
     #[test]
     fn a_fit_is_reproducible_regardless_of_input_order() {
-        let ascending: Vec<Example> = (0..30).map(|i| ex(i as f64 / 30.0, i > 12, 500 + i)).collect();
+        let ascending: Vec<Example> = (0..30)
+            .map(|i| ex(i as f64 / 30.0, i > 12, 500 + i))
+            .collect();
         let (thresholds, values, mse) = isotonic_fit(&ascending).expect("a fit");
         let mut descending: Vec<Example> = ascending.clone();
         descending.reverse();
@@ -757,7 +769,10 @@ mod tests {
         let examples: Vec<Example> = (0..20).map(|i| ex(0.9, i % 2 == 0, 1000)).collect();
         let (scale, loss, brier) = temperature_fit(&examples).expect("a fit");
         assert!(scale > 1.0, "overconfidence needs a divisor, got {scale}");
-        assert!(scale <= MAX_TEMPERATURE, "and stays inside the clamped range");
+        assert!(
+            scale <= MAX_TEMPERATURE,
+            "and stays inside the clamped range"
+        );
         assert!(loss.is_finite() && loss > 0.0);
         assert!(brier > 0.0 && brier < 0.3);
         let pulled = apply_temperature(scale, 0.9);
@@ -768,7 +783,10 @@ mod tests {
             .collect();
         let (honest_scale, honest_loss, _) = temperature_fit(&honest).expect("a fit");
         assert!(honest_loss < loss, "the correct labels are cheaper to fit");
-        assert!(honest_scale < scale, "and need less flattening: {honest_scale} vs {scale}");
+        assert!(
+            honest_scale < scale,
+            "and need less flattening: {honest_scale} vs {scale}"
+        );
     }
 
     #[test]
@@ -778,7 +796,10 @@ mod tests {
             .collect();
         let (scale, _, _) = temperature_fit(&examples).expect("a fit");
         assert!(scale <= MAX_TEMPERATURE, "{scale}");
-        assert!(scale < 3.0, "half the labels disagree, so a small fix is enough: {scale}");
+        assert!(
+            scale < 3.0,
+            "half the labels disagree, so a small fix is enough: {scale}"
+        );
         assert!(apply_temperature(scale, 0.98) > 0.9, "still sure of itself");
     }
 
@@ -823,7 +844,10 @@ mod tests {
             example_count: 1,
             weight_total_ms: 1,
         };
-        assert!(!bad.valid(), "descending edges and values are not a step function");
+        assert!(
+            !bad.valid(),
+            "descending edges and values are not a step function"
+        );
         let hot = Calibration {
             maps: vec![CalibrationMap::Temperature { scale: 1000.0 }],
             ..Calibration::identity(CalibrationTarget::CreditedMass)
@@ -851,15 +875,24 @@ mod tests {
         assert!(calibration.valid());
         let (human, delegated) = calibration.apply_masses(0.6, 0.2);
         assert!(human + delegated <= 1.0 + 1e-9);
-        assert!(delegated < 0.2 && delegated > 0.0, "moved, not dropped: {delegated}");
+        assert!(
+            delegated < 0.2 && delegated > 0.0,
+            "moved, not dropped: {delegated}"
+        );
         assert!(human < 0.6 && human > 0.2, "flattened: {human}");
         let sharp = Calibration {
             maps: vec![CalibrationMap::Temperature { scale: 0.2 }],
             ..calibration.clone()
         };
         let (up, _) = sharp.apply_masses(0.6, 0.2);
-        assert!(up > 0.6, "a sharpening map pushes the credited mass up: {up}");
-        assert!(calibration.apply_masses(1.0, 1.0).0 <= 1.0, "never above one segment");
+        assert!(
+            up > 0.6,
+            "a sharpening map pushes the credited mass up: {up}"
+        );
+        assert!(
+            calibration.apply_masses(1.0, 1.0).0 <= 1.0,
+            "never above one segment"
+        );
         // The proportion between the lanes is what the map leaves alone.
         assert!((human / (human + delegated) - 0.75).abs() < 1e-9);
         assert_eq!(calibration.apply_masses(0.0, 0.0), (0.0, 0.0));
@@ -882,7 +915,10 @@ mod tests {
             rule.decide(1_000_000, 0, 1_999),
             Select::Abstain(AbstainReason::TooShort)
         );
-        assert_eq!(rule.digest(), SelectivePrediction::new(700_000, 500_000, 2_000).digest());
+        assert_eq!(
+            rule.digest(),
+            SelectivePrediction::new(700_000, 500_000, 2_000).digest()
+        );
         assert_ne!(
             rule.digest(),
             SelectivePrediction::new(800_000, 500_000, 2_000).digest(),
@@ -910,8 +946,7 @@ mod tests {
         let under: Vec<Example> = vec![ex(0.2, true, 1000), ex(0.1, true, 1000)];
         let (under_metrics, _) = score(&under, 4).expect("a score");
         assert_eq!(
-            under_metrics.signed_bias_permille,
-            -850,
+            under_metrics.signed_bias_permille, -850,
             "and under-crediting reads negative instead of clamping to zero"
         );
         assert_eq!(metrics.example_count, 2);
@@ -961,23 +996,34 @@ mod tests {
         assert_eq!(ppm_ratio(1, 3), 333_333);
         assert_eq!(ppm_ratio(5, 0), 0);
         assert_eq!(ppm_ratio(-5, 10), 0);
-        assert_eq!(ppm_ratio(20, 10), 1_000_000, "a ratio cannot exceed the whole");
+        assert_eq!(
+            ppm_ratio(20, 10),
+            1_000_000,
+            "a ratio cannot exceed the whole"
+        );
     }
 
     #[test]
     fn the_bootstrap_is_reproducible_and_brackets_the_observed_value() {
         let clusters: Vec<Vec<u32>> = (0..12).map(|c| vec![c, c + 100, c + 200]).collect();
         // The mean cluster number, so a resample that drops cluster 11 moves the answer.
-        let statistic = |draws: &[usize]| draws.iter().map(|d| *d as f64).sum::<f64>() / draws.len() as f64;
-        let first = cluster_bootstrap_ci(&clusters, statistic, 200, 7, 0.025, 0.975).expect("interval");
-        let again = cluster_bootstrap_ci(&clusters, statistic, 200, 7, 0.025, 0.975).expect("interval");
+        let statistic =
+            |draws: &[usize]| draws.iter().map(|d| *d as f64).sum::<f64>() / draws.len() as f64;
+        let first =
+            cluster_bootstrap_ci(&clusters, statistic, 200, 7, 0.025, 0.975).expect("interval");
+        let again =
+            cluster_bootstrap_ci(&clusters, statistic, 200, 7, 0.025, 0.975).expect("interval");
         assert_eq!(first, again, "same seed, same numbers");
-        let other = cluster_bootstrap_ci(&clusters, statistic, 200, 8, 0.025, 0.975).expect("interval");
+        let other =
+            cluster_bootstrap_ci(&clusters, statistic, 200, 8, 0.025, 0.975).expect("interval");
         assert_eq!(first.point, other.point);
         assert!(first.lower <= first.point && first.upper >= first.point);
         assert_eq!(first.point, 5.5, "the mean of 0..12");
         assert_eq!(first.replicates, 200);
-        assert_ne!(first.upper, other.upper, "a different seed must give a different spread");
+        assert_ne!(
+            first.upper, other.upper,
+            "a different seed must give a different spread"
+        );
     }
 
     #[test]
@@ -1008,11 +1054,17 @@ mod tests {
             .collect();
         assert!((brier_skill(&perfect).expect("skill") - 1.0).abs() < 1e-12);
         let flat: Vec<Example> = (0..20).map(|i| ex(0.5, i % 2 == 0, 1000)).collect();
-        assert!(brier_skill(&flat).expect("skill").abs() < 1e-12, "no better than the base rate");
+        assert!(
+            brier_skill(&flat).expect("skill").abs() < 1e-12,
+            "no better than the base rate"
+        );
         let inverted: Vec<Example> = (0..20)
             .map(|i| ex(if i % 2 == 0 { 0.0 } else { 1.0 }, i % 2 == 0, 1000))
             .collect();
-        assert!(brier_skill(&inverted).expect("skill") < -1.0, "inverted is worse than flat");
+        assert!(
+            brier_skill(&inverted).expect("skill") < -1.0,
+            "inverted is worse than flat"
+        );
     }
 
     #[test]
@@ -1021,7 +1073,10 @@ mod tests {
         let mut examples: Vec<Example> = (0..4).map(|_| ex(0.9, true, 100)).collect();
         examples.push(ex(0.9, false, 100_000));
         let (weighted, _) = score(&examples, 4).expect("a score");
-        let unweighted: Vec<Example> = examples.iter().map(|e| Example { weight_ms: 1, ..*e }).collect();
+        let unweighted: Vec<Example> = examples
+            .iter()
+            .map(|e| Example { weight_ms: 1, ..*e })
+            .collect();
         let (flat, _) = score(&unweighted, 4).expect("a score");
         assert!(
             weighted.signed_bias_permille > flat.signed_bias_permille,
