@@ -640,8 +640,8 @@ mod tests {
             "secrets/service-account.json",
             "assets/logo.png",
             "build/app.zip",
-            "vendor/bundle.js.map",
-            "raw/dump.bin",
+            "build/libssl.so",
+            "raw/font.woff2",
             "\0/x.rs",
         ] {
             assert!(unreadable(file), "{file} would be read");
@@ -660,8 +660,12 @@ mod tests {
     /// Text is capped before it is copied, so an oversize report costs nothing and makes no record.
     #[test]
     fn text_past_the_cap_is_not_copied() {
-        assert!(readable(&"a".repeat(MAX_TEXT_BYTES)).is_none());
-        assert!(readable(&"line\n".repeat(MAX_TEXT_LINES)).is_none());
+        assert!(readable(&"a".repeat(MAX_TEXT_BYTES + 1)).is_none());
+        assert!(readable(&"line\n".repeat(MAX_TEXT_LINES + 1)).is_none());
+        assert!(
+            readable(&"a".repeat(MAX_TEXT_BYTES)).is_some(),
+            "the cap is the last size that fits"
+        );
         assert!(readable("why does the login redirect loop twice").is_some());
     }
 

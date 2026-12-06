@@ -292,6 +292,71 @@ Still true, and part of the proposal to put to Hack Club:
 
 Not run here: macOS and Windows (code, `lsof` parsing and manifests are untested there; the Windows lock is unbuilt); a real browser, with any extension; a Claude Code session through a real permission prompt; a desktop with a real logind session and screen lock; Edge, Brave and Firefox locations on a real machine; Firefox's argument order against a real Firefox.
 
+## Feature records on the device (stream I)
+
+Built, in `crates/daemon`:
+
+- A `features` setting in the journal's own `meta` table, off until it is written, read per report rather than cached,
+  so `tandem features off`, `tandem pause` and `tandem ignore` stop the reading on the next hook call (M54).
+- `tandem features on|off|status`. `on` prints every field a record can hold, the two extractor ids and their rule
+  digests, and what is never in a record, then moves the switch and dates the agreement in the journal; a second `on`
+  says it is already on instead of repeating the disclosure. `status` shows the state, since when, the record schema
+  version and the extractor digests. `tandem status` shows the switch.
+- The Claude Code, Codex and Cursor hook handlers pass the prompt or patch text they already receive to the extractor
+  in process. A `feature.record` event is written with the run, task and project ids the hook already had; no
+  identifier comes out of the text. The text is dropped before anything is logged, journaled or queued (M27).
+- Three diff shapes are read, because three harnesses report an edit differently: Cursor's `edits[].old_string` and
+  `new_string`, Claude Code's `tool_response.structuredPatch`, and Codex's `apply_patch` command. All three are turned
+  into the unified-diff grammar the extractor parses. Reads are capped at 256 KiB and 20,000 lines, and paths the
+  rules guard (key and credential names and suffixes, binaries, anything already excluded) are skipped, not read.
+  An unsupported language is a missing flag, never a negative label.
+- The wait is a bound, not a hope: a hook gives the extractor 25 ms (`TANDEM_FEATURES_BUDGET_MS` is the test seam),
+  then notes `features-late` once per ten minutes and answers the harness as if nothing happened. A worker that
+  outlived its hook is joined by the next one in that process, so a late record is dropped rather than freed under.
+
+Verified:
+
+- `nothing_is_read_for_features_until_the_command_says_so`, `turning_it_on_shows_the_whole_of_a_record_and_dates_the_agreement`,
+  `turning_it_off_stops_it_and_says_so`, `a_second_yes_does_not_repeat_the_disclosure`,
+  `a_hook_never_waits_on_an_extractor_that_is_late`, `text_past_the_cap_is_left_alone`,
+  `a_secrets_file_or_a_binary_is_never_read`, `pausing_stops_the_reading_too`, `an_ignored_folder_is_never_read`
+  (9 in `crates/daemon/tests/features.rs`, real binary, throwaway home, no daemon, no port).
+- `switching_it_on_adds_records_and_writes_no_text` puts a switch-on replay beside the same replay with the switch
+  off: every non-record row is the same, the record's payload id equals its envelope id, no uuid or digest field
+  holds anyone's text, and the canary words are absent from the journal file itself.
+- `a_record_leaves_the_machine_and_its_words_do_not` (M28, M29) reads outbox rows, every byte of the state folder and
+  every body posted to a local capture server, against a report carrying a live-format key, a token, an address, a
+  name, a path, a session id, a ticket and a passphrase. Text is searched for runs of four characters, the whole
+  folder for six, since a short run of letters can be page bytes that only look like words. What was posted also
+  survives `Event::parse` and holds only ids, digests and closed labels.
+- `a_record_is_the_closed_shape_or_nothing` (M30) feeds 21 hostile records through the strict decode in
+  `crates/events` and rejects each: an unknown field, a sentence where a label belongs, a path in a tag list, an
+  id that is not one, a confidence that is not a level, a count past the cap, an eighteenth capability, a repeated
+  label, a label claimed and called missing, a record about another event or another project, a version it does not
+  know, a time past the ceiling.
+- `a_hook_answers_within_its_bound_with_extraction_on` times 120 reports with extraction on against 120 with it off
+  in process: both p95 figures are under the 50 ms bound, on this loaded Linux machine, in a debug build.
+- 102 daemon unit tests, 17 in `crates/events` and 67 in `crates/features` pass, and so do the other daemon suites: 8
+  automatic, 7 of 8 recorder, 7 native, 6 login, on Linux with `cargo test -- --test-threads=1`.
+
+Not verified:
+
+- No live harness. No real Claude Code, Codex or Cursor process was run against this code; the payloads are shaped
+  from the fixtures and the published documents, so a field these tools name differently would simply produce no
+  record, or a `features-skipped`, rather than a wrong one.
+- `tests/recorder.rs::a_hook_asks_the_daemon_how_long_input_has_been_idle` fails here for an environmental reason:
+  this machine already runs an installed recorder holding 127.0.0.1:8765, and the test's `env_clear()` leaves no way
+  to pick another port. Nothing else uses that port.
+- The privacy proof covers one machine and these fixtures. A prompt or patch that the extractor never copies cannot
+  leak from it, but the argument is tested, not proved; SQLite page bytes are searched at six characters, so a
+  shorter run of text retained in a freed page would not be caught.
+- The 25 ms wait was tested with the budget forced to zero, not by making the extractor genuinely slow; the hand-off
+  of a worker that outlives its hook is exercised by that test only, and never under memory pressure or on a
+  machine with fewer cores than this one.
+- Upload was tested against the stand-in server only, so a real server's own decode, rate limits and storage of
+  `feature.record` are unexercised, and nothing about what a dashboard would show with these records is built.
+- Windows and macOS were not built, run or tested here.
+
 ## CI
 
 `.github/workflows/build.yml` now runs the Rust tests with PostgreSQL, the dashboard checks and the new Docker build, and builds the recorder on Windows and macOS. All jobs passed on `35d304f` on 5 December 2026. The format check is pinned to rustfmt from Rust 1.99.1.
