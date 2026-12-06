@@ -6,6 +6,7 @@ import { ORIGIN, TOKEN, json, scriptedFetch } from '../helpers.js';
 
 const PROJECT = '6d4d39f0-b925-4ce6-8ac0-0650f5d1a479';
 const MEASUREMENT = '0b9e4a3c-1f2d-4c5b-9a8e-7d6c5b4a3921';
+const REQUEST = '7c1f9a02-5e6b-4d38-9f01-2a3b4c5d6e7f';
 const WINDOW = { from: '2026-11-01T00:00:00Z', to: '2026-11-30T00:00:00Z' };
 
 const timeResult = (total: number | null) => ({
@@ -102,6 +103,53 @@ describe('measurements and evidence', () => {
     assert.equal(calls[1]?.url.pathname, `/api/v1/measurements/${MEASUREMENT}/evidence`);
     assert.equal(calls[2]?.url.pathname, `/api/v1/projects/${PROJECT}/evidence`);
     assert.equal(calls[2]?.url.searchParams.get('to'), WINDOW.to);
+  });
+
+  it('evidence.requests.create posts snake_case and reads a request back by id', async () => {
+    const asked = {
+      id: REQUEST, measurement_id: MEASUREMENT, project_id: PROJECT, request_key: 'hackathon-42',
+      purpose: 'verification', extra: ['intervals'], status: 'awaiting_owner',
+      created_at: '2026-11-30T00:00:00Z', seed_commitment: 'a'.repeat(64), note: '',
+      summary: { ...timeResult(3600), superseded: false },
+    };
+    const { fetch, calls } = scriptedFetch([json(201, asked), json(200, asked)]);
+    const client = new Tandem({ baseUrl: ORIGIN, accessToken: TOKEN, fetch });
+    const made = await client.evidence.requests.create(MEASUREMENT, {
+      requestKey: 'hackathon-42', purpose: 'verification', extra: ['intervals'],
+    });
+    assert.equal(calls[0]?.method, 'POST');
+    assert.equal(calls[0]?.url.pathname, `/api/v1/measurements/${MEASUREMENT}/evidence-requests`);
+    assert.deepEqual(JSON.parse(calls[0]?.body ?? ''), { request_key: 'hackathon-42', purpose: 'verification', extra: ['intervals'] });
+    assert.equal(made.status, 'awaiting_owner');
+    assert.equal(made.summary.total_seconds, 3600);
+    const again = await client.evidence.requests.get(REQUEST);
+    assert.equal(calls[1]?.url.pathname, `/api/v1/evidence-requests/${REQUEST}`);
+    assert.equal(again.seed_commitment, asked.seed_commitment);
+    assert.equal(calls[1]?.headers.get('authorization'), `Bearer ${TOKEN}`);
+  });
+
+  it('a request that asks for nothing more sends no extra field', async () => {
+    const { fetch, calls } = scriptedFetch([json(201, { id: REQUEST, extra: [] })]);
+    const client = new Tandem({ baseUrl: ORIGIN, accessToken: TOKEN, fetch });
+    await client.evidence.requests.create(MEASUREMENT, { requestKey: 'k', purpose: 'audit' });
+    assert.deepEqual(JSON.parse(calls[0]?.body ?? ''), { request_key: 'k', purpose: 'audit' });
+  });
+});
+
+describe('evidence request checks run before any request', () => {
+  it('refuses an empty or long request key and a bad id without sending', async () => {
+    const { fetch, calls } = scriptedFetch([json(201, {})]);
+    const client = new Tandem({ baseUrl: ORIGIN, accessToken: TOKEN, fetch });
+    const cases: Array<() => Promise<unknown>> = [
+      () => client.evidence.requests.create(MEASUREMENT, { requestKey: '', purpose: 'audit' }),
+      () => client.evidence.requests.create(MEASUREMENT, { requestKey: 'x'.repeat(201), purpose: 'audit' }),
+      () => client.evidence.requests.create('not-a-uuid', { requestKey: 'k', purpose: 'audit' }),
+      () => client.evidence.requests.get('not-a-uuid'),
+    ];
+    for (const attempt of cases) {
+      await assert.rejects(attempt(), (e: unknown) => e instanceof TandemError && e.code === 'invalid_argument');
+    }
+    assert.equal(calls.length, 0);
   });
 });
 
