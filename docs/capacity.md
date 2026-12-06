@@ -119,6 +119,7 @@ cargo run --release -p tandem-loadtest -- run \
   --max-devices-per-member 4 --lag-timeout-seconds 25 \
   --dump-command 'pg_dump -U postgres -d {url} -Fc' \
   --prices crates/loadtest/prices.example.toml --deadline-seconds 1200 \
+  --server-log capacity-runs/1x/server.log \
   --out capacity-runs/1x
 
 # Price one month from a run's usage file and a cited price list.
@@ -130,13 +131,15 @@ cargo run --release -p tandem-loadtest -- cost \
 Each run writes `run-<variant>-<timestamp>-<database>.json` (everything, machine-readable) and the same name with
 `.txt` (the human summary, which is what the tables below are taken from).
 
-Three notes on the commands as actually run here. PostgreSQL is inside the `tandem-g-55443` container, so a
+Four notes on the commands as actually run here. PostgreSQL is inside the `tandem-g-55443` container, so a
 `pg_dump` on the host cannot reach it as written above: the runs passed a four-line wrapper that runs
 `docker exec -u postgres tandem-g-55443 pg_dump -d <db> -Fc` and writes the bytes to the `{url}`-substituted
 output path. The runs also did not pass `--prices`, on purpose: a run without a price list records its usage and an
 unpriced cost block that names the seven rates it was missing, and the `cost` subcommand below turns that file into
 dollars. The wrapper is not part of the repository; a deployment with a reachable socket needs only the plain
-`pg_dump` line.
+`pg_dump` line. And `--server-log`, added after the 4x run produced failures it could only name by status code,
+appends the server's own log for the run (the driver otherwise starts the child with its output discarded); a run
+that saw failures and kept no log prints a note saying so.
 
 Scale 0.01 was chosen for this machine: it provisions 155 of the reference's 15,488 members, replays 1,097.6 of the
 reference's 109,759 tracked hours, and the 4x variant's 1,975,644-event replay stays inside the free disk and the
@@ -149,8 +152,8 @@ The same arithmetic, printed by `plan` at 0.01 scale for the three variants this
 | | 1x | 2x | 4x |
 |---|---:|---:|---:|
 | members the plan provisions | 155 | 155 | 155 |
-| members that actually signed in and paired | 155 | 155 | 153 |
-| devices | 155 | 155 | 153 |
+| members that actually signed in and paired | 155 | 155 | 155 |
+| devices | 155 | 155 | 155 |
 | tracked hours the model assigns them | 1,097.6 | 1,097.6 | 1,097.6 |
 | events the model generates | 592,685 | 1,053,673 | 1,975,644 |
 | uploads the recorder's 10 s cadence implies | 395,130 | 395,130 | 395,130 |
@@ -160,20 +163,27 @@ The hours are the same in every variant because the variants multiply events per
 per-hour rate is 540, 960 and 1,800. Every member stands in for 99.9 reference members (15,488/155), and the plan's
 1,097.6 hours are 1/100th of the reference month's 109,759.
 
-The 4x run paired **153 of the 155** members it planned: two never finished sign-in or pairing, and the run says so
-itself in `not_measured`. Their share of the model's hours was therefore never sent, which is part of why 4x
-accepted 97.9% of its planned volume against 1x and 2x at 98.7 and 98.8%. The reason those two members failed is
-not in the artifact: the driver records the shortfall, not the response that caused it.
+**4x was run three times.** The first pass paired 153 of the 155 members it planned, printed that in its own
+`not_measured` list, lost 24 replay requests to failures it could not name, and its idempotency probe was broken by
+the driver's own batch size (296 events against the server's 200 cap, so the server answered 400 before any duplicate
+could be reported). Both faults were the driver's, fixed in commit `81caf2c`. The second pass paired all 155 members
+and lost 41 replay requests, which the status field the driver now records names as **HTTP 503**; that pass,
+`run-4x-20261206T195920.425611016+0000-lt_4x_01000.json`, is the 4x column everywhere below. The third pass was made
+with `--server-log`, added for the purpose, and lost no request at all: same seed, same flags, the same 11,408 replay
+requests, 1,951,960 events accepted against the second pass's 1,945,109. The two passes agree about the pressure and
+disagree about whether it turned into refusals, which is why the 503s are reported below as one pass's tail rather
+than as a defect that reproduces on demand.
 
 ## Measured results
 
 All three runs: `--scale 0.01 --seed 20261206 --backfill-days 29 --steady-seconds 90 --peak-seconds 45
 --ceiling-seconds 10 --drain-seconds 120 --readers 6 --reads-each 12 --watch-streams 8 --compat-share 4
---max-devices-per-member 4 --lag-timeout-seconds 25 --deadline-seconds 1200`, one variant each, against
-`target/release/tandem-server` started by the driver on a free port, against the `tandem-g-55443` container. Each
-run got its own database (`lt_1x_01000`, `lt_2x_01000`, `lt_4x_01000`), created, migrated by the server's own
-`migrate`, and dropped at the end; the artifacts are `run-<variant>-<timestamp>-<database>.{json,txt}`. Nothing in
-the runs reaches outside 127.0.0.1, and the server binary was built from this branch, unmodified.
+--max-devices-per-member 4 --lag-timeout-seconds 25 --deadline-seconds 1200`, one variant each, plus `--server-log`
+on the 4x repeat, against `target/release/tandem-server` started by the driver on a free port, against the
+`tandem-g-55443` container. Each run got its own database (`lt_1x_01000`, `lt_2x_01000`, `lt_4x_01000`), created,
+migrated by the server's own `migrate`, and dropped at the end; the artifacts are
+`run-<variant>-<timestamp>-<database>.{json,txt}`. Nothing in the runs reaches outside 127.0.0.1, and the server
+binary was built from this branch, unmodified.
 
 Two things to know before reading any latency number below.
 
@@ -207,81 +217,91 @@ transactions, rows read, blocks read from disk, and temporary files, all from `p
 
 | | 1x | 2x | 4x |
 |---|---:|---:|---:|
-| wall clock | 416 s | 509 s | T01 |
-| members and devices provisioned | 155 and 155 | 155 and 155 | 153 and 153 |
-| provisioning took | 5.4 s | 32.7 s | T02 |
-| events the server accepted | 585,211 | 1,041,179 | T03 |
-| measured tracked hours (accepted / 540 or / 960 or / 1,800) | 1,083.7 | 1,084.6 | T04 |
-| reference-month factor | 1 in 101 | 1 in 101 | T05 |
-| server CPU, mean over the run | 15.7% | 27.1% | T06 |
-| server CPU, peak sample | 155.3% | 129.6% | T07 |
-| server CPU-seconds | 64.7 | 129.4 | T08 |
-| server peak RSS | 599 MiB | 1,032 MiB | T09 |
+| wall clock | 416 s | 509 s | 580 s |
+| members and devices provisioned | 155 and 155 | 155 and 155 | 155 and 155 |
+| provisioning took | 5.4 s | 32.7 s | 5.7 s |
+| events the server accepted | 585,211 | 1,041,179 | 1,945,109 |
+| measured tracked hours (accepted / 540 or / 960 or / 1,800) | 1,083.7 | 1,084.6 | 1,080.6 |
+| reference-month factor | 1 in 101 | 1 in 101 | 1 in 102 |
+| server CPU, mean over the run | 15.7% | 27.1% | 41.8% |
+| server CPU, peak sample | 155.3% | 129.6% | 177.4% |
+| server CPU-seconds | 64.7 | 129.4 | 242.9 |
+| server peak RSS | 599 MiB | 1,032 MiB | 1,912 MiB |
 
-Doubling and quadrupling the agent rates doubled and quadrupled the events (585,211, 1,041,179, T10) while the
-hours stayed at ~1,084, which is the model working as specified: more events per tracked hour, not more tracked
-hours. Server CPU per accepted event barely moved (1x 111 ns/event, 2x 124 ns/event, T11 at 4x), so within this
-range the ingest path is close to linear in events rather than in members.
+Doubling and quadrupling the agent rates doubled and quadrupled the events (585,211, 1,041,179, 1,945,109) while the
+hours stayed at ~1,083, which is the model working as specified: more events per tracked hour, not more tracked
+hours. Server CPU per accepted event was 111 microseconds at 1x and 124 at both 2x and 4x, so within this range the
+ingest path is close to linear in events rather than in members. Most of that is the ledger recompute, not the
+insert: a recompute reads a member's whole history (item 1), and a replay hands it 3,800 events a member. Per tracked
+hour the three runs needed 0.060, 0.119 and 0.225 CPU-seconds (`derived.cpu_seconds_per_hour`), which is what the
+cost model scales: a whole reference month at 1x is 6,553 CPU-seconds, under 2 core-hours of work, and at 4x 24,700
+or 6.9 core-hours (both extrapolated, linear in the measured rate).
 
 ### Ingest latency, by phase (p50 / p95 / p99, milliseconds)
 
 | Phase | shape | 1x | 2x | 4x |
 |---|---|---:|---:|---:|
-| backfill 29 days | 118-148 events a batch | 223 / 2,685 / 4,006 | 1,290 / 5,500 / 6,630 | T12 |
-| steady 1x | live, 1-2 events | 5 / 11 / 11 | 5 / 5,610 / 5,610 | T13 |
-| peak 20x | live, 1-2 events | 31 / 315 / 1,136 | 7 / 84 / 133 | T14 |
-| peak 33x | live, 1-2 events | 371 / 4,930 / 5,520 | 7 / 120 / 666 | T15 |
-| one device, unpaced | refusal path | 0 / 9 / 87 | 0 / 0 / 0 | T16 |
+| backfill 29 days | 118-171 events a batch | 223 / 2,685 / 4,006 | 1,287 / 5,503 / 6,634 | 419 / 3,949 / 10,002 |
+| steady 1x | live, 1-4 events | 5 / 11 / 11 | 5 / 5,606 / 5,606 | 7 / 55 / 55 |
+| peak 20x | live, 1-4 events | 31 / 315 / 1,136 | 7 / 84 / 133 | 9 / 90 / 185 |
+| peak 33x | live, 1-4 events | 371 / 4,930 / 5,520 | 7 / 120 / 666 | 34 / 400 / 1,712 |
+| one device, unpaced | refusal path | 0 / 9 / 87 | 0 / 0 / 0 | 0 / 0 / 2 |
 
 Section 18.3's target is p95 at or below 250 ms for a normal batch. Of the nine live, non-replay phase/variant
-pairs, four met it at p95: 1x steady (11 ms), 2x peak 20x (84 ms) and 2x peak 33x (120 ms), 4x steady (196 ms).
-Five missed: 1x peak 20x at 315 ms, 1x peak 33x at 4,930 ms, 2x steady at 5,606 ms (one request of 21), 4x peak 20x
-at 9,030 ms and 4x peak 33x at 4,310 ms. The packed replay shape missed it by 10.7x at 1x and 22x at 2x, with
-nothing rejected:
+pairs, five met it at p95: 1x steady (11 ms), 2x peak 20x (84 ms) and peak 33x (120 ms), 4x steady (55 ms) and 4x
+peak 20x (90 ms). Four missed: 1x peak 20x at 315 ms, 1x peak 33x at 4,930 ms, 2x steady at 5,606 ms (one request of
+21), and 4x peak 33x at 400 ms. No backfill phase met it at any variant: p95 overshot 250 ms by 10.7x (1x), 22.0x
+(2x) and 15.8x (4x), with almost nothing rejected:
 
-| Phase | 1x requests | 1x events | 1x up/s vs target | 2x requests | 2x events | 2x up/s vs target | 4x up/s vs target |
-|---|---:|---:|---|---:|---:|---|---|
-| backfill | 4,936 | 583,856 | 56.4 of 200 (28%) | 7,027 | 1,038,605 | 34.7 of 200 (17%) | T17 |
-| steady 1x | 15 | 13 | 0.16 of 0.19 (83%) | 21 | 35 | 0.22 of 0.19 (124%) | T18 |
-| peak 20x | 93 | 93 | 1.7 of 3.0 (56%) | 140 | 202 | 2.6 of 3.0 (84%) | T19 |
-| peak 33x | 153 | 153 | 2.8 of 5.0 (55%) | 230 | 332 | 4.2 of 5.0 (83%) | T20 |
-| one device, unpaced | 1,925 | 17,318 attempted | 144 of 4.6 (32x) | 23,851 | 381,613 attempted | 2,385 of 4.6 (522x) | T21 |
+| Phase | 1x requests | 1x events | 1x up/s vs target | 2x requests | 2x events | 2x up/s vs target | 4x requests | 4x events | 4x up/s vs target |
+|---|---:|---:|---|---:|---:|---|---:|---:|---|
+| backfill | 4,936 | 583,856 | 56.4 of 200 (28%) | 7,027 | 1,038,605 | 34.7 of 200 (17%) | 11,408 | 1,946,923 | 40.3 of 200 (20%) |
+| steady 1x | 15 | 13 | 0.16 of 0.19 (83%) | 21 | 35 | 0.22 of 0.19 (124%) | 21 | 73 | 0.19 of 0.15 (124%) |
+| peak 20x | 93 | 93 | 1.7 of 3.0 (56%) | 140 | 202 | 2.6 of 3.0 (84%) | 140 | 498 | 2.6 of 3.0 (84%) |
+| peak 33x | 153 | 153 | 2.8 of 5.0 (55%) | 230 | 332 | 4.2 of 5.0 (83%) | 230 | 818 | 4.2 of 5.0 (83%) |
+| one device, unpaced | 1,925 | 17,318 attempted | 144 of 4.6 (32x) | 23,851 | 381,613 attempted | 2,385 of 4.6 (522x) | 15,855 | 475,647 attempted | 1,585 of 4.6 (347x) |
 
 1x and 2x lost no request anywhere: 0 HTTP errors, 0 timeouts, and the replay's accepted count equals its sent count.
 The only non-202 outcomes were 4 and 11 conflicts at peak 20x, 89 and 191 conflicts plus 4 and 11 rejections at peak
 33x (the peak phases resend ids on purpose, and the rejections are the out-of-window events the probe expects), and
 the limiter's refusals in the ceiling phase.
 
-4x lost 24 replay requests, 4,007 events, 0.21% of what it sent, in a phase that had 11,322 requests and no
-throttling at all. The artifact that recorded them could not say which status they carried, which is why the driver
-now records failures by status code (`81caf2c`); the 4x run was re-measured afterwards and the codes are in the
-table below.
+4x lost 41 replay requests to **HTTP 503**, 6,880 events, 0.35% of what its replay sent, out of 11,408 requests,
+with no throttling and no timeouts. `crates/server/src/error.rs:72-80` maps every `sqlx::Error` to 503
+`"unavailable" / "Try again shortly."`, so the response says only that something inside the database layer failed.
+The run that failed kept no log, so the pass after it was run with `--server-log`. That log holds no 503, because
+that pass lost nothing, but it shows what the same replay does to the pool: 1,234 `sqlx::pool::acquire` warnings,
+waits of 2.01 to 6.99 s against a pool of 20 connections with a 10 s acquire timeout
+(`crates/server/src/main.rs:113-114`), and no error-level line anywhere. sqlx warns about an acquire that eventually
+succeeds and stays silent about one that times out, which is the shape an unlogged 503 would have. So the claim is
+bounded: at 4x the replay runs the pool to its limit, and on one pass that produced a 41-request tail of 503s and on
+the next produced none. Reproduce it with the command in the next section plus `--server-log`, and read the log.
 
 ### Reads against the 300 ms stats target (p50 / p95, milliseconds)
 
 | Route | load 1x | load 2x | load 4x | quiet 1x | quiet 2x | quiet 4x |
 |---|---|---|---|---|---|---|
-| `GET /api/v1/time` | 3 / 4 | 5 / 13 | 7 / 17 | 3 / 7 | 5 / 9 | 7 / 17 |
-| `GET /api/v1/days` | 4 / 6 | 6 / 12 | 8 / 20 | 3 / 8 | 7 / 13 | 10 / 24 |
-| `GET /api/v1/timeline` | 3 / 4 | 5 / 11 | 7 / 15 | 2 / 12 | 6 / 12 | 7 / 16 |
-| `GET /api/v1/breakdown` | 5 / 16 | 7 / 13 | 14 / 82 | 4 / 24 | 8 / 14 | 13 / 25 |
-| `GET /api/v1/overview` | 4 / 5 | 8 / 31 | 8 / 43 | 3 / 5 | 6 / 10 | 10 / 18 |
-| SDK `projects/{id}/time` | 4 / 17 | 5 / 8 | 8 / 16 | 75 / 102 | 5 / 9 | 75 / 92 |
-| SDK `projects/{id}/days` | 4 / 6 | 5 / 8 | 9 / 16 | 123 / 449 | 5 / 8 | 14 / 90 |
-| SDK `projects/{id}/evidence` | 4 / 6 | 7 / 11 | 11 / 23 | 75 / 2,434 | 5 / 9 | 59 / 82 |
-| SDK `projects/{id}/analytics` | 6 / 11 | 7 / 7,650 | 12 / 115 | 102 / 438 | 5 / 10 | 69 / 908 |
+| `GET /api/v1/time` | 3 / 4 | 5 / 13 | 7 / 17 | 3 / 7 | 5 / 9 | 8 / 19 |
+| `GET /api/v1/days` | 4 / 6 | 6 / 12 | 8 / 18 | 3 / 8 | 7 / 13 | 8 / 19 |
+| `GET /api/v1/timeline` | 3 / 4 | 5 / 11 | 6 / 16 | 2 / 12 | 6 / 12 | 8 / 17 |
+| `GET /api/v1/breakdown` | 5 / 16 | 7 / 13 | 10 / 43 | 4 / 24 | 8 / 14 | 15 / 41 |
+| `GET /api/v1/overview` | 4 / 5 | 8 / 31 | 9 / 36 | 3 / 5 | 6 / 10 | 10 / 21 |
+| SDK `projects/{id}/time` | 4 / 17 | 5 / 8 | 8 / 40 | 75 / 102 | 5 / 9 | 7 / 15 |
+| SDK `projects/{id}/days` | 4 / 6 | 5 / 8 | 7 / 12 | 123 / 449 | 5 / 8 | **82 / 674** |
+| SDK `projects/{id}/evidence` | 4 / 6 | 7 / 11 | 7 / 11 | 75 / 2,434 | 5 / 9 | 8 / 13 |
+| SDK `projects/{id}/analytics` | 6 / 11 | 7 / 7,648 | 7 / 15 | 102 / 438 | 5 / 10 | 79 / 98 |
 
 49 of the 54 route/phase/variant pairs met the 300 ms target at p95. The five that did not are all SDK routes, and
 they are the interesting half of this table:
 
 - `analytics` at 2x under load: p50 7 ms, one request of 72 took 7,648 ms (`--reads-each 12` per reader, 6 readers).
-- `evidence` and `days` and `analytics` on the **quiet** 1x pass: p95 2,434, 449 and 438 ms, with p50 already at
+- `days`, `evidence` and `analytics` on the **quiet** 1x pass: p95 449, 2,434 and 438 ms, with p50 already at
   75-123 ms, against 4-7 ms for the same routes under load. A quiet pass runs after the load stops, on a colder
   cache and, for these three, on a member whose project history the load phases had not touched.
-- `analytics` quiet at 4x: p50 69 ms, p95 908 ms.
+- `days` quiet at 4x: p50 82 ms, p95 674 ms, worst single read 730 ms, on the same cold-project shape.
 
 The pattern in those misses is not "the server is slow under load", it is "the first reads of a project's history
-are slow": every loaded pass is fast (max p95 82 ms, at 4x breakdown), and the slow ones are cold. Section 18.3's
+are slow": every loaded pass is fast (max p95 43 ms, at 4x breakdown), and the slow ones are cold. Section 18.3's
 target is written as "stats p95 <= 300 ms hot", and the hot path is what the loaded pass measures; the cold path is
 the defect described under item 3 below.
 
@@ -289,71 +309,102 @@ the defect described under item 3 below.
 
 | | 1x | 2x | 4x |
 |---|---:|---:|---:|
-| ingest to fresh ledger, p50 / p95 / p99 | 3,259 / 3,562 / 3,562 ms | 3,460 / 3,670 / 3,670 ms | T31 |
-| probes, timeouts | 12, 0 | 18, 0 | T32 |
-| judged fresh only because nothing changed | 6 of 12 | 4 of 18 | T33 |
-| SSE invalidation, p50 / p95 | 3,215 / 3,488 ms | 3,380 / 3,620 ms | T34 |
-| streams opened, invalidations seen | 8, 14 | 8, 18 | T35 |
-| dirty members at peak / after replay / at end | 155 / 155 / 1 | 155 / 155 / 1 | T36 |
-| queue emptied after the replay | 38 s | 9 s | T37 |
+| ingest to fresh ledger, p50 / p95 / p99 | 3,259 / 3,562 / 3,562 ms | 3,460 / 3,670 / 3,670 ms | 3,458 / 3,771 / 3,771 ms |
+| probes, timeouts | 12, 0 | 18, 0 | 18, 0 |
+| judged fresh only because nothing changed | 6 of 12 | 4 of 18 | 2 of 18 |
+| SSE invalidation, p50 / p95 | 3,215 / 3,488 ms | 3,380 / 3,620 ms | 3,410 / 3,762 ms |
+| streams opened, invalidations seen | 8, 14 | 8, 18 | 8, 18 |
+| dirty members at peak / after replay / at end | 155 / 155 / 1 | 155 / 155 / 1 | 155 / 155 / 1 |
+| queue emptied after the replay | 38 s | 9 s | 10 s |
 
-The debouncer is 3 s (`crates/server/src/reconcile.rs:14`), and every measured lag sits 0.26-0.67 s above it.
+The debouncer is 3 s (`crates/server/src/reconcile.rs:14`), and every measured lag sits 0.26-0.77 s above it.
 Ingestion-to-visible is therefore the debounce floor plus the recompute, not a queue building up: the replay marked
 all 155 members dirty at once and the queue still emptied in 9-38 s. The `visible <= 30 s online` target of section
-18.3 is met by a factor of 8 at this scale, and the SSE path carries the same 3 s because an invalidation is
+18.3 is met by a factor of 8 at all three variants, and the SSE path carries the same 3 s because an invalidation is
 published when a ledger is written, not when an event arrives.
+
+Nothing about lag separates the variants: p50 is 3,259, 3,460 and 3,458 ms, so doubling and quadrupling the rate
+moved it by under 7%. That is because the probes measure one member's own recompute, which costs what a member's
+history costs, not what the whole population's traffic costs. What would move it is many members recomputing at
+once, and that happens in every run: a replay leaves all 155 members queued at the same moment, and the worst probe
+still came back in 3,771 ms at 4x, with 0 timeouts out of 18. The 4x run's failures were on the ingest side, not the
+recompute side, so item 6 is about them instead.
 
 ### Storage, rows and backups
 
 | | 1x | 2x | 4x |
 |---|---:|---:|---:|
-| database at the end of the replay | 688.2 MiB | 1,213.7 MiB | T38 |
-| of which indexes | 180.9 MiB (26%) | 309.9 MiB (26%) | T39 |
-| `events` rows, `credit_spans` rows | 585,518 / 203,120 | 1,038,482 / 219,281 | T40 |
-| rows per tracked hour, `events` | 540 | 958 | T41 |
-| bytes per accepted event | 1,233 | 1,222 | T42 |
-| bytes per tracked hour | 665,858 | 1,173,393 | T43 |
-| reference month, extrapolated | 68.1 GiB | 119.9 GiB | T44 |
-| `pg_dump -Fc` backup | 72.7 MiB in 10.5 s | 131.3 MiB in 11.3 s | T45 |
-| transactions, rows read, disk blocks read | 25,977 / 40,796,931 / 338,730 | 31,697 / 105,942,330 / 879,474 | T46 |
-| temporary files, temporary bytes | 19 / 954,368 | 141 / 708,681,728 | T47 |
-| block cache hit ratio | 0.985 | 0.979 | T48 |
+| database at the end of the replay | 688.2 MiB | 1,213.7 MiB | 1,982.4 MiB |
+| of which indexes | 180.9 MiB (26%) | 309.9 MiB (26%) | 406.3 MiB (21%) |
+| `events` rows, `credit_spans` rows | 585,518 / 203,120 | 1,038,482 / 219,281 | 1,946,370 / 87,764 |
+| rows per tracked hour, `events` | 540 | 958 | 1,801 |
+| bytes per accepted event | 1,233 | 1,222 | 1,069 |
+| bytes per tracked hour | 665,858 | 1,173,393 | 1,923,596 |
+| reference month, extrapolated | 68.1 GiB | 119.9 GiB | 196.6 GiB |
+| `pg_dump -Fc` backup | 72.7 MiB in 10.5 s | 131.3 MiB in 11.3 s | 243.6 MiB in 29.6 s |
+| transactions, rows read, disk blocks read | 25,977 / 40,796,931 / 338,730 | 31,697 / 105,942,330 / 879,474 | 42,392 / 187,084,874 / 1,888,660 |
+| temporary files, temporary bytes | 19 / 85,671,936 | 141 / 708,681,728 | 483 / 2,323,324,928 |
+| block cache hit ratio | 0.985 | 0.979 | 0.967 |
 
-The linear model's own evidence is in the last two blocks: events per tracked hour came out at 540 and 958 against
-the model's 540 and 960; bytes per event stayed at 1,222-1,233 across a doubling of rate; and `credit_spans` grew
-only 8% for 77% more events, because spans merge as a member's work becomes contiguous. Rows read per event, though,
-went from 69.7 to 101.8, and temporary bytes went from under a megabyte to 709 megabytes: that is the recompute cost
-described above, and it is superlinear in history length.
+The linear model's own evidence is in the middle rows: events per tracked hour came out at 540, 958 and 1,801
+against the model's 540, 960 and 1,800, so the generator delivered the rate it claimed.
+
+Bytes per event did not stay flat, though, and the reason is worth stating rather than glossing: 1,233 and 1,222 at
+1x and 2x, then 1,069 at 4x. Per member, `credit_spans` went the other way from the event count: 1,310 rows per
+member for 3,777 events at 1x, 1,415 for 6,700 at 2x, 566 for 12,557 at 4x. Events per span row is 2.9, 4.7 and
+22.2. `crates/server/src/reconcile.rs:268-282` inserts one row per merged span of a revision, so a member whose
+recorded intervals are denser produces fewer, longer spans, and that is what these three runs show. The driver
+cannot confirm the merge rule itself (it reads the row counts, not the ledger engine), so treat the mechanism as
+consistent-with-the-code rather than verified. The consequence for extrapolation is that storage per tracked hour
+rises sub-linearly with rate, 2.89x at 4x for 3.33x the events, and the reference-month figures below use each
+variant's own measured bytes per tracked hour. `ledgers` stayed at 310 rows in all three runs, so the ledger table
+does not grow with the event count at this population.
+
+Rows read per accepted event went 69.7, 101.8 and 96.2, so the 1x-to-2x climb did not continue at 4x, and the
+temporary bytes did: 0.9 MB, 709 MB and 2.32 GB. That spill is the recompute of item 1, and it grows with the
+history a member has accumulated rather than with the rate the population is uploading at.
 
 ### The other probes
 
-- **Idempotency, at both variants:** an identical resend came back as duplicates (154 of 154 at 2x, 83 of 83 at 1x),
-  the same ids a millisecond later came back as conflicts, and both were counted in the ledger exactly once.
-  Out-of-window and future events were refused, a 201-event batch was refused with 400 and a 1 MiB-plus body with 413,
-  which is what the ingest contract says.
-- **The WakaTime-compatible route:** 12 requests, 24 heartbeats stored, 1 skipped (`category` `ai coding`), 0 errors,
-  all 201s, at p50 28 ms (2x) and p50 172 ms / p95 1,824 ms (1x). The compat share is 4 members' worth of the replay
-  (`--compat-share 4`), so it is a functional check of the route, not a rate check of it.
-- **Webhook delivery:** one endpoint was registered and 1-4 revisions were published to it against a receiver that
-  cannot resolve (`no-such-endpoint-for-loadtest.invalid`). The run measured the retry ladder's first rung at
-  60.7-60.9 s, matching `crates/server/src/webhooks.rs:30` (`[60, 300, 1800, ...]`), and the delivery was still
-  pending at the end of the 120 s drain rather than dead. DNS failure is not the same as an endpoint that refuses:
-  the report prints that as "not measured" for the dead-letter path, and so does this page.
+- **Idempotency, at all three variants:** an identical resend came back as duplicates (83 of 83 at 1x, 154 of 154 at
+  2x, 200 of 200 at 4x), the same ids a millisecond later came back as conflicts (83, 154, 200), and both were
+  counted in the ledger exactly once. Out-of-window and future events were refused (2 of 2 at each variant), a
+  201-event batch was refused with 400 and a 1 MiB-plus body with 413, which is what the ingest contract says. The
+  probe sends one 60-second slot, so at 4x that slot is 201 events and the driver truncates it to the server's batch
+  cap of 200 rather than letting the cap's own refusal hide the duplicate and conflict answers.
+- **The WakaTime-compatible route:** 12 requests, 24 heartbeats, 1 skipped (`category` `ai coding`), at p50 172 ms /
+  p95 1,824 ms (1x), p50 28 / p95 233 ms (2x) and p50 4.5 / p95 102 ms (4x). At 4x one request failed, and the
+  artifact now says which: **429 on the first one**, because this probe runs immediately after the ceiling phase and
+  both drive `members[0]`, so the probe inherits the token bucket that phase just drained. It is the limiter working
+  as specified (`crates/server/src/limits.rs:36-54`), and a driver sequencing choice, not a compat-route fault. The
+  probe is paced at 600 ms so its own traffic stays under 2 requests a second; the driver does not retry a refused
+  beat, so the 4x run records 1 of 24 beats lost here. The compat share is 4 members' worth of the replay
+  (`--compat-share 4`), so this is a functional check of the route, not a rate check of it.
+- **Webhook delivery:** one endpoint was registered and revisions were published to it against a receiver that
+  cannot resolve (`no-such-endpoint-for-loadtest.invalid`). 4 attempts at 1x, 1 at 2x and 4x, 0 delivered, 0 dead.
+  The runs measured the retry ladder's first rung at 60.4-60.9 s, matching `crates/server/src/webhooks.rs:30`
+  (`[60, 300, 1800, ...]`), and the delivery was still pending at the end of the 120 s drain rather than dead. DNS
+  failure is not the same as an endpoint that refuses: the report prints that as "not measured" for the dead-letter
+  path, and so does this page.
 - **Offline and reconnect:** a member held 48 h of events and delivered them in one packed batch, and the ledger
   caught up inside the debounce window; a second member went silent for 60 s, came back, and the run recorded the
   gap it created rather than pretending it was seamless.
-- **Privacy:** the driver asserts on every run that no free-text field survives into a stored envelope. The 1x and 2x
-  reports both record `branch_in_events: 0` and that a path, a prompt and an unknown field sent to the batch route
-  were refused rather than stored.
+- **Privacy:** the driver asserts on every run that no free-text field survives into a stored envelope. All three
+  reports record `branch_in_events: 0`, `path_in_events: 0` and `events_checked: 1`, and that a path, a prompt and an
+  unknown field sent to the batch route were refused rather than stored.
 
 ### What the ceiling phase says about 500 uploads a second
 
 Section 18.3 asks whether a deployment holds 500 uploads a second sustained. At 0.01 scale the driver cannot send
 that: the model's 1x average is 0.19 uploads a second, so 33x of it is 5.0, and the ceiling phase instead sent one
-device as fast as it could (1,925 attempts in 13 s at 1x, 23,851 in 10 s at 2x) and recorded what the server did
-about it: it refused them. 500 uploads a second as an aggregate across 15,488 members is a different question from
-500 uploads a second from one credential, and the limiter answers only the second. The honest line in the report is
-that the rate is modelled, not measured, and this page cannot claim 18.3's sustained-rate target was met.
+device as fast as it could (1,925 attempts in 13.3 s at 1x, 23,851 in 10.0 s at 2x, 15,855 in 10.0 s at 4x, which is
+144, 2,385 and 1,585 attempts a second) and recorded what the server did about it: it refused 1,791, 23,712 and
+15,716 of them, every refusal carrying `Retry-After: 1`, and let 134, 139 and 139 requests through, carrying 1,193,
+2,218 and 4,203 events. The 4x attempt rate came out below 2x because each attempt was bigger (30 events against 16),
+so the driver's own loop, not the server, set that ceiling. 500 uploads a second as an aggregate across 15,488
+members is a different question from 500 uploads a second from one credential, and the limiter answers only the
+second. The honest line in the report is that the rate is modelled, not measured, and this page cannot claim 18.3's
+sustained-rate target was met.
 
 ## How far this model is the reference month
 
@@ -363,11 +414,12 @@ come from the recorder's own code and which are guesses.
 **From the recorder or the server, not invented:** one heartbeat per 30 s of work (120 an hour, which reproduces
 section 18.1's 13,171,080 exactly); one focus sample per 20 s (180 an hour, `FOCUS_EVERY_MS`,
 `crates/daemon/src/observe.rs:47`); uploads no more often than every 10 s (`crates/daemon/src/local.rs:30`), so 360
-requests per tracked hour at most; batches capped at 200 events and 512 KiB (`crates/daemon/src/upload.rs:21`, and
-`crates/server/src/limits.rs` refuses larger); events older than 30 days refused (`crates/server/src/ingest.rs:22`),
-which sets the replay length; the hourly, daily, weekly and monthly envelope limits
-(`crates/server/src/limits.rs:36-54`); and the reference month's 15,488 members and 109,759 tracked hours, from
-section 18.1.
+requests per tracked hour at most; batches capped at 200 events and 512 KiB by the recorder
+(`crates/daemon/src/upload.rs:21` and its `MAX_BODY` at `:24`), which the server answers with 400 over the event cap
+and 413 over its own 1 MiB body limit (`crates/server/src/lib.rs:271`); events older than 30 days refused
+(`crates/server/src/ingest.rs:22`), which sets the replay length; the hourly, daily, weekly and monthly envelope
+limits (`crates/server/src/limits.rs:36-54`); and the reference month's 15,488 members and 109,759 tracked hours,
+from section 18.1.
 
 **Assumed, with the assumption written in the rate table:** everything else. The other 240 events per tracked hour
 (the 12 prompts, 6 agent runs with their liveness and tool events, waits, interventions, artifact changes, terminal
@@ -386,12 +438,12 @@ per event, so the choice of total only scales the answer.
 
 | | planned | 1x delivered | 2x delivered | 4x delivered |
 |---|---:|---:|---:|---:|
-| members paired | 155 | 155 | 155 | 153 |
-| tracked hours accepted | 1,097.6 | 1,083.7 (98.7%) | 1,084.6 (98.8%) | 1,074.8 (97.9%) |
-| events accepted | 592,685 / 1,053,673 / 1,975,644 | 585,211 (98.7%) | 1,041,179 (98.8%) | 1,934,705 (97.9%) |
+| members paired | 155 | 155 | 155 | 155 |
+| tracked hours accepted | 1,097.6 | 1,083.7 (98.7%) | 1,084.6 (98.8%) | 1,080.6 (98.5%) |
+| events accepted | 592,685 / 1,053,673 / 1,975,644 | 585,211 (98.7%) | 1,041,179 (98.8%) | 1,945,109 (98.5%) |
 | replay days sent | 29 of 30 | 29 | 29 | 29 |
-| ingest requests, replay and live phases | 395,130 at the 10 s cadence | 5,197 | 7,418 | 11,713 |
-| events per ingest request | about 1.5 at that cadence | 118.3 | 147.8 | 170.8 |
+| ingest requests, replay and live phases | 395,130 at the 10 s cadence | 5,197 | 7,418 | 11,799 |
+| events per ingest request | about 1.5 at that cadence | 118.3 | 147.8 | 170.7 |
 
 The last two rows are the model's biggest known divergence from real traffic, and it is deliberate: a 30-day replay
 has to arrive in minutes, so it fills batches to near the 200-event cap instead of uploading a trickle every 10 s.
@@ -404,9 +456,10 @@ carrying 13 events over 95 s against a 0.19/s target), and the ceiling phase tes
 **Where the model is certainly wrong, and in which direction.**
 
 - 155 members stand in for 15,488, so anything that grows with *population* rather than volume is under-measured:
-  SSE connections (3 k a month, 8 here), connection-pool pressure (24 backends seen against a 100-connection
-  default), and the per-member advisory-lock contention in reconciliation, where 155 members cycling a lock is a
-  fraction of what 15,488 do.
+  SSE connections (3 k a month, 8 here), and the per-member advisory-lock contention in reconciliation, where 155
+  members cycling a lock is a fraction of what 15,488 do. Connection-pool pressure is the one thing on that list
+  that was not under-measured: 155 members at 4x were enough to run the server's own 20-connection pool to its
+  timeout, which is the 503 finding above.
 - The seeded day spread has no weekday, no timezone clustering and no standup-evening peak: the model's "peak" is
   the 20x and 33x factors applied uniformly, not a shape taken from real usage. Real peaks are narrower and
   therefore harsher per second than these runs.
@@ -423,7 +476,7 @@ Every reference figure in a report is the measured one multiplied by one number:
 month's tracked hours divided by the hours the run actually loaded. A report gets its loaded hours from the events
 the server accepted, not from the plan: the 1x run accepted 585,211 events, which at the model's 540 events per
 tracked hour is 1,083.7 hours, against the 1,097.6 hours the plan spread over its members. So the factor a report
-prints is 101.3, 101.2 and 102.1 for 1x, 2x and 4x (`derived.to_reference`), where the plan's own arithmetic says
+prints is 101.3, 101.2 and 101.6 for 1x, 2x and 4x (`derived.to_reference`), where the plan's own arithmetic says
 100.0 (109,759 reference hours over 1,097.6 planned) and 99.9 members standing in per measured member. The difference
 is what the run actually delivered, and it is small because the plan is nearly what happens: the replay covers 29 of
 the month's 30 days (583,856 of 592,685 events at 1x) and the live phases cannot cover the 30th day in 180 s of wall
@@ -439,7 +492,7 @@ Each input is scaled the way its own physics allows, and two of them are deliber
 | Usage input | How the month's figure is got | Why not simply x100 |
 |---|---|---|
 | compute (vCPU-months) | the run's CPU-second *rate* x the wall-clock month x `to_reference` | it prices the CPU the measured workload burned, which is marginal work, not a held plan |
-| memory (GiB-months) | the run's peak RSS x 1.0 | 1% of the members does not imply 1% of the memory, and the run cannot say what does. Across the three variants RSS tracked accepted events at about 1.05 KiB each (bottleneck item 5), so a linear scale-up would put the month near 59 GiB held; whether that line bends, or whether the growth is allocator retention rather than live state, is outside what a 10-minute run can see. The model therefore holds the measured peak unscaled, which prices nothing on this shape (RAM is bundled) and understates the worry |
+| memory (GiB-months) | the run's peak RSS x 1.0 | 1% of the members does not imply 1% of the memory, and the run cannot say what does. Across the three variants RSS tracked accepted events at about 1.01-1.05 KiB each (bottleneck item 5), so a linear scale-up would put the month near 59 GiB held at 1x and 190 GiB at 4x; whether that line bends, or whether the growth is allocator retention rather than live state, is outside what a 10-minute run can see. The model therefore holds the measured peak unscaled, which prices nothing on this shape (RAM is bundled) and understates the worry |
 | database storage (GiB-months) | measured database bytes x `to_reference` | linear by construction: rows are per event |
 | database I/O (millions of statements) | measured statement and block counters x `to_reference` | linear, and the counters are the server's own |
 | object storage (GiB-months) | measured `pg_dump` size x `to_reference` x 30 | 30 because the month is priced as one backup a day of a 30-day database; more copies multiply the same number |
@@ -472,7 +525,10 @@ is in the bottlenecks section below.
   runs held 8 streams (`--watch-streams 8`), so connection scaling and the reconnect cost are unmeasured.
 - **Monitoring volume.** No metrics were metered, so monitoring usage is 0 and its cost line means "nothing counted".
 - **Multi-day real offline backfill.** The 29-day replay is synthetic data replayed by the driver, with the retry
-  paths exercised against failing webhook receivers rather than against devices that had been off for a week.
+  paths exercised against failing webhook receivers rather than against devices that had been off for a week. The
+  driver also sends each batch once: `crates/loadtest/src/load.rs:1424-1448` records a failure and moves on instead of
+  retrying with the recorder's backoff schedule (which lives in `crates/daemon`), so a refused event stays refused in
+  these totals. That is what makes the 4x run's 6,880 lost events a number rather than a blip the client hid.
 - **Replication, failover and restore.** RPO <=24 h and RTO <=4 h are not verified by anything here; no restore was
   performed from the dumps that were taken.
 - **Disk growth over a month and IOPS at depth.** Storage is measured as bytes at the end of a ~10-minute run and
@@ -483,7 +539,7 @@ is in the bottlenecks section below.
   this model's assumptions, so the per-hour volumes are a claim about how Tandem might be used, not a measurement.
 - **Windows and macOS clients.** The driver is cross-platform, and the owner tests those platforms; nothing here
   exercises them.
-- **Whether memory converges.** The RSS finding in bottleneck item 5 rests on three runs of 7-11 minutes. A run long
+- **Whether memory converges.** The RSS finding in bottleneck item 5 rests on three runs of 7-10 minutes. A run long
   enough to see the curve flatten (an hour at a fixed rate), and the same run under a different allocator setting,
   are the two measurements that would say whether this is held state or retained arenas. Neither was done.
 - **Read concurrency at anything like the real shape.** Six readers making 12 requests each is 72 samples per route.
@@ -496,7 +552,7 @@ is in the bottlenecks section below.
 
 ## Bottlenecks and server defects
 
-Four things the runs showed, each with the evidence and the command that reproduces it. Nothing here is fixed: this
+Six things the runs showed, each with the evidence and the command that reproduces it. Nothing here is fixed: this
 stream's brief says to report a server defect with a reproduction rather than edit server code, and no file under
 `crates/server/` was touched.
 
@@ -511,23 +567,38 @@ SELECT envelope FROM events WHERE user_id = $1 ORDER BY occurred_at_ms, device_i
 
 It parses all of them (`:131`) and runs both crediting policies over the whole history (`:135-139`). The cost of one
 recompute therefore grows with a member's lifetime history, not with what arrived since the last one. The driver
-captures `EXPLAIN (ANALYZE, BUFFERS)` for that statement, and the two runs bracket the point where it stops fitting
-in memory:
+captures `EXPLAIN (ANALYZE, BUFFERS)` for that statement, and the three runs walk straight through the point where
+it stops fitting in memory:
 
 ```
 1x  Sort (cost=9803.94..9811.21 rows=2908 width=604) (actual rows=4431 loops=1)
-      Sort Method: quicksort  Memory: 2858kB          3.9 ms
+      Sort Method: quicksort  Memory: 2858kB           3.9 ms
 2x  Sort (cost=19619.93..19634.69 rows=5904 width=600) (actual rows=7996 loops=1)
-      Sort Method: external merge  Disk: 4824kB       10.6 ms
+      Sort Method: external merge  Disk: 4824kB        10.6 ms
       Buffers: shared hit=1140, temp read=603 written=604
+4x  Gather Merge (cost=39001.05..40136.53 rows=9732 width=598) (actual rows=14653 loops=1)
+      Workers Planned: 2 / Workers Launched: 2
+      Buffers: shared hit=2251, temp read=490 written=490
+      ->  Sort (cost=38001.02..38013.19 rows=4866 width=598) (actual rows=4884 loops=3)
+            Sort Method: external merge  Disk: 3920kB
+            Worker 0: Sort Method: quicksort  Memory: 2480kB
+            Worker 1: Sort Method: quicksort  Memory: 2680kB
+      Execution Time: 12.783 ms   (the driver measured 49.55 ms wall for the same statement)
 ```
 
 The container runs PostgreSQL with its defaults, verified while the runs went: `work_mem = 4MB`,
 `shared_buffers = 128MB`, `max_connections = 100`. The 1x sort fits in 4 MB; the 2x sort does not, so each recompute
-of a member that size writes and reads a temporary file. The cumulative counters agree: 19 temp files at 1x against
-141 temp files and 708,681,728 bytes of temporary traffic at 2x, on a replay of 1% of the reference population. A
-member with months of history at reference scale spills on every recompute, and because the sort happens inside the
-advisory lock, that member's own recomputes serialise behind it.
+of a member that size writes and reads a temporary file. At 4x the planner noticed the table had grown and switched
+to a parallel plan, which splits the sort three ways and so gets two of the three sorts back into memory, but the
+leader's sort still spills 3,920 kB: parallelism changes how many workers spill, not whether the statement fits.
+That is the useful part of this finding, because the reference-scale history is the 4x shape and larger again, and
+`work_mem` is per sort node per worker, so a parallel plan multiplies the memory it wants rather than dividing the
+spill away. The database's own counters agree, read at both ends of a run and differenced
+(`crates/loadtest/src/measure.rs:284`): 19 temp files at 1x, 141 files and 708,681,728 bytes at 2x, 483 files and
+2,323,324,928 bytes at 4x, on a replay of 1% of the reference population. A member with months of history at
+reference scale spills on every recompute, and because the sort happens inside the advisory lock, that member's own
+recomputes serialise behind it. The row estimate is also stale (9,732 planned against 14,653 actual at 4x), which is
+why the parallel worker count is what it is.
 
 Reproduce, with the throwaway database left up:
 
@@ -541,68 +612,86 @@ docker exec -u postgres tandem-g-55443 psql -d lt_2x_01000 -c \
 docker exec -u postgres tandem-g-55443 psql -d postgres -c 'drop database lt_2x_01000'   # when done
 ```
 
+Swap `--variant 2` and `lt_2x_01000` for `--variant 4` and `lt_4x_01000` in those commands to see the parallel shape,
+which is the one a reference-scale history has.
+
 ### 2. The recorder's packed batch misses 18.3's 250 ms ingest target that single events meet
 
 Section 18.3 asks for p95 ingest at or below 250 ms for a normal batch. The runs measured two very different
-shapes. Live uploads (1 to 2 events a request, which is what a member working right now sends) met it in every
-phase: 1x steady p50 5 ms / p95 11 ms, 2x peak 20x p50 7 ms / p95 84 ms, 2x peak 33x p95 120 ms. Packed replay
-batches (118 events a request at 1x, 148 at 2x, the recorder's own `MAX_EVENTS_PER_UPLOAD` shape) missed it by an
-order of magnitude:
+shapes. Live uploads (1 to 4 events a request, which is what a member working right now sends) met it in five of the
+nine live phase/variant pairs: 1x steady p50 5 ms / p95 11 ms, 2x peak 20x p50 7 / p95 84 ms, 2x peak 33x p95 120 ms,
+4x steady p50 7 / p95 55 ms, 4x peak 20x p50 9 / p95 90 ms. Packed replay batches (118 events a request at 1x, 148 at
+2x, 171 at 4x, the recorder's own `MAX_EVENTS_PER_UPLOAD` shape) missed it by an order of magnitude:
 
 | Shape | Events per request | p50 | p95 | p99 | vs 250 ms |
 |---|---:|---:|---:|---:|---|
 | 1x backfill replay | 118.3 | 223 ms | 2,685 ms | 4,006 ms | p95 10.7x over |
-| 2x backfill replay | 147.8 | 1,290 ms | 5,500 ms | 6,630 ms | p95 22x over |
+| 2x backfill replay | 147.8 | 1,287 ms | 5,503 ms | 6,634 ms | p95 22.0x over |
+| 4x backfill replay | 170.7 | 419 ms | 3,949 ms | 10,002 ms | p95 15.8x over |
 | 1x steady live | 1.1 | 5 ms | 11 ms | 11 ms | meets |
-| 2x peak 33x live | 1.4 | 7 ms | 120 ms | 666 ms | p95 meets, p99 over |
+| 4x peak 20x live | 3.6 | 9 ms | 90 ms | 185 ms | meets |
+| 2x peak 33x live | 1.4 | 7 ms | 120 ms | 666 ms | p95 meets, p99 2.7x over |
+| 4x peak 33x live | 3.6 | 34 ms | 400 ms | 1,712 ms | p95 1.6x over, p99 6.8x |
 
-Throughput was not the problem: the replay moved 6,676 events a second at 1x and 5,136 at 2x with zero errors,
-zero throttling and every batch accepted. What the numbers say is that a 200-event batch costs the server seconds,
-because ingest of a batch is not cheap per batch but per event, and the same statement above is what makes a
-large batch expensive: each accepted event marks the member dirty, and the member's recompute reads the whole
-history again. A first-run backfill of 30 days is exactly that shape. At 0.01 scale this is a shape finding, not a
-reference-scale latency claim: the absolute tail here also carries other streams' builds on the same laptop.
+The 4x replay is the worst tail of the three: p99 10,002 ms and a single request that took 19,225 ms. The medians
+are not monotonic in rate (223, 1,287 and 419 ms), so the ordering between 2x and 4x is not a finding at this scale
+on a laptop carrying other streams' builds; the finding is the replay-versus-live gap, which is two to three orders
+of magnitude wide at every variant.
+
+Throughput was not the problem: the replay moved 6,676 events a second at 1x, 5,136 at 2x and 6,873 at 4x, with zero
+throttling and zero timeouts, and every batch accepted except the 41 requests covered in item 6. What the numbers say
+is that a 200-event batch costs the server up to seconds, because ingest of a batch is not cheap per batch but per
+event, and the same statement above is what makes a large batch expensive: each accepted event marks the member dirty,
+and the member's recompute reads the whole history again. A first-run backfill of 30 days is exactly that shape. At
+0.01 scale this is a shape finding, not a reference-scale latency claim: the absolute tail here also carries other
+streams' builds on the same laptop.
 
 ### 3. SDK read routes miss 300 ms intermittently, and the time is not in their plan
 
-Nine of the 18 route/phase pairs met the 300 ms stats target in both runs at every percentile. The misses were all
-on the bearer-token SDK routes, and they were not the same routes in the two runs:
+Five of the 54 route/phase/variant pairs missed the 300 ms stats target at p95. All five are bearer-token SDK routes,
+none is a dashboard route, and four of the five are on a quiet pass, after the load has stopped:
 
-| Route | 1x during load | 1x quiet | 2x during load | 2x quiet |
-|---|---|---|---|---|
-| `GET /api/v1/projects/{id}/analytics` | p95 11 ms | p50 102, p95 438 ms | p50 7 ms, p95 7,650 ms | p95 10 ms |
-| `GET /api/v1/projects/{id}/days` | p95 6 ms | p50 123, p95 449, p99 531 ms | p95 8 ms | p95 8 ms |
-| `GET /api/v1/projects/{id}/evidence` | p95 6 ms | p50 75, p95 2,434, p99 2,495 ms | p95 11 ms | p95 9 ms |
-| `GET /api/v1/projects/{id}/time` | p95 17 ms | p50 75, p95 102 ms | p95 8 ms | p95 9 ms |
-| the five dashboard routes | p95 4-17 ms | p95 5-24 ms | p95 11-31 ms | p95 9-14 ms |
+| Route | 1x load | 1x quiet | 2x load | 2x quiet | 4x load | 4x quiet |
+|---|---|---|---|---|---|---|
+| `GET /api/v1/projects/{id}/analytics` | p95 11 ms | p50 102, p95 438 ms | p50 7 ms, p95 7,648 ms | p95 10 ms | p95 15 ms | p95 98 ms |
+| `GET /api/v1/projects/{id}/days` | p95 6 ms | p50 123, p95 449, p99 531 ms | p95 8 ms | p95 8 ms | p95 12 ms | p50 82, p95 674, max 730 ms |
+| `GET /api/v1/projects/{id}/evidence` | p95 6 ms | p50 75, p95 2,434, p99 2,495 ms | p95 11 ms | p95 9 ms | p95 11 ms | p95 13 ms |
+| `GET /api/v1/projects/{id}/time` | p95 17 ms | p50 75, p95 102 ms | p95 8 ms | p95 9 ms | p95 40 ms | p95 15 ms |
+| the five dashboard routes | p95 4-17 ms | p95 5-24 ms | p95 11-31 ms | p95 9-14 ms | p95 16-43 ms | p95 17-41 ms |
 
 The driver's own `EXPLAIN` of `credit_spans.range`, the aggregate that the analytics route runs, measured 112.4 ms
 wall on the 1x run against a plan that shows a single index scan returning 0 rows in under a millisecond; the same
-statement on the 2x run measured 4.7 ms. So the time is not in the plan: it is pool wait, lock wait, or the
+statement measured 4.7 ms on the 2x run and 21.6 ms on the 4x run, whose plan reports `Execution Time: 2.719 ms`
+with `Buffers: shared hit=68 read=5`. So the time is not in the plan: it is pool wait, lock wait, cold cache, or the
 contention described above, and this benchmark did not separate them. The honest reading is that a member whose
-history is being recomputed can wait hundreds of milliseconds to seconds on its own read, intermittently, and that
-the reproduction is intermittent too: `--scale 0.01 --variant 1` showed it, the same flags at `--variant 2` did
-not. Fixing it needs the server's own instrumentation, which this stream must not add.
+history is being recomputed, or whose project pages are not in the 128 MB cache, can wait hundreds of milliseconds to
+seconds on its own read, intermittently, and that the reproduction is intermittent too: `--scale 0.01` at
+`--variant 1` missed on three cold routes, at `--variant 2` missed once under load, at `--variant 4` missed once on a
+cold route. Fixing it needs the server's own instrumentation, which this stream must not add.
 
-### 4. Storage per event is 2.5x to 5x what section 18.1 budgeted
+### 4. Storage per event is 2.1x to 4.9x what section 18.1 budgeted
 
 The spec's 20-60 GB a month comes from 250-500 bytes per event before database overhead. Measured overhead, at
-0.01 scale, is 1,233 bytes per accepted event at 1x, 1,222 at 2x and 1,066 at 4x: `events` rows, their indexes
-(180.9 MiB of the 688.2 MiB total at 1x, 26%), and `credit_spans` for the ledger. Per-record cost barely moved
-across a quadrupling of events per tracked hour, which is the linear-model evidence this page's extrapolation
-rests on; the 13% drop at 4x is the fill ratio of 8 KiB pages with more rows, not a cheaper event.
+0.01 scale, is 1,233 bytes per accepted event at 1x, 1,222 at 2x and 1,069 at 4x: `events` rows, their indexes
+(180.9 MiB of the 688.2 MiB total at 1x, 26%, 406.3 MiB of 1,982.4 MiB at 4x), and `credit_spans` for the ledger.
+Per-record cost barely moved across a quadrupling of events per tracked hour, which is the linear-model evidence this
+page's extrapolation rests on. The 13% lower figure at 4x is `credit_spans`, not cheaper event rows: one span row per
+2.9 events at 1x against one per 22.2 at 4x, which is what the ledger's span merge should do when a member's recorded
+intervals are denser.
 
 | | 1x | 2x | 4x |
 |---|---:|---:|---:|
-| database at the end of the replay | 688.2 MiB | 1,213.7 MiB | 1,966.5 MiB |
-| bytes per tracked hour | 665,858 | 1,173,393 | 1,918,476 |
-| reference month, extrapolated | 68.1 GiB (x101) | 119.9 GiB (x101) | 196.1 GiB (x102) |
+| database at the end of the replay | 688.2 MiB | 1,213.7 MiB | 1,982.4 MiB |
+| bytes per tracked hour | 665,858 | 1,173,393 | 1,923,596 |
+| reference month, extrapolated | 68.1 GiB (x101.3) | 119.9 GiB (x101.2) | 196.6 GiB (x101.6) |
 | section 18.1's estimate for the same month | 20-60 GB | 20-60 GB | 20-60 GB |
-| 90-day retention at 18.1's ratio | 204 GiB | 360 GiB | 588 GiB |
+| 90-day retention at 18.1's ratio | 204 GiB | 360 GiB | 590 GiB |
 
-The spec's headroom figure (250-500 GB) covers 90-day retention at 1x and 2x but not at 4x, and its monthly
-hot-data figure does not cover any variant: 1x is 13% above the top of the range, 2x is 2x it, and 4x is 3.3x it.
-Section 18's storage line should be re-derived from a per-event cost of about 1.0-1.2 KiB rather than 250-500 bytes.
+Converted to the spec's own unit (1 GiB = 1.074 GB), a reference month is 73.1 GB at 1x, 128.7 GB at 2x and
+211.2 GB at 4x, so the monthly hot-data figure is exceeded by 22% at 1x, 2.1x at 2x and 3.5x at 4x. The spec's
+headroom figure (250-500 GB) covers 90-day retention at 1x and 2x, 219 GB and 387 GB, but not at 4x, which is
+634 GB. Section 18's storage line should be re-derived from a per-event cost of about 1.0-1.2 KiB rather than
+250-500 bytes.
 
 ### 5. The server's resident set grows with the events it has taken and never comes back down
 
@@ -612,26 +701,30 @@ Three runs, three different event counts, one constant:
 |---|---:|---:|---:|---:|
 | 1x | 585,211 | 599.0 MiB | 599.0 MiB | 1,073 |
 | 2x | 1,041,179 | 1,032.4 MiB | 1,032.4 MiB | 1,040 |
-| 4x | 1,934,705 | 1,980.1 MiB | 1,980.1 MiB | 1,073 |
+| 4x | 1,945,109 | 1,911.9 MiB | 1,904.8 MiB | 1,031 |
 
-The driver samples the child's RSS every half second (`report.resources.samples`). RSS climbs while ingest runs,
-flattens when the replay ends (1x: 518 MiB at t=205 s, replay over, against 599 MiB at the end), and never falls;
-in all three runs the final sample equals the peak. The pool (40 connections), the backend count (24) and the
-connection count were the same at every variant, so a per-connection explanation cannot account for memory tripling
-between 1x and 4x. What it tracks, to within 2%, is the number of events accepted.
+The driver samples the child's RSS every half second (`report.resources.samples`), and the curve is the same shape in
+all three runs: 97 MiB at t=10 s, 438 MiB at the end of the 87 s replay, 599 MiB at the end of the run at 1x; 110,
+867 and 1,032 MiB at 2x (its replay took 202 s); 131, 1,664 and 1,912 MiB at 4x (its replay took 283 s). Growth tracks
+accepted events, and it does not come back
+down: the peak and the final sample are the same number at 1x and 2x, and 7 MiB apart at 4x, after a 120 s drain with
+no traffic at all. The server's pool (20 connections, `crates/server/src/main.rs:113`) and the backend count (24 at
+the end of each run) were the same at every
+variant, so a per-connection explanation cannot account for memory tripling between 1x and 4x. What it tracks, to
+within 4%, is the number of events accepted.
 
 This is a measurement of a process's memory, not a proven leak. The candidates the run cannot separate are: live
 engine state per member; allocator retention (glibc handing arenas out and not returning them to the OS, which shows
 as exactly this shape); and the read cache, which the peak phases warmed. Two of those three are harmless on a box
 with headroom and one is not.
 
-If it is live state or retained memory rather than page cache, the extrapolation is unwelcome: a reference month at
-1x is 59.3M accepted events (extrapolated, linear in events, which is the relationship the three runs show), and at
-about 1.05 KiB an event that is **roughly 59 GiB held** (59.2 at 1x, 105 at 2x, 197 at 4x, all extrapolated on the
-same straight line), on a plan the cost section prices with 4 GiB of RAM. Tandem's
-server is a single long-lived process, so a 30-day uptime on that shape means either a restart cadence, a memory
-cap with an OOM risk, or a plan sized for the held state. Nothing here says which; the run is 7-11 minutes long and
-cannot see a curve converge.
+If it is live state or retained memory rather than page cache, the extrapolation is unwelcome. A reference month is
+59.3M accepted events at 1x, 105.1M at 2x and 197.7M at 4x (extrapolated, linear in events, which is the relationship
+the three runs show), and at the measured 1.01-1.05 KiB of RSS per event that is **roughly 59 GiB held at 1x, 102 GiB
+at 2x and 190 GiB at 4x, all extrapolated on the same straight line**, on a plan the cost section prices with 4 GiB
+of RAM. Tandem's server is a single long-lived process, so a 30-day uptime on that shape means either a restart
+cadence, a memory cap with an OOM risk, or a plan sized for the held state. Nothing here says which; the longest run
+is under 10 minutes and cannot see a curve converge.
 
 Reproduction, and what would settle it:
 
@@ -656,24 +749,61 @@ Then, to separate allocator retention from live state: rerun variant 4 with `MAL
 environment and see whether the plateau moves. A run that holds a flat event rate for an hour and keeps climbing is
 accumulation; one that converges is cache warming. That longer run has not been done.
 
+### 6. The replay is as concurrent as the member count, and the pool is 20 connections
+
+This is the 503 finding from the measured results, stated as a bottleneck. The driver spawns one task per member and
+paces each task's round at `members / requests_per_second`, so at scale 0.01 with the 4x rate target and a backfill
+target of 20 requests a second, 155 ingest requests can be open at once (`crates/loadtest/src/load.rs:1085-1097`).
+The server answers them with a pool of 20 connections and a 10 s acquire timeout (`crates/server/src/main.rs:113-114`).
+So 155 concurrent writes queue behind 20 slots. Nothing about the database is the limit at this size: the same runs
+used at most 24 of the container's 100 `max_connections` backends.
+
+The log says so directly. The 4x pass run with `--server-log` holds **1,234** slow-acquire warnings, waits of **2.01
+to 6.99 s**, median 3.28 s, p90 5.71 s, p99 6.84 s. sqlx warns at its default 2 s threshold, and the lowest wait in
+the file is 2.01 s, which is what "every wait over 2 s got logged" looks like. Not one line in that log is at error
+level, and none of the 11,408 replay requests failed: those waits all ended in a connection.
+
+The pass before it, same seed and same flags, reported **41** of those 11,408 requests as HTTP 503, carrying 6,880
+events, 0.35% of the replay. sqlx logs nothing when an acquire times out and the handler maps the error to 503
+(`crates/server/src/error.rs:72-80`), so the silence in the log is consistent with those 41 being timeouts rather than
+a different database error, but it is consistency, not proof: the logged pass is the one that lost nothing. What is
+solid is the pressure and its shape: the ingest path can be driven to multi-second queueing at the timeout boundary
+by 155 members, which is 1% of the population, and one pass in four of that condition produced a tail of refusals.
+
+```sh
+# 1,234 waits over 2 s, the longest 6.99 s, in the kept log
+sed -u 's/\x1b\[[0-9;]*m//g' capacity-runs/4x/server.log > /tmp/4x-plain.log
+grep -c 'time to acquire exceeded slow threshold' /tmp/4x-plain.log
+grep -o 'acquired_after_secs=[0-9.]*' /tmp/4x-plain.log | cut -d= -f2 | sort -n | tail -1
+```
+
+Two consequences for the deployment, both arithmetic on a constant rather than a measurement. First, the pool cap is
+independent of population, so reference-scale 15,488 members do not get more parallel database work than these 155
+did: they get a longer queue. At scale 1 the same pacing puts 15,488 requests in flight against 20 connections.
+Second, `--backfill-requests-per-second` is the only knob that bounds in-flight ingest in the harness today, and no
+variant was run at a rate low enough to make the waits disappear, so the 503 tail has not been separated from the
+replay's own shape. Both are worth a run: raise `max_connections`, or pace the replay below the pool, and see whether
+the tail moves. If it does, this is the first thing to change before any claim about reference-scale ingest.
+
 ### What the runs did not show as a bottleneck
 
 - **The rate limiter held, and it held to the bucket.** The ceiling phase pushes one device as fast as it can. At
   1x it made 1,925 attempts in 13.3 s and 134 were accepted; at 2x, 23,851 attempts in 10.0 s, an order of magnitude
-  more pressure, and 139 accepted; at 4x, 18,140 attempts and 139 accepted. All three are the per-credential bucket
-  exactly (burst 120, then 2 a second, `crates/server/src/limits.rs:46-54`), so 1,791, 23,712 and 18,001 requests
+  more pressure, and 139 accepted; at 4x, 15,855 attempts and 139 accepted. All three are the per-credential bucket
+  exactly (burst 120, then 2 a second, `crates/server/src/limits.rs:46-54`), so 1,791, 23,712 and 15,716 requests
   were refused, every one carrying `Retry-After: 1`, and the server stayed at p50 0 ms on the refusal path. The
   per-address bucket never fired, because everything came from one loopback address: the report says so rather than
   counting it as a pass.
 - **No deadlocks, and the replay is nearly clean:** 0 deadlocks at all three variants, 0 timeouts anywhere, and 0
-  HTTP errors in the 1x and 2x replays. The 4x replay failed 24 of 11,322 requests (0.21%, 4,007 events), which is
+  HTTP errors in the 1x and 2x replays. The 4x replay failed 41 of 11,408 requests (0.36%, 6,880 events), which is
   the finding named below, not a pass.
-- **Connections stayed shallow:** 24 PostgreSQL backends at peak against the container's `max_connections = 100`,
-  with the pool capped at 40.
-- **Cache behaviour was reasonable for a machine that small:** 98.5% (1x), 97.9% (2x) and 96.9% (4x) of block reads
+- **The database never ran out of connections:** 24 PostgreSQL backends at peak against the container's
+  `max_connections = 100`. The server's own side of that link is a different story, and it is the 503 finding above:
+  its pool is capped at 20 (`crates/server/src/main.rs:113-114`), which 155 members at 4x were enough to exhaust.
+- **Cache behaviour was reasonable for a machine that small:** 98.5% (1x), 97.9% (2x) and 96.7% (4x) of block reads
   were served from shared memory, with `shared_buffers` left at PostgreSQL's 128 MB default. The 4x run also
-  spilled: 492 temporary files and 2.39 GB of temp traffic, against 141 files and 709 MB at 2x and 19 files and 932
-  KB at 1x, which is the same finding as item 1.
+  spilled: 483 temporary files and 2.32 GB of temp traffic, against 141 files and 709 MB at 2x and 19 files and 82 MB
+  at 1x, which is the same finding as item 1.
 
 ## Cost
 
@@ -714,21 +844,21 @@ Usage, each extrapolated to a reference month the way the table above says:
 
 | Usage input | 1x | 2x | 4x |
 |---|---:|---:|---:|
-| vCPU-months of compute | 0.0025 | 0.0051 | 0.0094 |
-| GiB-months of RAM (measured peak, unscaled) | 0.585 | 1.008 | 1.938 |
-| GiB of database at the month's end | 68.1 | 119.9 | 196.1 |
-| millions of statements | 34.3 | 89.0 | 189.1 |
-| GiB-months of backups (one dump a day) | 215.6 | 389.3 | 724.5 |
-| GiB of egress | 1.98 | 3.70 | 6.50 |
+| vCPU-months of compute | 0.0025 | 0.0051 | 0.0095 |
+| GiB-months of RAM (measured peak, unscaled) | 0.585 | 1.008 | 1.867 |
+| GiB of database at the month's end | 68.1 | 119.9 | 196.6 |
+| millions of statements | 34.3 | 89.0 | 191.8 |
+| GiB-months of backups (one dump a day) | 215.6 | 389.3 | 724.8 |
+| GiB of egress | 1.98 | 3.70 | 6.47 |
 | monitoring units | 0 (not metered) | 0 | 0 |
 
 The month those usages price:
 
 | Component | 1x | 2x | 4x | From |
 |---|---:|---:|---:|---|
-| compute | $0.023 | $0.046 | $0.086 | vCPU-months x $9.18; RAM adds nothing at this ratio |
+| compute | $0.023 | $0.046 | $0.087 | vCPU-months x $9.18; RAM adds nothing at this ratio |
 | database | $0.00 | $0.00 | $0.00 | rates are 0 for this shape, but see the two caveats below |
-| objects (backups) | $1.596 | $2.881 | $5.361 | GiB-months x $0.0074 |
+| objects (backups) | $1.596 | $2.881 | $5.364 | GiB-months x $0.0074 |
 | egress | $0.00 | $0.00 | $0.00 | 2-6.5 GiB against a 19,073 GiB allowance |
 | monitoring | $0.00 | $0.00 | $0.00 | nothing was metered, so nothing is priced |
 | **total** | **$1.62** | **$2.93** | **$5.45** | `within_cap: true`, `unverified: "no invoice"` |
@@ -744,10 +874,10 @@ an invoice.
 **Two caveats that make the 2x and 4x database lines optimistic as printed.** The `$0.00` database rate is true only
 while the month's database fits the plan's included NVMe, which is 80 GiB on CPX22 and 160 GiB on CPX32. 1x's
 extrapolated 68.1 GiB fits with 15% spare. 2x's 119.9 GiB does not fit a CPX22 and needs the CPX32 step ($32.93 a
-month, cited above). 4x's 196.1 GiB fits no cited plan, and Hetzner publishes no per-GiB rate for local disk beyond
+month, cited above). 4x's 196.6 GiB fits no cited plan, and Hetzner publishes no per-GiB rate for local disk beyond
 a plan, so 4x's database storage is **unpriced, not free**: adding a volume price to `prices.example.toml` requires
 a source line, and none of the pages read on 2026-12-06 gives one that fits. The same applies to the growth of that
-number: 4x's 196.1 GiB is already close to the 90-day retention window's own estimate in section 18.1 (60-180 GB),
+number: 4x's 196.6 GiB is already close to the 90-day retention window's own estimate in section 18.1 (60-180 GB),
 which means the spec's storage envelope is about as tight as this model's 4x case, and the model is 1.5x the spec's
 event count.
 
