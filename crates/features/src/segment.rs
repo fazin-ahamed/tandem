@@ -173,6 +173,25 @@ fn segment_over(
     if observations.is_empty() {
         return Vec::new();
     }
+    // Cuts walk the list in order, so the order has to be the canonical one and not the arrival one.
+    let mut ordered: Vec<Observation> = observations.to_vec();
+    ordered.sort_by(|a, b| {
+        (
+            a.occurred_at_ms,
+            a.end_ms,
+            a.source_id.as_str(),
+            a.sequence,
+            a.event_id,
+        )
+            .cmp(&(
+                b.occurred_at_ms,
+                b.end_ms,
+                b.source_id.as_str(),
+                b.sequence,
+                b.event_id,
+            ))
+    });
+    let observations = ordered.as_slice();
     let intervals = Intervals::build(observations, cutoff_ms);
     let groups = cut(observations, options.max_stride_ms);
     let mut segments: Vec<Segment> = Vec::with_capacity(groups.len());
@@ -182,6 +201,11 @@ fn segment_over(
             .and_then(|next| next.first())
             .map(|observation| observation.boundary)
             .unwrap_or(Boundary::None);
+        // A segment may reach as far as the work it started, but not into the next segment.
+        let limit = groups
+            .get(position + 1)
+            .and_then(|next| next.first())
+            .map(|observation| observation.occurred_at_ms);
         segments.push(summarize_segment(
             group,
             next_cut,
@@ -189,6 +213,7 @@ fn segment_over(
             &intervals,
             options,
             segments.len() as u32,
+            limit,
         ));
     }
     segments
@@ -234,6 +259,7 @@ fn summarize_segment(
     intervals: &Intervals,
     options: &SegmentOptions,
     index: u32,
+    limit: Option<i64>,
 ) -> Segment {
     let start_ms = group
         .iter()
@@ -245,6 +271,10 @@ fn summarize_segment(
         .map(|observation| observation.end_ms)
         .max()
         .unwrap_or(start_ms);
+    let end_ms = match limit {
+        Some(edge) => end_ms.max(intervals.reaches(start_ms, end_ms).min(edge)),
+        None => intervals.reaches(start_ms, end_ms),
+    };
     let members: Vec<Observation> = group
         .iter()
         .map(|observation| (**observation).clone())
@@ -415,7 +445,13 @@ fn count(
     }
     features.coverage = coverage;
 
-    if !presence_seen {
+    // A presence change outside this window can still describe it, so the window is not blind.
+    let covered_by_presence = intervals
+        .away
+        .iter()
+        .chain(intervals.waiting.iter())
+        .any(|(start, end)| *start < to && *end > from);
+    if !presence_seen && !covered_by_presence {
         push_gap(&mut features.gaps, Gap::Presence);
     }
     if features.human_ms == 0 && features.shared_ms == 0 && features.human_input == 0 {
@@ -470,6 +506,9 @@ struct Intervals {
     agent: Vec<(i64, i64)>,
     waiting: Vec<(i64, i64)>,
     away: Vec<(i64, i64)>,
+    /// Every interval this pass paired, before fusing. A segment uses it to reach as far as the
+    /// work its own events started.
+    opened: Vec<(i64, i64)>,
 }
 
 /// An activity whose end event had not arrived yet.
@@ -601,7 +640,24 @@ impl Intervals {
         ] {
             list.sort_unstable();
         }
+        let mut opened: Vec<(i64, i64)> = Vec::new();
+        for list in [&out.human, &out.agent, &out.waiting, &out.away] {
+            opened.extend(list.iter().copied());
+        }
+        opened.sort_unstable();
+        out.opened = opened;
         out
+    }
+
+    /// How far an interval that begins inside `from..=to` runs. Never nearer than `to`.
+    fn reaches(&self, from: i64, to: i64) -> i64 {
+        self.opened
+            .iter()
+            .filter(|(start, _)| *start >= from && *start <= to)
+            .map(|(_, end)| *end)
+            .max()
+            .unwrap_or(to)
+            .max(to)
     }
 }
 
