@@ -8,6 +8,7 @@ const READS: Record<string, string> = {
   'time.read': 'read your hours',
   'days.read': 'read your daily hours',
   'evidence.read': 'read why time counted',
+  'evidence.request': 'asked for evidence about a figure it pinned',
   'analytics.read': 'read agent runtime',
   'measurement.create': 'pinned a figure of your hours',
   'measurement.read': 'read a pinned figure',

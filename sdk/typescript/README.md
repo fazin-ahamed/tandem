@@ -80,6 +80,25 @@ Without `idempotencyKey` the SDK sends a random key, which protects retries insi
 make a retry after a crash return the same measurement. A reused key with a different request gets 409
 `idempotency_mismatch`. A replay returns 201 with the same record.
 
+## Evidence requests
+
+A program asks the owner of one of its pins for the evidence behind a figure. `requestKey` is yours, and repeating it
+for the same app and pin returns the request made first, so a retry after a lost response opens nothing new.
+
+```ts
+const asked = await tandem.evidence.requests.create(pinned.id, {
+  requestKey: `hackathon-42-${pinned.id}`,
+  purpose: 'verification',
+  extra: ['intervals'], // waits for the owner; the summary and sample come back without approval
+});
+const answered = await tandem.evidence.requests.get(asked.id);
+```
+
+`answered.status` is `ready`, `awaiting_owner`, `denied` or `expired`. `seed_commitment` is published at request time,
+and `seed` arrives with the result, so you can check the sample was drawn before the answer. The owner's own list and
+their approval are session-only routes (`GET /api/v1/evidence-requests`, `POST /api/v1/evidence-requests/{id}/decision`)
+and have no SDK method: they happen in the dashboard.
+
 ## Webhooks
 
 `webhooks.verify()` checks the signature over the **raw** request body. Parsed JSON will not verify.
@@ -151,8 +170,8 @@ The server is the contract. Where Tandem's PRD section 16 and the real server di
 - There is no `POLICY_BOUNDARY` error, and time results have no `evidence_url`. Use `evidence.summary()`.
   Date-only strings are refused by the SDK, not guessed.
 - Measurements use `Idempotency-Key` (optional on the server) and return 201 on replay.
-- Not implemented here: `/stream`, `/export`, `/account`, `/measurements/{id}/evidence-requests`, `/public/{handle}`,
-  Hackatime compatibility, and webhook management.
+- Not implemented here: `/stream`, `/export`, `/account`, the owner's evidence-request list and decision (session
+  only), `/public/{handle}`, Hackatime compatibility, and webhook management.
 
 ## Layout
 

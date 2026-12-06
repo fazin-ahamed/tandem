@@ -11,6 +11,7 @@ export type Days = Schemas['Days'];
 export type Day = Schemas['Day'];
 export type Measurement = Schemas['Measurement'];
 export type Evidence = Schemas['Evidence'];
+export type EvidenceRequest = Schemas['EvidenceRequest'];
 export type ReasonCount = Schemas['ReasonCount'];
 export type Analytics = Schemas['Analytics'];
 export type WebhookDelivery = Schemas['Delivery'];

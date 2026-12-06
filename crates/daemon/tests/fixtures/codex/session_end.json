@@ -1,0 +1,7 @@
+{
+  "cwd": "__PROJECT__",
+  "hook_event_name": "SessionEnd",
+  "reason": "other",
+  "session_id": "cx-session-1",
+  "transcript_path": "__PROJECT__/.codex/sessions/cx-session-1.jsonl"
+}

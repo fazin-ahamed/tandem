@@ -1,0 +1,19 @@
+{
+  "cwd": "__PROJECT__",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-5.3-codex",
+  "parent_tool_use_id": "cx-shell-2",
+  "permission_mode": "default",
+  "session_id": "cx-session-1",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Update File: lib.rs\n*** Move to: src/kernel.rs\n@@\n-let old_name = \"PROMPT-SECRET-CODEX\";\n+let new_name = \"PROMPT-SECRET-CODEX-2\";\n*** Add File: docs/notes.md\n+A change note mentioning __PATCH_SECRET__.\n*** End Patch"
+  },
+  "tool_name": "apply_patch",
+  "tool_response": {
+    "output": "Success. Updated the following files: M src/lib.rs A src/notes.md __PATCH_SECRET__"
+  },
+  "tool_use_id": "cx-call-2",
+  "transcript_path": "__PROJECT__/.codex/sessions/cx-session-1.jsonl",
+  "turn_id": "cx-turn-1",
+  "workspace_cwd": "__PROJECT__"
+}

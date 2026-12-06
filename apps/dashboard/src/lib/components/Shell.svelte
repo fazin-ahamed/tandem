@@ -29,6 +29,7 @@
     { href: '/leaderboard', label: 'Leaderboard', active: (p: string) => p === '/leaderboard' },
     { href: '/settings', label: 'Settings', active: (p: string) => p === '/settings' },
     { href: '/developers', label: 'Developers', active: (p: string) => p === '/developers' },
+    { href: '/docs', label: 'API', active: (p: string) => p === '/docs' },
   ];
 </script>
 

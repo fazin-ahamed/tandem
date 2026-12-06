@@ -1,0 +1,10 @@
+{
+  "cwd": "__PROJECT__",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-5.3-codex",
+  "permission_mode": "default",
+  "prompt": "rename PROMPT-SECRET-CODEX to PROMPT-SECRET-CODEX-2 across the crate",
+  "session_id": "cx-session-1",
+  "transcript_path": "__PROJECT__/.codex/sessions/cx-session-1.jsonl",
+  "turn_id": "cx-turn-1"
+}

@@ -75,7 +75,7 @@ The PRD leaves these open or marks them experimental. Each is one line in a poli
 | Hours | Project and total time, daily totals, evidence with reason codes, and analytics with agent runtime. The `delegated-v2` figure appears only to the signed-in owner, never to apps |
 | Measurements | Pinned figures with idempotency keys, revision checks, supersession and 90-day expiry. Evidence comes from the pinned revision |
 | Programs | OAuth authorization code with PKCE S256, exact redirects, 30-minute access tokens, rotating refresh tokens, revocation on code or refresh reuse, per-project grants, access log |
-| WakaTime | Editors with a WakaTime plugin work by pointing `api_url` at `/api/compat/wakatime/v1` with a UUID key (the shape the plugins require). Paths, branches, lines and cursors are dropped before storing; "AI coding" heartbeats are skipped; resent queues add nothing; the status bar shows Tandem's published figure |
+| WakaTime | Editors with a WakaTime plugin work by pointing `api_url` at `/api/compat/wakatime/v1` with a UUID key (the shape the plugins require). Paths, branches, lines and cursors are dropped before storing; "AI coding" heartbeats are skipped; resent queues add nothing; the status bar shows Tandem's published figure. Reads use the same key: `users/current`, `summaries`, `projects`, `stats/projects`, `durations?date` (the credited stretches of one UTC day), `heartbeats?date` (the same day's list, without the file and line a real heartbeat would name, since Tandem stores neither) and `all_time_since_today` return the published ledger by UTC day, and a day range runs from `from` through `to` inclusive |
 | Limits | In memory, per instance: 1,000 requests a second in all; 20 sign-in or pairing tries per address, then one every 3 s; 20 a second per address and 2 a second per credential, with bursts, and `Retry-After`. Behind a proxy, set `TANDEM_CLIENT_ADDRESS=forwarded` |
 | Retention | Raw events live at most 34 days (the 30-day backfill plus the lookback delegation windows need). Their credit is frozen and carried into every later revision unchanged; pinned figures and totals don't move. Expired codes, tokens, measurements and 90-day-old access logs are removed. Hourly, or `tandem-server retention` |
 | Webhooks | `project.time.updated` (only projects in the grant), `project.mapping.updated`, `measurement.superseded`, `grant.revoked` and `ping`. HMAC-SHA256 over timestamp and body, retries for about a day, then a dead letter that can be resent. https only, public addresses only, checked again at send time with the connection pinned, no redirects |
@@ -84,13 +84,11 @@ The PRD leaves these open or marks them experimental. Each is one line in a poli
 | Hack Club sign-in | Optional (see [setup](#hack-club-sign-in-operator-setup)). OpenID Connect with the authorization code flow, the ID token fully checked, the sign-in bound to the browser that started it, linking for signed-in members, disconnect, random pseudonymous handles that members can change |
 | Other | Live `revision.changed` events across processes (PostgreSQL notify), public profile (handle only unless shared), export, account deletion, an owner-only week overview, the built dashboard served beside the API, OpenAPI 3.1 from the route list |
 
-The API suite (`crates/server/tests/api.rs`, 16 tests) runs against PostgreSQL 17 (A43, A46, A50-A53, A57, A60, A74, cross-account checks, WakaTime, retention, webhooks to a real receiver, problem loops, and static serving), plus unit tests for the limiter, address checks and retention boundary. The full `cargo test -p tandem-server` run (144 tests across 13 binaries, including replay and measurement history) also passes against PostgreSQL 17 on the current tree. In a smoke test with the built server and a separate worker, an uploaded event reached the live stream in 3.5 s.
+The API suite (`crates/server/tests/api.rs`, 18 tests) runs against PostgreSQL 17 (A43, A46, A50-A53, A57, A60, A74, cross-account checks, WakaTime, retention, webhooks to a real receiver, problem loops, static serving, a batch over the 200-event limit, and a retry loop stopped by the limiter), plus unit tests for the limiter, address checks and retention boundary. `crates/server/tests/evidence_requests.rs` (11 tests) and `crates/server/tests/compat.rs` (4 tests) cover the evidence requests and the WakaTime reads, including that their totals equal `GET /api/v1/time` for the same range. The full `cargo test -p tandem-server` run (178 tests, including replay, measurement history and the credit chunks) also passes against PostgreSQL 17 on the current tree. In a smoke test with the built server and a separate worker, an uploaded event reached the live stream in 3.5 s.
 
 **Not built yet in stage 2:**
-- Auditor evidence requests.
-- The rest of the Hackatime read API; only today's status bar is served.
-- A Scalar docs page (the OpenAPI document itself is served), load tests.
-- Credit is copied into each new revision; store it in per-day chunks (PRD section 15) before long histories make that slow.
+- Load tests.
+- A browser suite that drives the client against a running server. There is no `apps/e2e`; the only Playwright test is `apps/dashboard/tests/browser/smoke.pw.ts`, which renders the static build with no API behind it. The offline, clock-skew, rejection, limit and resend cases live in the server suites instead (`tests/api.rs`, `tests/replay.rs`).
 
 ### Added after the first stage 2 pass
 
@@ -101,8 +99,13 @@ The API suite (`crates/server/tests/api.rs`, 16 tests) runs against PostgreSQL 1
 - **Access log** (`GET /api/v1/access-log`, newest first, `before` cursor). Each app read is logged with the app's name, which stays after the grant is revoked or the app is deleted (`access_log.app_name`, migration 0005). Reads that weren't logged before are now: `GET /me`, `GET /projects/{id}`, `GET /days`, `GET /projects/{id}/days`, `GET /measurements/{id}`, and a repeated pin with the same key. Entries hold the kind of read, the project and the app, never content. Kept 90 days.
 - **Source health** (`GET /api/v1/integrations`). Per device and source: when the server last received something, and the recorder's `source.health` reports (screen lock state, dropped data, newest 10 kept). A source with no coverage report has status `unknown`, never `ok`. The recorder is judged by its screen lock report.
 - **Sign in again before a sensitive action.** When Hack Club sign-in is enabled and linked, account deletion, export and Hack Club disconnection require a session less than 10 minutes old. Older sessions receive 403 `recent_sign_in_required`. Migration 0005 backdates existing sessions by their 30-day lifetime. The confirmation route (`/api/v1/auth/hackclub/start?reauth=true`) sends `prompt=login` and issues a new session after the linked identity confirms. Members who use invite codes alone can export and delete with their current session.
-- **Dashboard.** Settings has Source health, an Access log (paged) and the sign-in-again notice. My week has a collapsed Breakdown below the projects, which loads only when opened.
+- **Auditor evidence requests** (`evidence_requests`, migration 0010). A program asks the owner of one of its own pins for the evidence behind that figure: `POST /api/v1/measurements/{id}/evidence-requests` (OAuth `evidence:read`) with a `request_key` of yours, a `purpose` (`verification`, `dispute`, `audit`) and the `extra` kinds (`intervals`, `devices`, `findings`) you want beyond the summary. `GET /api/v1/evidence-requests/{id}` reads it back. The key is unique per grant and pin, and a repeat after a lost response returns the request made first rather than opening a new one. Nothing wider than the pin's own project and range can be asked for, and another program's or another member's request is a 404.
+  - The summary and the sample are released without approval; the `extra` kinds wait for the owner. The seed for the sample is drawn by the server from a pin that already existed, and its SHA-256 commitment is published at request time, so you can check the sample was drawn before the answer. `status` is `ready`, `awaiting_owner`, `denied` or `expired`.
+  - An approval covers the kinds listed and runs out, at 7 days by default and 1 to 30 if the owner says otherwise. A pin that expires, or a grant that is revoked, ends the request at once, and a pin may have 20 requests waiting at most. Every read here is logged like other app reads.
+  - The owner's side is session-only: `GET /api/v1/evidence-requests` and `POST /api/v1/evidence-requests/{id}/decision`. The dashboard Settings section lists incoming requests with the app's name, project, range, purpose and what each kind would reveal, and answers them; there is no SDK method for either route. `crates/server/tests/evidence_requests.rs` covers the keys, the commitments and the sample, who may read what, the decisions, expiry, revocation and limits, and the ledger agreement.
+- **Dashboard.** Settings has Source health, an Access log (paged), the sign-in-again notice, and the Evidence requests section. My week has a collapsed Breakdown below the projects, which loads only when opened.
 - **Without a worker.** The web service uses `serve --no-worker`. Reads of current hours process pending uploads, and new recorder events and WakaTime heartbeats notify open dashboards to refresh. A scheduled worker handles queued ledgers and webhooks in the background.
+- **Per-day credit chunks** (`credit_chunks`, `credit_chunk_spans`, migration 0011). A new revision used to copy the member's whole history: a year of credited time was rewritten for one minute of new work. Credit is now stored once per UTC day a span starts on, each version tagged with the revision that opened it and the revision that changed it, so a new revision writes rows only for the days that differ. `credit_spans` is a view that resolves the chunks one revision sees, with the same columns and the same rows, so reads, totals, the `frozen_before_ms` carry-forward, pins and revision history are unchanged. A chunk holds whole spans rather than pieces cut at midnight, since cutting them would change what a pinned revision reads back; per-day figures are still clipped to midnights when computed. The per-revision overlap rule became a per-chunk one, and `publish` refuses a revision whose spans overlap across days. Migration 0011 only adds: it groups existing rows into chunk versions, hashing a day the same way the server does so a carried-over day reads as unchanged. `crates/server/tests/chunks.rs` covers the migration, the row counts, a pinned revision and frozen days.
 
 Integration tests cover the access log, breakdowns, source health, recent sign-in and refresh without a worker. Shared helpers are in `crates/server/tests/common/`.
 
@@ -120,11 +123,12 @@ Seen in the other tools and not built: lines typed by hand (needs the editor ext
 
 - **My week:** the four figures, the dot chart (your time, with your agent, agent alone), the project grid, what reported, where time went, and setup links.
 - **Project:** total, per-day bars, why it counts and what limits it, agent runtime, the owner-only `delegated-v2` figure, saving a fixed figure, rename, repository link, public and archive switches.
-- **Settings:** public profile, handle, Hack Club connection, WakaTime keys with the exact config file, devices, app access, export, account deletion.
+- **Settings:** public profile, handle, Hack Club connection, WakaTime keys with the exact config file, devices, app access, evidence requests from your pins, export, account deletion.
 - **Problems you worked through:** on My week, with the recorder dashboard's card. Picking a day narrows it.
 - **Developers:** OAuth apps and webhooks with delivery history, ping and resend. Plus sign-in (invite code or Hack Club), app consent and the public profile.
+- **API reference (`/docs`):** reads `/api/v1/openapi.json` in the browser, so it can only describe routes this server has. Grouped by tag, searchable by path, description or credential, with parameters, response types and the fields of each schema. Descriptions are rendered as text and ticked words as code, never as HTML, so the page needs no CSP exception. Anyone can open it without signing in.
 
-Checks: `pnpm check` (no errors or warnings), `pnpm test` (dot chart, formatting and week boundaries), and a Chromium run against the real server with seeded activity at 1440 and 390 px: no console errors beyond the expected signed-out 401s, no CSP violations, no horizontal scrolling. It found and led to fixes for a week page that never finished loading, query parameters published as path parameters in the OpenAPI document, and phone reordering rules leaking onto other pages. ECharts, TanStack Table and Superforms from the stack list weren't needed.
+Checks: `pnpm check` (no errors or warnings), `pnpm test` (dot chart, formatting, week boundaries, and `src/lib/docs.test.ts`, which renders the checked-in OpenAPI document and holds the page to no `{@html}`, no `innerHTML`, and a build policy with no script or connect exception), and a Chromium run against the real server with seeded activity at 1440 and 390 px: no console errors beyond the expected signed-out 401s, no CSP violations, no horizontal scrolling. `crates/server/tests/api.rs` asks the running server for `/docs` and reads back the `Content-Security-Policy` it sends. The page was also opened in Chromium against a real `tandem-server` serving the built dashboard from one origin, with a throwaway database: it listed every route in the served document, including the durations, lifetime and evidence-request reads, the search narrowed to the matching cards and said so when nothing matched, and nothing overflowed at 1280 px. Phone width for this page wasn't checked. It found and led to fixes for a week page that never finished loading, query parameters published as path parameters in the OpenAPI document, and phone reordering rules leaking onto other pages. ECharts, TanStack Table and Superforms from the stack list weren't needed.
 
 Gaps: no screen reader or keyboard-only audit yet and no browser tests in CI. Problem loops disappear when the detailed events do, after about a month. A narrow pass (one test file) on one computer doesn't clear the same failure seen on another, because each computer hashes check targets with its own key. A pass of the whole suite does.
 
@@ -138,7 +142,10 @@ Added in December 2026: charts ported from the team's `@fsquare/ui` library to S
 | --- | --- |
 | Hooks | Agent hooks write straight to a private SQLite journal, with no network call. They always exit successfully and print nothing a harness doesn't ask for |
 | Claude Code | Prompts, runs, tool calls with keyed signatures, files the agent changed, permission waits, API failures, reply length, and test, build and lint results |
+| Codex | Prompts, runs, interrupts, tool calls with keyed signatures, permission waits and the approval that ends them, files an `apply_patch` touched, checks that ran, reply length. A finished call has no documented verdict, so it records as unknown |
+| Cursor | Prompts, runs and how they ended, finished tool calls with the start derived from the reported duration, denied and interrupted calls, edited files, checks with a real exit code. No permission waits: those hooks block your work when a hook replies badly, so Tandem registers none |
 | Other sources | The same harnesses, plugins and generic adapter as the Python recorder, for prompts and runs |
+| Harness matrix | Which signals each harness and version can and cannot provide, and what was read to find that out: [harness-matrix.md](harness-matrix.md) |
 | Editors | A loopback server that speaks the existing VS Code extension's protocol, and a WakaTime endpoint that drops paths and branches. Each has its own local key; other Host headers are refused |
 | Setup | Connects the tools found, keeps your JSON keys in order, backs files up, leaves unreadable files alone, and `uninstall` removes only its own entries. `setup --server` also pairs through the browser, in the same command |
 | Idle check | One number, time since your last input, from Wayland, GNOME, X11, Windows or macOS. It marks prompts sent while you were away as software, and lets focus and scrolling in VS Code count only when input is proven recent. Held in memory by the daemon; hooks ask it |
@@ -152,7 +159,7 @@ Checks:
 
 - The command classifier gives the same answer as the Python one on 1,974 command lines.
 - Replays through the real engine: a run counts under `delegated-v2` after you review a file it changed; reviewing an unrelated file counts nothing; three hours at a permission prompt adds no agent runtime; a prompt sent 60 times adds under two minutes of your time.
-- Tests run the real binary in a throwaway home: no prompt, command, reply or path is stored; setup then uninstall leaves a Claude Code settings file byte for byte as it was.
+- Tests run the real binary in a throwaway home: no prompt, command, reply or path is stored; setup then uninstall leaves a Claude Code settings file byte for byte as it was. The same round trip is checked against a Codex `hooks.json` and a Cursor `hooks.json` that already hold someone else's hooks, and against a file with comments in it, which is left alone. Every fixture payload is replayed and the journal searched for its leak canaries, and the hook path is timed against its 50 ms bound.
 - Against the real server and PostgreSQL: pairing, upload and hours work, a second sync sends nothing, and no path or prompt text reaches the database.
 - Idle check: tests cover the rules and, with a stand-in GNOME service, the path from hook to daemon to idle source. On a Hyprland desktop the Wayland version 2 reading connected and counted up; the reset on returning input hasn't been watched there.
 - Release build on a desktop i5-12400F: hooks 3.5 ms at the 95th percentile (target under 50 ms), daemon 9.8 MB resident (target under 50 MB), and no measurable idle CPU over 30 s. Old, low-spec hardware is untested.
@@ -161,7 +168,7 @@ Checks:
 
 - The idle check's Windows, macOS and X11 readings have never run. A script with changing prompts that runs while you use the computer still counts as you.
 - Not yet run against live Claude Code, VS Code or `wakatime-cli`; never run on Windows or macOS. Installers exist, but there is no signed or published release.
-- Tool calls come only from Claude Code, so only its runs can qualify under `delegated-v2`, and a review is linked only through VS Code (PRD 8.2 forbids linking by timing alone). Include this when proposing the policy.
+- Tool calls now come from Claude Code, Codex and Cursor, so a run from any of the three can qualify under `delegated-v2` on the same evidence, and the harness's brand changes nothing about the credit (`crates/engine/tests/harness_parity.rs`). What each of the three does and does not report is [docs/harness-matrix.md](harness-matrix.md). The Codex and Cursor halves were verified only by replaying payloads written from their published schemas, never against the live tools. A review is still linked only through VS Code (PRD 8.2 forbids linking by timing alone). Include this when proposing the policy.
 
 ## Hack Club sign-in: operator setup
 
@@ -284,6 +291,71 @@ Still true, and part of the proposal to put to Hack Club:
 | `cargo build --release -p tandem-recorder` | 12.55 MB. `ldd`: only libc, libm, libgcc and the dynamic loader |
 
 Not run here: macOS and Windows (code, `lsof` parsing and manifests are untested there; the Windows lock is unbuilt); a real browser, with any extension; a Claude Code session through a real permission prompt; a desktop with a real logind session and screen lock; Edge, Brave and Firefox locations on a real machine; Firefox's argument order against a real Firefox.
+
+## Feature records on the device (stream I)
+
+Built, in `crates/daemon`:
+
+- A `features` setting in the journal's own `meta` table, off until it is written, read per report rather than cached,
+  so `tandem features off`, `tandem pause` and `tandem ignore` stop the reading on the next hook call (M54).
+- `tandem features on|off|status`. `on` prints every field a record can hold, the two extractor ids and their rule
+  digests, and what is never in a record, then moves the switch and dates the agreement in the journal; a second `on`
+  says it is already on instead of repeating the disclosure. `status` shows the state, since when, the record schema
+  version and the extractor digests. `tandem status` shows the switch.
+- The Claude Code, Codex and Cursor hook handlers pass the prompt or patch text they already receive to the extractor
+  in process. A `feature.record` event is written with the run, task and project ids the hook already had; no
+  identifier comes out of the text. The text is dropped before anything is logged, journaled or queued (M27).
+- Three diff shapes are read, because three harnesses report an edit differently: Cursor's `edits[].old_string` and
+  `new_string`, Claude Code's `tool_response.structuredPatch`, and Codex's `apply_patch` command. All three are turned
+  into the unified-diff grammar the extractor parses. Reads are capped at 256 KiB and 20,000 lines, and paths the
+  rules guard (key and credential names and suffixes, binaries, anything already excluded) are skipped, not read.
+  An unsupported language is a missing flag, never a negative label.
+- The wait is a bound, not a hope: a hook gives the extractor 25 ms (`TANDEM_FEATURES_BUDGET_MS` is the test seam),
+  then notes `features-late` once per ten minutes and answers the harness as if nothing happened. A worker that
+  outlived its hook is joined by the next one in that process, so a late record is dropped rather than freed under.
+
+Verified:
+
+- `nothing_is_read_for_features_until_the_command_says_so`, `turning_it_on_shows_the_whole_of_a_record_and_dates_the_agreement`,
+  `turning_it_off_stops_it_and_says_so`, `a_second_yes_does_not_repeat_the_disclosure`,
+  `a_hook_never_waits_on_an_extractor_that_is_late`, `text_past_the_cap_is_left_alone`,
+  `a_secrets_file_or_a_binary_is_never_read`, `pausing_stops_the_reading_too`, `an_ignored_folder_is_never_read`
+  (9 in `crates/daemon/tests/features.rs`, real binary, throwaway home, no daemon, no port).
+- `switching_it_on_adds_records_and_writes_no_text` puts a switch-on replay beside the same replay with the switch
+  off: every non-record row is the same, the record's payload id equals its envelope id, no uuid or digest field
+  holds anyone's text, and the canary words are absent from the journal file itself.
+- `a_record_leaves_the_machine_and_its_words_do_not` (M28, M29) reads outbox rows, every byte of the state folder and
+  every body posted to a local capture server, against a report carrying a live-format key, a token, an address, a
+  name, a path, a session id, a ticket and a passphrase. Text is searched for runs of four characters, the whole
+  folder for six, since a short run of letters can be page bytes that only look like words. What was posted also
+  survives `Event::parse` and holds only ids, digests and closed labels.
+- `a_record_is_the_closed_shape_or_nothing` (M30) feeds 21 hostile records through the strict decode in
+  `crates/events` and rejects each: an unknown field, a sentence where a label belongs, a path in a tag list, an
+  id that is not one, a confidence that is not a level, a count past the cap, an eighteenth capability, a repeated
+  label, a label claimed and called missing, a record about another event or another project, a version it does not
+  know, a time past the ceiling.
+- `a_hook_answers_within_its_bound_with_extraction_on` times 120 reports with extraction on against 120 with it off
+  in process: both p95 figures are under the 50 ms bound, on this loaded Linux machine, in a debug build.
+- 102 daemon unit tests, 17 in `crates/events` and 67 in `crates/features` pass, and so do the other daemon suites: 8
+  automatic, 7 of 8 recorder, 7 native, 6 login, on Linux with `cargo test -- --test-threads=1`.
+
+Not verified:
+
+- No live harness. No real Claude Code, Codex or Cursor process was run against this code; the payloads are shaped
+  from the fixtures and the published documents, so a field these tools name differently would simply produce no
+  record, or a `features-skipped`, rather than a wrong one.
+- `tests/recorder.rs::a_hook_asks_the_daemon_how_long_input_has_been_idle` fails here for an environmental reason:
+  this machine already runs an installed recorder holding 127.0.0.1:8765, and the test's `env_clear()` leaves no way
+  to pick another port. Nothing else uses that port.
+- The privacy proof covers one machine and these fixtures. A prompt or patch that the extractor never copies cannot
+  leak from it, but the argument is tested, not proved; SQLite page bytes are searched at six characters, so a
+  shorter run of text retained in a freed page would not be caught.
+- The 25 ms wait was tested with the budget forced to zero, not by making the extractor genuinely slow; the hand-off
+  of a worker that outlives its hook is exercised by that test only, and never under memory pressure or on a
+  machine with fewer cores than this one.
+- Upload was tested against the stand-in server only, so a real server's own decode, rate limits and storage of
+  `feature.record` are unexercised, and nothing about what a dashboard would show with these records is built.
+- Windows and macOS were not built, run or tested here.
 
 ## CI
 

@@ -4,6 +4,64 @@
  */
 
 export interface paths {
+    "/api/compat/wakatime/v1/users/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who the key belongs to. A compat key never reads an email address, and `id` is your Tandem member id. */
+        get: operations["this_user"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compat/wakatime/v1/users/current/all_time_since_today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Everything counted so far, from the first credited moment to the last. The sum is the native routes' own
+         *     `credit` over the published ledger, so a lifetime figure cannot drift from the day figures that add up to it.
+         */
+        get: operations["lifetime_total"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compat/wakatime/v1/users/current/durations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The credited stretches of one UTC day, earliest first. A WakaTime duration names a file; Tandem stores no paths,
+         *     so an entry names its project and the stretch itself, and the fields there is no value for are absent rather than
+         *     filled in. `kind` and `reason` say how each stretch was counted, the same words the native evidence read uses.
+         */
+        get: operations["day_durations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/compat/wakatime/v1/users/current/heartbeats": {
         parameters: {
             query?: never;
@@ -11,7 +69,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * The same day read as a heartbeat list. A WakaTime heartbeat names a file and a line; Tandem keeps neither, so an
+         *     entry names the project and the credited stretch it came from, and a heartbeat that was never credited is absent
+         *     rather than made up. Raw events are not exposed through a compat key: retention can drop them while the credit
+         *     stays, and one key must not answer with two different histories for the same day.
+         */
+        get: operations["day_heartbeats"];
         put?: never;
         post: operations["heartbeat"];
         delete?: never;
@@ -36,6 +100,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/compat/wakatime/v1/users/current/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Projects with counted time in the range, each with its share. */
+        get: operations["project_totals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compat/wakatime/v1/users/current/stats/{category}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What WakaTime's stats page asks for. Only `projects` is answered: Tandem has no file paths, branches or dependency
+         *     lists to group by, and it won't publish a language or editor split here as if it were the same measurement.
+         */
+        get: operations["category_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/compat/wakatime/v1/users/current/statusbar/today": {
         parameters: {
             query?: never;
@@ -45,6 +146,27 @@ export interface paths {
         };
         /** Today's published total (UTC day), in the shape `wakatime-cli --today` reads. */
         get: operations["today"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compat/wakatime/v1/users/current/summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One entry per UTC day, each with that day's projects. `languages`, `editors`, `machines`, `branches` and
+         *     `dependencies` are empty: heartbeats keep no file paths or branches, and an editor or language split lives on the
+         *     native `GET /api/v1/breakdown`, which attributes the same published seconds.
+         */
+        get: operations["day_summaries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -389,6 +511,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/evidence-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The owner's list, newest first: which app asked, about which pin, and what is still waiting. */
+        get: operations["list_evidence_requests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evidence-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The program reads its result: the seed, the sample it drew, and whatever the owner approved. */
+        get: operations["read_evidence_request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evidence-requests/{id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The owner answers a request. An approval covers the listed evidence only, and it runs out. */
+        post: operations["decide_evidence_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/experimental/time": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The owner-only comparison (7.1, M47). Session credentials only: an app token and a device key cannot reach
+         *     it, so no program route can ask for a shadow figure at all.
+         */
+        get: operations["experimental_time"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/export": {
         parameters: {
             query?: never;
@@ -563,6 +756,23 @@ export interface paths {
         get: operations["measurement_evidence"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/measurements/{id}/evidence-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The program asks for targeted evidence on one of its own pins: that project, that range, no wider. */
+        post: operations["create_evidence_request"];
         delete?: never;
         options?: never;
         head?: never;
@@ -815,6 +1025,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["timeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/webhooks/{id}": {
         parameters: {
             query?: never;
@@ -973,6 +1199,20 @@ export interface components {
             redirect_host: string;
             scopes: components["schemas"]["ScopeInfo"][];
         };
+        Coverage: {
+            /** @description The intervals handed over, of both kinds. */
+            intervals_sampled: number;
+            intervals_total: number;
+            random: number;
+            risk: number;
+            /** Format: int64 */
+            seconds_sampled: number;
+            /**
+             * Format: int64
+             * @description The pinned range's own figure, in seconds.
+             */
+            seconds_total: number;
+        };
         Day: {
             /** @description UTC date. */
             date: string;
@@ -982,13 +1222,31 @@ export interface components {
             inferred_seconds: number;
             /** Format: uuid */
             project_id: string;
+            /**
+             * Format: int64
+             * @description The day before it is floored. A day is one clip of the ledger, not a second rounding decision.
+             */
+            total_milliseconds: number;
             /** Format: int64 */
             total_seconds: number;
         };
         Days: {
+            /** @description When the revision these days were read from was computed. */
+            as_of: string;
             days: components["schemas"]["Day"][];
+            metric_definition: string;
+            policy_digest: string;
             policy_id: string;
+            /** @description New activity is waiting to be processed. */
+            provisional: boolean;
             revision: string;
+            /** @description The worst status among the projects the days cover. Coverage, never a verdict about a person. */
+            status: string;
+            /**
+             * Format: int64
+             * @description Exact total across the window before flooring; add these instead of summing the floored days.
+             */
+            total_milliseconds: number;
         };
         Decision: {
             /** Format: uuid */
@@ -1026,6 +1284,12 @@ export interface components {
             /** Format: int32 */
             last_status?: number | null;
         };
+        /** @description The evidence that needs the owner's approval. Each part is present only when it was asked for and approved. */
+        Details: {
+            devices?: components["schemas"]["DeviceActivity"][] | null;
+            findings?: components["schemas"]["FindingView"][] | null;
+            intervals?: components["schemas"]["Interval"][] | null;
+        };
         Device: {
             /** Format: date-time */
             created_at: string;
@@ -1035,6 +1299,14 @@ export interface components {
             /** Format: date-time */
             last_seen_at?: string | null;
             platform: string;
+        };
+        DeviceActivity: {
+            /** Format: uuid */
+            device_id: string;
+            /** Format: int64 */
+            events: number;
+            /** @description Which sources reported from it. Never what they reported. */
+            sources: string[];
         };
         DeviceHealth: {
             /** Format: uuid */
@@ -1055,6 +1327,8 @@ export interface components {
             parts: components["schemas"]["Part"][];
         };
         Entry: {
+            /** @description The name to show: the member's Slack or Hack Club name, or the handle when there is none. */
+            display_name: string;
             handle: string;
             /** @description True when the member made their public profile public, so the handle can link to it. */
             public: boolean;
@@ -1069,12 +1343,19 @@ export interface components {
             status: components["schemas"]["Outcome"];
         };
         Evidence: {
+            /** @description When the revision itself was computed. The evidence may be read later, but the numbers refer to this moment. */
+            as_of: string;
             /** @description Where the credited seconds in the window came from. */
             credit: components["schemas"]["ReasonCount"][];
             /** @description When the revision this evidence was read from was computed, from its stored cutoff. */
             evaluated_at: string;
             from: string;
+            /** @description Which definition produced these seconds, so an evidence view cannot be read as a different metric. */
+            metric_definition: string;
+            policy_digest: string;
             policy_id: string;
+            /** @description New activity is waiting to be processed. */
+            provisional: boolean;
             /** @description At most three, the most important first. */
             reasons: components["schemas"]["ReasonCount"][];
             /** @description The frozen revision this evidence was read from, unchanged by later retention. */
@@ -1087,6 +1368,80 @@ export interface components {
             sources: string[];
             status: string;
             to: string;
+            /**
+             * Format: int64
+             * @description Every credited millisecond in the window, before any reason was floored on its own.
+             */
+            total_milliseconds: number;
+        };
+        EvidenceDecision: {
+            /**
+             * Format: int64
+             * @description How long an approval lasts, 1 to 30 days. Defaults to 7. A denial ignores it.
+             */
+            days?: number | null;
+            /** @description `approve` or `deny`. */
+            decision: string;
+        };
+        EvidenceRequest: {
+            /** @description The app's name. Only the owner's list and the owner's decision reply carry it. */
+            app_name?: string | null;
+            /** @description Until when the extra evidence may be read. */
+            approved_until?: string | null;
+            coverage?: null | components["schemas"]["Coverage"];
+            created_at: string;
+            decided_at?: string | null;
+            decision?: string | null;
+            details?: null | components["schemas"]["Details"];
+            evidence?: null | components["schemas"]["Evidence"];
+            /** @description What still needs approval. Empty means the request was answered as it arrived. */
+            extra: string[];
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            measurement_id: string;
+            note: string;
+            /** Format: uuid */
+            project_id: string;
+            purpose: string;
+            request_key: string;
+            sample?: components["schemas"]["Sampled"][] | null;
+            /** @description hex of the seed. Revealed with the result, and it hashes to `seed_commitment`. */
+            seed?: string | null;
+            /** @description hex sha256(seed), published at request time. The seed itself comes with the result. */
+            seed_commitment: string;
+            /** @description `ready`, `awaiting_owner`, `denied` or `expired`. */
+            status: string;
+            summary: components["schemas"]["Summary"];
+        };
+        EvidenceRequestPage: {
+            /** Format: uuid */
+            next?: string | null;
+            requests: components["schemas"]["EvidenceRequest"][];
+        };
+        /** @description The same window read under the published policy and under the owner-only shadow policy. */
+        Experimental: {
+            from: string;
+            /** @description Always `experimental`. The shadow figure is not the official metric, and no program pays from it (7.1). */
+            label: string;
+            learned?: null | components["schemas"]["ShadowFigure"];
+            notice: string;
+            official: boolean;
+            /** Format: uuid */
+            project_id?: string | null;
+            /** @description The figure `GET /api/v1/time` gives, from the same code path. */
+            strict: components["schemas"]["TimeResult"];
+            to: string;
+            usable_for_programs: boolean;
+        };
+        FindingView: {
+            /** Format: int32 */
+            count: number;
+            end?: string | null;
+            explanation: string;
+            reason: string;
+            /** @description RFC 3339, when the finding covers a stretch of time. */
+            start?: string | null;
         };
         Gap: {
             at: string;
@@ -1121,6 +1476,20 @@ export interface components {
         };
         /** @enum {string} */
         Independence: "unknown";
+        /** @description One credited stretch of one revision, clipped to the range it was read with. */
+        Interval: {
+            /** @description RFC 3339, excluded. */
+            end: string;
+            /** @description direct or inferred. */
+            kind: string;
+            /** Format: uuid */
+            project_id: string;
+            reason: string;
+            /** Format: int64 */
+            seconds: number;
+            /** @description RFC 3339, included. */
+            start: string;
+        };
         Join: {
             joined: boolean;
         };
@@ -1147,6 +1516,8 @@ export interface components {
             code: string;
         };
         Me: {
+            /** @description The name to show: the member's Slack or Hack Club name, or the handle when there is none. */
+            display_name: string;
             hackclub?: null | components["schemas"]["Link"];
             handle: string;
             /** Format: uuid */
@@ -1189,6 +1560,20 @@ export interface components {
             confidential?: boolean;
             name: string;
             redirect_uris: string[];
+        };
+        NewEvidenceRequest: {
+            /**
+             * @description What is asked for beyond the summary and the representative sample: `intervals`, `devices` or `findings`.
+             *     Each needs the owner's approval. A request that asks for none is answered as it arrives.
+             */
+            extra?: string[];
+            /** @description Why the program is asking: `verification`, `dispute` or `audit`. */
+            purpose: string;
+            /**
+             * @description The program's own key, 1 to 200 characters. The same key for the same app and pin gives back the request
+             *     that was made first instead of making a second one.
+             */
+            request_key: string;
         };
         NewProject: {
             name: string;
@@ -1345,6 +1730,8 @@ export interface components {
             total_seconds: number;
         };
         PublicProfile: {
+            /** @description The name to show: the member's Slack or Hack Club name, or the handle when there is none. */
+            display_name: string;
             handle: string;
             projects: string[];
             /**
@@ -1357,8 +1744,8 @@ export interface components {
         RanBy: "you" | "agent" | "unclear";
         Read: {
             /**
-             * @description What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read, analytics.read,
-             *     measurement.create or measurement.read.
+             * @description What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read,
+             *     evidence.request, analytics.read, measurement.create or measurement.read.
              */
             action: string;
             /** @description The app's name when it read. Kept after its access is revoked or the app is deleted. Null for older reads. */
@@ -1374,6 +1761,12 @@ export interface components {
         ReasonCount: {
             code: string;
             explanation: string;
+            /**
+             * Format: int64
+             * @description The same amount before it is floored. Each reason is floored on its own, so adding these, unlike adding
+             *     `seconds`, gives back `total_milliseconds`.
+             */
+            milliseconds: number;
             /** Format: int64 */
             seconds: number;
         };
@@ -1395,6 +1788,21 @@ export interface components {
             device_id: string;
             /** @description Shown once. It can only send events and create projects. */
             token: string;
+        };
+        /** @description One release's five digests, so a reader can tell which frozen decision produced a number. */
+        Release: {
+            calibration_digest: string;
+            engine_digest: string;
+            fallback_reason?: string | null;
+            feature_digest: string;
+            /**
+             * @description True when a trained, approved model release decided. False for every revision written today: the only
+             *     release that exists is the fallback, so this figure is the baseline's, not a learned one (M42).
+             */
+            learned_model: boolean;
+            model_digest: string;
+            policy_digest: string;
+            release_digest: string;
         };
         RepoLink: {
             repo_url: string;
@@ -1422,6 +1830,13 @@ export interface components {
             prompts: number;
             result: components["schemas"]["CheckOutcome"];
         };
+        /** @description One sampled interval, and why it is in the sample. */
+        Sampled: components["schemas"]["Interval"] & {
+            /** @description What the reason code means, in one sentence. */
+            explanation: string;
+            /** @description `random`, drawn by the seed, or `risk`, picked for what it looks like. */
+            selection: string;
+        };
         ScopeInfo: {
             description: string;
             scope: string;
@@ -1438,6 +1853,59 @@ export interface components {
              *     lock state couldn't be read).
              */
             state: string;
+        };
+        Segment: {
+            /** Format: int64 */
+            end_ms: number;
+            kind: components["schemas"]["SegmentKind"];
+            /** Format: uuid */
+            project_id: string;
+            /** Format: int64 */
+            start_ms: number;
+        };
+        /** @enum {string} */
+        SegmentKind: "you" | "with_agent" | "agent_alone";
+        /** @description The shadow figure, in its own fields so a reader cannot mistake it for the published one. */
+        ShadowFigure: {
+            as_of: string;
+            /**
+             * Format: int64
+             * @description Credited mass over owned mass for this window, in parts per million.
+             */
+            credited_ppm: number;
+            /** Format: int64 */
+            delegated_milliseconds: number;
+            /**
+             * Format: int64
+             * @description Credit exists before this instant only as carried-forward stretches: retention removed the detail.
+             */
+            frozen_before_ms: number;
+            /**
+             * Format: int64
+             * @description Coarse confidence in the evidence graph the pass clustered, per mille. Null when no graph was stored.
+             */
+            graph_confidence_pm?: number | null;
+            /** Format: int64 */
+            human_milliseconds: number;
+            /**
+             * @description `experimental_learned_human_time_estimate`. Never `human_directed_development_time_estimate`, which 7.1
+             *     reserves for a delegation policy an organizer approved, and never the published definition's name (M69).
+             */
+            metric_definition: string;
+            /**
+             * Format: int64
+             * @description The owned mass the credit was taken from, which is the denominator of coverage.
+             */
+            owned_milliseconds: number;
+            policy_id: string;
+            release: components["schemas"]["Release"];
+            revision: string;
+            /** @description supported, limited, conflicting or unavailable. Coverage of the input, never a verdict about a person. */
+            status: string;
+            /** Format: int64 */
+            total_milliseconds: number;
+            /** Format: int64 */
+            total_seconds: number;
         };
         Source: {
             last_at: string;
@@ -1480,6 +1948,20 @@ export interface components {
             /** Format: int64 */
             seconds: number;
         };
+        /** @description The default answer: one number and its status, exactly as pinned. */
+        Summary: {
+            as_of: string;
+            from: string;
+            policy_id: string;
+            revision: string;
+            /** @description `supported`, `limited`, `inconsistent` or `unavailable`. */
+            status: string;
+            /** @description A newer revision of the ledger exists. The pinned figure never changes. */
+            superseded: boolean;
+            to: string;
+            /** Format: int64 */
+            total_seconds?: number | null;
+        };
         TimeResult: {
             as_of: string;
             estimator_version?: string | null;
@@ -1501,9 +1983,21 @@ export interface components {
             to: string;
             /**
              * Format: int64
+             * @description The same figure before it is floored, in milliseconds. Seconds are a display value: two halves of a
+             *     range can each round down and sum to one second less than the whole, and milliseconds cannot. Add these.
+             */
+            total_milliseconds: number;
+            /**
+             * Format: int64
              * @description Null when there are no usable records. Zero is a real zero.
              */
             total_seconds?: number | null;
+        };
+        Timeline: {
+            provisional: boolean;
+            revision: string;
+            /** @description Oldest first. Counted segments never overlap; agent-alone segments of different projects can. */
+            segments: components["schemas"]["Segment"][];
         };
         TokenRequest: {
             /** Format: uuid */
@@ -1533,6 +2027,92 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    this_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    lifetime_total: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    day_durations: {
+        parameters: {
+            query?: {
+                /** @description UTC date such as `2026-12-06`. Defaults to today. */
+                date?: string;
+                /** @description Only this project. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    day_heartbeats: {
+        parameters: {
+            query?: {
+                /** @description UTC date such as `2026-12-06`. Defaults to today. */
+                date?: string;
+                /** @description Only this project. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     heartbeat: {
         parameters: {
             query?: never;
@@ -1575,9 +2155,90 @@ export interface operations {
             };
         };
     };
+    project_totals: {
+        parameters: {
+            query?: {
+                /** @description UTC date such as `2026-12-01`, included. Defaults to seven days before `end`. */
+                start?: string;
+                /** @description UTC date such as `2026-12-06`, included. Defaults to today. */
+                end?: string;
+                /** @description Only this project. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    category_stats: {
+        parameters: {
+            query?: {
+                /** @description UTC date such as `2026-12-01`, included. Defaults to seven days before `end`. */
+                start?: string;
+                /** @description UTC date such as `2026-12-06`, included. Defaults to today. */
+                end?: string;
+                /** @description Only this project. */
+                project?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Only `projects`. */
+                category: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     today: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    day_summaries: {
+        parameters: {
+            query?: {
+                /** @description UTC date such as `2026-12-01`, included. Defaults to seven days before `to`. */
+                from?: string;
+                /** @description UTC date such as `2026-12-06`, included. Defaults to today. */
+                to?: string;
+                /** @description Only this project's days. */
+                project?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2120,6 +2781,123 @@ export interface operations {
             };
         };
     };
+    list_evidence_requests: {
+        parameters: {
+            query?: {
+                /** @description The `next` of the previous page. Leave out for the newest requests. */
+                before?: string;
+                /** @description 1 to 100. Defaults to 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRequestPage"];
+                };
+            };
+        };
+    };
+    read_evidence_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRequest"];
+                };
+            };
+            /** @description The app wasn't given the evidence scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not your request, its pin expired, or its grant was revoked. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decide_evidence_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvidenceDecision"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRequest"];
+                };
+            };
+            /** @description Not one of your requests. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    experimental_time: {
+        parameters: {
+            query: {
+                /** @description RFC 3339, included. */
+                from: string;
+                /** @description RFC 3339, excluded. */
+                to: string;
+                /** @description Restrict both figures to one project. The member's own, or the answer is not found. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Experimental"];
+                };
+            };
+        };
+    };
     export: {
         parameters: {
             query?: never;
@@ -2398,6 +3176,52 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Evidence"];
                 };
+            };
+        };
+    };
+    create_evidence_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewEvidenceRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRequest"];
+                };
+            };
+            /** @description The app wasn't given the evidence scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No pin of yours, or it is gone. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description That key was used for a different request, or too many are open. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2830,6 +3654,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TimeResult"];
+                };
+            };
+        };
+    };
+    timeline: {
+        parameters: {
+            query: {
+                /**
+                 * @description Instants in milliseconds, ascending, one more than the number of days: your local midnights, so each day is
+                 *     your own day, including 23 and 25 hour ones.
+                 */
+                edges: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Timeline"];
                 };
             };
         };

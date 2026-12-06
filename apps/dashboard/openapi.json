@@ -9,7 +9,149 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/compat/wakatime/v1/users/current": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "Who the key belongs to. A compat key never reads an email address, and `id` is your Tandem member id.",
+        "operationId": "this_user",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
+    "/api/compat/wakatime/v1/users/current/all_time_since_today": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "Everything counted so far, from the first credited moment to the last. The sum is the native routes' own\n`credit` over the published ledger, so a lifetime figure cannot drift from the day figures that add up to it.",
+        "operationId": "lifetime_total",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
+    "/api/compat/wakatime/v1/users/current/durations": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "The credited stretches of one UTC day, earliest first. A WakaTime duration names a file; Tandem stores no paths,\nso an entry names its project and the stretch itself, and the fields there is no value for are absent rather than\nfilled in. `kind` and `reason` say how each stretch was counted, the same words the native evidence read uses.",
+        "operationId": "day_durations",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "description": "UTC date such as `2026-12-06`. Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
     "/api/compat/wakatime/v1/users/current/heartbeats": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "The same day read as a heartbeat list. A WakaTime heartbeat names a file and a line; Tandem keeps neither, so an\nentry names the project and the credited stretch it came from, and a heartbeat that was never credited is absent\nrather than made up. Raw events are not exposed through a compat key: retention can drop them while the credit\nstays, and one key must not answer with two different histories for the same day.",
+        "operationId": "day_heartbeats",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "description": "UTC date such as `2026-12-06`. Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "compat"
@@ -68,6 +210,125 @@
         ]
       }
     },
+    "/api/compat/wakatime/v1/users/current/projects": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "Projects with counted time in the range, each with its share.",
+        "operationId": "project_totals",
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "description": "UTC date such as `2026-12-01`, included. Defaults to seven days before `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "UTC date such as `2026-12-06`, included. Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
+    "/api/compat/wakatime/v1/users/current/stats/{category}": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "What WakaTime's stats page asks for. Only `projects` is answered: Tandem has no file paths, branches or dependency\nlists to group by, and it won't publish a language or editor split here as if it were the same measurement.",
+        "operationId": "category_stats",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "path",
+            "description": "Only `projects`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "UTC date such as `2026-12-01`, included. Defaults to seven days before `end`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "UTC date such as `2026-12-06`, included. Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
     "/api/compat/wakatime/v1/users/current/statusbar/today": {
       "get": {
         "tags": [
@@ -75,6 +336,61 @@
         ],
         "summary": "Today's published total (UTC day), in the shape `wakatime-cli --today` reads.",
         "operationId": "today",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
+    "/api/compat/wakatime/v1/users/current/summaries": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "One entry per UTC day, each with that day's projects. `languages`, `editors`, `machines`, `branches` and\n`dependencies` are empty: heartbeats keep no file paths or branches, and an editor or language split lives on the\nnative `GET /api/v1/breakdown`, which attributes the same published seconds.",
+        "operationId": "day_summaries",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "UTC date such as `2026-12-01`, included. Defaults to seven days before `to`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "UTC date such as `2026-12-06`, included. Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project's days.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -857,6 +1173,207 @@
         ]
       }
     },
+    "/api/v1/evidence-requests": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The owner's list, newest first: which app asked, about which pin, and what is still waiting.",
+        "operationId": "list_evidence_requests",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the previous page. Leave out for the newest requests.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceRequestPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/evidence-requests/{id}": {
+      "get": {
+        "tags": [
+          "evidence"
+        ],
+        "summary": "The program reads its result: the seed, the sample it drew, and whatever the owner approved.",
+        "operationId": "read_evidence_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app wasn't given the evidence scope."
+          },
+          "404": {
+            "description": "Not your request, its pin expired, or its grant was revoked."
+          }
+        },
+        "security": [
+          {
+            "oauth": [
+              "evidence:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/evidence-requests/{id}/decision": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The owner answers a request. An approval covers the listed evidence only, and it runs out.",
+        "operationId": "decide_evidence_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not one of your requests."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/experimental/time": {
+      "get": {
+        "tags": [
+          "hours"
+        ],
+        "summary": "The owner-only comparison (7.1, M47). Session credentials only: an app token and a device key cannot reach\nit, so no program route can ask for a shadow figure at all.",
+        "operationId": "experimental_time",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "RFC 3339, included.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "RFC 3339, excluded.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Restrict both figures to one project. The member's own, or the answer is not found.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Experimental"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/export": {
       "get": {
         "tags": [
@@ -1282,6 +1799,64 @@
           {
             "session": []
           },
+          {
+            "oauth": [
+              "evidence:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/measurements/{id}/evidence-requests": {
+      "post": {
+        "tags": [
+          "evidence"
+        ],
+        "summary": "The program asks for targeted evidence on one of its own pins: that project, that range, no wider.",
+        "operationId": "create_evidence_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewEvidenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app wasn't given the evidence scope."
+          },
+          "404": {
+            "description": "No pin of yours, or it is gone."
+          },
+          "409": {
+            "description": "That key was used for a different request, or too many are open."
+          }
+        },
+        "security": [
           {
             "oauth": [
               "evidence:read"
@@ -2569,12 +3144,52 @@
           }
         }
       },
+      "Coverage": {
+        "type": "object",
+        "required": [
+          "intervals_total",
+          "intervals_sampled",
+          "random",
+          "risk",
+          "seconds_total",
+          "seconds_sampled"
+        ],
+        "properties": {
+          "intervals_sampled": {
+            "type": "integer",
+            "description": "The intervals handed over, of both kinds.",
+            "minimum": 0
+          },
+          "intervals_total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "random": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "risk": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seconds_sampled": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "seconds_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The pinned range's own figure, in seconds."
+          }
+        }
+      },
       "Day": {
         "type": "object",
         "required": [
           "date",
           "project_id",
           "total_seconds",
+          "total_milliseconds",
           "direct_seconds",
           "inferred_seconds"
         ],
@@ -2595,6 +3210,11 @@
             "type": "string",
             "format": "uuid"
           },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The day before it is floored. A day is one clip of the ledger, not a second rounding decision."
+          },
           "total_seconds": {
             "type": "integer",
             "format": "int64"
@@ -2605,21 +3225,50 @@
         "type": "object",
         "required": [
           "policy_id",
+          "policy_digest",
+          "metric_definition",
           "revision",
+          "status",
+          "provisional",
+          "as_of",
+          "total_milliseconds",
           "days"
         ],
         "properties": {
+          "as_of": {
+            "type": "string",
+            "description": "When the revision these days were read from was computed."
+          },
           "days": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Day"
             }
           },
+          "metric_definition": {
+            "type": "string"
+          },
+          "policy_digest": {
+            "type": "string"
+          },
           "policy_id": {
             "type": "string"
           },
+          "provisional": {
+            "type": "boolean",
+            "description": "New activity is waiting to be processed."
+          },
           "revision": {
             "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "The worst status among the projects the days cover. Coverage, never a verdict about a person."
+          },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Exact total across the window before flooring; add these instead of summing the floored days."
           }
         }
       },
@@ -2747,6 +3396,39 @@
           }
         }
       },
+      "Details": {
+        "type": "object",
+        "description": "The evidence that needs the owner's approval. Each part is present only when it was asked for and approved.",
+        "properties": {
+          "devices": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/DeviceActivity"
+            }
+          },
+          "findings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/FindingView"
+            }
+          },
+          "intervals": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Interval"
+            }
+          }
+        }
+      },
       "Device": {
         "type": "object",
         "required": [
@@ -2776,6 +3458,31 @@
           },
           "platform": {
             "type": "string"
+          }
+        }
+      },
+      "DeviceActivity": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "sources",
+          "events"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "events": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Which sources reported from it. Never what they reported."
           }
         }
       },
@@ -2898,6 +3605,10 @@
         "type": "object",
         "required": [
           "status",
+          "metric_definition",
+          "total_milliseconds",
+          "policy_digest",
+          "provisional",
           "reasons",
           "credit",
           "sources",
@@ -2906,9 +3617,14 @@
           "policy_id",
           "from",
           "to",
-          "evaluated_at"
+          "evaluated_at",
+          "as_of"
         ],
         "properties": {
+          "as_of": {
+            "type": "string",
+            "description": "When the revision itself was computed. The evidence may be read later, but the numbers refer to this moment."
+          },
           "credit": {
             "type": "array",
             "items": {
@@ -2923,8 +3639,19 @@
           "from": {
             "type": "string"
           },
+          "metric_definition": {
+            "type": "string",
+            "description": "Which definition produced these seconds, so an evidence view cannot be read as a different metric."
+          },
+          "policy_digest": {
+            "type": "string"
+          },
           "policy_id": {
             "type": "string"
+          },
+          "provisional": {
+            "type": "boolean",
+            "description": "New activity is waiting to be processed."
           },
           "reasons": {
             "type": "array",
@@ -2952,6 +3679,276 @@
           },
           "to": {
             "type": "string"
+          },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Every credited millisecond in the window, before any reason was floored on its own."
+          }
+        }
+      },
+      "EvidenceDecision": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long an approval lasts, 1 to 30 days. Defaults to 7. A denial ignores it."
+          },
+          "decision": {
+            "type": "string",
+            "description": "`approve` or `deny`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "EvidenceRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "measurement_id",
+          "project_id",
+          "request_key",
+          "purpose",
+          "extra",
+          "status",
+          "created_at",
+          "seed_commitment",
+          "summary",
+          "note"
+        ],
+        "properties": {
+          "app_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app's name. Only the owner's list and the owner's decision reply carry it."
+          },
+          "approved_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when the extra evidence may be read."
+          },
+          "coverage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Coverage"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "details": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Details"
+              }
+            ]
+          },
+          "evidence": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Evidence",
+                "description": "The pinned revision's evidence summary, in the shape `GET /api/v1/measurements/{id}/evidence` returns."
+              }
+            ]
+          },
+          "extra": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What still needs approval. Empty means the request was answered as it arrived."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "measurement_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "request_key": {
+            "type": "string"
+          },
+          "sample": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Sampled"
+            }
+          },
+          "seed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "hex of the seed. Revealed with the result, and it hashes to `seed_commitment`."
+          },
+          "seed_commitment": {
+            "type": "string",
+            "description": "hex sha256(seed), published at request time. The seed itself comes with the result."
+          },
+          "status": {
+            "type": "string",
+            "description": "`ready`, `awaiting_owner`, `denied` or `expired`."
+          },
+          "summary": {
+            "$ref": "#/components/schemas/Summary"
+          }
+        }
+      },
+      "EvidenceRequestPage": {
+        "type": "object",
+        "required": [
+          "requests"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRequest"
+            }
+          }
+        }
+      },
+      "Experimental": {
+        "type": "object",
+        "description": "The same window read under the published policy and under the owner-only shadow policy.",
+        "required": [
+          "label",
+          "official",
+          "usable_for_programs",
+          "notice",
+          "from",
+          "to",
+          "strict"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "Always `experimental`. The shadow figure is not the official metric, and no program pays from it (7.1)."
+          },
+          "learned": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ShadowFigure",
+                "description": "Null when this member has no shadow revision yet, which is the case until a reconcile pass has run."
+              }
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "official": {
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "strict": {
+            "$ref": "#/components/schemas/TimeResult",
+            "description": "The figure `GET /api/v1/time` gives, from the same code path."
+          },
+          "to": {
+            "type": "string"
+          },
+          "usable_for_programs": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FindingView": {
+        "type": "object",
+        "required": [
+          "reason",
+          "explanation",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "end": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, when the finding covers a stretch of time."
           }
         }
       },
@@ -3068,6 +4065,43 @@
         "enum": [
           "unknown"
         ]
+      },
+      "Interval": {
+        "type": "object",
+        "description": "One credited stretch of one revision, clipped to the range it was read with.",
+        "required": [
+          "project_id",
+          "start",
+          "end",
+          "kind",
+          "reason",
+          "seconds"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "description": "RFC 3339, excluded."
+          },
+          "kind": {
+            "type": "string",
+            "description": "direct or inferred."
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "start": {
+            "type": "string",
+            "description": "RFC 3339, included."
+          }
+        }
       },
       "Join": {
         "type": "object",
@@ -3319,6 +4353,31 @@
             "items": {
               "type": "string"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewEvidenceRequest": {
+        "type": "object",
+        "required": [
+          "request_key",
+          "purpose"
+        ],
+        "properties": {
+          "extra": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What is asked for beyond the summary and the representative sample: `intervals`, `devices` or `findings`.\nEach needs the owner's approval. A request that asks for none is answered as it arrives."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "Why the program is asking: `verification`, `dispute` or `audit`."
+          },
+          "request_key": {
+            "type": "string",
+            "description": "The program's own key, 1 to 200 characters. The same key for the same app and pin gives back the request\nthat was made first instead of making a second one."
           }
         },
         "additionalProperties": false
@@ -3803,7 +4862,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read, analytics.read,\nmeasurement.create or measurement.read."
+            "description": "What was read: profile.read, projects.read, project.read, time.read, days.read, evidence.read,\nevidence.request, analytics.read, measurement.create or measurement.read."
           },
           "app_name": {
             "type": [
@@ -3840,7 +4899,8 @@
         "required": [
           "code",
           "explanation",
-          "seconds"
+          "seconds",
+          "milliseconds"
         ],
         "properties": {
           "code": {
@@ -3848,6 +4908,11 @@
           },
           "explanation": {
             "type": "string"
+          },
+          "milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The same amount before it is floored. Each reason is floored on its own, so adding these, unlike adding\n`seconds`, gives back `total_milliseconds`."
           },
           "seconds": {
             "type": "integer",
@@ -3904,6 +4969,49 @@
           "token": {
             "type": "string",
             "description": "Shown once. It can only send events and create projects."
+          }
+        }
+      },
+      "Release": {
+        "type": "object",
+        "description": "One release's five digests, so a reader can tell which frozen decision produced a number.",
+        "required": [
+          "release_digest",
+          "engine_digest",
+          "feature_digest",
+          "model_digest",
+          "calibration_digest",
+          "policy_digest",
+          "learned_model"
+        ],
+        "properties": {
+          "calibration_digest": {
+            "type": "string"
+          },
+          "engine_digest": {
+            "type": "string"
+          },
+          "fallback_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "feature_digest": {
+            "type": "string"
+          },
+          "learned_model": {
+            "type": "boolean",
+            "description": "True when a trained, approved model release decided. False for every revision written today: the only\nrelease that exists is the fallback, so this figure is the baseline's, not a learned one (M42)."
+          },
+          "model_digest": {
+            "type": "string"
+          },
+          "policy_digest": {
+            "type": "string"
+          },
+          "release_digest": {
+            "type": "string"
           }
         }
       },
@@ -3973,6 +5081,31 @@
             "$ref": "#/components/schemas/CheckOutcome"
           }
         }
+      },
+      "Sampled": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Interval"
+          },
+          {
+            "type": "object",
+            "required": [
+              "selection",
+              "explanation"
+            ],
+            "properties": {
+              "explanation": {
+                "type": "string",
+                "description": "What the reason code means, in one sentence."
+              },
+              "selection": {
+                "type": "string",
+                "description": "`random`, drawn by the seed, or `risk`, picked for what it looks like."
+              }
+            }
+          }
+        ],
+        "description": "One sampled interval, and why it is in the sample."
       },
       "ScopeInfo": {
         "type": "object",
@@ -4046,6 +5179,86 @@
           "with_agent",
           "agent_alone"
         ]
+      },
+      "ShadowFigure": {
+        "type": "object",
+        "description": "The shadow figure, in its own fields so a reader cannot mistake it for the published one.",
+        "required": [
+          "policy_id",
+          "metric_definition",
+          "revision",
+          "status",
+          "as_of",
+          "total_milliseconds",
+          "total_seconds",
+          "human_milliseconds",
+          "delegated_milliseconds",
+          "owned_milliseconds",
+          "credited_ppm",
+          "frozen_before_ms",
+          "release"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "credited_ppm": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Credited mass over owned mass for this window, in parts per million."
+          },
+          "delegated_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "frozen_before_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Credit exists before this instant only as carried-forward stretches: retention removed the detail."
+          },
+          "graph_confidence_pm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Coarse confidence in the evidence graph the pass clustered, per mille. Null when no graph was stored."
+          },
+          "human_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "metric_definition": {
+            "type": "string",
+            "description": "`experimental_learned_human_time_estimate`. Never `human_directed_development_time_estimate`, which 7.1\nreserves for a delegation policy an organizer approved, and never the published definition's name (M69)."
+          },
+          "owned_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The owned mass the credit was taken from, which is the denominator of coverage."
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "release": {
+            "$ref": "#/components/schemas/Release"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "supported, limited, conflicting or unavailable. Coverage of the input, never a verdict about a person."
+          },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_seconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "Source": {
         "type": "object",
@@ -4175,11 +5388,57 @@
           }
         }
       },
+      "Summary": {
+        "type": "object",
+        "description": "The default answer: one number and its status, exactly as pinned.",
+        "required": [
+          "status",
+          "revision",
+          "policy_id",
+          "from",
+          "to",
+          "as_of",
+          "superseded"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`supported`, `limited`, `inconsistent` or `unavailable`."
+          },
+          "superseded": {
+            "type": "boolean",
+            "description": "A newer revision of the ledger exists. The pinned figure never changes."
+          },
+          "to": {
+            "type": "string"
+          },
+          "total_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "TimeResult": {
         "type": "object",
         "required": [
           "from",
           "to",
+          "total_milliseconds",
           "metric_definition",
           "policy_id",
           "policy_digest",
@@ -4244,6 +5503,11 @@
           },
           "to": {
             "type": "string"
+          },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The same figure before it is floored, in milliseconds. Seconds are a display value: two halves of a\nrange can each round down and sum to one second less than the whole, and milliseconds cannot. Add these."
           },
           "total_seconds": {
             "type": [

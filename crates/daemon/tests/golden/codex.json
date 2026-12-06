@@ -1,0 +1,301 @@
+[
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903200000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903260000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903320000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903380000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903440000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903500000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903560000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903620000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903680000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903740000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "human.prompt.submit",
+      "occurred_at_ms": 1795903800000,
+      "payload": {
+        "turn_id": "#"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "codex",
+      "source_version": "0.1.0"
+    },
+    "type": "human.prompt.submit"
+  },
+  {
+    "body": {
+      "actor": "agent",
+      "actor_basis": "native_agent_event",
+      "boot_id": "#",
+      "device_id": "#",
+      "event_id": "#",
+      "event_type": "agent.run.start",
+      "occurred_at_ms": 1795903800000,
+      "payload": {
+        "harness": "codex",
+        "model": "gpt-5.3-codex"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "root_task_id": "t#",
+      "run_id": "r#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "codex",
+      "source_version": "0.1.0"
+    },
+    "type": "agent.run.start"
+  },
+  {
+    "body": {
+      "actor": "human",
+      "actor_basis": "observed_interaction",
+      "boot_id": "#",
+      "device_id": "#",
+      "duration_ms": 1000,
+      "event_id": "#",
+      "event_type": "human.activity.span",
+      "occurred_at_ms": 1795903800000,
+      "payload": {
+        "activity": "navigate",
+        "surface": "editor"
+      },
+      "project_basis": "local_root",
+      "project_id": "#",
+      "schema_version": 1,
+      "sequence": 0,
+      "source_id": "vscode",
+      "source_version": "0.1.0"
+    },
+    "type": "human.activity.span"
+  }
+]

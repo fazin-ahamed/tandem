@@ -5,8 +5,9 @@ use crate::AppState;
 use crate::retention::{self, Row as SpanRow};
 use crate::webhooks;
 use sqlx::{Postgres, Row, Transaction};
+use std::collections::BTreeMap;
 use std::time::Duration;
-use tandem_engine::{Kind, Ledger, Policy, compute};
+use tandem_engine::{DAY_MS, Kind, Ledger, Policy, compute};
 use tandem_events::Event;
 use uuid::Uuid;
 
@@ -137,7 +138,49 @@ pub async fn recompute(
         let published = ledger.policy_id == state.config.policy.id;
         publish(tx, user, &ledger, boundary, published, &inputs).await?;
     }
+    shadow_pass(state, tx, user, &events, cutoff, boundary, &inputs).await;
     Ok(())
+}
+
+/// The owner-only weighted ledger, after the published ones and inside a savepoint.
+///
+/// A rejected row aborts a PostgreSQL transaction, so without the savepoint a shadow failure would take the
+/// published revision with it. Instead the shadow's own writes are undone and the published work stands, which is
+/// what "shadow fails open" has to mean here (13.3, acceptance M22). Nothing published reads shadow tables, so a
+/// pass that never succeeds changes no figure anyone else can see (M47).
+async fn shadow_pass(
+    state: &AppState,
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    events: &[Event],
+    cutoff: i64,
+    boundary: i64,
+    inputs: &str,
+) {
+    if sqlx::query("SAVEPOINT shadow_ledger")
+        .execute(&mut **tx)
+        .await
+        .is_err()
+    {
+        return;
+    }
+    match crate::shadow::record(state, tx, user, events, cutoff, boundary, inputs).await {
+        Ok(revision) => {
+            tracing::debug!(user = %user, revision, "shadow ledger recorded");
+            let _ = sqlx::query("RELEASE SAVEPOINT shadow_ledger")
+                .execute(&mut **tx)
+                .await;
+        }
+        Err(error) => {
+            tracing::warn!(user = %user, %error, "shadow ledger skipped, published ledger unaffected");
+            let _ = sqlx::query("ROLLBACK TO SAVEPOINT shadow_ledger")
+                .execute(&mut **tx)
+                .await;
+            let _ = sqlx::query("RELEASE SAVEPOINT shadow_ledger")
+                .execute(&mut **tx)
+                .await;
+        }
+    }
 }
 
 /// Stores a ledger as a new revision only when its result changed.
@@ -265,21 +308,7 @@ async fn publish(
     .bind(inputs)
     .execute(&mut **tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO credit_spans (user_id, policy_id, revision, project_id, span, kind, reason)
-         SELECT $1, $2, $3, p, int8range(s, e), k, r
-         FROM unnest($4::uuid[], $5::bigint[], $6::bigint[], $7::text[], $8::text[]) AS t(p, s, e, k, r)",
-    )
-    .bind(user)
-    .bind(&ledger.policy_id)
-    .bind(revision)
-    .bind(spans.iter().map(|s| s.project).collect::<Vec<_>>())
-    .bind(spans.iter().map(|s| s.start).collect::<Vec<_>>())
-    .bind(spans.iter().map(|s| s.end).collect::<Vec<_>>())
-    .bind(spans.iter().map(|s| s.kind.as_str()).collect::<Vec<_>>())
-    .bind(spans.iter().map(|s| s.reason.as_str()).collect::<Vec<_>>())
-    .execute(&mut **tx)
-    .await?;
+    write_chunks(tx, user, &ledger.policy_id, revision, &spans).await?;
     sqlx::query(
         "INSERT INTO current_ledgers (user_id, policy_id, revision, input_digest, input_cutoff_ms) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (user_id, policy_id) DO UPDATE SET revision = excluded.revision, as_of = now(),
@@ -306,7 +335,174 @@ async fn publish(
     .bind(revision)
     .execute(&mut **tx)
     .await?;
+    prune_chunks(tx, user, &ledger.policy_id).await?;
     Ok(())
+}
+
+/// The hash that says one day's credit is the same in two revisions. It covers the same lines, in the same order, as
+/// the backfill in migration 0011, so a day carried over from before chunks existed still reads as unchanged.
+fn chunk_digest(rows: &[&SpanRow]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut sorted: Vec<&SpanRow> = rows.to_vec();
+    sorted.sort_by(|a, b| {
+        a.project
+            .cmp(&b.project)
+            .then(a.start.cmp(&b.start))
+            .then(a.end.cmp(&b.end))
+            .then(a.kind.as_str().cmp(b.kind.as_str()))
+            .then(a.reason.as_str().cmp(b.reason.as_str()))
+    });
+    let text: Vec<String> = sorted
+        .iter()
+        .map(|s| {
+            format!(
+                "{}|{}|{}|{}|{}",
+                s.project,
+                s.start,
+                s.end,
+                s.kind.as_str(),
+                s.reason.as_str()
+            )
+        })
+        .collect();
+    Sha256::digest(text.join("\n").as_bytes()).to_vec()
+}
+
+/// The starts of the first two spans in a revision that credit the same moment twice, if any. Spans that merely
+/// touch are fine, and the order the revision arrives in does not matter.
+fn first_overlap(spans: &[SpanRow]) -> Option<(i64, i64)> {
+    let mut ordered: Vec<&SpanRow> = spans.iter().collect();
+    ordered.sort_by_key(|s| (s.start, s.end));
+    ordered
+        .windows(2)
+        .find(|w| w[1].start < w[0].end)
+        .map(|w| (w[0].start, w[1].start))
+}
+
+/// Stores a revision's credit as per-day chunks, writing rows only for the days that differ from what is live.
+async fn write_chunks(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    policy: &str,
+    revision: i64,
+    spans: &[SpanRow],
+) -> anyhow::Result<()> {
+    // A chunk holds the spans starting in its day, so its exclusion constraint only sees one day. Two spans on
+    // different days that overlap would slip past it, so the whole revision is checked here instead.
+    if let Some(pair) = first_overlap(spans) {
+        anyhow::bail!(
+            "revision {revision} credits {} and {} twice over, which no ledger may hold",
+            pair.0,
+            pair.1
+        );
+    }
+    let mut days: BTreeMap<i64, Vec<&SpanRow>> = BTreeMap::new();
+    for span in spans {
+        days.entry(span.start.div_euclid(DAY_MS) * DAY_MS)
+            .or_default()
+            .push(span);
+    }
+    let live: BTreeMap<i64, Vec<u8>> = sqlx::query_as(
+        "SELECT day, digest FROM credit_chunks WHERE user_id = $1 AND policy_id = $2 AND to_revision IS NULL",
+    )
+    .bind(user)
+    .bind(policy)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+
+    let fresh: Vec<(i64, Vec<u8>)> = days
+        .iter()
+        .filter(|(day, rows)| live.get(day).is_none_or(|kept| *kept != chunk_digest(rows)))
+        .map(|(day, rows)| (*day, chunk_digest(rows)))
+        .collect();
+    let closing: Vec<i64> = fresh
+        .iter()
+        .map(|(day, _)| *day)
+        .chain(live.keys().filter(|day| !days.contains_key(day)).copied())
+        .collect();
+    if !closing.is_empty() {
+        sqlx::query(
+            "UPDATE credit_chunks SET to_revision = $3
+             WHERE user_id = $1 AND policy_id = $2 AND to_revision IS NULL AND day = ANY($4::bigint[])",
+        )
+        .bind(user)
+        .bind(policy)
+        .bind(revision)
+        .bind(&closing)
+        .execute(&mut **tx)
+        .await?;
+    }
+    if fresh.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO credit_chunks (user_id, policy_id, day, from_revision, to_revision, digest)
+         SELECT $1, $2, d, $3, NULL, g FROM unnest($4::bigint[], $5::bytea[]) AS t(d, g)",
+    )
+    .bind(user)
+    .bind(policy)
+    .bind(revision)
+    .bind(fresh.iter().map(|(day, _)| *day).collect::<Vec<_>>())
+    .bind(
+        fresh
+            .iter()
+            .map(|(_, digest)| digest.clone())
+            .collect::<Vec<_>>(),
+    )
+    .execute(&mut **tx)
+    .await?;
+    let rows: Vec<(i64, Uuid, i64, i64, &str, &str)> = fresh
+        .iter()
+        .flat_map(|(day, _)| {
+            days[day].iter().map(move |s| {
+                (
+                    *day,
+                    s.project,
+                    s.start,
+                    s.end,
+                    s.kind.as_str(),
+                    s.reason.as_str(),
+                )
+            })
+        })
+        .collect();
+    sqlx::query(
+        "INSERT INTO credit_chunk_spans (user_id, policy_id, day, from_revision, project_id, span, kind, reason)
+         SELECT $1, $2, d, $3, p, int8range(a, b), k, r
+         FROM unnest($4::bigint[], $5::uuid[], $6::bigint[], $7::bigint[], $8::text[], $9::text[]) AS t(d, p, a, b, k, r)",
+    )
+    .bind(user)
+    .bind(policy)
+    .bind(revision)
+    .bind(rows.iter().map(|r| r.0).collect::<Vec<_>>())
+    .bind(rows.iter().map(|r| r.1).collect::<Vec<_>>())
+    .bind(rows.iter().map(|r| r.2).collect::<Vec<_>>())
+    .bind(rows.iter().map(|r| r.3).collect::<Vec<_>>())
+    .bind(rows.iter().map(|r| r.4).collect::<Vec<_>>())
+    .bind(rows.iter().map(|r| r.5).collect::<Vec<_>>())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Drops the chunk versions no remaining revision of this ledger can read.
+async fn prune_chunks(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    policy: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM credit_chunks c WHERE c.user_id = $1 AND c.policy_id = $2 AND NOT EXISTS (
+           SELECT 1 FROM ledgers l WHERE l.user_id = c.user_id AND l.policy_id = c.policy_id
+             AND l.revision >= c.from_revision AND l.revision < coalesce(c.to_revision, 9223372036854775807))",
+    )
+    .bind(user)
+    .bind(policy)
+    .execute(&mut **tx)
+    .await
+    .map(|_: sqlx::postgres::PgQueryResult| ())
 }
 
 /// The worker loop: recompute whatever is due, expire old data hourly, then sleep briefly.
@@ -328,5 +524,87 @@ pub async fn work(state: AppState) {
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DAY_MS, SpanRow, chunk_digest, first_overlap};
+    use uuid::Uuid;
+
+    fn span(project: Uuid, start: i64, end: i64) -> SpanRow {
+        SpanRow {
+            project,
+            start,
+            end,
+            kind: "direct".to_owned(),
+            reason: "HUMAN_EDIT".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_revision_that_credits_one_moment_twice_is_refused() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        // Across a day boundary, which is the case the per-chunk exclusion in the database cannot see.
+        assert_eq!(
+            first_overlap(&[
+                span(a, DAY_MS - 10, DAY_MS + 10),
+                span(b, DAY_MS + 5, DAY_MS + 20)
+            ]),
+            Some((DAY_MS - 10, DAY_MS + 5))
+        );
+        // A span swallowed by a longer one that started before it, and one sharing a start.
+        assert_eq!(
+            first_overlap(&[
+                span(a, 0, 100),
+                span(b, 10, 20),
+                span(a, 200, 300),
+                span(b, 210, 220)
+            ]),
+            Some((0, 10))
+        );
+        assert_eq!(
+            first_overlap(&[span(a, 50, 60), span(b, 50, 90)]),
+            Some((50, 50))
+        );
+    }
+
+    #[test]
+    fn credit_that_only_touches_is_a_clean_revision() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        assert_eq!(
+            first_overlap(&[
+                span(a, 0, 10),
+                span(b, 10, 20),
+                span(a, DAY_MS, DAY_MS + 5),
+                span(b, DAY_MS + 5, DAY_MS + 6)
+            ]),
+            None
+        );
+        assert_eq!(first_overlap(&[]), None);
+        assert_eq!(first_overlap(&[span(a, 0, 10)]), None);
+    }
+
+    #[test]
+    fn a_day_digest_covers_its_spans_and_not_their_order() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let one = vec![span(a, 0, 10), span(b, 20, 30)];
+        let shuffled = vec![span(b, 20, 30), span(a, 0, 10)];
+        assert_eq!(
+            chunk_digest(&one.iter().collect::<Vec<_>>()),
+            chunk_digest(&shuffled.iter().collect::<Vec<_>>())
+        );
+        // Same day, one extra minute of credit: a different digest, so the day is rewritten.
+        let longer = vec![span(a, 0, 11), span(b, 20, 30)];
+        assert_ne!(
+            chunk_digest(&one.iter().collect::<Vec<_>>()),
+            chunk_digest(&longer.iter().collect::<Vec<_>>())
+        );
+        // Nothing a chunk can hold is shared with another day's chunk.
+        let other = vec![span(a, 0, 10), span(b, 20, 31)];
+        assert_ne!(
+            chunk_digest(&one.iter().collect::<Vec<_>>()),
+            chunk_digest(&other.iter().collect::<Vec<_>>())
+        );
     }
 }

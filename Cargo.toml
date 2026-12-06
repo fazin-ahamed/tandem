@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/events", "crates/engine", "crates/server", "crates/daemon", "crates/research", "crates/research-jobs", "crates/manifest"]
+members = ["crates/events", "crates/features", "crates/engine", "crates/inference", "crates/server", "crates/daemon", "crates/research", "crates/research-jobs", "crates/loadtest", "crates/manifest"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ rust-version = "1.90"
 
 [workspace.dependencies]
 tandem-events = { path = "crates/events" }
+tandem-features = { path = "crates/features" }
 tandem-engine = { path = "crates/engine" }
 tandem-manifest = { path = "crates/manifest" }
 serde = { version = "1", features = ["derive"] }

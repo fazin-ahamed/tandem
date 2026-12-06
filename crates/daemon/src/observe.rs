@@ -3,6 +3,7 @@
 //! all, and only the fields of event envelope v1 are kept.
 
 use crate::checks::{self, Category};
+use crate::features::{self, Links};
 use crate::idle::Reading;
 use crate::store::{Draft, Project, RETENTION_MS, Store};
 use crate::usage;
@@ -50,6 +51,8 @@ const CLOCK_TOLERANCE_MS: i64 = 120_000;
 const INTERRUPT_IDLE_MS: i64 = 5_000;
 /// Permission modes in which a person decides each prompt. In the others a classifier or a fixed policy does.
 const DECIDED_BY_YOU: [&str; 2] = ["default", "acceptEdits"];
+/// A tool result Cursor returns as JSON text, read for its exit code alone. Longer than this is left unparsed.
+const CHECK_OUTPUT_BYTES: usize = 1 << 20;
 
 /// Harnesses that report through hooks, with their own names for "your prompt" and "the agent finished".
 const HOOKED: [&str; 8] = [
@@ -73,6 +76,8 @@ enum Phase {
     ToolFailed,
     /// The harness is waiting for you to allow something.
     Waiting,
+    /// A file the agent changed, reported on its own rather than as part of a tool call.
+    FileChange,
 }
 
 fn phase(source: &str, name: &str) -> Option<Phase> {
@@ -82,19 +87,48 @@ fn phase(source: &str, name: &str) -> Option<Phase> {
         ("claude" | "copilot" | "droid" | "qwen" | "codex", "Stop" | "SessionEnd") => Stop,
         ("codex", "Interrupt") => Interrupted,
         ("claude", "StopFailure") => Failed,
-        // Only Claude Code is set up to report tools.
-        ("claude", "PreToolUse") => ToolStart,
-        ("claude", "PostToolUse") => ToolOk,
+        // Claude Code and Codex report every tool call before and after it runs.
+        ("claude" | "codex", "PreToolUse") => ToolStart,
+        ("claude" | "codex", "PostToolUse") => ToolOk,
         ("claude", "PostToolUseFailure") => ToolFailed,
-        ("claude", "PermissionRequest") => Waiting,
+        ("claude" | "codex", "PermissionRequest") => Waiting,
         ("cursor", "beforeSubmitPrompt") => Prompt,
-        ("cursor", "stop") => Stop,
+        // Cursor reports a call once, when it has ended, and edits as their own event.
+        ("cursor", "postToolUse") => ToolOk,
+        ("cursor", "postToolUseFailure") => ToolFailed,
+        ("cursor", "afterFileEdit") => FileChange,
+        ("cursor", "stop" | "sessionEnd") => Stop,
         ("gemini", "BeforeAgent") => Prompt,
         ("gemini", "AfterAgent" | "SessionEnd") => Stop,
         ("hermes", "pre_llm_call") => Prompt,
         ("hermes", "post_llm_call" | "on_session_end") => Stop,
         _ => return None,
     })
+}
+
+/// The phase of a report. Some harnesses say how a run ended in the payload of the event that closes it, not with a
+/// name of its own.
+fn phase_of(source: &str, payload: &Value) -> Option<Phase> {
+    let found = phase(source, text(payload, "hook_event_name")?)?;
+    if found != Phase::Stop || source != "cursor" {
+        return Some(found);
+    }
+    Some(
+        match text(payload, "status").or_else(|| text(payload, "reason")) {
+            Some("aborted") => Phase::Interrupted,
+            Some("error") => Phase::Failed,
+            _ => Phase::Stop,
+        },
+    )
+}
+
+/// The session a report belongs to. Cursor names each turn a generation and each chat a conversation; the
+/// conversation is the task, so the generation is only the fallback.
+fn session_of<'a>(source: &str, payload: &'a Value) -> Option<&'a str> {
+    if source == "cursor" {
+        return text(payload, "conversation_id").or_else(|| text(payload, "generation_id"));
+    }
+    text(payload, "session_id")
 }
 
 fn harness(source: &str) -> &str {
@@ -199,7 +233,7 @@ fn start_run(
     project: &str,
     model: Option<&str>,
     at: i64,
-) -> Result<()> {
+) -> Result<Run> {
     let run = Run {
         id: format!("r-{}", uuid::Uuid::new_v4().simple()),
         project: project.to_owned(),
@@ -216,7 +250,7 @@ fn start_run(
         "INSERT OR REPLACE INTO sessions (task, run, project, waiting, seen_ms) VALUES (?1, ?2, ?3, 0, ?4)",
         params![task, run.id, run.project, at],
     )?;
-    Ok(())
+    Ok(run)
 }
 
 fn text<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
@@ -232,14 +266,16 @@ fn from_subagent(payload: &Value) -> bool {
             .and_then(|e| e.get("parent_session_id")))
 }
 
+/// What a tool of one of the hooked harnesses does. Names are those the harnesses document; anything else, an MCP
+/// tool or a function tool of their own, is "other".
 fn tool_category(name: &str) -> &'static str {
     match name {
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "edit",
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Delete" | "apply_patch" => "edit",
         "Read" | "NotebookRead" => "read",
         "Grep" | "Glob" | "LS" => "search",
-        "Bash" => "shell",
+        "Bash" | "Shell" => "shell",
         "WebFetch" | "WebSearch" => "web",
-        "Task" | "Agent" => "subagent",
+        "Task" | "Agent" | "spawn_agent" => "subagent",
         _ => "other",
     }
 }
@@ -376,6 +412,298 @@ fn line_counts(payload: &Value) -> Option<(u32, u32)> {
     ))
 }
 
+/// Files an edit tool changed, as this harness names them. Claude Code and Cursor give a path; an `apply_patch`
+/// call carries a patch, whose file headers are the only part read.
+fn edited_files(payload: &Value) -> Vec<String> {
+    let input = payload.get("tool_input");
+    if let Some(file) = input
+        .and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path")))
+        .and_then(Value::as_str)
+    {
+        return vec![file.to_owned()];
+    }
+    if text(payload, "tool_name") == Some("apply_patch") {
+        return input
+            .and_then(|i| i.get("command"))
+            .and_then(Value::as_str)
+            .map_or(Vec::new(), |patch| patch_files(patch, text(payload, "cwd")));
+    }
+    Vec::new()
+}
+
+/// The paths named by an `apply_patch` patch, whose grammar is published by OpenAI: every hunk opens with one of
+/// these headers and a filename. Nothing else in the patch is read, and a path is used only as a hashed resource.
+/// Codex names them relative to the session's working directory, which the report gives in absolute form.
+fn patch_files(patch: &str, cwd: Option<&str>) -> Vec<String> {
+    // A move names its destination on the line after the file it renames, so both paths are files this call changed.
+    const HEADERS: [&str; 4] = [
+        "*** Add File: ",
+        "*** Update File: ",
+        "*** Delete File: ",
+        "*** Move to: ",
+    ];
+    let mut files: Vec<String> = Vec::new();
+    for line in patch.lines() {
+        let Some(path) = HEADERS
+            .iter()
+            .find_map(|header| line.strip_prefix(header))
+            .map(str::trim)
+            .filter(|path| (1..=4096).contains(&path.len()) && !path.contains('\0'))
+        else {
+            continue;
+        };
+        let path = match (Path::new(path).is_absolute(), cwd) {
+            (false, Some(cwd)) => Path::new(cwd).join(path).to_string_lossy().into_owned(),
+            _ => path.to_owned(),
+        };
+        if !files.contains(&path) {
+            files.push(path);
+        }
+        if files.len() == 32 {
+            break;
+        }
+    }
+    files
+}
+
+/// Notes that the agent changed a file: the resource it hashes to, and the row that ties later editor activity on
+/// that file to this task. The path and the file's contents stay in this process.
+fn record_change(
+    store: &Store,
+    source: &str,
+    task: &str,
+    run: &Run,
+    at: i64,
+    path: &str,
+    lines: Option<(u32, u32)>,
+) -> Result<()> {
+    let Some((project, inside)) = store.locate(path)? else {
+        return Ok(());
+    };
+    if project.id != run.project {
+        return Ok(());
+    }
+    let id = resource(store, &project, &inside);
+    let mut change = json!({ "category": file_category(&inside), "resource": id });
+    if let Some((added, removed)) = lines {
+        change["lines_added"] = json!(added);
+        change["lines_removed"] = json!(removed);
+    }
+    store.append(agent(source, "artifact.change", task, run, at, change))?;
+    store.db.execute(
+        "INSERT OR REPLACE INTO touched (resource, task, changed_ms) VALUES (?1, ?2, ?3)",
+        params![id, task, at],
+    )?;
+    Ok(())
+}
+
+/// An edit Cursor reports between tool calls, with the file and the text before and after it. Only the file is used.
+fn file_change(
+    store: &Store,
+    source: &str,
+    task: &str,
+    run: &Run,
+    payload: &Value,
+    at: i64,
+) -> Result<()> {
+    match text(payload, "file_path") {
+        Some(path) => {
+            record_change(store, source, task, run, at, path, None)?;
+            read_diff(store, source, task, run, at, payload);
+        }
+        None => return Ok(()),
+    }
+    Ok(())
+}
+
+/// One patch read for structure: which kinds of file moved, in what size buckets, and whether lines came back.
+/// Paths and text live only in this call, and a record names the ids the run already had.
+fn read_diff(store: &Store, source: &str, task: &str, run: &Run, at: i64, payload: &Value) {
+    if !features::wants(store, source) {
+        return;
+    }
+    let Some(links) = Links::new(
+        store,
+        source,
+        task,
+        &run.project,
+        Some(&run.id),
+        Actor::Agent,
+        at,
+    ) else {
+        return;
+    };
+    for (file, patch) in patches(payload) {
+        features::diff(store, &patch, &file, &links);
+    }
+}
+
+/// The patch text one report carries, as path and diff pairs, rewritten into the unified grammar the extractor
+/// reads. Claude Code names a file and carries its hunks; Codex sends an `apply_patch` command whose headers
+/// name every file it moves; Cursor sends the text before and after each edit. Nothing here is stored: a record
+/// holds the categories these classify into, and never a path or a line.
+fn patches(payload: &Value) -> Vec<(String, String)> {
+    let input = payload.get("tool_input");
+    if let Some(file) = text(payload, "file_path") {
+        // Cursor's edit: one pair of strings per call, with no hunk markers of its own.
+        if let Some(edits) = payload.get("edits").and_then(Value::as_array) {
+            let mut body = format!("--- a/{file}\n+++ b/{file}\n");
+            for edit in edits {
+                for (key, mark) in [("old_string", '-'), ("new_string", '+')] {
+                    if let Some(text) = edit.get(key).and_then(Value::as_str) {
+                        for line in text.lines() {
+                            body.push(mark);
+                            body.push_str(line);
+                            body.push('\n');
+                        }
+                    }
+                }
+            }
+            return vec![(file.to_owned(), body)];
+        }
+    }
+    if let Some(file) = input
+        .and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path")))
+        .and_then(Value::as_str)
+    {
+        let mut body = String::new();
+        // An edit's hunks come already marked with `+`, `-` and a leading space for context.
+        if let Some(hunks) = payload
+            .get("tool_response")
+            .and_then(|r| r.get("structuredPatch"))
+            .and_then(Value::as_array)
+        {
+            body = format!("--- a/{file}\n+++ b/{file}\n");
+            for hunk in hunks {
+                let num = |key: &str| hunk.get(key).and_then(Value::as_i64).unwrap_or_default();
+                body.push_str(&format!(
+                    "@@ -{},{} +{},{} @@\n",
+                    num("oldStart"),
+                    num("oldLines"),
+                    num("newStart"),
+                    num("newLines")
+                ));
+                if let Some(lines) = hunk.get("lines").and_then(Value::as_array) {
+                    for line in lines.iter().filter_map(Value::as_str) {
+                        body.push_str(line);
+                        body.push('\n');
+                    }
+                }
+            }
+        }
+        // A write carries its whole content instead, and the file it replaced, if there was one.
+        if body.is_empty()
+            && let Some(content) = input.and_then(|i| i.get("content")).and_then(Value::as_str)
+        {
+            let replaced = payload
+                .get("tool_response")
+                .and_then(|r| r.get("originalFile"))
+                .is_some_and(|old| !old.is_null());
+            body = if replaced {
+                format!("--- a/{file}\n+++ b/{file}\n")
+            } else {
+                format!("--- /dev/null\n+++ b/{file}\n")
+            };
+            for line in content.lines() {
+                body.push('+');
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+        return (!body.is_empty())
+            .then(|| (file.to_owned(), body))
+            .into_iter()
+            .collect();
+    }
+    // Codex: one command, several files, in the grammar its own tools document.
+    if text(payload, "tool_name") == Some("apply_patch") {
+        return input
+            .and_then(|i| i.get("command"))
+            .and_then(Value::as_str)
+            .map_or(Vec::new(), unified);
+    }
+    Vec::new()
+}
+
+/// `*** Add File:` and friends turned into `--- ` and `+++ ` pairs, which is all the extractor reads. A line
+/// that is neither a header nor a change keeps its own marker, so an unparsed line stays visible as one.
+fn unified(patch: &str) -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = Vec::new();
+    for line in patch.lines() {
+        let head = |prefix: &str| line.strip_prefix(prefix).map(str::to_owned);
+        let named = [
+            head("*** Add File: ")
+                .map(|path| (path.clone(), format!("--- /dev/null\n+++ b/{path}\n"))),
+            head("*** Update File: ")
+                .map(|path| (path.clone(), format!("--- a/{path}\n+++ b/{path}\n"))),
+            head("*** Delete File: ")
+                .map(|path| (path.clone(), format!("--- a/{path}\n+++ /dev/null\n"))),
+        ]
+        .into_iter()
+        .flatten()
+        .next();
+        if let Some(entry) = named {
+            files.push(entry);
+            continue;
+        }
+        if let Some(path) = head("*** Move to: ") {
+            // A rename keeps the block it follows: same lines, a new path to classify.
+            match files.last_mut() {
+                Some((_, body)) => body.push_str(&format!("rename to {path}\n")),
+                None => files.push((path.clone(), format!("--- a/{path}\n+++ b/{path}\n"))),
+            }
+            continue;
+        }
+        // `*** Begin Patch`, `*** End Patch` and the context markers name no change at all.
+        if line.starts_with("*** ") {
+            continue;
+        }
+        if let Some((_, body)) = files.last_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    files
+}
+
+/// How a call ended. Codex's `PostToolUse` has no result field, so it says only that the tool finished. Cursor
+/// divides failures by kind; a call denied at a prompt never ran.
+fn result_of(source: &str, phase: Phase, payload: &Value) -> &'static str {
+    match phase {
+        Phase::ToolFailed if text(payload, "failure_type") == Some("permission_denied") => {
+            "unknown"
+        }
+        Phase::ToolFailed => "error",
+        Phase::ToolOk if source == "codex" => "unknown",
+        Phase::ToolOk => "ok",
+        _ => "unknown",
+    }
+}
+
+/// What a shell call checked, from the fields this harness documents. Codex reports no result, so its commands
+/// count as having run; Cursor puts the exit code in the tool's own JSON output, which is read for that number.
+fn shell_outcome(source: &str, payload: &Value, phase: Phase) -> Option<checks::Check> {
+    if source == "codex" || source == "cursor" {
+        if phase != Phase::ToolOk {
+            return None;
+        }
+        let command = payload.get("tool_input").and_then(|i| i.get("command"));
+        // A patch handed over as a bare patch file names no command, so there is nothing checked.
+        let command = match command {
+            Some(Value::String(command)) => command.as_str(),
+            _ => return None,
+        };
+        // Cursor's exit code sits in the tool's own JSON result. A result too large to read here leaves the
+        // command reported as having run, with no verdict.
+        let code = text(payload, "tool_output")
+            .filter(|output| output.len() <= CHECK_OUTPUT_BYTES)
+            .and_then(|output| serde_json::from_str::<Value>(output).ok())
+            .and_then(|output| output.get("exitCode").and_then(Value::as_i64));
+        return checks::observed(command, code);
+    }
+    shell_check(payload, phase == Phase::ToolFailed)
+}
+
 /// What a Claude Code Bash call checked. A background or interrupted command has no result.
 fn shell_check(payload: &Value, failed: bool) -> Option<checks::Check> {
     let input = payload.get("tool_input")?;
@@ -453,6 +781,13 @@ fn tool(
         }
         return Ok(());
     }
+    // A Codex review reports a call that never runs and never ends: nothing to time and no wait to close.
+    if phase == Phase::ToolStart
+        && payload.get("review_only").and_then(Value::as_bool) == Some(true)
+    {
+        return Ok(());
+    }
+    let seen = run.seen;
     let asked = run.asked.take();
     end_wait(store, source, task, run, at)?;
     let operation = match text(payload, "tool_use_id") {
@@ -469,11 +804,24 @@ fn tool(
             json!({ "tool": category, "operation_id": operation, "signature": signature }),
         ));
     }
-    let result = if phase == Phase::ToolOk {
-        "ok"
-    } else {
-        "error"
-    };
+    // Cursor reports a call only once it has ended, and says how long it ran: the start is that far back, never
+    // before the moment this run last reported.
+    if source == "cursor" {
+        let from = payload
+            .get("duration")
+            .and_then(Value::as_i64)
+            .filter(|ms| *ms > 0 && *ms <= SILENT_RUN_MS)
+            .map_or(at, |ms| (at - ms).max(seen));
+        store.append(agent(
+            source,
+            "agent.tool.start",
+            task,
+            run,
+            from,
+            json!({ "tool": category, "operation_id": operation, "signature": signature.clone() }),
+        ))?;
+    }
+    let result = result_of(source, phase, payload);
     store.append(agent(
         source,
         "agent.tool.end",
@@ -500,7 +848,7 @@ fn tool(
         }
     }
     if category == "shell" {
-        if let Some(found) = shell_check(payload, phase == Phase::ToolFailed) {
+        if let Some(found) = shell_outcome(source, payload, phase) {
             check(
                 store,
                 source,
@@ -514,25 +862,13 @@ fn tool(
         }
     }
     if category == "edit" && phase == Phase::ToolOk {
-        let file = payload
-            .get("tool_input")
-            .and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path")))
-            .and_then(Value::as_str);
-        if let Some((project, inside)) = file.map(|f| store.locate(f)).transpose()?.flatten() {
-            if project.id == run.project {
-                let id = resource(store, &project, &inside);
-                let mut change = json!({ "category": file_category(&inside), "resource": id });
-                if let Some((added, removed)) = line_counts(payload) {
-                    change["lines_added"] = json!(added);
-                    change["lines_removed"] = json!(removed);
-                }
-                store.append(agent(source, "artifact.change", task, run, at, change))?;
-                store.db.execute(
-                    "INSERT OR REPLACE INTO touched (resource, task, changed_ms) VALUES (?1, ?2, ?3)",
-                    params![id, task, at],
-                )?;
-            }
+        let files = edited_files(payload);
+        // Line counts describe one file, so a patch over several reports the files alone.
+        let counts = (files.len() == 1).then(|| line_counts(payload)).flatten();
+        for file in files {
+            record_change(store, source, task, run, at, &file, counts)?;
         }
+        read_diff(store, source, task, run, at, payload);
     }
     Ok(())
 }
@@ -542,7 +878,7 @@ pub fn is_prompt(source: &str, payload: &Value) -> bool {
     if PLUGINS.contains(&source) {
         return text(payload, "event") == Some("prompt");
     }
-    text(payload, "hook_event_name").and_then(|n| phase(source, n)) == Some(Phase::Prompt)
+    phase_of(source, payload) == Some(Phase::Prompt)
 }
 
 /// Whether this report needs the desktop's input reading: your prompts, and a tool that finished after a permission
@@ -551,11 +887,14 @@ pub fn wants_input(store: &Store, source: &str, payload: &Value) -> bool {
     if is_prompt(source, payload) {
         return true;
     }
-    let Some(found) = text(payload, "hook_event_name").and_then(|n| phase(source, n)) else {
+    if PLUGINS.contains(&source) {
+        return false;
+    }
+    let Some(found) = phase_of(source, payload) else {
         return false;
     };
     let pending = || -> bool {
-        let Some(session) = text(payload, "session_id") else {
+        let Some(session) = session_of(source, payload) else {
             return false;
         };
         let task = format!("t-{}", store.hash("task", &format!("{source}:{session}")));
@@ -663,16 +1002,10 @@ pub fn hook(
         };
         (found, text(payload, "session_id"))
     } else if HOOKED.contains(&source) {
-        let Some(found) = text(payload, "hook_event_name").and_then(|n| phase(source, n)) else {
+        let Some(found) = phase_of(source, payload) else {
             return Ok(());
         };
-        // Cursor names each generation; the conversation is the task.
-        let session = if source == "cursor" {
-            text(payload, "conversation_id").or_else(|| text(payload, "generation_id"))
-        } else {
-            text(payload, "session_id")
-        };
-        (found, session)
+        (found, session_of(source, payload))
     } else {
         return Ok(());
     };
@@ -719,6 +1052,12 @@ pub fn hook(
                 }
             }
         }
+        // Cursor reports an edit as an event of its own, between the tool calls that made it.
+        Phase::FileChange => {
+            if let Some(run) = &run {
+                file_change(store, source, &task, run, payload, now)?;
+            }
+        }
         Phase::Prompt | Phase::Start => {
             if let Some(open) = &mut run {
                 if now - open.seen > SILENT_RUN_MS {
@@ -749,9 +1088,32 @@ pub fn hook(
             }
             // A plugin reports the start itself, right after the prompt.
             let starts_here = found == Phase::Start || !PLUGINS.contains(&source);
+            let mut started = None;
             if run.is_none() && starts_here {
-                start_run(store, source, &task, &project, text(payload, "model"), now)?;
+                started =
+                    start_run(store, source, &task, &project, text(payload, "model"), now)?.into();
                 usage::mark(store, &task, text(payload, "transcript_path"))?;
+            }
+            if found == Phase::Prompt && !automated && features::wants(store, source) {
+                // Your own words, read once in this process. The record it makes holds labels and numbers, and
+                // the text is dropped when this call ends, before anything is written.
+                let open = run.as_ref().or(started.as_ref());
+                if let Some(words) = text(payload, "prompt")
+                    .or_else(|| text(payload, "instruction"))
+                    .or_else(|| text(payload, "user_input"))
+                {
+                    if let Some(links) = Links::new(
+                        store,
+                        source,
+                        &task,
+                        &project,
+                        open.map(|open| open.id.as_str()),
+                        Actor::Human,
+                        now,
+                    ) {
+                        features::prompt(store, words, &links);
+                    }
+                }
             }
         }
     }
@@ -1098,6 +1460,7 @@ pub fn wakatime(store: &Store, heartbeat: &Value, user_agent: &str, now: i64) ->
 mod tests {
     //! What the recorder produces, run through the real engine on chosen timestamps.
     use super::*;
+    use std::time::Instant;
     use tandem_engine::{Ledger, Policy, Reason, Span, Totals, compute};
     use tandem_events::Event;
     use uuid::Uuid;
@@ -1132,6 +1495,13 @@ mod tests {
             }
         }
 
+        /// A payload as one harness documents it, replayed at a chosen moment.
+        fn replay(&self, harness: &str, name: &str, at: i64, idle: Option<Reading>) -> Value {
+            let payload = fixture(harness, name, &self.folder);
+            hook(&self.store, harness, &payload, idle, START + at).unwrap();
+            payload
+        }
+
         fn claude(&self, at: i64, event: &str, payload: Value) {
             self.claude_idle(at, event, payload, None);
         }
@@ -1160,6 +1530,15 @@ mod tests {
                 self.tool(i * 5 * MINUTE + MINUTE, name);
             }
             self.claude(minutes * MINUTE, "Stop", json!({}));
+        }
+
+        /// A file inside the project the fixtures name as their working directory.
+        fn project_file(&self, inside: &str) -> String {
+            self.folder
+                .join("home/app")
+                .join(inside)
+                .to_string_lossy()
+                .into_owned()
         }
 
         /// You reading through a file in the editor for two minutes.
@@ -1200,6 +1579,61 @@ mod tests {
                 .collect();
             compute(&events, policy, START + 300 * MINUTE)
         }
+
+        /// The journal's event types, oldest first.
+        fn kinds(&self, kind: &str) -> Vec<Value> {
+            let mut statement = self
+                .store
+                .db
+                .prepare("SELECT body FROM events WHERE event_type = ?1 ORDER BY seq")
+                .unwrap();
+            statement
+                .query_map([kind], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|body| {
+                    serde_json::from_str::<Value>(&body.unwrap())
+                        .unwrap()
+                        .get("payload")
+                        .cloned()
+                        .unwrap_or(Value::Null)
+                })
+                .collect()
+        }
+    }
+
+    /// A recorded payload, with this test's folders in place of the paths the documents show.
+    fn fixture(harness: &str, name: &str, folder: &Path) -> Value {
+        let raw = std::fs::read_to_string(format!(
+            "{}/tests/fixtures/{harness}/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let text = raw
+            .replace("__PROJECT__", &folder.join("home/app").to_string_lossy())
+            .replace("__HOME__", &folder.join("home").to_string_lossy());
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// The fixtures recorded for one harness.
+    fn fixtures(harness: &str) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(format!(
+            "{}/tests/fixtures/{harness}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+        .map(|entry| {
+            entry
+                .unwrap()
+                .path()
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name != "SOURCE")
+        .collect();
+        names.sort();
+        names
     }
 
     #[test]
@@ -1669,5 +2103,690 @@ mod tests {
         assert_eq!(approval_at(asked, now, live(10_001)), None);
         assert_eq!(approval_at(asked, now, live(-1)), None);
         assert_eq!(approval_at(asked, now, None), None);
+    }
+
+    /// Codex reports each call before and after it, so a run's tools, its wait and the files its patches named are
+    /// all there, with nothing about the calls themselves kept.
+    #[test]
+    fn a_codex_run_reports_its_calls_and_the_files_it_patched() {
+        let session = Session::new();
+        session.replay("codex", "session_start", 0, None);
+        session.replay("codex", "user_prompt_submit", MINUTE, live(0));
+        session.replay("codex", "pre_tool_use_bash", 2 * MINUTE, None);
+        session.replay("codex", "permission_request", 2 * MINUTE, None);
+        // Allowed at the keyboard five minutes later.
+        session.replay("codex", "post_tool_use_bash", 7 * MINUTE, live(0));
+        session.replay("codex", "pre_tool_use_patch", 8 * MINUTE, None);
+        // A review records a call that never runs: no timing, and no PostToolUse follows it.
+        session.replay("codex", "pre_tool_use_review", 8 * MINUTE, None);
+        session.replay("codex", "post_tool_use_patch", 9 * MINUTE, None);
+        let stop = session.replay("codex", "stop", 10 * MINUTE, None);
+
+        let started = session.kinds("agent.tool.start");
+        let ended = session.kinds("agent.tool.end");
+        assert_eq!(started.len(), 2, "{started:?}");
+        // The call that asked for permission is closed when it waits, and again when it finishes.
+        assert_eq!(ended.len(), 3, "{ended:?}");
+        assert_eq!(
+            started
+                .iter()
+                .map(|p| p["tool"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["shell", "edit"]
+        );
+        // Codex documents no result for a finished call, so it says only that the call ended.
+        for end in &ended {
+            assert_eq!(end["result"].as_str(), Some("unknown"));
+        }
+        // Every call that started is the same call that ended, by its own id.
+        let ids = |rows: &[Value]| -> Vec<String> {
+            let mut out: Vec<String> = rows
+                .iter()
+                .map(|p| p["operation_id"].as_str().unwrap().to_owned())
+                .collect();
+            out.sort();
+            out.dedup();
+            out
+        };
+        assert_eq!(ids(&started), ids(&ended));
+        assert_eq!(session.kinds("agent.wait.start").len(), 1);
+        // The wait closes once, when the call it blocked runs.
+        assert_eq!(session.kinds("agent.wait.end").len(), 1);
+        let changed = session.kinds("artifact.change");
+        // The patch renames lib.rs and adds a note: the file it was, the file it becomes, and the new one.
+        assert_eq!(changed.len(), 3, "{changed:?}");
+        let mut resources: Vec<&str> = changed
+            .iter()
+            .map(|c| c["resource"].as_str().unwrap())
+            .collect();
+        resources.sort();
+        resources.dedup();
+        assert_eq!(resources.len(), 3, "{changed:?}");
+        for change in &changed {
+            assert!(change.get("lines_added").is_none(), "{change:?}");
+        }
+        // A command with no reported exit code is a run command, never a passed check.
+        let checks = session.kinds("test.result");
+        assert_eq!(checks.len(), 1, "{checks:?}");
+        assert_eq!(checks[0]["outcome"].as_str(), Some("ran"));
+        assert_eq!(
+            session.kinds("human.intervention"),
+            [json!({ "kind": "approve" })]
+        );
+        let ends = session.kinds("agent.run.end");
+        assert_eq!(ends[0]["status"].as_str(), Some("completed"));
+        assert_eq!(
+            ends[0]["visible_words"].as_u64(),
+            Some(
+                stop["last_assistant_message"]
+                    .as_str()
+                    .unwrap()
+                    .split_whitespace()
+                    .count() as u64
+            )
+        );
+        // Your reading of the file the patch renamed its work into is the evaluation that lets the run qualify.
+        let policy = Policy::diminishing();
+        assert_eq!(session.totals(&policy).allowance_ms, 0);
+        session.you_review(12 * MINUTE, &session.project_file("src/kernel.rs"));
+        assert!(session.totals(&policy).allowance_ms > 0);
+    }
+
+    /// An interrupted Codex turn ends as yours to stop, and nothing after it counts as runtime.
+    #[test]
+    fn an_interrupted_codex_turn_ends_the_run() {
+        let session = Session::new();
+        session.replay("codex", "user_prompt_submit", MINUTE, live(0));
+        session.replay("codex", "interrupt", 3 * MINUTE, None);
+        let ends = session.kinds("agent.run.end");
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0]["status"].as_str(), Some("interrupted"));
+        // Codex's SessionEnd then has no run left to close.
+        session.replay("codex", "session_end", 4 * MINUTE, None);
+        assert_eq!(session.kinds("agent.run.end").len(), 1);
+    }
+
+    /// Cursor says nothing before a call runs, but hands over its length, its exit code and its edits.
+    #[test]
+    fn a_cursor_run_places_its_calls_and_records_its_edits() {
+        let session = Session::new();
+        session.replay("cursor", "before_submit_prompt", MINUTE, live(0));
+        session.replay("cursor", "post_tool_use_shell", 5 * MINUTE, None);
+        session.replay("cursor", "post_tool_use_write", 7 * MINUTE, None);
+        session.replay("cursor", "after_file_edit", 7 * MINUTE, None);
+        session.replay("cursor", "post_tool_use_failure", 9 * MINUTE, None);
+        session.replay(
+            "cursor",
+            "post_tool_use_denied",
+            9 * MINUTE + 30 * SECOND,
+            None,
+        );
+        session.replay("cursor", "stop", 10 * MINUTE, None);
+
+        let started = session.kinds("agent.tool.start");
+        let ended = session.kinds("agent.tool.end");
+        assert_eq!(ended.len(), 4, "{ended:?}");
+        assert_eq!(started.len(), 4);
+        // Cursor reports a call only once it has ended, so each start is the documented duration before it.
+        let at = |kind: &str| -> Vec<i64> {
+            let mut statement = session
+                .store
+                .db
+                .prepare("SELECT occurred_at_ms FROM events WHERE event_type = ?1 ORDER BY seq")
+                .unwrap();
+            statement
+                .query_map([kind], |r| r.get(0))
+                .unwrap()
+                .map(|v| v.unwrap())
+                .collect()
+        };
+        let (start_ms, end_ms) = (at("agent.tool.start"), at("agent.tool.end"));
+        let durations = [14200, 32000, 30000, 200];
+        for ((start, end), ms) in start_ms.iter().zip(&end_ms).zip(&durations) {
+            assert_eq!(end - start, *ms, "a call of {ms} ms");
+        }
+        for (start, end) in started.iter().zip(&ended) {
+            assert_eq!(start["operation_id"], end["operation_id"]);
+        }
+        assert_eq!(
+            ended
+                .iter()
+                .map(|e| e["result"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["ok", "ok", "error", "unknown"]
+        );
+        // The exit code Cursor reports for the shell call is the check.
+        let checks = session.kinds("test.result");
+        assert_eq!(
+            checks.first().and_then(|c| c["outcome"].as_str()),
+            Some("pass"),
+            "{checks:?}"
+        );
+        assert_eq!(checks.len(), 1);
+        // One file, reported twice: by the write and by the edit event that followed it.
+        let changed = session.kinds("artifact.change");
+        assert_eq!(changed.len(), 2, "{changed:?}");
+        // Cursor's permission hooks fail closed on an unexpected reply, so Tandem registers none: no waits.
+        assert!(session.kinds("agent.wait.start").is_empty());
+        assert_eq!(
+            session.kinds("agent.run.end")[0]["status"].as_str(),
+            Some("completed")
+        );
+        let policy = Policy::diminishing();
+        session.you_review(12 * MINUTE, &session.file);
+        assert!(session.totals(&policy).allowance_ms > 0);
+    }
+
+    /// A cancelled Cursor call is yours to have stopped, and closes the run.
+    #[test]
+    fn a_cancelled_cursor_call_is_your_interrupt() {
+        let session = Session::new();
+        session.replay("cursor", "before_submit_prompt", MINUTE, live(0));
+        session.replay("cursor", "post_tool_use_interrupted", 4 * MINUTE, live(0));
+        assert_eq!(
+            session.kinds("human.intervention"),
+            [json!({ "kind": "interrupt" })]
+        );
+        assert_eq!(
+            session.kinds("agent.run.end")[0]["status"].as_str(),
+            Some("interrupted")
+        );
+    }
+
+    /// A session that closes without a stop says how it ended, in the one event it has.
+    #[test]
+    fn a_cursor_session_end_says_how_the_run_ended() {
+        for (fixture_name, status) in [
+            ("session_end", "completed"),
+            ("session_end_aborted", "interrupted"),
+        ] {
+            let session = Session::new();
+            session.replay("cursor", "before_submit_prompt", MINUTE, live(0));
+            session.replay("cursor", fixture_name, 3 * MINUTE, None);
+            let ends = session.kinds("agent.run.end");
+            assert_eq!(ends.len(), 1, "{fixture_name}");
+            assert_eq!(ends[0]["status"].as_str(), Some(status), "{fixture_name}");
+        }
+    }
+
+    /// The same run, reported by two harnesses with the same names for the same moments, earns the same. Codex and
+    /// Claude Code are the case: the brand on the event must not change the credit.
+    #[test]
+    fn which_harness_reported_a_run_does_not_change_the_credit() {
+        let run = |source: &str| {
+            let session = Session::new();
+            let folder = session.folder.clone();
+            let call = |name: &str, at: i64, idle: Option<Reading>| {
+                let payload = fixture("codex", name, &folder);
+                hook(&session.store, source, &payload, idle, START + at).unwrap();
+            };
+            call("user_prompt_submit", MINUTE, live(0));
+            call("pre_tool_use_bash", 2 * MINUTE, None);
+            call("permission_request", 2 * MINUTE, None);
+            call("post_tool_use_bash", 7 * MINUTE, live(0));
+            call("pre_tool_use_patch", 8 * MINUTE, None);
+            call("post_tool_use_patch", 9 * MINUTE, None);
+            call("stop", 10 * MINUTE, None);
+            session.you_review(12 * MINUTE, &session.file);
+            (
+                session.totals(&Policy::strict()),
+                session.totals(&Policy::diminishing()),
+            )
+        };
+        let codex = run("codex");
+        let claude = run("claude");
+        assert_eq!(codex.0.credit_ms, claude.0.credit_ms);
+        assert_eq!(codex.0.agent_wall_ms, claude.0.agent_wall_ms);
+        assert_eq!(codex.1.allowance_ms, claude.1.allowance_ms);
+        assert!(codex.1.allowance_ms > 0);
+    }
+
+    /// Text planted in every free-text field of the recorded payloads. None of it may be kept.
+    const CANARIES: [&str; 7] = [
+        "PROMPT-SECRET",
+        "__TEST_SECRET__",
+        "__PATCH_SECRET__",
+        "__REPLY_SECRET__",
+        "__EDIT_SECRET__",
+        "__FAIL_SECRET__",
+        "__USER_EMAIL__",
+    ];
+
+    /// Every payload each harness documents, replayed: what reaches the journal is a closed type, a hash and a
+    /// bounded number, so a canary in a prompt, a command, a reply, an email or a patch appears nowhere.
+    #[test]
+    fn no_reported_payload_leaves_a_canary_behind() {
+        for harness in ["codex", "cursor"] {
+            let session = Session::new();
+            for (index, name) in fixtures(harness).into_iter().enumerate() {
+                let payload = fixture(harness, &name, &session.folder);
+                // Each harness's session is separate, so its journal rows are not hidden by the other's.
+                let at = START
+                    + if harness == "codex" { 0 } else { 60 * MINUTE }
+                    + index as i64 * MINUTE;
+                hook(&session.store, harness, &payload, live(0), at).unwrap();
+                // The editor reports one of the files these payloads name, as a hook would.
+                editor(
+                    &session.store,
+                    "editor-activity",
+                    &json!({ "file": session.file }),
+                    None,
+                    at + SECOND,
+                )
+                .unwrap();
+            }
+            let rows: Vec<String> = session
+                .store
+                .db
+                .prepare("SELECT body FROM events")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(|row| row.unwrap())
+                .collect();
+            let journal = std::fs::read(session.store.state.join("recorder.sqlite3")).unwrap();
+            for canary in CANARIES {
+                for row in &rows {
+                    assert!(!row.contains(canary), "{harness}/{canary} sits in {row}");
+                }
+                assert!(
+                    journal
+                        .windows(canary.len())
+                        .all(|window| window != canary.as_bytes()),
+                    "{harness}/{canary} sits in the journal file"
+                );
+            }
+        }
+    }
+
+    /// Ids, times, durations and hashes change every run, so a golden compares the shape of what was written:
+    /// every field name, event type, closed label and number stays, and every long run of hex digits, which is
+    /// what an id, a hash or a time looks like, becomes `#`.
+    fn blanked(text: &str) -> String {
+        let volatile = |c: char| c.is_ascii_hexdigit() || c == '-';
+        let mut out = String::with_capacity(text.len());
+        let mut run = String::new();
+        for c in text.chars() {
+            if volatile(c) {
+                run.push(c);
+                continue;
+            }
+            if run.len() >= 12 {
+                out.push('#');
+            } else {
+                out.push_str(&run);
+            }
+            run.clear();
+            out.push(c);
+        }
+        if run.len() >= 12 {
+            out.push('#');
+        } else {
+            out.push_str(&run);
+        }
+        out
+    }
+
+    /// Only strings hold ids. Numbers are the times and counts the replay fixes, so they are kept as written.
+    fn blanked_value(value: Value) -> Value {
+        match value {
+            Value::String(text) => Value::String(blanked(&text)),
+            Value::Array(items) => Value::Array(items.into_iter().map(blanked_value).collect()),
+            Value::Object(fields) => Value::Object(
+                fields
+                    .into_iter()
+                    .map(|(key, item)| (key, blanked_value(item)))
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+
+    /// The events one replay wrote, in the order they were stored.
+    fn written(store: &Store) -> Vec<Value> {
+        store
+            .db
+            .prepare("SELECT event_type, body FROM events ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .map(|row| {
+                let (kind, body) = row.unwrap();
+                json!({
+                    "type": kind,
+                    "body": blanked_value(serde_json::from_str(&body).unwrap()),
+                })
+            })
+            .collect()
+    }
+
+    /// What the fixtures produce with nothing switched on, kept as a file per harness. A run of them is one
+    /// session, so the list holds the whole conversation: a prompt, the calls, the patched files, the editor's
+    /// own report of one of them. The extractor may only ever add `feature.record` rows to this.
+    #[test]
+    fn a_replay_writes_the_events_on_record() {
+        let write = std::env::var("TANDEM_GOLDEN").is_ok();
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+        for harness in ["codex", "cursor"] {
+            let session = Session::new();
+            let names = fixtures(harness);
+            for (index, name) in names.iter().enumerate() {
+                let payload = fixture(harness, name, &session.folder);
+                // Each harness's session is separate, so one run's rows are not hidden by the other's.
+                let at = START
+                    + if harness == "codex" { 0 } else { 60 * MINUTE }
+                    + index as i64 * MINUTE;
+                hook(&session.store, harness, &payload, live(0), at).unwrap();
+                editor(
+                    &session.store,
+                    "editor-activity",
+                    &json!({ "file": session.file }),
+                    None,
+                    at + SECOND,
+                )
+                .unwrap();
+            }
+            let found = written(&session.store);
+            assert!(
+                !found.iter().any(|row| row["type"] == "feature.record"),
+                "{harness} wrote a feature record while nothing was switched on"
+            );
+            let path = folder.join(format!("{harness}.json"));
+            let text = serde_json::to_string_pretty(&found).unwrap() + "\n";
+            if write {
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(&path, &text).unwrap();
+            } else {
+                let want = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                assert_eq!(
+                    want.trim(),
+                    text.trim(),
+                    "{harness} writes other events than the ones on record"
+                );
+            }
+            assert!(!found.is_empty(), "{harness} wrote nothing at all");
+        }
+    }
+
+    /// One prompt and the edits that follow it, each harness in the shape it documents. Every text field holds a
+    /// canary, including the ones the extractor reads: a reply to a prompt is not a record's business.
+    fn conversation(store: &Store, harness: &str, root: &str, file: &str, at: i64) {
+        let report = |step: i64, payload: Value| {
+            hook(store, harness, &payload, live(0), at + step * SECOND).unwrap();
+        };
+        match harness {
+            "claude" => {
+                report(
+                    0,
+                    json!({"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": root,
+                           "prompt": "the login redirect PROMPT-SECRET sends twice: fix it and test"}),
+                );
+                let edit = json!({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": root,
+                                  "tool_name": "Edit", "tool_use_id": "u1",
+                                  "tool_input": {"file_path": file,
+                                                 "old_string": "let old = 1; // __EDIT_SECRET__"}});
+                report(1, edit.clone());
+                let mut done = edit;
+                done["hook_event_name"] = json!("PostToolUse");
+                done["tool_response"] = json!({"structuredPatch": [{
+                    "oldStart": 3, "oldLines": 2, "newStart": 3, "newLines": 3,
+                    "lines": [" kept", "-let old = 1; // __PATCH_SECRET__",
+                              "+let new = 2;", "+let third = 3;"]}]});
+                report(2, done);
+            }
+            "codex" => {
+                report(
+                    0,
+                    json!({"hook_event_name": "UserPromptSubmit", "session_id": "cx", "cwd": root,
+                           "model": "gpt-5.3-codex",
+                           "prompt": "PROMPT-SECRET again: move the kernel and write it down, then test"}),
+                );
+                report(
+                    1,
+                    json!({"hook_event_name": "PostToolUse", "session_id": "cx", "cwd": root,
+                           "tool_name": "apply_patch", "tool_use_id": "cx-1",
+                           "tool_input": {"command": "*** Begin Patch\n\
+                                *** Update File: src/lib.rs\n*** Move to: src/kernel.rs\n@@\n\
+                                -let old = 1; // __PATCH_SECRET__\n+let new = 2;\n\
+                                *** Add File: docs/notes.md\n+A note mentioning __REPLY_SECRET__.\n\
+                                *** End Patch"},
+                           "tool_response": {"output": "Success"}}),
+                );
+            }
+            _ => {
+                report(
+                    0,
+                    json!({"hook_event_name": "beforeSubmitPrompt", "conversation_id": "cr",
+                           "workspace_roots": [root], "cursor_version": "1.7.2",
+                           "prompt": "PROMPT-SECRET: the redirect is wrong twice over"}),
+                );
+                report(
+                    1,
+                    json!({"hook_event_name": "afterFileEdit", "conversation_id": "cr",
+                           "workspace_roots": [root], "file_path": file,
+                           "edits": [{"old_string": "let old = 1; // __EDIT_SECRET__",
+                                      "new_string": "let new = 2; // __FAIL_SECRET__"}]}),
+                );
+            }
+        }
+    }
+
+    /// Every string a value holds, however deep. A record is only private if all of them are closed names.
+    fn leaves(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(text) => out.push(text.clone()),
+            Value::Array(items) => items.iter().for_each(|item| leaves(item, out)),
+            Value::Object(fields) => fields.values().for_each(|item| leaves(item, out)),
+            _ => {}
+        }
+    }
+
+    /// What the switch is for. The same conversation replayed twice: with it off, the journal holds what the
+    /// golden keeps; with it on, it holds those rows in the same order and one record per prompt and per patch,
+    /// and every string in a record is a closed name, an id this journal made, or a digest of the rules.
+    /// The bound the hook promises: with extraction on, a report is still answered in under 50 ms at p95.
+    /// Everything here runs in this process, so the wait measured is the wait a person watching their editor
+    /// would feel, and the off run beside it shows what the reading itself adds.
+    #[test]
+    fn a_hook_answers_within_its_bound_with_extraction_on() {
+        let rounds = 120usize;
+        let body = "Trace the request through the router, then the cookie signing, then the callback handler. ";
+        let took = |session: &Session, on: bool| -> Vec<u128> {
+            let _ = session
+                .store
+                .set_meta(crate::features::SWITCH, on.then_some("on"));
+            let mut spent = Vec::with_capacity(rounds);
+            for round in 0..rounds {
+                let payload = json!({
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": format!("bound-{round}"),
+                    "cwd": session.folder.join("home/app"),
+                    "prompt": format!("{}Why does the login redirect loop back to itself on the second attempt, and what would the cheapest check be in the session middleware? Note {round}.", body.repeat(6)),
+                });
+                let began = Instant::now();
+                hook(
+                    &session.store,
+                    "claude",
+                    &payload,
+                    None,
+                    START + (round as i64 + 1) * (MINUTE + SECOND),
+                )
+                .unwrap();
+                spent.push(began.elapsed().as_micros());
+            }
+            spent.sort_unstable();
+            spent
+        };
+        let p95 = |spent: &[u128]| spent[spent.len() * 95 / 100];
+        let made = |store: &Store| -> i64 {
+            store
+                .db
+                .query_row(
+                    "SELECT count(*) FROM events WHERE event_type = 'feature.record'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+
+        let quiet = Session::new();
+        let off = took(&quiet, false);
+        let busy = Session::new();
+        let on = took(&busy, true);
+        let read = made(&busy.store);
+        assert!(
+            read as usize > rounds / 2,
+            "extraction wrote {read} records out of {rounds} reports"
+        );
+        assert_eq!(made(&quiet.store), 0, "the switch off still read text");
+        assert!(
+            p95(&off) < 50_000 && p95(&on) < 50_000,
+            "p95 was {} us with nothing switched on and {} us with extraction on, over {rounds} reports each",
+            p95(&off),
+            p95(&on)
+        );
+    }
+
+    #[test]
+    fn switching_it_on_adds_records_and_writes_no_text() {
+        for harness in ["claude", "codex", "cursor"] {
+            let off = Session::new();
+            let root = off.folder.join("home/app").to_string_lossy().into_owned();
+            conversation(&off.store, harness, &root, &off.file, START);
+            let mut plain = written(&off.store);
+            plain.retain(|row| row["type"] != "feature.record");
+
+            let on = Session::new();
+            let root = on.folder.join("home/app").to_string_lossy().into_owned();
+            on.store.set_meta(features::SWITCH, Some("on")).unwrap();
+            conversation(&on.store, harness, &root, &on.file, START);
+            let every = written(&on.store);
+            let mut other = every.clone();
+            other.retain(|row| row["type"] != "feature.record");
+            assert_eq!(
+                plain, other,
+                "{harness} changed an event that was already written with the switch off"
+            );
+            assert!(
+                !every.iter().any(|row| row["type"] == "source.health"),
+                "{harness} reported a fault while extracting"
+            );
+
+            let rows: Vec<Value> = on
+                .store
+                .db
+                .prepare("SELECT body FROM events WHERE event_type = 'feature.record' ORDER BY seq")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
+                .collect();
+            // One record per prompt and per file a patch moved: Codex moves two.
+            let moved = if harness == "codex" { 2 } else { 1 };
+            assert_eq!(rows.len(), 1 + moved, "{harness} wrote {rows:?}");
+            let rows_text: Vec<String> = rows
+                .iter()
+                .map(|row| row.to_string())
+                .chain(every.iter().map(|row| row.to_string()))
+                .collect();
+            let mut words = Vec::new();
+            let mut structural: Vec<String> = Vec::new();
+            for body in &rows {
+                let record = &body["payload"];
+                assert_eq!(
+                    record["event_id"], body["event_id"],
+                    "a record names an event other than itself"
+                );
+                assert_eq!(
+                    record["project_id"], body["project_id"],
+                    "a record names a project other than its envelope's"
+                );
+                assert!(
+                    record["source_event_ids"].is_null(),
+                    "a record claims sources it cannot name"
+                );
+                let mut held = Vec::new();
+                leaves(record, &mut held);
+                for text in held {
+                    let closed = text.len() <= 48
+                        && text.chars().all(|c| {
+                            c.is_ascii_lowercase()
+                                || c.is_ascii_digit()
+                                || matches!(c, '-' | '_' | '.' | ':')
+                        })
+                        && !text.contains("__");
+                    let made_here = Uuid::parse_str(&text).is_ok()
+                        || text.strip_prefix("sha256:").is_some_and(|hex| {
+                            hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                        });
+                    assert!(
+                        closed || made_here,
+                        "{harness} put an open string in a record: {text}"
+                    );
+                    assert!(
+                        !CANARIES.iter().any(|canary| text.contains(canary)),
+                        "{harness} kept a canary in a record"
+                    );
+                    words.push(text);
+                }
+                if let Value::Array(labels) = &record["features"]["structural"] {
+                    structural = labels
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                }
+            }
+            assert!(
+                words.iter().any(|text| text == "local-intent-v1")
+                    && words.iter().any(|text| text == "local-diff-v1"),
+                "{harness} ran only one of the two extractors: {words:?}"
+            );
+            // The patch's structure survives: a note under docs/ is a docs change, whatever its path was.
+            if harness == "codex" {
+                assert!(
+                    structural.contains(&"docs_changed".to_owned()),
+                    "the docs note was not read as docs: {structural:?}"
+                );
+            }
+            let journal = std::fs::read(on.store.state.join("recorder.sqlite3")).unwrap();
+            for canary in CANARIES {
+                for row in rows_text.iter() {
+                    assert!(!row.contains(canary), "{harness}/{canary} sits in {row}");
+                }
+                assert!(
+                    journal
+                        .windows(canary.len())
+                        .all(|window| window != canary.as_bytes()),
+                    "{harness}/{canary} sits in the journal file"
+                );
+            }
+        }
+    }
+
+    /// The work a hook does, timed in this process: the same call the binary makes, without its own start-up.
+    #[test]
+    fn a_hook_answers_within_its_bound() {
+        let session = Session::new();
+        let mut took: Vec<u128> = Vec::new();
+        let mut at = START;
+        for harness in ["codex", "cursor"] {
+            for name in fixtures(harness) {
+                let payload = fixture(harness, &name, &session.folder);
+                at += MINUTE;
+                let started = Instant::now();
+                hook(&session.store, harness, &payload, live(0), at).unwrap();
+                took.push(started.elapsed().as_micros());
+            }
+        }
+        took.sort_unstable();
+        // The 95th percentile of every documented payload, in microseconds against the 50 ms the hook must fit in.
+        let p95 = took[took.len() * 19 / 20];
+        assert!(
+            p95 < 50_000,
+            "{p95} us of 50000 over {} calls: {took:?}",
+            took.len()
+        );
     }
 }

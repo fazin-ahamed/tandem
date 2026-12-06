@@ -354,13 +354,20 @@ impl Store {
     /// Checks an event against the shared schema and appends it. The device and server project IDs are filled in
     /// at upload.
     pub fn append(&self, draft: Draft) -> Result<()> {
+        self.append_as(draft, Uuid::new_v4(), Uuid::nil())
+    }
+
+    /// As `append`, with the IDs the caller picked. A feature record names the event it describes inside itself,
+    /// and the shared schema requires the two to be the same event, so they are agreed before the record is built
+    /// and written together here.
+    pub fn append_as(&self, draft: Draft, event_id: Uuid, project_id: Uuid) -> Result<()> {
         // A person's activity can't happen on a locked screen, so it ends any lock that was never seen to end.
         if draft.actor == Actor::Human {
             crate::lock::heal(self, draft.at)?;
         }
         let envelope = Envelope {
             schema_version: tandem_events::SCHEMA_VERSION,
-            event_id: Uuid::new_v4(),
+            event_id,
             device_id: Uuid::nil(),
             boot_id: self.boot,
             source_id: Slug::new(draft.source).context("invalid source name")?,
@@ -370,7 +377,7 @@ impl Store {
             actor: draft.actor,
             actor_basis: draft.basis,
             // Stands in for the server's project ID, so the schema check sees that there is one.
-            project_id: draft.project.map(|_| Uuid::nil()),
+            project_id: draft.project.map(|_| project_id),
             project_basis: if draft.project.is_some() {
                 ProjectBasis::LocalRoot
             } else {
@@ -406,6 +413,14 @@ impl Store {
         envelope.sequence = seq.max(0) as u64;
         envelope.device_id = device;
         envelope.project_id = project;
+        // A feature record names the project it describes, and the schema requires the two names to match. The
+        // server's id is known only here, so both move together and the record stays valid as it was written.
+        if envelope.event_type == "feature.record"
+            && let Some(id) = project
+            && let Some(fields) = envelope.payload.as_object_mut()
+        {
+            fields.insert("project_id".to_owned(), json!(id.to_string()));
+        }
         Ok(envelope)
     }
 

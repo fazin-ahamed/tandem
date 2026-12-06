@@ -56,6 +56,28 @@ impl Harness {
         }
     }
 
+    /// A harness whose rate budget is wide enough for one test that walks every route in a single go. The
+    /// deployed budget is the default; a sweep is not a client, and a 429 partway through would quietly turn an
+    /// isolation check into a check of nothing.
+    pub fn sweeping(db: PgPool) -> Self {
+        let mut config = Config::new(ORIGIN, Policy::strict()).unwrap();
+        let room = tandem_server::limits::Rate {
+            per_second: 100_000.0,
+            burst: 100_000.0,
+        };
+        config.limits = tandem_server::limits::Limits {
+            total: room,
+            client: room,
+            credential: room,
+            ..Default::default()
+        };
+        let state = AppState::new(db, config);
+        Harness {
+            app: app(state.clone()),
+            state,
+        }
+    }
+
     pub async fn send(&self, method: &str, path: &str, auth: &Auth, body: String) -> Reply {
         self.send_with(method, path, auth, body, &[]).await
     }
@@ -397,4 +419,77 @@ pub async fn grant_of(db: &PgPool, app_name: &str) -> Uuid {
     .fetch_one(db)
     .await
     .unwrap()
+}
+
+pub const DAY: i64 = 86_400_000;
+
+/// The UTC day a moment falls in, which is the key its chunk is stored under.
+pub fn day_of(ms: i64) -> i64 {
+    ms.div_euclid(DAY) * DAY
+}
+
+/// One day's credit for one ledger revision, as migration 0011 stores it: a chunk plus its spans. Every start must
+/// fall inside `day`. Seeded credit has to go through here because `credit_spans` is a view of the chunks now.
+pub async fn seed_chunk(
+    db: &PgPool,
+    user: Uuid,
+    policy: &str,
+    day: i64,
+    revision: i64,
+    spans: &[(Uuid, i64, i64)],
+) -> sqlx::Result<()> {
+    let mut ordered: Vec<&(Uuid, i64, i64)> = spans.iter().collect();
+    ordered.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let text: Vec<String> = ordered
+        .iter()
+        .map(|(p, a, b)| format!("{p}|{a}|{b}|direct|seeded"))
+        .collect();
+    let digest = Sha256::digest(text.join("\n").as_bytes()).to_vec();
+    let mut tx = db.begin().await?;
+    sqlx::query(
+        "INSERT INTO credit_chunks (user_id, policy_id, day, from_revision, to_revision, digest)
+         VALUES ($1, $2, $3, $4, NULL, $5)",
+    )
+    .bind(user)
+    .bind(policy)
+    .bind(day)
+    .bind(revision)
+    .bind(&digest)
+    .execute(&mut *tx)
+    .await?;
+    for (project, start, end) in spans {
+        sqlx::query(
+            "INSERT INTO credit_chunk_spans (user_id, policy_id, day, from_revision, project_id, span, kind, reason)
+             VALUES ($1, $2, $3, $4, $5, int8range($6, $7), 'direct', 'seeded')",
+        )
+        .bind(user)
+        .bind(policy)
+        .bind(day)
+        .bind(revision)
+        .bind(project)
+        .bind(start)
+        .bind(end)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+/// Credit spread over the days its spans start on, for a revision already in `ledgers`.
+pub async fn seed_credit(
+    db: &PgPool,
+    user: Uuid,
+    policy: &str,
+    revision: i64,
+    spans: &[(Uuid, i64, i64)],
+) {
+    let mut days: std::collections::BTreeMap<i64, Vec<(Uuid, i64, i64)>> = Default::default();
+    for span in spans {
+        days.entry(day_of(span.1)).or_default().push(*span);
+    }
+    for (day, rows) in days {
+        seed_chunk(db, user, policy, day, revision, &rows)
+            .await
+            .unwrap();
+    }
 }

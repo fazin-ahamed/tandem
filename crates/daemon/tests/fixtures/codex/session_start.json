@@ -1,0 +1,9 @@
+{
+  "cwd": "__PROJECT__",
+  "hook_event_name": "SessionStart",
+  "model": "gpt-5.3-codex",
+  "permission_mode": "default",
+  "session_id": "cx-session-1",
+  "source": "startup",
+  "transcript_path": "__PROJECT__/.codex/sessions/cx-session-1.jsonl"
+}

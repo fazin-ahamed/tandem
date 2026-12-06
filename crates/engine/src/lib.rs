@@ -8,12 +8,18 @@ pub mod policy;
 pub mod reason;
 pub mod reconstruct;
 pub mod span;
+pub mod weighted;
 
 pub use credit::{Conflict, CreditSpan, Kind, Tier};
 pub use policy::{Approval, Policy};
 pub use reason::Reason;
 pub use reconstruct::Run;
 pub use span::{DAY_MS, Span, union};
+pub use weighted::{
+    Allocation, AllocationConflict, ConflictKind, EstimateSegment, HardGate, LaneKind, LaneMass,
+    LanePolicy, PPM_SCALE, WeightedError, WeightedLedger, WeightedSpan, WeightedTotals, allocate,
+    mass_to_ppm,
+};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

@@ -51,7 +51,7 @@
   </div>
 
   <section class="card panel">
-    <p>Read members’ hours with OAuth 2.0 (authorization code with PKCE). Your program keeps its own review and rewards; Tandem only answers how much time a project took. The <a href="/api/v1/openapi.json">OpenAPI document</a> lists every route.</p>
+    <p>Read members’ hours with OAuth 2.0 (authorization code with PKCE). Your program keeps its own review and rewards; Tandem only answers how much time a project took. The <a href="/docs">API reference</a> walks every route and its types, and the <a href="/api/v1/openapi.json">OpenAPI document</a> is the machine-readable form of the same thing.</p>
     <Copy label="authorization address" text={`${location.origin}/oauth/authorize?client_id=…&redirect_uri=…&scope=time:read projects:read&state=…&code_challenge=…&code_challenge_method=S256`} />
   </section>
 

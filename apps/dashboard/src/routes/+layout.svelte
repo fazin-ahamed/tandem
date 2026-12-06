@@ -11,8 +11,8 @@
 
   let { children } = $props();
 
-  // Pages anyone may open without signing in.
-  const open = (path: string) => path === '/login' || path.startsWith('/u/');
+  // Pages anyone may open without signing in. The API reference reads a public document, so it is one of them.
+  const open = (path: string) => path === '/login' || path === '/docs' || path.startsWith('/u/');
 
   // Keyboard and screen-reader users land at the top of the new page, not on the nav link that got them here.
   afterNavigate((nav) => {

@@ -3056,6 +3056,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "tandem-features"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tandem-events",
+ "uuid",
+]
+
+[[package]]
+name = "tandem-inference"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rand_chacha",
+ "rand_core 0.9.5",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tandem-events",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "tandem-loadtest"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "rand 0.9.5",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tandem-events",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "tandem-manifest"
 version = "0.1.0"
 dependencies = [
@@ -3086,6 +3137,7 @@ dependencies = [
  "sha2 0.10.9",
  "tandem-engine",
  "tandem-events",
+ "tandem-features",
  "tokio",
  "url",
  "uuid",
@@ -3157,6 +3209,8 @@ dependencies = [
  "sqlx",
  "tandem-engine",
  "tandem-events",
+ "tandem-features",
+ "tandem-inference",
  "thiserror",
  "tokio",
  "tokio-stream",

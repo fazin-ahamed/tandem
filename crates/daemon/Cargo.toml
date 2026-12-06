@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 tandem-events.workspace = true
+tandem-features.workspace = true
 tandem-engine.workspace = true
 anyhow.workspace = true
 axum.workspace = true

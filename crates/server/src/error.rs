@@ -48,6 +48,12 @@ impl Problem {
     pub fn conflict(code: &'static str, detail: impl Into<String>) -> Self {
         Self::new(StatusCode::CONFLICT, code, detail)
     }
+
+    /// A range that crosses a policy epoch cannot be answered as one number: its parts are different units of
+    /// time, and summing them would report a figure that means neither (PRD v4 7.1, acceptance M46).
+    pub fn metric_boundary(detail: impl Into<String>) -> Self {
+        Self::conflict("metric_boundary", detail)
+    }
 }
 
 impl IntoResponse for Problem {

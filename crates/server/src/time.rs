@@ -19,7 +19,7 @@ use tandem_engine::{Policy, Reason, Run, Span, Status};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-const MAX_WINDOW_MS: i64 = 400 * 86_400_000;
+pub(crate) const MAX_WINDOW_MS: i64 = 400 * 86_400_000;
 const MEASUREMENT_DAYS: i64 = 90;
 
 #[derive(Deserialize, IntoParams)]
@@ -52,6 +52,9 @@ pub struct TimeResult {
     pub to: String,
     /// Null when there are no usable records. Zero is a real zero.
     pub total_seconds: Option<i64>,
+    /// The same figure before it is floored, in milliseconds. Seconds are a display value: two halves of a
+    /// range can each round down and sum to one second less than the whole, and milliseconds cannot. Add these.
+    pub total_milliseconds: i64,
     pub metric_definition: String,
     pub policy_id: String,
     pub policy_digest: String,
@@ -97,7 +100,7 @@ impl Current {
     }
 }
 
-fn internal(error: anyhow::Error) -> Problem {
+pub(crate) fn internal(error: anyhow::Error) -> Problem {
     tracing::error!(%error, "ledger error");
     Problem::new(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -168,6 +171,56 @@ pub async fn credit(
     Ok(rows.iter().map(|r| (r.get("kind"), r.get("ms"))).collect())
 }
 
+/// One credited stretch of one revision, clipped to the range it was read with.
+#[derive(Serialize, ToSchema, Clone, Debug, PartialEq, Eq)]
+pub struct Interval {
+    pub project_id: Uuid,
+    /// RFC 3339, included.
+    pub start: String,
+    /// RFC 3339, excluded.
+    pub end: String,
+    /// direct or inferred.
+    pub kind: String,
+    pub reason: String,
+    pub seconds: i64,
+}
+
+/// The credited intervals of `ledger` inside `window`, in an order that only depends on the ledger: earliest first,
+/// then project, kind and reason. A sample drawn from this list is the same sample every time.
+pub async fn intervals(
+    state: &AppState,
+    user: Uuid,
+    ledger: &Current,
+    project: Option<Uuid>,
+    window: Span,
+) -> Result<Vec<Interval>> {
+    let rows = sqlx::query(
+        "SELECT project_id, lower(span * int8range($5, $6)) AS a, upper(span * int8range($5, $6)) AS b, kind, reason
+         FROM credit_spans WHERE user_id = $1 AND policy_id = $2 AND revision = $3
+           AND ($4::uuid IS NULL OR project_id = $4) AND span && int8range($5, $6)
+         ORDER BY a, project_id, kind, reason",
+    )
+    .bind(user)
+    .bind(&ledger.policy_id)
+    .bind(ledger.revision)
+    .bind(project)
+    .bind(window.start)
+    .bind(window.end)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| Interval {
+            project_id: r.get("project_id"),
+            start: rfc3339(r.get::<i64, _>("a")),
+            end: rfc3339(r.get::<i64, _>("b")),
+            kind: r.get("kind"),
+            reason: r.get("reason"),
+            seconds: (r.get::<i64, _>("b") - r.get::<i64, _>("a")) / 1000,
+        })
+        .collect())
+}
+
 async fn provisional(state: &AppState, user: Uuid) -> Result<bool> {
     Ok(
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dirty_users WHERE user_id = $1)")
@@ -177,7 +230,7 @@ async fn provisional(state: &AppState, user: Uuid) -> Result<bool> {
     )
 }
 
-fn rfc3339(ms: i64) -> String {
+pub(crate) fn rfc3339(ms: i64) -> String {
     Utc.timestamp_millis_opt(ms)
         .single()
         .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true))
@@ -203,6 +256,7 @@ pub async fn time_result(
         Some(p) => vec![p],
         None => visible.to_vec(),
     };
+    check_metric_boundary(state, &ledger.policy_id, window).await?;
     let status = worst(projects.iter().map(|p| ledger.evidence(*p).0));
     let ms: i64 = credit(state, user, ledger, Some(&projects), window)
         .await?
@@ -217,6 +271,7 @@ pub async fn time_result(
         from: rfc3339(window.start),
         to: rfc3339(window.end),
         total_seconds: (status != Status::Unavailable).then_some(ms / 1000),
+        total_milliseconds: ms,
         metric_definition: ledger.detail["metric_definition"]
             .as_str()
             .unwrap_or_default()
@@ -316,12 +371,14 @@ pub async fn all_time(
     ))
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, Clone, ToSchema)]
 pub struct Day {
     /// UTC date.
     pub date: String,
     pub project_id: Uuid,
     pub total_seconds: i64,
+    /// The day before it is floored. A day is one clip of the ledger, not a second rounding decision.
+    pub total_milliseconds: i64,
     pub direct_seconds: i64,
     pub inferred_seconds: i64,
 }
@@ -329,7 +386,17 @@ pub struct Day {
 #[derive(Serialize, ToSchema)]
 pub struct Days {
     pub policy_id: String,
+    pub policy_digest: String,
+    pub metric_definition: String,
     pub revision: String,
+    /// The worst status among the projects the days cover. Coverage, never a verdict about a person.
+    pub status: String,
+    /// New activity is waiting to be processed.
+    pub provisional: bool,
+    /// When the revision these days were read from was computed.
+    pub as_of: String,
+    /// Exact total across the window before flooring; add these instead of summing the floored days.
+    pub total_milliseconds: i64,
     pub days: Vec<Day>,
 }
 
@@ -341,6 +408,7 @@ pub async fn daily(
     projects: &[Uuid],
     window: Span,
 ) -> Result<Vec<Day>> {
+    check_metric_boundary(state, &ledger.policy_id, window).await?;
     let rows = sqlx::query(
         "WITH days AS (SELECT d AS day FROM generate_series($5 / 86400000, ($6 - 1) / 86400000) AS d),
          parts AS (
@@ -368,6 +436,7 @@ pub async fn daily(
             date: rfc3339(r.get::<i64, _>("day") * 86_400_000)[..10].to_owned(),
             project_id: r.get("project_id"),
             total_seconds: r.get::<i64, _>("total") / 1000,
+            total_milliseconds: r.get::<i64, _>("total"),
             direct_seconds: r.get::<i64, _>("direct") / 1000,
             inferred_seconds: r.get::<i64, _>("inferred") / 1000,
         })
@@ -385,13 +454,73 @@ pub async fn project_days(
     let user = caller.reader("time:read")?;
     owned_project(&state, &caller, user, id).await?;
     let ledger = current(&state, user, &state.config.policy.id, None).await?;
-    let days = daily(&state, user, &ledger, &[id], window.span()?).await?;
+    let window = window.span()?;
+    let days = daily(&state, user, &ledger, &[id], window).await?;
     log_access(&state, &caller, "days.read", Some(id)).await?;
-    Ok(Json(Days {
-        policy_id: ledger.policy_id,
+    Ok(Json(
+        days_envelope(&state, user, &ledger, &[id], &days).await?,
+    ))
+}
+
+/// Wraps one read's days with the same identity fields a time response carries, so `metric_definition` and
+/// `policy_digest` name the unit of every number in the page.
+async fn days_envelope(
+    state: &AppState,
+    user: Uuid,
+    ledger: &Current,
+    projects: &[Uuid],
+    days: &[Day],
+) -> Result<Days> {
+    let status = worst(projects.iter().map(|p| ledger.evidence(*p).0));
+    Ok(Days {
+        metric_definition: ledger.detail["metric_definition"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        status: serde_json::to_value(status)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default(),
+        provisional: provisional(state, user).await?,
+        as_of: ledger.as_of.to_rfc3339_opts(SecondsFormat::Secs, true),
+        total_milliseconds: days.iter().map(|d| d.total_milliseconds).sum(),
+        policy_id: ledger.policy_id.clone(),
+        policy_digest: ledger.policy_digest.clone(),
         revision: format!("rev_{}", ledger.revision),
-        days,
-    }))
+        days: days.to_vec(),
+    })
+}
+
+/// Refuses a range that straddles an approved change of metric definition (PRD v4 7.1, acceptance M46).
+///
+/// `policy_epochs` is empty on a fresh database and the published policy has one open-ended definition, so this
+/// answers nothing today. A row is what makes a boundary real, and it is the only way a range can start refusing
+/// instead of silently adding two different units of time together.
+pub async fn check_metric_boundary(state: &AppState, policy_id: &str, window: Span) -> Result<()> {
+    let rows: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT DISTINCT metric_definition, aggregable FROM policy_epochs
+         WHERE policy_id = $1 AND valid_from_ms < $2 AND coalesce(valid_to_ms, 9223372036854775807) > $3",
+    )
+    .bind(policy_id)
+    .bind(window.end)
+    .bind(window.start)
+    .fetch_all(&state.db)
+    .await?;
+    let mut names: Vec<String> = rows.iter().map(|(name, _)| name.clone()).collect();
+    names.sort();
+    names.dedup();
+    if names.len() < 2 {
+        return Ok(());
+    }
+    // An explicit negotiation is the only thing that lets a sum cross a boundary, and it has to cover every
+    // definition the range touches.
+    if rows.iter().all(|(_, aggregable)| *aggregable) {
+        return Ok(());
+    }
+    Err(Problem::metric_boundary(format!(
+        "{} and {} measure different things, so this range has one number neither. Query each side on its own.",
+        names[0], names[1]
+    )))
 }
 
 /// The member's own overview: every project, day by day.
@@ -407,11 +536,9 @@ pub async fn all_days(
     let ledger = current(&state, user, &state.config.policy.id, None).await?;
     let days = daily(&state, user, &ledger, &visible, window.span()?).await?;
     log_access(&state, &caller, "days.read", None).await?;
-    Ok(Json(Days {
-        policy_id: ledger.policy_id,
-        revision: format!("rev_{}", ledger.revision),
-        days,
-    }))
+    Ok(Json(
+        days_envelope(&state, user, &ledger, &visible, &days).await?,
+    ))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -419,11 +546,21 @@ pub struct ReasonCount {
     pub code: String,
     pub explanation: String,
     pub seconds: i64,
+    /// The same amount before it is floored. Each reason is floored on its own, so adding these, unlike adding
+    /// `seconds`, gives back `total_milliseconds`.
+    pub milliseconds: i64,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct Evidence {
     pub status: String,
+    /// Which definition produced these seconds, so an evidence view cannot be read as a different metric.
+    pub metric_definition: String,
+    /// Every credited millisecond in the window, before any reason was floored on its own.
+    pub total_milliseconds: i64,
+    pub policy_digest: String,
+    /// New activity is waiting to be processed.
+    pub provisional: bool,
     /// At most three, the most important first.
     pub reasons: Vec<ReasonCount>,
     /// Where the credited seconds in the window came from.
@@ -439,15 +576,20 @@ pub struct Evidence {
     pub to: String,
     /// When the revision this evidence was read from was computed, from its stored cutoff.
     pub evaluated_at: String,
+    /// When the revision itself was computed. The evidence may be read later, but the numbers refer to this moment.
+    pub as_of: String,
 }
 
-async fn evidence_for(
+pub(crate) async fn evidence_for(
     state: &AppState,
     user: Uuid,
     ledger: &Current,
     project: Uuid,
     window: Span,
 ) -> Result<Evidence> {
+    // Evidence is a sum over the window too, so it refuses a range holding two units of time rather than
+    // describing each reason in a unit that means neither.
+    check_metric_boundary(state, &ledger.policy_id, window).await?;
     let (status, reasons) = ledger.evidence(project);
     let rows = sqlx::query(
         "SELECT reason, sum(upper(span * int8range($5, $6)) - lower(span * int8range($5, $6)))::bigint AS ms
@@ -462,14 +604,16 @@ async fn evidence_for(
     .bind(window.end)
     .fetch_all(&state.db)
     .await?;
-    let described = |code: String, seconds: i64| {
+    let described = |code: String, ms: i64| {
         let reason: Option<Reason> = serde_json::from_value(Value::String(code.clone())).ok();
         ReasonCount {
             explanation: reason.map_or_else(String::new, |r| r.explain().to_owned()),
             code,
-            seconds,
+            seconds: ms / 1000,
+            milliseconds: ms,
         }
     };
+    let credited_ms: i64 = rows.iter().map(|r| r.get::<i64, _>("ms")).sum();
     // A pinned revision's detail predates any later retention, so expiry must be read from the current
     // boundary in `retention`, not only from that immutable detail. The ledger's own boundary is kept as
     // a floor for revisions read before `retention` was ever updated.
@@ -499,13 +643,20 @@ async fn evidence_for(
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default(),
+        metric_definition: ledger.detail["metric_definition"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        policy_digest: ledger.policy_digest.clone(),
+        total_milliseconds: credited_ms,
+        provisional: provisional(state, user).await?,
         reasons: reasons
             .take(3)
             .map(|r| described(r.code().to_owned(), 0))
             .collect(),
         credit: rows
             .iter()
-            .map(|r| described(r.get("reason"), r.get::<i64, _>("ms") / 1000))
+            .map(|r| described(r.get("reason"), r.get::<i64, _>("ms")))
             .collect(),
         sources,
         source_availability: if expired { "expired" } else { "available" }.to_owned(),
@@ -514,6 +665,7 @@ async fn evidence_for(
         from: rfc3339(window.start),
         to: rfc3339(window.end),
         evaluated_at: rfc3339(ledger.input_cutoff_ms),
+        as_of: ledger.as_of.to_rfc3339_opts(SecondsFormat::Secs, true),
     })
 }
 

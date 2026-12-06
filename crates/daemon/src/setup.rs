@@ -748,7 +748,7 @@ impl Tool {
                 ("command", command),
                 ("timeout", number(3)),
             ]),
-            Style::Cursor => Json::object([("command", command)]),
+            Style::Cursor => Json::object([("command", command), ("timeout", number(3))]),
             Style::Gemini => Json::object([
                 ("name", Json::text("tandem")),
                 ("type", Json::text("command")),
@@ -780,13 +780,24 @@ impl Tool {
             };
             add(event, entry);
         }
+        // Tool calls are watched in the background: Tandem never holds up a command or an edit.
+        let background = |handler: &Json| {
+            let mut copy = handler.clone();
+            if let Json::Object(fields) = &mut copy {
+                fields.push(("async".into(), Json::Bool(true)));
+            }
+            copy
+        };
+        if style == Style::Codex {
+            let background = background(&handler);
+            for event in ["PreToolUse", "PostToolUse", "PermissionRequest"] {
+                add(event, group(background.clone()));
+            }
+        }
         if self.name == "claude" {
             // A turn that ends on an API error reports this instead of Stop.
             add("StopFailure", group(handler.clone()));
-            let mut background = handler.clone();
-            if let Json::Object(fields) = &mut background {
-                fields.push(("async".into(), Json::Bool(true)));
-            }
+            let background = background(&handler);
             for event in CLAUDE_TOOLS {
                 add(
                     event,
@@ -797,7 +808,17 @@ impl Tool {
                 );
             }
         }
+        // Cursor reports a finished call, an edit and the end of its session apart from the turn itself. Its
+        // permission hooks are the ones that block on a malformed reply, so Tandem registers none of them.
         if style == Style::Cursor {
+            for event in [
+                "sessionEnd",
+                "postToolUse",
+                "postToolUseFailure",
+                "afterFileEdit",
+            ] {
+                add(event, handler.clone());
+            }
             data.entry("version", Json::Number(1.into()));
         }
         if data != before {
