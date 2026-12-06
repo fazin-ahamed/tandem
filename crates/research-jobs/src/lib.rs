@@ -18,7 +18,7 @@ pub mod worker;
 
 /// One migration chain for the whole research database. sqlx refuses to run a migrator over a schema that
 /// carries versions it does not know, so the queue's tables live in the repository chain beside the registry
-/// tables a worker reads — a dedicated research database gets both from a single `migrate`, and a second
+/// tables a worker reads, so a dedicated research database gets both from a single `migrate`, and a second
 /// chain would leave the worker unable to see either.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 

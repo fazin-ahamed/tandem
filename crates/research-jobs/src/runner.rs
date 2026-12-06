@@ -416,7 +416,7 @@ mod tests {
         assert!(joined.contains("--setenv HOME /nonexistent"));
         assert!(joined.contains("--setenv TMPDIR /tmp"));
         assert!(joined.contains("--die-with-parent"));
-        // An unpinned ceiling — no research worker asks for one, but the line must stay honest about it.
+        // An unpinned ceiling: no research worker asks for one, but the line must stay honest about it.
         let (unpinned, _) = sandbox_line(
             Path::new("/runner"),
             Path::new("/out"),

@@ -9,7 +9,7 @@
 //!   command line the cycle will get, hands it a nonce and a port the parent is listening on, and reads back
 //!   what the kernel told that child: its cpu ceiling, address space, file size, descriptor count, and the
 //!   cpus it was allowed to run on. A ceiling that was asked for but not applied fails the proof, and a
-//!   failed proof means no run — recorded as a refusal rather than skipped.
+//!   failed proof means no run, recorded as a refusal rather than skipped.
 //! * The runner is a snapshot. The bytes are copied once, at startup, and digested; every cycle mounts that
 //!   copy read-only, so a deploy mid-day cannot change what a running worker executes, and the digest in a
 //!   cycle's evidence names the code that actually ran.
@@ -115,7 +115,7 @@ pub struct Proof {
 
 impl Proof {
     /// Whether this is the isolation a run may rely on. A ceiling reported *tighter* than asked is accepted
-    /// — the child was bounded more than we required — and one reported wider is a refusal.
+    /// (the child was bounded more than we required) and one reported wider is a refusal.
     pub fn shows(&self, limits: &Limits) -> Result<()> {
         ensure!(
             self.network_blocked,
@@ -303,7 +303,7 @@ pub struct CycleReport {
     pub band: String,
     pub objective: String,
     pub fence: i64,
-    /// `completed`, `failed`, `cancelled` — or `uncommitted` when the row moved out from under the run.
+    /// `completed`, `failed`, `cancelled`, or `uncommitted` when the row moved out from under the run.
     pub state: String,
     pub failure: Option<CycleFailure>,
     pub charged_cpu_ms: i64,

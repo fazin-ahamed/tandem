@@ -1156,7 +1156,7 @@ impl CycleClose {
 
 /// Close a cycle: spend, evidence and lease release in one compare-and-swap on the fence and the lease, so
 /// a worker whose lease lapsed while it ran commits nothing (I32). False means the row moved out from under
-/// it, or the charge would have carried it past its budget — which the column check would refuse anyway.
+/// it, or the charge would have carried it past its budget, which the column check would refuse anyway.
 pub async fn commit_cycle(
     db: &PgPool,
     id: Uuid,

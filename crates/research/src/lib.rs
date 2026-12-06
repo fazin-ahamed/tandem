@@ -20,7 +20,7 @@ use tandem_engine::{ENGINE_VERSION, Ledger, Policy, Span, compute, input_digest}
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
 /// The variable a research worker sets before it enters the sandbox and looks for once inside. If it survives,
-/// the sandbox kept the worker's environment, and whatever the worker holds — database URLs included — is
+/// the sandbox kept the worker's environment, and whatever the worker holds, database URLs included, is
 /// readable by the code it is running.
 pub const PROBE_CANARY: &str = "TANDEM_RESEARCH_CANARY";
 

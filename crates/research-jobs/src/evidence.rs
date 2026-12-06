@@ -315,7 +315,7 @@ impl Pack {
         self.checks.iter().filter(|check| !check.passed).collect()
     }
 
-    /// Whether every check passed. This is not authority to promote — `release::promote` decides that, from
+    /// Whether every check passed. This is not authority to promote: `release::promote` decides that, from
     /// the rows, again, at the moment of the write. It says the pack has nothing unexplained in it.
     pub fn ready(&self) -> bool {
         self.checks.iter().all(|check| check.passed)
@@ -1115,7 +1115,7 @@ fn holdout_discipline(attestation: &Attestation, gates: &[GateEvidence], at_ms: 
 }
 
 /// The only independence a pack can show: two different keys, both trusted, on the two sides of the
-/// measurement. Anything stronger — separate packages, separate machines — is not visible from here.
+/// measurement. Anything stronger (separate packages, separate machines) is not visible from here.
 fn independent_validation(
     gates: &[GateEvidence],
     attestation: &Attestation,
