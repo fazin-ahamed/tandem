@@ -108,6 +108,50 @@
       }
     },
     "/api/compat/wakatime/v1/users/current/heartbeats": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "The same day read as a heartbeat list. A WakaTime heartbeat names a file and a line; Tandem keeps neither, so an\nentry names the project and the credited stretch it came from, and a heartbeat that was never credited is absent\nrather than made up. Raw events are not exposed through a compat key: retention can drop them while the credit\nstays, and one key must not answer with two different histories for the same day.",
+        "operationId": "day_heartbeats",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "description": "UTC date such as `2026-12-06`. Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "compat"

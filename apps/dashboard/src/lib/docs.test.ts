@@ -189,7 +189,7 @@ describe('the reference page under the app policy', () => {
   });
 
   it('reads the document the server itself serves, from this origin only', () => {
-    const paths = Object.keys((live as unknown as Doc).paths);
+    const paths = Object.keys((live as unknown as Doc).paths ?? {});
     for (const path of paths) expect(path.startsWith('/api/'), path).toBe(true);
     // The checked-in copy is the current one: a route added this pass has to be in it.
     expect(paths).toContain('/api/compat/wakatime/v1/users/current/durations');

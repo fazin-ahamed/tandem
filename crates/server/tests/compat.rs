@@ -318,6 +318,46 @@ async fn a_read_answers_with_the_published_ledger(db: PgPool) {
         400
     );
 
+    // The same day read as heartbeats is the same list: one stretch source, not two answers.
+    let beats = read(
+        &h,
+        &auth,
+        &format!("/api/compat/wakatime/v1/users/current/heartbeats?date={to}"),
+    )
+    .await;
+    assert_eq!(beats.status, 200, "{}", beats.body);
+    assert_eq!(beats.body["date"], to);
+    let heartbeats = beats.body["data"].as_array().unwrap();
+    assert_eq!(heartbeats.len(), stretches.len(), "{}", beats.body);
+    for (beat, stretch) in heartbeats.iter().zip(stretches) {
+        let mut fields: Vec<String> = beat.as_object().unwrap().keys().cloned().collect();
+        fields.sort();
+        assert_eq!(
+            fields,
+            [
+                "end", "kind", "project", "reason", "seconds", "start", "time"
+            ],
+            "{beat}"
+        );
+        assert_eq!(beat["time"], stretch["start"]);
+        assert_eq!(beat["start"], stretch["start"]);
+        assert_eq!(beat["end"], stretch["end"]);
+        assert_eq!(beat["project"], stretch["project"]);
+        assert_eq!(beat["kind"], stretch["kind"]);
+        assert_eq!(beat["seconds"], stretch["seconds"]);
+    }
+    assert_eq!(beats.body["total_seconds"], durations.body["total_seconds"]);
+    assert_eq!(
+        read(
+            &h,
+            &auth,
+            "/api/compat/wakatime/v1/users/current/heartbeats?date=soon",
+        )
+        .await
+        .status,
+        400
+    );
+
     // The same days read the native way: one ledger, not two answers.
     let native = h
         .get(
@@ -373,6 +413,16 @@ async fn a_window_without_time_reads_as_zero(db: PgPool) {
     assert_eq!(durations.body["data"], json!([]));
     assert_eq!(durations.body["date"], date(0));
     assert_eq!(durations.body["total_seconds"], 0);
+    let beats = read(
+        &h,
+        &auth,
+        "/api/compat/wakatime/v1/users/current/heartbeats",
+    )
+    .await;
+    assert_eq!(beats.status, 200, "{}", beats.body);
+    assert_eq!(beats.body["data"], json!([]));
+    assert_eq!(beats.body["date"], date(0));
+    assert_eq!(beats.body["total_seconds"], 0);
     let lifetime = read(
         &h,
         &auth,
@@ -435,6 +485,24 @@ async fn a_key_reads_only_its_own_member_and_bad_ranges_are_refused(db: PgPool) 
             .map(|s| s["project"].as_str().unwrap())
             .collect();
         assert_eq!(projects, [name], "{}", stretches.body);
+        let beats = read(
+            &h,
+            key,
+            &format!(
+                "/api/compat/wakatime/v1/users/current/heartbeats?date={}",
+                date(1)
+            ),
+        )
+        .await;
+        assert_eq!(beats.status, 200, "{}", beats.body);
+        let seen: Vec<&str> = beats.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["project"].as_str().unwrap())
+            .collect();
+        assert_eq!(seen, [name], "{}", beats.body);
+        assert_eq!(beats.body["total_seconds"], stretches.body["total_seconds"]);
         let life = read(
             &h,
             key,

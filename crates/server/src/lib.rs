@@ -200,6 +200,7 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(compat::project_totals))
         .routes(routes!(compat::category_stats))
         .routes(routes!(compat::day_durations))
+        .routes(routes!(compat::day_heartbeats))
         .routes(routes!(compat::lifetime_total))
         .routes(routes!(webhooks::list, webhooks::create))
         .routes(routes!(webhooks::remove))

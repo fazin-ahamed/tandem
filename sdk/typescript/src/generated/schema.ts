@@ -69,7 +69,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * The same day read as a heartbeat list. A WakaTime heartbeat names a file and a line; Tandem keeps neither, so an
+         *     entry names the project and the credited stretch it came from, and a heartbeat that was never credited is absent
+         *     rather than made up. Raw events are not exposed through a compat key: retention can drop them while the credit
+         *     stays, and one key must not answer with two different histories for the same day.
+         */
+        get: operations["day_heartbeats"];
         put?: never;
         post: operations["heartbeat"];
         delete?: never;
@@ -1926,6 +1932,30 @@ export interface operations {
         };
     };
     day_durations: {
+        parameters: {
+            query?: {
+                /** @description UTC date such as `2026-12-06`. Defaults to today. */
+                date?: string;
+                /** @description Only this project. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    day_heartbeats: {
         parameters: {
             query?: {
                 /** @description UTC date such as `2026-12-06`. Defaults to today. */

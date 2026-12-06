@@ -737,6 +737,33 @@ pub struct DurationParams {
     pub project: Option<String>,
 }
 
+/// The credited stretches of one UTC day, earliest first, with the names they belong to. Both day reads below use
+/// this, so the same day cannot answer with two different lists.
+async fn credited_day(
+    state: &AppState,
+    user: Uuid,
+    date: Option<&str>,
+    project: Option<&str>,
+) -> Result<(String, BTreeMap<Uuid, String>, Vec<time::Interval>)> {
+    let day = match date {
+        Some(value) => day_ms(value, "date")?,
+        None => chrono::Utc::now().timestamp_millis().div_euclid(DAY_MS) * DAY_MS,
+    };
+    let range = DayRange {
+        start: day,
+        end: day + DAY_MS,
+    };
+    let names = project_names(state, user).await?;
+    let wanted = matching(&names, project);
+    let ledger = time::current(state, user, &state.config.policy.id, None).await?;
+    let stretches = time::intervals(state, user, &ledger, None, range.span())
+        .await?
+        .into_iter()
+        .filter(|interval| wanted.contains(&interval.project_id))
+        .collect();
+    Ok((range.date(day), names, stretches))
+}
+
 /// The credited stretches of one UTC day, earliest first. A WakaTime duration names a file; Tandem stores no paths,
 /// so an entry names its project and the stretch itself, and the fields there is no value for are absent rather than
 /// filled in. `kind` and `reason` say how each stretch was counted, the same words the native evidence read uses.
@@ -747,21 +774,15 @@ pub async fn day_durations(
     key: WakaKey,
     Query(params): Query<DurationParams>,
 ) -> Result<Json<Value>> {
-    let day = match params.date.as_deref() {
-        Some(value) => day_ms(value, "date")?,
-        None => chrono::Utc::now().timestamp_millis().div_euclid(DAY_MS) * DAY_MS,
-    };
-    let range = DayRange {
-        start: day,
-        end: day + DAY_MS,
-    };
-    let names = project_names(&state, key.user).await?;
-    let wanted = matching(&names, params.project.as_deref());
-    let ledger = time::current(&state, key.user, &state.config.policy.id, None).await?;
-    let data: Vec<Value> = time::intervals(&state, key.user, &ledger, None, range.span())
-        .await?
+    let (date, names, stretches) = credited_day(
+        &state,
+        key.user,
+        params.date.as_deref(),
+        params.project.as_deref(),
+    )
+    .await?;
+    let data: Vec<Value> = stretches
         .iter()
-        .filter(|interval| wanted.contains(&interval.project_id))
         .map(|interval| {
             json!({
                 "time": interval.start, "start": interval.start, "end": interval.end,
@@ -773,8 +794,46 @@ pub async fn day_durations(
         .collect();
     Ok(Json(json!({
         "data": data,
-        "date": range.date(day),
+        "date": date,
         // Each stretch is floored to a second on its own, so this can sit a second or two under the day's total.
+        "total_seconds": data
+            .iter()
+            .map(|entry| entry["seconds"].as_i64().unwrap_or_default())
+            .sum::<i64>(),
+    })))
+}
+
+/// The same day read as a heartbeat list. A WakaTime heartbeat names a file and a line; Tandem keeps neither, so an
+/// entry names the project and the credited stretch it came from, and a heartbeat that was never credited is absent
+/// rather than made up. Raw events are not exposed through a compat key: retention can drop them while the credit
+/// stays, and one key must not answer with two different histories for the same day.
+#[utoipa::path(get, path = "/api/compat/wakatime/v1/users/current/heartbeats", tag = "compat",
+    params(DurationParams), responses((status = 200, body = Object)), security(("wakatime" = [])))]
+pub async fn day_heartbeats(
+    State(state): State<AppState>,
+    key: WakaKey,
+    Query(params): Query<DurationParams>,
+) -> Result<Json<Value>> {
+    let (date, names, stretches) = credited_day(
+        &state,
+        key.user,
+        params.date.as_deref(),
+        params.project.as_deref(),
+    )
+    .await?;
+    let data: Vec<Value> = stretches
+        .iter()
+        .map(|interval| {
+            json!({
+                "time": interval.start, "project": names.get(&interval.project_id),
+                "seconds": interval.seconds, "start": interval.start, "end": interval.end,
+                "kind": interval.kind, "reason": interval.reason,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "data": data,
+        "date": date,
         "total_seconds": data
             .iter()
             .map(|entry| entry["seconds"].as_i64().unwrap_or_default())
