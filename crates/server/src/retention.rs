@@ -83,6 +83,10 @@ pub async fn expire(state: &AppState, now_ms: i64) -> anyhow::Result<Summary> {
         // A superseded revision goes once no measurement points at it.
         "DELETE FROM ledgers l WHERE NOT EXISTS (SELECT 1 FROM current_ledgers c WHERE (c.user_id, c.policy_id, c.revision) = (l.user_id, l.policy_id, l.revision))
            AND NOT EXISTS (SELECT 1 FROM measurements m WHERE (m.user_id, m.policy_id, m.revision) = (l.user_id, l.policy_id, l.revision))",
+        // Chunks no remaining revision can read follow it; their spans cascade.
+        "DELETE FROM credit_chunks c WHERE NOT EXISTS (
+           SELECT 1 FROM ledgers l WHERE (l.user_id, l.policy_id) = (c.user_id, c.policy_id)
+             AND l.revision >= c.from_revision AND l.revision < coalesce(c.to_revision, 9223372036854775807))",
     ] {
         sqlx::query(sql).execute(&state.db).await?;
     }
@@ -112,7 +116,8 @@ pub(crate) async fn carry_forward(
     spans: &mut Vec<Row>,
     detail: &mut Value,
 ) -> anyhow::Result<()> {
-    // ponytail: copies all history into each new revision; store it in per-day chunks (PRD §15) when that hurts.
+    // The frozen rows come from `credit_spans`, which is a view over the per-day chunks of migration 0011. Days that
+    // already hold this credit are unchanged, so `write_chunks` leaves them alone instead of rewriting history.
     let frozen = sqlx::query(
         "SELECT s.project_id, lower(s.span) AS a, least(upper(s.span), $3) AS b, s.kind, s.reason
          FROM credit_spans s JOIN current_ledgers c USING (user_id, policy_id, revision)
