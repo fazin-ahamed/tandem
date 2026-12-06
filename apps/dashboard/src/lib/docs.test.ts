@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import live from '../../openapi.json';
 import {
@@ -163,5 +164,36 @@ describe('the reference renderer', () => {
       }
     }
     expect(dupes).toEqual([]);
+  });
+});
+
+describe('the reference page under the app policy', () => {
+  const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+  it('asks the build for no script or connect exception', () => {
+    const config = source('../../vite.config.ts');
+    expect(config).toContain("mode: 'hash'");
+    expect(config).toContain("'script-src': ['self']");
+    expect(config).not.toMatch(/'script-src':\s*\[[^\]]*unsafe-/);
+    expect(config).not.toMatch(/'connect-src':\s*\[[^\]]*(unsafe|https?:|cdn)/i);
+    expect(config).not.toMatch(/'default-src':\s*\[[^\]]*unsafe-/);
+  });
+
+  it('renders text rather than html, so a description cannot run anything', () => {
+    for (const file of ['./docs.ts', '../routes/docs/+page.svelte']) {
+      const text = source(file);
+      expect(text, file).not.toContain('{@html');
+      expect(text, file).not.toContain('innerHTML');
+      expect(text, file).not.toMatch(/document\.write|eval\(/);
+    }
+  });
+
+  it('reads the document the server itself serves, from this origin only', () => {
+    const paths = Object.keys((live as unknown as Doc).paths);
+    for (const path of paths) expect(path.startsWith('/api/'), path).toBe(true);
+    // The checked-in copy is the current one: a route added this pass has to be in it.
+    expect(paths).toContain('/api/compat/wakatime/v1/users/current/durations');
+    expect(paths).toContain('/api/compat/wakatime/v1/users/current/all_time_since_today');
+    expect(paths).toContain('/api/v1/evidence-requests/{id}/decision');
   });
 });

@@ -1821,6 +1821,27 @@ async fn the_dashboard_is_served_beside_the_api(db: PgPool) {
             .unwrap()
             .contains("immutable")
     );
+    // The API reference is the same shell at another path, under the same policy.
+    let docs = h.get("/docs", &Auth::default()).await;
+    assert_eq!(docs.status, 200);
+    assert!(docs.body.as_str().unwrap().contains("shell"));
+    let csp = docs.headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        csp,
+        "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'"
+    );
+    assert!(
+        !csp.contains("unsafe-inline") && !csp.contains("unsafe-eval"),
+        "the page policy was widened: {csp}"
+    );
+    // The page reads the document from this same origin, so no CDN and no wider connect-src is needed.
+    let document = h.get("/api/v1/openapi.json", &Auth::default()).await;
+    assert_eq!(document.status, 200, "{}", document.body);
+    assert!(document.body["paths"]["/api/v1/events/batch"].is_object());
+    assert!(document.body["paths"]["/api/compat/wakatime/v1/users/current/durations"].is_object());
     let missing = h.get("/api/v1/nothing", &Auth::default()).await;
     assert_eq!(
         (missing.status, missing.body["code"].clone()),
