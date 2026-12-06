@@ -1,0 +1,19 @@
+{
+  "attachments": [
+    {
+      "type": "file",
+      "file_path": "__PROJECT__/src/lib.rs"
+    }
+  ],
+  "conversation_id": "cr-conversation-1",
+  "cursor_version": "1.7.2",
+  "generation_id": "cr-generation-1",
+  "hook_event_name": "beforeSubmitPrompt",
+  "model": "claude-opus-4-7-thinking-max",
+  "model_id": "claude-opus-4-7",
+  "prompt": "rename PROMPT-SECRET-CURSOR in the parser and run the tests",
+  "session_id": "cr-conversation-1",
+  "transcript_path": "__HOME__/.cursor/projects/app/transcripts/cr-conversation-1.json",
+  "user_email": "__USER_EMAIL__",
+  "workspace_roots": ["__PROJECT__"]
+}

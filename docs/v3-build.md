@@ -138,7 +138,10 @@ Added in December 2026: charts ported from the team's `@fsquare/ui` library to S
 | --- | --- |
 | Hooks | Agent hooks write straight to a private SQLite journal, with no network call. They always exit successfully and print nothing a harness doesn't ask for |
 | Claude Code | Prompts, runs, tool calls with keyed signatures, files the agent changed, permission waits, API failures, reply length, and test, build and lint results |
+| Codex | Prompts, runs, interrupts, tool calls with keyed signatures, permission waits and the approval that ends them, files an `apply_patch` touched, checks that ran, reply length. A finished call has no documented verdict, so it records as unknown |
+| Cursor | Prompts, runs and how they ended, finished tool calls with the start derived from the reported duration, denied and interrupted calls, edited files, checks with a real exit code. No permission waits: those hooks block your work when a hook replies badly, so Tandem registers none |
 | Other sources | The same harnesses, plugins and generic adapter as the Python recorder, for prompts and runs |
+| Harness matrix | Which signals each harness and version can and cannot provide, and what was read to find that out: [harness-matrix.md](harness-matrix.md) |
 | Editors | A loopback server that speaks the existing VS Code extension's protocol, and a WakaTime endpoint that drops paths and branches. Each has its own local key; other Host headers are refused |
 | Setup | Connects the tools found, keeps your JSON keys in order, backs files up, leaves unreadable files alone, and `uninstall` removes only its own entries. `setup --server` also pairs through the browser, in the same command |
 | Idle check | One number, time since your last input, from Wayland, GNOME, X11, Windows or macOS. It marks prompts sent while you were away as software, and lets focus and scrolling in VS Code count only when input is proven recent. Held in memory by the daemon; hooks ask it |
@@ -152,7 +155,7 @@ Checks:
 
 - The command classifier gives the same answer as the Python one on 1,974 command lines.
 - Replays through the real engine: a run counts under `delegated-v2` after you review a file it changed; reviewing an unrelated file counts nothing; three hours at a permission prompt adds no agent runtime; a prompt sent 60 times adds under two minutes of your time.
-- Tests run the real binary in a throwaway home: no prompt, command, reply or path is stored; setup then uninstall leaves a Claude Code settings file byte for byte as it was.
+- Tests run the real binary in a throwaway home: no prompt, command, reply or path is stored; setup then uninstall leaves a Claude Code settings file byte for byte as it was. The same round trip is checked against a Codex `hooks.json` and a Cursor `hooks.json` that already hold someone else's hooks, and against a file with comments in it, which is left alone. Every fixture payload is replayed and the journal searched for its leak canaries, and the hook path is timed against its 50 ms bound.
 - Against the real server and PostgreSQL: pairing, upload and hours work, a second sync sends nothing, and no path or prompt text reaches the database.
 - Idle check: tests cover the rules and, with a stand-in GNOME service, the path from hook to daemon to idle source. On a Hyprland desktop the Wayland version 2 reading connected and counted up; the reset on returning input hasn't been watched there.
 - Release build on a desktop i5-12400F: hooks 3.5 ms at the 95th percentile (target under 50 ms), daemon 9.8 MB resident (target under 50 MB), and no measurable idle CPU over 30 s. Old, low-spec hardware is untested.
@@ -161,7 +164,7 @@ Checks:
 
 - The idle check's Windows, macOS and X11 readings have never run. A script with changing prompts that runs while you use the computer still counts as you.
 - Not yet run against live Claude Code, VS Code or `wakatime-cli`; never run on Windows or macOS. Installers exist, but there is no signed or published release.
-- Tool calls come only from Claude Code, so only its runs can qualify under `delegated-v2`, and a review is linked only through VS Code (PRD 8.2 forbids linking by timing alone). Include this when proposing the policy.
+- Tool calls now come from Claude Code, Codex and Cursor, so a run from any of the three can qualify under `delegated-v2` on the same evidence, and the harness's brand changes nothing about the credit (`crates/engine/tests/harness_parity.rs`). What each of the three does and does not report is [docs/harness-matrix.md](harness-matrix.md). The Codex and Cursor halves were verified only by replaying payloads written from their published schemas, never against the live tools. A review is still linked only through VS Code (PRD 8.2 forbids linking by timing alone). Include this when proposing the policy.
 
 ## Hack Club sign-in: operator setup
 

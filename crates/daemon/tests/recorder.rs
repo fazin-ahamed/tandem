@@ -109,6 +109,16 @@ impl Drop for Machine {
     }
 }
 
+/// Setup starts a recorder, and every throwaway home picks its port from the same small range, so
+/// two setups running at once can choose the port the other has just taken.
+static SETUP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn setup_runs_alone() -> std::sync::MutexGuard<'static, ()> {
+    SETUP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[test]
 fn a_claude_session_becomes_events_without_its_contents() {
     let machine = Machine::new("claude");
@@ -286,10 +296,156 @@ const SETTINGS: &str = r#"{
 }
 "#;
 
+/// Codex and Cursor keep their own hooks files, and each already has a hook of its owner's.
+const CODEX_HOOKS: &str = r#"{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "check-before-run",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+
+const CURSOR_HOOKS: &str = r#"{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "guard-the-prompt",
+        "timeout": 5
+      }
+    ]
+  }
+}
+"#;
+
+/// Comments are not JSON, so a file that has them is left exactly as it is.
+const UNPARSABLE: &str = "{ // not JSON\n  \"hooks\": {}\n";
+
+// Setup touches the tools' own hook files only where Tandem's marker is.
+#[cfg(target_os = "linux")]
+#[test]
+fn codex_and_cursor_keep_their_own_hooks_and_lose_only_ours() {
+    let _alone = setup_runs_alone();
+    let machine = Machine::new("hook-files");
+    let codex = machine.home.join(".codex/hooks.json");
+    let cursor = machine.home.join(".cursor/hooks.json");
+    for (path, content) in [(&codex, CODEX_HOOKS), (&cursor, CURSOR_HOOKS)] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    // A dry run changes nothing.
+    let plan = machine.ok(&["setup", "--dry-run", "--offline", "--only", "codex"]);
+    assert!(plan.contains("codex"), "{plan}");
+    assert_eq!(std::fs::read_to_string(&codex).unwrap(), CODEX_HOOKS);
+
+    machine.ok(&[
+        "setup",
+        "--yes",
+        "--offline",
+        "--only",
+        "codex",
+        "--only",
+        "cursor",
+    ]);
+    let _stop = Stop(&machine);
+    for (path, owner, source) in [
+        (&codex, "check-before-run", "codex"),
+        (&cursor, "guard-the-prompt", "cursor"),
+    ] {
+        let text = std::fs::read_to_string(path).unwrap();
+        let config: Value = serde_json::from_str(&text).unwrap();
+        assert!(text.contains(owner), "{owner} went missing from {text}");
+        // Only Tandem's entries were added, and theirs are untouched.
+        let added = serde_json::to_string(&config["hooks"]).unwrap();
+        assert!(
+            added.contains(&format!("hook {source} --managed || exit 0")),
+            "{source}: {added}"
+        );
+        assert!(added.contains(owner));
+    }
+    // Tandem's own entry for one event, wherever it sits among the person's.
+    let ours = |config: &Value, source: &str, event: &str| -> Value {
+        let needle = format!("hook {source} --managed");
+        let mentions = |handler: &Value| {
+            handler["command"]
+                .as_str()
+                .is_some_and(|c| c.contains(&needle))
+        };
+        config["hooks"][event]
+            .as_array()
+            .and_then(|entries| {
+                entries.iter().find(|entry| {
+                    mentions(entry)
+                        || entry["hooks"]
+                            .as_array()
+                            .is_some_and(|handlers| handlers.iter().any(mentions))
+                })
+            })
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    // The tool calls are watched in the background, so a slow Tandem can't hold up a command.
+    let config: Value = serde_json::from_str(&std::fs::read_to_string(&codex).unwrap()).unwrap();
+    for event in ["PreToolUse", "PostToolUse", "PermissionRequest"] {
+        let group = ours(&config, "codex", event);
+        assert_eq!(group["hooks"][0]["async"], json!(true), "{event}");
+        assert_eq!(group["hooks"][0]["timeout"], json!(3), "{event}");
+    }
+    // A turn has no reason to be backgrounded, and the person's own group stays first in its list.
+    assert!(
+        ours(&config, "codex", "UserPromptSubmit")["hooks"][0]
+            .get("async")
+            .is_none()
+    );
+    assert_eq!(
+        config["hooks"]["PreToolUse"][0]["matcher"],
+        json!("Bash"),
+        "their group was not moved"
+    );
+    let cursor_config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&cursor).unwrap()).unwrap();
+    assert_eq!(cursor_config["version"], json!(1));
+    assert_eq!(
+        cursor_config["hooks"]["beforeSubmitPrompt"][0]["command"],
+        json!("guard-the-prompt")
+    );
+    for event in [
+        "postToolUse",
+        "postToolUseFailure",
+        "afterFileEdit",
+        "sessionEnd",
+    ] {
+        assert_ne!(
+            ours(&cursor_config, "cursor", event),
+            Value::Null,
+            "{event}"
+        );
+    }
+    // A file we cannot parse is left exactly as it was, and said so.
+    std::fs::write(&codex, UNPARSABLE).unwrap();
+    let refused = machine.ok(&["setup", "--yes", "--offline", "--only", "codex"]);
+    assert!(refused.contains("left alone"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&codex).unwrap(), UNPARSABLE);
+
+    machine.ok(&["uninstall", "--yes"]);
+    assert_eq!(std::fs::read_to_string(&cursor).unwrap(), CURSOR_HOOKS);
+}
+
 // The sign-in entry and shell it checks are Linux's.
 #[cfg(target_os = "linux")]
 #[test]
 fn setup_connects_tools_serves_editors_and_uninstall_puts_everything_back() {
+    let _alone = setup_runs_alone();
     let machine = Machine::new("setup");
     let claude = machine.home.join(".claude/settings.json");
     let codex = machine.home.join(".codex/hooks.json");
