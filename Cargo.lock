@@ -2957,6 +2957,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tandem-inference"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rand_chacha",
+ "rand_core 0.9.5",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tandem-events",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "tandem-recorder"
 version = "0.1.0"
 dependencies = [
