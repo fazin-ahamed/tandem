@@ -2945,6 +2945,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tandem-features"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tandem-events",
+ "uuid",
+]
+
+[[package]]
 name = "tandem-recorder"
 version = "0.1.0"
 dependencies = [

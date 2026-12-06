@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One strict payload per event type (PRD §14.2). Unknown fields are rejected.
 
+use crate::feature::FeatureRecord;
 use crate::{Actor, Label, Opaque, Rejected, Slug};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -280,6 +281,7 @@ payloads!(
     Ci(GitRef) = "ci.result",
     SourceHealth(SourceHealth) = "source.health",
     ProjectMapping(ProjectMapping) = "project.mapping",
+    FeatureRecord(FeatureRecord) = "feature.record",
 );
 
 fn decode<T: DeserializeOwned>(value: &Value) -> Result<T, Rejected> {

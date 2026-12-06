@@ -2,6 +2,7 @@
 //! Event envelope v1 (PRD §14). A device sends nothing but these fields. Every string is a short identifier or
 //! label from a restricted alphabet, so a path, command, prompt or file body cannot travel in one.
 
+pub mod feature;
 pub mod payload;
 mod text;
 
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+pub use feature::{Evidence, ExtractorDigest, ExtractorId, FeatureRecord, Features};
 pub use payload::Payload;
 pub use text::{Label, Opaque, Slug};
 
@@ -103,6 +105,10 @@ pub enum Rejected {
     Actor,
     #[error("too many coverage flags")]
     Coverage,
+    #[error("feature record is not valid")]
+    Feature(#[from] feature::RecordError),
+    #[error("feature record does not describe this event")]
+    FeatureIdentity,
 }
 
 /// A checked event: the envelope and its typed payload.
@@ -117,7 +123,7 @@ impl Event {
         if envelope.schema_version != SCHEMA_VERSION {
             return Err(Rejected::Schema(envelope.schema_version));
         }
-        let payload = Payload::parse(&envelope.event_type, &envelope.payload)?;
+        let mut payload = Payload::parse(&envelope.event_type, &envelope.payload)?;
         if !(0..=MAX_TIME_MS).contains(&envelope.occurred_at_ms) {
             return Err(Rejected::Time);
         }
@@ -136,6 +142,20 @@ impl Event {
             || matches!(&payload, Payload::SourceHealth(health) if health.capabilities.len() > 16)
         {
             return Err(Rejected::Coverage);
+        }
+        // A record arrives in whatever order its producer used. Normalizing keeps a replay
+        // byte-identical, so the stored digest does not depend on that order.
+        if let Payload::FeatureRecord(record) = &mut payload {
+            record.normalize();
+        }
+        // A record describes one event, so it may not point at another one or at another project.
+        if let Payload::FeatureRecord(record) = &payload {
+            record.validate().map_err(Rejected::Feature)?;
+            if record.event_id != envelope.event_id
+                || envelope.project_id != Some(record.project_id)
+            {
+                return Err(Rejected::FeatureIdentity);
+            }
         }
         // Store the canonical payload, so equal events always serialize the same way.
         let mut envelope = envelope;
