@@ -334,6 +334,23 @@ fn line(phase: &Phase) -> String {
             phase.throttled
         ));
     }
+    if !phase.http_error_status.is_empty() {
+        // The codes carry the finding: a 413 is this driver's own batch, a 500 is the server's,
+        // and "no response" is a connection that died.
+        let codes = phase
+            .http_error_status
+            .iter()
+            .map(|(status, count)| {
+                if *status == 0 {
+                    format!("no response x {count}")
+                } else {
+                    format!("{status} x {count}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("  failed [{codes}]"));
+    }
     if phase.duplicates > 0 || phase.conflicts > 0 || phase.rejected > 0 {
         out.push_str(&format!(
             "  duplicate {} conflict {} rejected {}",
@@ -760,6 +777,7 @@ mod tests {
             conflicts: 0,
             rejected: 0,
             http_errors: 0,
+            http_error_status: Default::default(),
             throttled: 0,
             timeouts: 0,
             error_rate: 0.0,

@@ -145,6 +145,8 @@ struct Tally {
     conflicts: u64,
     rejected: u64,
     http_errors: u64,
+    /// Failed requests by status code. `0` stands for a request that never got a response.
+    error_status: BTreeMap<u16, u64>,
     throttled: u64,
     timeouts: u64,
     bytes_sent: u64,
@@ -167,6 +169,7 @@ impl Tally {
         }
         if !(200..300).contains(&reply.status) {
             self.http_errors += 1;
+            *self.error_status.entry(reply.status).or_insert(0) += 1;
             return;
         }
         for result in reply.body["results"].as_array().into_iter().flatten() {
@@ -190,6 +193,7 @@ impl Tally {
             self.timeouts += 1;
         } else {
             self.http_errors += 1;
+            *self.error_status.entry(0).or_insert(0) += 1;
         }
     }
 }
@@ -207,6 +211,8 @@ pub struct Phase {
     pub conflicts: u64,
     pub rejected: u64,
     pub http_errors: u64,
+    /// The `http_errors` count, split by status code (`0` for a request that never got a response).
+    pub http_error_status: BTreeMap<u16, u64>,
     pub throttled: u64,
     pub timeouts: u64,
     /// Requests refused or lost, over all requests.
@@ -251,6 +257,7 @@ fn phase_of(name: &str, tally: &Tally, seconds: f64, streams: u64, note: Option<
         conflicts: tally.conflicts,
         rejected: tally.rejected,
         http_errors: tally.http_errors,
+        http_error_status: tally.error_status.clone(),
         throttled: tally.throttled,
         timeouts: tally.timeouts,
         error_rate: if tally.requests > 0 {
@@ -1917,7 +1924,10 @@ impl Driver {
             self.opts.variant,
         );
         let now = chrono::Utc::now().timestamp_millis();
-        let batch = feed.slot(now - 1_000, SLOT_SECONDS * 60.0);
+        // One slot's worth, cut down to what a single request may carry: at 4x a slot is bigger than
+        // the server's batch cap, and a cap refusal would hide the duplicate and conflict answers.
+        let mut batch = feed.slot(now - 1_000, SLOT_SECONDS * 60.0);
+        batch.truncate(model::MAX_BATCH_EVENTS);
         let token = device.token.clone();
         let address = device.forwarded.clone();
         let send = move |body: Value| {
