@@ -496,3 +496,188 @@ pub(crate) fn diff(store: &Store, patch: &str, file: &str, links: &Links) {
     let found = guarded(store, links.at, move || extract_diff_features(&body, &ctx));
     write(store, links, found);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Journal {
+        root: PathBuf,
+        store: Store,
+        project: String,
+    }
+
+    impl Journal {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("tandem-{name}-{}", Uuid::new_v4().simple()));
+            let project = root.join("home/app");
+            std::fs::create_dir_all(project.join(".git")).unwrap();
+            let store = Store::open(&root.join("state"), &root.join("home")).unwrap();
+            let id = store.add_project(&project).unwrap().id;
+            Journal {
+                root,
+                store,
+                project: id,
+            }
+        }
+    }
+
+    impl Drop for Journal {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn count(store: &Store, event_type: &str) -> i64 {
+        store
+            .db
+            .query_row(
+                "SELECT count(*) FROM events WHERE event_type = ?1",
+                [event_type],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn notes(store: &Store) -> Vec<String> {
+        store
+            .db
+            .prepare("SELECT body FROM events WHERE event_type = 'source.health'")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect()
+    }
+
+    fn links(journal: &Journal) -> Links<'_> {
+        Links::new(
+            &journal.store,
+            "claude",
+            "t-1",
+            &journal.project,
+            None,
+            Actor::Human,
+            1_795_903_200_000,
+        )
+        .expect("the project this journal just registered")
+    }
+
+    /// A record the schema would not sign off on never reaches the journal: the wire already refuses it, so
+    /// writing it here would only fill the outbox with something a server drops.
+    #[test]
+    fn a_record_that_does_not_validate_is_never_journaled() {
+        let journal = Journal::new("refused");
+        let words = "why does the login redirect loop twice";
+        let mut found = extract_prompt_features(words, &PromptContext::default());
+        // One past the cap the record contract puts on a label set.
+        found.features.evidence.capabilities = vec![slug("prompt-lexicon"); 17];
+        assert!(found.validate().is_err());
+        write(&journal.store, &links(&journal), Some(found));
+        assert_eq!(count(&journal.store, "feature.record"), 0);
+        assert!(
+            notes(&journal.store)
+                .iter()
+                .any(|note| note.contains("features-refused")),
+            "nothing says why: {:?}",
+            notes(&journal.store)
+        );
+
+        // The same call with a record that is fine is written, so the refusal above is the reason.
+        write(
+            &journal.store,
+            &links(&journal),
+            Some(extract_prompt_features(words, &PromptContext::default())),
+        );
+        assert_eq!(count(&journal.store, "feature.record"), 1);
+    }
+
+    /// A project this journal was told to leave alone stops extraction as surely as the switch does.
+    #[test]
+    fn a_folder_that_is_not_here_has_no_links() {
+        let mut journal = Journal::new("unknown");
+        assert!(
+            Links::new(
+                &journal.store,
+                "claude",
+                "t-1",
+                &Uuid::new_v4().to_string(),
+                None,
+                Actor::Human,
+                1_795_903_200_000,
+            )
+            .is_none(),
+            "a project nobody registered still made links"
+        );
+
+        let root = journal.root.join("home/app");
+        journal.store.ignore(&root).unwrap();
+        assert!(
+            Links::new(
+                &journal.store,
+                "claude",
+                "t-1",
+                &journal.project,
+                None,
+                Actor::Human,
+                1_795_903_200_000,
+            )
+            .is_none(),
+            "an ignored folder still made links"
+        );
+    }
+
+    /// The names that keep a file out of the extractor, and the ones that do not.
+    #[test]
+    fn a_secret_file_or_a_binary_is_never_read() {
+        for file in [
+            ".env",
+            "/srv/app/.env.local",
+            "config/credentials.rs",
+            "id_rsa",
+            "tls/server.pem",
+            "secrets/service-account.json",
+            "assets/logo.png",
+            "build/app.zip",
+            "vendor/bundle.js.map",
+            "raw/dump.bin",
+            "\0/x.rs",
+        ] {
+            assert!(unreadable(file), "{file} would be read");
+        }
+        for file in [
+            "src/login.rs",
+            "docs/notes.md",
+            "tests/api.rs",
+            "app/controllers/sessions_controller.rb",
+            "/home/dev/code/app/main.go",
+        ] {
+            assert!(!unreadable(file), "{file} would be skipped");
+        }
+    }
+
+    /// Text is capped before it is copied, so an oversize report costs nothing and makes no record.
+    #[test]
+    fn text_past_the_cap_is_not_copied() {
+        assert!(readable(&"a".repeat(MAX_TEXT_BYTES)).is_none());
+        assert!(readable(&"line\n".repeat(MAX_TEXT_LINES)).is_none());
+        assert!(readable("why does the login redirect loop twice").is_some());
+    }
+
+    /// Only the harnesses whose reports carry the text are read at all.
+    #[test]
+    fn only_a_source_that_supplies_text_is_read() {
+        for source in ["claude", "codex", "cursor"] {
+            assert!(extracts(source), "{source} sends text and is not read");
+        }
+        for source in [
+            "gemini", "opencode", "kilo", "pi", "omp", "qwen", "droid", "hermes", "vscode",
+        ] {
+            assert!(
+                !extracts(source),
+                "{source} is read although it sends no text here"
+            );
+        }
+    }
+}

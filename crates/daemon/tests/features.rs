@@ -55,8 +55,16 @@ impl Machine {
     }
 
     fn hook(&self, source: &str, payload: Value) -> Output {
-        let mut child = self
-            .command(&["hook", source, "--managed"])
+        self.hook_env(source, payload, &[])
+    }
+
+    /// A report, with recorder settings that apply to this one call only.
+    fn hook_env(&self, source: &str, payload: Value, settings: &[(&str, &str)]) -> Output {
+        let mut command = self.command(&["hook", source, "--managed"]);
+        for (key, value) in settings {
+            command.env(key, value);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -79,6 +87,32 @@ impl Machine {
         let done = self.hook("claude", payload);
         assert!(done.status.success(), "{done:?}");
         assert!(done.stdout.is_empty() && done.stderr.is_empty(), "{done:?}");
+    }
+
+    /// A prompt report as the harness would send it.
+    fn words(&self, prompt: &str) -> Value {
+        json!({"hook_event_name": "UserPromptSubmit", "session_id": "session-1", "cwd": self.project,
+               "prompt": prompt})
+    }
+
+    /// An edit report, with the patch the editor hands over.
+    fn edit(&self, file: &str, patch: &str) -> Value {
+        json!({"hook_event_name": "PostToolUse", "session_id": "session-1", "cwd": self.project,
+               "tool_name": "Edit", "tool_use_id": "call-1",
+               "tool_input": {"file_path": format!("{}/{file}", self.project.display())},
+               "tool_response": {"structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1,
+                                                      "newLines": 2, "lines": [patch]}]}})
+    }
+
+    /// What the recorder noted about a source, oldest first.
+    fn notes(&self) -> Vec<String> {
+        self.journal()
+            .prepare("SELECT body FROM events WHERE event_type = 'source.health' ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect()
     }
 
     fn journal(&self) -> Connection {
@@ -220,4 +254,179 @@ fn a_second_yes_does_not_repeat_the_disclosure() {
     assert!(first.contains("constraint_count"), "{first}");
     assert!(!second.contains("constraint_count"), "{second}");
     assert!(second.contains("already"), "{second}");
+}
+
+/// The bound is on the hook, not on the extractor: a report that cannot be answered in time is dropped, the
+/// host tool is never failed or slowed, and the journal says why there is no record.
+#[test]
+fn a_hook_never_waits_on_an_extractor_that_is_late() {
+    let machine = Machine::new("features-late");
+    machine.ok(&["features", "on"]);
+    let words = "why does the login redirect loop back to itself twice";
+    for _ in 0..3 {
+        let done = machine.hook_env(
+            "claude",
+            machine.words(words),
+            &[("TANDEM_FEATURES_BUDGET_MS", "0")],
+        );
+        assert!(done.status.success(), "{done:?}");
+        assert!(
+            done.stdout.is_empty() && done.stderr.is_empty(),
+            "the hook told the tool something: {done:?}"
+        );
+    }
+    assert_eq!(
+        machine.count("feature.record"),
+        0,
+        "a late answer is not a record"
+    );
+    // The note is rate limited, so one slow spell cannot fill the journal.
+    let notes = machine.notes();
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|note| note.contains("features-late"))
+            .count(),
+        1,
+        "three late calls wrote {notes:?}"
+    );
+}
+
+/// A prompt past the cap is not read at all, and the reason is recorded rather than guessed at.
+#[test]
+fn text_past_the_cap_is_left_alone() {
+    let machine = Machine::new("features-huge");
+    machine.ok(&["features", "on"]);
+    let words = format!("{} and the login redirect loop", "a".repeat(300 * 1024));
+    let done = machine.hook("claude", machine.words(&words));
+    assert!(done.status.success(), "{done:?}");
+    assert_eq!(
+        machine.count("feature.record"),
+        0,
+        "an oversize prompt made a record"
+    );
+    let notes = machine.notes();
+    assert!(
+        notes.iter().any(|note| note.contains("features-too-large")),
+        "nothing says why: {notes:?}"
+    );
+}
+
+/// A file whose name says secrets, and a file that is not text, are never handed over. The patch itself holds
+/// a key, which is the point: it must reach neither a record nor a log.
+#[test]
+fn a_secrets_file_or_a_binary_is_never_read() {
+    let machine = Machine::new("features-secret");
+    machine.ok(&["features", "on"]);
+    machine.claude(
+        "UserPromptSubmit",
+        json!({"prompt": "why does the login redirect loop twice"}),
+    );
+    assert_eq!(
+        machine.count("feature.record"),
+        1,
+        "the switch on reads nothing"
+    );
+    for file in [".env", "assets/logo.png", "src/credentials.rs"] {
+        let done = machine.hook(
+            "claude",
+            machine.edit(file, "+aws_secret_access_key = AKIAIOSFODNN7EXAMPLE"),
+        );
+        assert!(done.status.success(), "{file}: {done:?}");
+    }
+    assert_eq!(
+        machine.count("feature.record"),
+        1,
+        "a guarded path made a record"
+    );
+    let notes = machine.notes();
+    assert!(
+        notes.iter().any(|note| note.contains("features-skipped")),
+        "nothing says why: {notes:?}"
+    );
+    let journal = std::fs::read(machine.state().join("recorder.sqlite3")).unwrap();
+    assert!(
+        !String::from_utf8_lossy(&journal)
+            .to_lowercase()
+            .contains("akiaiosfodnn7example"),
+        "the key from the patch is in the journal"
+    );
+}
+
+/// Pausing stops the reading as surely as it stops the recording (M54).
+#[test]
+fn pausing_stops_the_reading_too() {
+    let machine = Machine::new("features-paused");
+    machine.ok(&["features", "on"]);
+    machine.claude(
+        "UserPromptSubmit",
+        json!({"prompt": "why does the login redirect loop twice"}),
+    );
+    assert_eq!(
+        machine.count("feature.record"),
+        1,
+        "the switch on reads nothing"
+    );
+
+    machine.ok(&["pause"]);
+    machine.claude(
+        "UserPromptSubmit",
+        json!({"prompt": "why does the login redirect loop twice"}),
+    );
+    machine.claude(
+        "PostToolUse",
+        json!({"tool_name": "Edit", "tool_input": {"file_path": format!("{}/src/login.rs", machine.project.display())},
+               "tool_response": {"structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2,
+                                                      "lines": ["+let margin = 4;"]}]}}),
+    );
+    assert_eq!(
+        machine.count("feature.record"),
+        1,
+        "a paused recorder read something"
+    );
+
+    machine.ok(&["resume"]);
+    machine.claude(
+        "UserPromptSubmit",
+        json!({"prompt": "why does the login redirect loop twice"}),
+    );
+    assert_eq!(
+        machine.count("feature.record"),
+        2,
+        "resuming never brought the reading back"
+    );
+}
+
+/// A folder someone excluded is never read, even with the switch on (M54).
+#[test]
+fn an_ignored_folder_is_never_read() {
+    let machine = Machine::new("features-ignored");
+    machine.ok(&["features", "on"]);
+    machine.claude(
+        "UserPromptSubmit",
+        json!({"prompt": "why does the login redirect loop twice"}),
+    );
+    assert_eq!(
+        machine.count("feature.record"),
+        1,
+        "the switch on reads nothing"
+    );
+
+    let project = machine.project.to_string_lossy().into_owned();
+    machine.ok(&["ignore", &project]);
+    machine.claude(
+        "UserPromptSubmit",
+        json!({"prompt": "why does the login redirect loop twice"}),
+    );
+    machine.claude(
+        "PostToolUse",
+        json!({"tool_name": "Edit", "tool_input": {"file_path": format!("{project}/src/login.rs")},
+               "tool_response": {"structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2,
+                                                      "lines": ["+let margin = 4;"]}]}}),
+    );
+    assert_eq!(
+        machine.count("feature.record"),
+        0,
+        "an ignored folder was read"
+    );
 }

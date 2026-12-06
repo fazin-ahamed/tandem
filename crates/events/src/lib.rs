@@ -184,6 +184,7 @@ impl Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feature::RecordError;
     use serde_json::{Value, json};
 
     pub fn sample(event_type: &str, actor: &str, payload: Value) -> Value {
@@ -322,6 +323,184 @@ mod tests {
             json!({"status": "completed", "visible_words": null}),
         ))
         .unwrap();
+        assert_eq!(a.digest(), b.digest());
+    }
+
+    /// A record that passes every check, so each case below breaks exactly one thing. It travels as the
+    /// payload of a `feature.record` event whose own id and project are the record's, which is the identity
+    /// rule `check` enforces.
+    fn record(event_id: Uuid, project_id: Uuid) -> Value {
+        json!({
+            "schema_version": 2, "feature_schema_version": 1,
+            "extractor_id": "local-intent-v1",
+            "extractor_digest": format!("sha256:{}", "ab".repeat(32)),
+            "event_id": event_id, "project_id": project_id, "source_group": "hook",
+            "features": {
+                "intent": ["debug"], "intent_confidence": 750,
+                "constraint_count": 2, "constraint_bucket": "s",
+                "structural": ["source_modified", "test_changed"], "structural_confidence": 875,
+                "evidence": {
+                    "origin": "native_hook", "mode": "inferred", "clock": "local",
+                    "capabilities": ["prompt_lexicon"],
+                },
+            },
+            "observed_at_ms": 1_795_903_200_000_i64,
+        })
+    }
+
+    fn reported(payload: Value) -> Value {
+        sample("feature.record", "human", payload)
+    }
+
+    /// M30: a record only survives the strict decode if it is the closed shape. Anything else, however
+    /// plausible it looks to a client, is refused before it can be stored.
+    #[test]
+    fn a_record_is_the_closed_shape_or_nothing() {
+        let base = record(Uuid::from_u128(1), Uuid::from_u128(4));
+        assert!(
+            Event::parse(&reported(base.clone())).is_ok(),
+            "{:?}",
+            Event::parse(&reported(base.clone()))
+        );
+
+        // A field the contract never promised, or a name from outside a closed set.
+        let mut extra = base.clone();
+        extra["payload"] = json!({"prompt": "fix my bank app"});
+        assert_eq!(Event::parse(&reported(extra)), Err(Rejected::Payload));
+        let mut word = base.clone();
+        word["features"]["intent"] = json!(["fix the login page"]);
+        assert_eq!(Event::parse(&reported(word)), Err(Rejected::Payload));
+        let mut state = base.clone();
+        state["source_group"] = json!("claude-code");
+        assert_eq!(Event::parse(&reported(state)), Err(Rejected::Payload));
+        let mut maker = base.clone();
+        maker["extractor_id"] = json!("gpt-4-turbo");
+        assert_eq!(Event::parse(&reported(maker)), Err(Rejected::Payload));
+        let mut sum = base.clone();
+        sum["extractor_digest"] = json!("md5:deadbeef");
+        assert_eq!(Event::parse(&reported(sum)), Err(Rejected::Payload));
+
+        // Text where an identifier belongs, however it arrives: a path, a sentence, an oversized run.
+        let mut path = base.clone();
+        path["features"]["evidence"]["capabilities"] = json!(["/home/me/a.rs"]);
+        assert_eq!(Event::parse(&reported(path)), Err(Rejected::Payload));
+        let mut sentence = base.clone();
+        sentence["features"]["evidence"]["capabilities"] =
+            json!(["ask marsh.prieto@example-corp.invalid"]);
+        assert_eq!(Event::parse(&reported(sentence)), Err(Rejected::Payload));
+        let mut long = base.clone();
+        long["task_link"] = json!({"basis": "native", "id": "t".repeat(200)});
+        assert_eq!(Event::parse(&reported(long)), Err(Rejected::Payload));
+
+        // Numbers, bounded. A confidence that is not one of the levels, or a count past the cap, is not a
+        // big value: it is a value the contract does not have.
+        let mut sure = base.clone();
+        sure["features"]["intent_confidence"] = json!(790);
+        assert_eq!(Event::parse(&reported(sure)), Err(Rejected::Payload));
+        let mut sure = base.clone();
+        sure["features"]["intent_confidence"] = json!(1.7);
+        assert!(Event::parse(&reported(sure)).is_err());
+        let mut many = base.clone();
+        many["features"]["constraint_count"] = json!(300);
+        assert!(Event::parse(&reported(many)).is_err());
+        let mut graded = base.clone();
+        graded["features"]["constraint_count"] = json!(5);
+        assert!(
+            Event::parse(&reported(graded)).is_err(),
+            "five constraints are not bucket s"
+        );
+
+        // Lists have caps, and a label listed twice is two claims about one thing.
+        let mut piled = base.clone();
+        piled["features"]["evidence"]["capabilities"] = json!(vec!["prompt_lexicon"; 17]);
+        assert_eq!(
+            Event::parse(&reported(piled)),
+            Err(Rejected::Feature(RecordError::TooManyItems {
+                field: "capabilities",
+                max: 16,
+            }))
+        );
+        let mut twice = base.clone();
+        twice["features"]["structural"] =
+            json!(["source_modified", "source_modified", "test_changed"]);
+        assert_eq!(
+            Event::parse(&reported(twice)),
+            Err(Rejected::Feature(RecordError::RepeatedLabel {
+                field: "structural"
+            }))
+        );
+
+        // A record that contradicts itself, or says nothing was missing when nothing was derived.
+        let mixed = {
+            let mut both = base.clone();
+            both["missing"] = json!(["intent"]);
+            both
+        };
+        assert_eq!(
+            Event::parse(&reported(mixed)),
+            Err(Rejected::Feature(RecordError::Contradiction {
+                field: "intent"
+            }))
+        );
+        let naked = {
+            let mut none = base.clone();
+            none["features"]
+                .as_object_mut()
+                .unwrap()
+                .remove("intent_confidence");
+            none
+        };
+        assert_eq!(
+            Event::parse(&reported(naked)),
+            Err(Rejected::Feature(RecordError::ConfidenceRequired {
+                field: "intent"
+            }))
+        );
+
+        // Wrong versions, and a time the world has not reached.
+        let stale = {
+            let mut old = base.clone();
+            old["schema_version"] = json!(1);
+            old
+        };
+        assert_eq!(
+            Event::parse(&reported(stale)),
+            Err(Rejected::Feature(RecordError::Schema(1)))
+        );
+        let ahead = {
+            let mut later = base.clone();
+            later["observed_at_ms"] = json!(9_000_000_000_000_000_i64);
+            later
+        };
+        assert_eq!(
+            Event::parse(&reported(ahead)),
+            Err(Rejected::Feature(RecordError::Time))
+        );
+
+        // A record that describes some other event, or some other project.
+        let foreign = record(Uuid::from_u128(9), Uuid::from_u128(4));
+        assert_eq!(
+            Event::parse(&reported(foreign)),
+            Err(Rejected::FeatureIdentity)
+        );
+        let borrowed = record(Uuid::from_u128(1), Uuid::from_u128(9));
+        assert_eq!(
+            Event::parse(&reported(borrowed)),
+            Err(Rejected::FeatureIdentity)
+        );
+        let mut alone = reported(base.clone());
+        alone["project_id"] = json!(null);
+        assert_eq!(Event::parse(&alone), Err(Rejected::Project));
+
+        // And a record is still a record when its labels arrive in another order: normalizing keeps the
+        // digest of a replay stable.
+        let shuffled = {
+            let mut other = record(Uuid::from_u128(1), Uuid::from_u128(4));
+            other["features"]["structural"] = json!(["test_changed", "source_modified"]);
+            other
+        };
+        let a = Event::parse(&reported(base)).unwrap();
+        let b = Event::parse(&reported(shuffled)).unwrap();
         assert_eq!(a.digest(), b.digest());
     }
 }

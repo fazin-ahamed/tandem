@@ -2585,6 +2585,69 @@ mod tests {
     /// What the switch is for. The same conversation replayed twice: with it off, the journal holds what the
     /// golden keeps; with it on, it holds those rows in the same order and one record per prompt and per patch,
     /// and every string in a record is a closed name, an id this journal made, or a digest of the rules.
+    /// The bound the hook promises: with extraction on, a report is still answered in under 50 ms at p95.
+    /// Everything here runs in this process, so the wait measured is the wait a person watching their editor
+    /// would feel, and the off run beside it shows what the reading itself adds.
+    #[test]
+    fn a_hook_answers_within_its_bound_with_extraction_on() {
+        let rounds = 120usize;
+        let body = "Trace the request through the router, then the cookie signing, then the callback handler. ";
+        let took = |session: &Session, on: bool| -> Vec<u128> {
+            let _ = session
+                .store
+                .set_meta(crate::features::SWITCH, on.then_some("on"));
+            let mut spent = Vec::with_capacity(rounds);
+            for round in 0..rounds {
+                let payload = json!({
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": format!("bound-{round}"),
+                    "cwd": session.folder.join("home/app"),
+                    "prompt": format!("{}Why does the login redirect loop back to itself on the second attempt, and what would the cheapest check be in the session middleware? Note {round}.", body.repeat(6)),
+                });
+                let began = Instant::now();
+                hook(
+                    &session.store,
+                    "claude",
+                    &payload,
+                    None,
+                    START + (round as i64 + 1) * (MINUTE + SECOND),
+                )
+                .unwrap();
+                spent.push(began.elapsed().as_micros());
+            }
+            spent.sort_unstable();
+            spent
+        };
+        let p95 = |spent: &[u128]| spent[spent.len() * 95 / 100];
+        let made = |store: &Store| -> i64 {
+            store
+                .db
+                .query_row(
+                    "SELECT count(*) FROM events WHERE event_type = 'feature.record'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+
+        let quiet = Session::new();
+        let off = took(&quiet, false);
+        let busy = Session::new();
+        let on = took(&busy, true);
+        let read = made(&busy.store);
+        assert!(
+            read as usize > rounds / 2,
+            "extraction wrote {read} records out of {rounds} reports"
+        );
+        assert_eq!(made(&quiet.store), 0, "the switch off still read text");
+        assert!(
+            p95(&off) < 50_000 && p95(&on) < 50_000,
+            "p95 was {} us with nothing switched on and {} us with extraction on, over {rounds} reports each",
+            p95(&off),
+            p95(&on)
+        );
+    }
+
     #[test]
     fn switching_it_on_adds_records_and_writes_no_text() {
         for harness in ["claude", "codex", "cursor"] {

@@ -557,3 +557,426 @@ fn retry_after_is_honoured_in_seconds_or_as_a_date_and_capped() {
     let waited = wait_for(Some(&date)).as_secs();
     assert!((100..=120).contains(&waited), "{waited}");
 }
+
+/// The kinds of text a prompt and a patch really carry: a live key, a token, an address, a name, a path, a
+/// session id, a reference someone's work is filed under, and a passphrase in the code. None of these words
+/// is a word the recorder uses for itself, and none is a fixture's own project or file name.
+const HOSTILE: [&str; 8] = [
+    concat!("sk_li", "ve_51M7qXp2eZvKYlo2CwR4bT9x"),
+    "ghp_9Kj2mNpQrStUvWxYz0123456789AbCd",
+    "marsh.prieto@example-corp.invalid",
+    "Marsh Prieto",
+    "/var/lib/marsh/receipts/ledger-2024.log",
+    "sid-notareal-cookie",
+    "ACME-KYC-9931",
+    "hunter2-correct-horse-battery",
+];
+
+fn prompt_text() -> String {
+    format!(
+        "Rewrite the appraisal notes: {name} sent {key} from {mail} and the deploy log at {path} shows \
+         {token} in the auth header, filed under {ticket} for {cookie}. Guard the arithmetic.",
+        name = HOSTILE[3],
+        key = HOSTILE[0],
+        mail = HOSTILE[2],
+        path = HOSTILE[4],
+        token = HOSTILE[1],
+        ticket = HOSTILE[6],
+        cookie = HOSTILE[5],
+    )
+}
+
+fn patch_lines() -> Vec<String> {
+    vec![
+        "-fn notes() -> u32 { 0 }".to_owned(),
+        format!(
+            "+fn notes() -> u32 {{ priced({}) }} // {name}",
+            HOSTILE[6],
+            name = HOSTILE[3]
+        ),
+        format!("+// ask {} by {}", HOSTILE[2], HOSTILE[7]),
+        format!(
+            "+// see {}",
+            HOSTILE[4].rsplit('/').next().unwrap_or_default()
+        ),
+    ]
+}
+
+/// A second run with the switch on and words that share nothing with the hostile report. Whatever the recorder
+/// writes here is its own shape: a record's field names and closed labels appear whatever the text was, and a
+/// word that only shows up in the hostile run came out of that text.
+fn shape_text() -> String {
+    "Does the ribbon redraw when a card folds? Check the marquee widths and prune the drift list."
+        .to_owned()
+}
+
+fn shape_lines() -> Vec<String> {
+    vec![
+        "-fn ribbon() -> u32 { 0 }".to_owned(),
+        "+fn ribbon() -> u32 { 4 } // folded once".to_owned(),
+    ]
+}
+
+/// One prompt and one patch out of one session, as a harness would hand them over.
+fn reports(
+    store: &Store,
+    root: &std::path::Path,
+    file: &std::path::Path,
+    words: &str,
+    lines: &[String],
+) {
+    let at = crate::now_ms();
+    let busy = || {
+        Some(crate::idle::Reading {
+            idle_ms: 0,
+            proves_input: true,
+        })
+    };
+    crate::observe::hook(
+        store,
+        "claude",
+        &json!({
+            "hook_event_name": "UserPromptSubmit", "session_id": "trip", "cwd": root,
+            "model": "claude-sonnet-5", "prompt": words,
+        }),
+        busy(),
+        at,
+    )
+    .unwrap();
+    crate::observe::hook(
+        store,
+        "claude",
+        &json!({
+            "hook_event_name": "PostToolUse", "session_id": "trip", "cwd": root,
+            "tool_name": "Edit", "tool_use_id": "call-notes-1",
+            "tool_input": {"file_path": file, "old_string": "fn notes() -> u32 { 0 }"},
+            "tool_response": {"filePath": file, "structuredPatch": [{
+                "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": lines.len() as i64 + 1,
+                "lines": lines,
+            }]},
+        }),
+        busy(),
+        at + 1_000,
+    )
+    .unwrap();
+}
+
+/// Every byte a recorder wrote: each row of its outbox, then the file that holds them and its sidecars. The
+/// outbox is the events table, so its rows are in the first half and the log, key and lock files in the second.
+fn written_under(state: &std::path::Path, store: &Store) -> Vec<String> {
+    let mut out: Vec<String> = store
+        .db
+        .prepare("SELECT event_type, body, rejected FROM events")
+        .unwrap()
+        .query_map([], |r| {
+            Ok(format!(
+                "{} {} {}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?.unwrap_or_default()
+            ))
+        })
+        .unwrap()
+        .map(|row| row.unwrap())
+        .collect();
+    let mut stack = vec![state.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Ok(raw) = std::fs::read(&path) {
+                out.push(format!(
+                    "{} {}",
+                    path.display(),
+                    String::from_utf8_lossy(&raw)
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The switch's own state, and whether anything was refused on the way in.
+fn records(store: &Store) -> i64 {
+    store
+        .db
+        .query_row(
+            "SELECT count(*) FROM events WHERE event_type = 'feature.record'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+fn health(store: &Store) -> Vec<String> {
+    store
+        .db
+        .prepare("SELECT body FROM events WHERE event_type = 'source.health'")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|row| row.unwrap())
+        .collect()
+}
+
+/// Two readings of the same bytes. Rows, logs and request bodies are text, so a run of four characters of
+/// reported text inside them is a leak. A database file is binary, and there a run that short can be bytes
+/// that only look like letters, so those are read at six or more.
+fn capture(state: &std::path::Path, store: &Store, wire: &[String]) -> (String, String) {
+    let rows = written_under(state, store);
+    let text = rows
+        .iter()
+        .filter(|row| {
+            let path = row.split(' ').next().unwrap_or_default();
+            !(path.ends_with(".sqlite3") || path.ends_with("-wal") || path.ends_with("-shm"))
+        })
+        .chain(wire)
+        .cloned()
+        .collect::<Vec<String>>()
+        .join("\n")
+        .to_lowercase();
+    let all = rows.concat().to_lowercase();
+    (text, all)
+}
+
+/// Windows of four or more characters taken from one word of the reported text, lowercased. Words are runs of
+/// letters, digits, hyphens and underscores; a window needs two letters from outside hex, because ids and
+/// digests are made of hex and a signature of them would be a coin flip. No word of anyone's text is only hex.
+fn grams(text: &str, shortest: usize) -> Vec<String> {
+    let hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
+    let mut out = Vec::new();
+    for word in text
+        .to_lowercase()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+    {
+        for width in shortest..=word.len().min(12) {
+            for start in 0..=word.len() - width {
+                let gram = &word[start..start + width];
+                if gram
+                    .chars()
+                    .filter(|c| c.is_ascii_alphabetic() && !hex(*c))
+                    .count()
+                    >= 2
+                    && !out.contains(&gram.to_owned())
+                {
+                    out.push(gram.to_owned());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Ids, digests and hashes only. A record's other strings are labels: lowercase, short, no spaces or slashes.
+fn closed(value: &str) -> bool {
+    let id = value.len() == 36
+        && value.bytes().nth(8) == Some(b'-')
+        && value.bytes().nth(13) == Some(b'-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() || b == b'-' || b == b'_');
+    let digest = value.starts_with("sha256:")
+        && value[7..].len() == 64
+        && value[7..].bytes().all(|b| b.is_ascii_hexdigit());
+    let label = value.len() <= 48
+        && !value.is_empty()
+        && value.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b':' | b'.')
+        })
+        && value.bytes().any(|b| b.is_ascii_lowercase());
+    id || digest || label
+}
+
+fn every_string(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => out.push(text.clone()),
+        Value::Array(list) => {
+            for item in list {
+                every_string(item, out);
+            }
+        }
+        Value::Object(fields) => {
+            for (key, item) in fields {
+                out.push(key.clone());
+                every_string(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// M28 and M29: every row the daemon journals, every byte of the files it owns, and every body it posts, read
+/// against the text it was handed. A word that the recorder writes with nothing switched on, or with other
+/// text, is its own vocabulary; a word that only appears because this text came in came out of the text.
+#[tokio::test]
+async fn a_record_leaves_the_machine_and_its_words_do_not() {
+    // The control: the same two reports with nothing switched on.
+    let aside = Folder::new("record-off");
+    let (plain, plain_all) = {
+        let store = aside.open();
+        let root = aside.home().join("code/appraisal");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("notes.rs");
+        std::fs::write(&file, "fn notes() -> u32 { 0 }\n").unwrap();
+        {
+            let s = lock(&store);
+            add_project(&s, &root);
+            reports(&s, &root, &file, &prompt_text(), &patch_lines());
+        }
+        let made = capture(&aside.0.join("state"), &lock(&store), &[]);
+        assert_eq!(records(&lock(&store)), 0, "the switch off made a record");
+        assert!(
+            !made.1.contains("feature.record"),
+            "the control replay wrote a record with nothing switched on"
+        );
+        made
+    };
+
+    // The shape: the switch on, with text that shares nothing with the hostile run.
+    let shape = Folder::new("record-shape");
+    let (shaped, shaped_all) = {
+        let store = shape.open();
+        let root = shape.home().join("code/appraisal");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("notes.rs");
+        std::fs::write(&file, "fn ribbon() -> u32 { 0 }\n").unwrap();
+        {
+            let s = lock(&store);
+            add_project(&s, &root);
+            s.set_meta(crate::features::SWITCH, Some("on")).unwrap();
+            reports(&s, &root, &file, &shape_text(), &shape_lines());
+            assert_eq!(
+                records(&s),
+                2,
+                "one record for a prompt and one for a patch"
+            );
+            let notes = health(&s);
+            assert!(notes.is_empty(), "the shape run was refused: {notes:?}");
+        }
+        let made = capture(&shape.0.join("state"), &lock(&store), &[]);
+        // The same proof runs on this text too: it is a report like any other.
+        for gram in grams(&shape_text(), 4) {
+            assert!(
+                !made.0.contains(&gram),
+                "a run of the second text is in what the recorder wrote: {gram}"
+            );
+        }
+        for gram in grams(&shape_lines().join(" "), 6) {
+            assert!(
+                !made.1.contains(&gram),
+                "a run of the second patch is in the files the recorder wrote: {gram}"
+            );
+        }
+        made
+    };
+
+    let folder = Folder::new("record-trip");
+    let server = Standin::start();
+    let store = folder.open();
+    paired(&store, &server.url);
+    let root = folder.home().join("code/appraisal");
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("notes.rs");
+    std::fs::write(&file, "fn notes() -> u32 { 0 }\n").unwrap();
+    {
+        let s = lock(&store);
+        add_project(&s, &root);
+        s.set_meta(crate::features::SWITCH, Some("on")).unwrap();
+        reports(&s, &root, &file, &prompt_text(), &patch_lines());
+        assert_eq!(
+            records(&s),
+            2,
+            "one record for a prompt and one for a patch"
+        );
+        let notes = health(&s);
+        assert!(
+            notes.is_empty(),
+            "extraction was refused on the way in: {notes:?}"
+        );
+    };
+    let ids = event_ids(&store);
+    assert_eq!(drain_all(&store, &client().unwrap()).await, 0);
+    stored_once(&server, &ids);
+
+    // Every body the recorder posted is part of what it wrote.
+    let bodies = server.book.lock().unwrap().bodies.clone();
+    let (text, all) = capture(&folder.0.join("state"), &lock(&store), &bodies);
+    let input = format!("{} {}", prompt_text(), patch_lines().join(" "));
+
+    let input_all = format!("{} {}", prompt_text(), patch_lines().join(" ")).to_lowercase();
+    for secret in HOSTILE {
+        // Each canary is really in the text it is meant to catch, so the search below has something to do.
+        assert!(
+            input_all.contains(&secret.to_lowercase()),
+            "{secret} is not in the report at all"
+        );
+        assert!(
+            !all.contains(&secret.to_lowercase()),
+            "{secret} is in what the recorder wrote or sent"
+        );
+    }
+    assert!(
+        grams(&input_all, 4).len() > 400,
+        "the search had almost nothing to look for"
+    );
+    for (grams, blob) in [(grams(&input, 4), &text), (grams(&input, 6), &all)] {
+        for gram in grams {
+            if plain.contains(&gram)
+                || shaped.contains(&gram)
+                || plain_all.contains(&gram)
+                || shaped_all.contains(&gram)
+            {
+                continue;
+            }
+            assert!(
+                !blob.contains(&gram),
+                "a run of the reported text is in what the recorder wrote: {gram} in {}",
+                written_under(&folder.0.join("state"), &lock(&store))
+                    .into_iter()
+                    .chain(bodies.clone())
+                    .filter(|row| row.to_lowercase().contains(&gram))
+                    .map(|row| {
+                        let raw = row.as_bytes();
+                        let at = row.to_lowercase().find(&gram).unwrap_or(0);
+                        String::from_utf8_lossy(
+                            &raw[at.saturating_sub(90)..(at + 90).min(raw.len())],
+                        )
+                        .into_owned()
+                    })
+                    .collect::<Vec<String>>()
+                    .join(" | ")
+            );
+        }
+    }
+
+    // What reached the server is a record the strict decode takes, holding only ids, digests and labels.
+    let mut sent = 0;
+    for body in &bodies {
+        // Only the batch posts carry events; a pairing or preferences body has none of this to say.
+        let Ok(batch) = serde_json::from_str::<Value>(body) else {
+            continue;
+        };
+        for event in batch["events"].as_array().unwrap_or(&Vec::new()) {
+            if event["event_type"] != json!("feature.record") {
+                continue;
+            }
+            sent += 1;
+            let decoded = tandem_events::Event::parse(event)
+                .expect("a sent record survives the strict decode");
+            assert!(matches!(
+                decoded.payload,
+                tandem_events::Payload::FeatureRecord(_)
+            ));
+            let mut words = Vec::new();
+            every_string(&event["payload"], &mut words);
+            for word in &words {
+                assert!(
+                    closed(word),
+                    "a record holds {word}, which is no id, digest or closed label"
+                );
+            }
+        }
+    }
+    assert_eq!(sent, 2, "both records should have reached the server");
+}
