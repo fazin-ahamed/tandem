@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Price list input for `tandem-loadtest cost`, filled with published list prices and where each came from.
+# Copy it, change it to the product you would really deploy on, and pass it with --prices.
+#
+# Rules the tool follows, and the rules this file follows:
+#   - Every number here is a published list price with a URL and a read date in `sources` below, keyed by the field
+#     name. The cost model reads this file and nothing else, so a number that is not cited cannot reach a report.
+#   - A rate of 0.0 is not "unknown": it says this shape charges nothing per unit, and the source line says who
+#     said so. A field you cannot cite at all stays commented out, and the model then reports that component as
+#     unpriced and refuses a total instead of inventing a price.
+#   - These are the cheapest shape that could host Tandem: one Hetzner Cloud shared-vCPU pair in the EU plus one
+#     Object Storage bucket for backups. It is a planning basket, not a quote for Tandem, and it excludes VAT.
+#   - Every price is USD. Hetzner publishes in EUR, so each figure below is the published number times the ECB
+#     reference rate of 1.0801 USD per EUR, dated 2026-12-04, and the arithmetic is written out next to it.
+#   - The bounty cap (500 USD a month, Tandem_PRD_TRD.md:104 and :121, repeated for every hosted component in
+#     Addendum 11) is never reported as met from this file alone. It needs invoice numbers in `invoices.toml`
+#     (see --invoices), which is a separate input on purpose. Section 18.2's own planning ceiling is 400 USD with
+#     "$100 headroom below $500 ceiling", and Addendum 11's revised allocation is 475.
+
+# Compute. Hetzner sells shared-vCPU plans as a bundle, so the per-unit rate is derived from one plan and the
+# bundle's ratio is part of the price: CPX22 is 2 vCPU with 4 GiB RAM and 80 GiB NVMe for 16.99 EUR a month
+# (eu-central HEL1, excl. VAT). 16.99 / 2 x 1.0801 = 9.18 USD per vCPU-month, with 2 GiB of RAM inside it.
+#
+# Because RAM is priced inside that ratio, `compute_memory_gib_month` is 0.0 rather than a rate: it is correct only
+# while the month's GiB stays at or below 2 per vCPU. A run whose figures break that ratio needs another plan step
+# (CPX32: 4 vCPU, 8 GiB, 30.49 EUR) and the report has to say so; docs/capacity.md does that arithmetic in full.
+compute_vcpu_month = 9.18
+compute_memory_gib_month = 0.0
+
+# Database. Postgres runs on the plan's included NVMe, and Hetzner charges nothing per GiB of it and nothing per
+# statement, so both rates are 0.0 for this shape: the database's cost is the CPU time it burns, which the compute
+# line already prices. That holds only while the month's database fits the plan's disk (80 GiB on CPX22, 160 on
+# CPX32): past that, storage becomes a Volume or a bigger plan, and a cited rate has to go in here.
+database_storage_gib_month = 0.0
+database_io_per_million = 0.0
+
+# Object storage, where backups live. Hetzner Object Storage charges 6.49 EUR a month including 1 TB, and 0.0087
+# EUR per TB-hour above that. 0.0087 x 730 h = 6.351 EUR per TB-month, which is 0.006351 EUR per GB-month, and a
+# GiB is 1.0737 GB: 0.006351 x 1.0737 x 1.0801 = 0.0074 USD per GiB-month.
+object_storage_gib_month = 0.0074
+
+# Egress. EU cloud plans include 20 TB of traffic; extra traffic is 1.00 EUR per TB. 1.00 / 1000 x 1.0737 x 1.0801
+# = 0.0012 USD per GiB, and the allowance is 20 TB = 19,073 GiB. Object Storage egress is priced the same way and
+# includes its own 1 TB, which is left out here so the allowance is not counted twice.
+egress_per_gib = 0.0012
+egress_free_gib = 19073.0
+
+# Monitoring. Nothing is bought: the shape above runs Prometheus and Grafana on the same host, so there is no
+# per-unit charge to cite. Section 18.2 allows 30 USD a month for "Monitoring, logs, email / operations services",
+# and if that becomes a hosted product the rate and its unit have to be filled in here, because the model cannot
+# price a unit it does not know.
+monitoring_per_unit_month = 0.0
+monitoring_unit = "metric series held on the self-hosted Prometheus, which is included in the plan price"
+
+# One entry per price above, with the URL and the date it was read. Quote the page, not a summary of it.
+[sources]
+compute_vcpu_month = "https://www.hetzner.com/cloud/regular-performance/ (read 2026-12-06: CPX22, 2 vCPU, 4 GB, 80 GB NVMe, eu-central HEL1, 16.99 EUR per month excl. VAT; converted at the ECB reference rate 1.0801 USD per EUR of 2026-12-04, https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml, read 2026-12-06)"
+compute_memory_gib_month = "https://www.hetzner.com/cloud/regular-performance/ (read 2026-12-06: the CPX plans price 4 GB of RAM together with the 2 vCPU, and publish no separate per-GiB rate for RAM inside a plan)"
+database_storage_gib_month = "https://www.hetzner.com/cloud/regular-performance/ (read 2026-12-06: CPX22 includes 80 GB NVMe local storage and the page publishes no per-GiB charge for it)"
+database_io_per_million = "https://www.hetzner.com/cloud/regular-performance/ (read 2026-12-06: the plans are billed per month with the vCPU, RAM and NVMe included, and the page publishes no per-request or per-IOPS charge; S3 API calls are explicitly free on https://www.hetzner.com/storage/object-storage/, read 2026-12-06)"
+object_storage_gib_month = "https://www.hetzner.com/storage/object-storage/ (read 2026-12-06: 6.49 EUR per month including 1 TB storage and 1 TB egress, extra storage 0.0087 EUR per TB-hour, extra egress 1.00 EUR per TB, all excl. VAT; converted at the ECB reference rate of 2026-12-04)"
+egress_per_gib = "https://www.hetzner.com/cloud/regular-performance/ (read 2026-12-06: additional traffic at EU locations is 1.00 EUR per TB excl. VAT; converted at the ECB reference rate of 2026-12-04)"
+egress_free_gib = "https://www.hetzner.com/cloud/regular-performance/ (read 2026-12-06: Cloud servers located in the EU include at least 20 TB of included traffic; 20 TB is 19,073 GiB)"
+monitoring_per_unit_month = "https://www.hetzner.com/cloud/regular-performance/ (read 2026-12-06: nothing in the priced shape is a metered monitoring service; the one-click Prometheus and Grafana apps run on the plan you already pay for, so the rate is zero rather than unknown)"
+monitoring_unit = "https://www.hetzner.com/cloud/regular-performance/ (read 2026-12-06: the plans list one-click apps including Prometheus and Grafana, which is the unit this shape counts)"
