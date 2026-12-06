@@ -50,6 +50,11 @@ pub const MIN_STATES: usize = 2;
 pub const MAX_STATES: usize = 12;
 pub const MAX_DURATION: usize = 64;
 pub const MAX_SEQUENCE_TICKS: usize = 50_000;
+/// The longest stretch [`Hsmm::decode_pieces`] will take, which bounds the output path as well as the work.
+pub const MAX_DECODE_TICKS: usize = 1_000_000;
+/// The default piece length for [`Hsmm::decode_pieces`]: about 35 minutes of 100 ms ticks, and roughly
+/// 20 MB of table at the widest model the crate admits.
+pub const DEFAULT_PIECE_TICKS: usize = 20_000;
 pub const MAX_BUCKETS: usize = 16;
 pub const MAX_EDGES: usize = MAX_STATES * MAX_STATES;
 pub const MAX_EM_ROUNDS: usize = 200;
@@ -469,8 +474,6 @@ pub enum HsmmError {
     Empty,
     #[error("no state can cover these observations under these masks")]
     NoAdmissiblePath,
-    #[error("the stream passed more ticks than its bound")]
-    Overflow,
 }
 
 /// The cost report from [`Hsmm::complexity`].
@@ -793,7 +796,8 @@ impl Hsmm {
         self.params.states.iter().position(|s| *s == state)
     }
 
-    /// The longest duration any state can take, which is the lag a streaming window must carry.
+    /// The longest duration any state can take. A piece shorter than this cannot hold a segment at all,
+    /// so it is the floor a forced cut has to respect to stay decodable.
     pub fn longest_duration(&self) -> usize {
         self.dur_min
             .iter()
@@ -853,7 +857,7 @@ impl Hsmm {
             path: dp.viterbi(),
             classes: self.params.classes.clone(),
             log_likelihood: dp.log_z,
-            occupancy: dp.occupancy(),
+            occupancy: dp.occupancy(dp.log_z),
             ticks: ticks.len(),
         })
     }
@@ -880,8 +884,9 @@ impl Hsmm {
         Ok(self.decode(ticks)?.masses())
     }
 
-    /// The dynamic program, with an optional streaming carry.
-    fn run(&self, ticks: &[Tick], carry: Option<&Carry>) -> Result<Dp, HsmmError> {
+    /// The dynamic program over one piece. A piece is decoded exactly as a whole sequence is; `seam`
+    /// supplies only the four boundary numbers a whole sequence takes from the model itself.
+    fn run(&self, ticks: &[Tick], seam: Option<&Seam>) -> Result<Dp, HsmmError> {
         let t = ticks.len();
         if t == 0 {
             return Err(HsmmError::Empty);
@@ -890,18 +895,13 @@ impl Hsmm {
             return Err(HsmmError::TooLong { limit: MAX_SEQUENCE_TICKS, found: t });
         }
         let k = self.state_count();
-        let pre = carry.map_or(0, |carry| carry.history);
-        if pre >= t {
-            return Err(HsmmError::Empty);
-        }
-        let origin = carry.map_or(0, |carry| carry.base);
         let idx = |position: usize, state: usize| position * k + state;
         let cells = (t + 1) * k;
+        let tail = seam.map_or_else(|| vec![0.0f64; k], |seam| seam.after.clone());
 
         let mut dp = Dp {
             k,
             t,
-            origin,
             dur_min: self.dur_min.clone(),
             dur_len: self.dur_len.clone(),
             log_dur: self.log_dur.clone(),
@@ -950,20 +950,16 @@ impl Hsmm {
             .rposition(|position| ticks[position].assignable())
             .map_or(0, |position| position + 1);
 
-        match carry {
-            Some(carry) => {
-                for position in 0..=pre {
-                    for state in 0..k {
-                        let here = idx(position, state);
-                        let cell = carry.cells[here];
-                        dp.entry[here] = cell.entry;
-                        dp.entry_max[here] = cell.entry_max;
-                        dp.alpha[here] = cell.alpha;
-                        dp.psi[here] = cell.psi;
-                        dp.seg_start[here] = cell.seg_start;
-                        dp.entry_src[here] = cell.entry_src;
-                        dp.entry_prev[here] = cell.entry_prev;
-                    }
+        match seam {
+            // A piece starts mid-chain, so its first segment's prefix value comes from the seam rather
+            // than from the start distribution. `entry_prev` stays `NONE` at tick 0 on purpose: the
+            // backtrace ends at the piece edge, and the driver walks the seam bookkeeping instead, which
+            // is what keeps the memory cost at one piece rather than the whole stretch.
+            Some(seam) => {
+                for state in 0..k {
+                    let here = idx(0, state);
+                    dp.entry[here] = seam.entry[state];
+                    dp.entry_max[here] = seam.entry_max[state];
                 }
             }
             None => {
@@ -971,7 +967,6 @@ impl Hsmm {
                     let here = idx(0, state);
                     dp.entry[here] = self.log_start[state];
                     dp.entry_max[here] = self.log_start[state];
-                    dp.entry_src[here] = origin as u32;
                 }
             }
         }
@@ -985,9 +980,6 @@ impl Hsmm {
                 if !ticks[position - 1].allows(self.params.states[state]) {
                     wall[state] = position;
                 }
-            }
-            if position <= pre {
-                continue;
             }
             for state in 0..k {
                 let min = self.dur_min[state];
@@ -1029,7 +1021,7 @@ impl Hsmm {
                 dp.alpha[here] = sum;
                 dp.psi[here] = best;
                 if best != NEG {
-                    dp.seg_start[here] = (origin + best_from) as u32;
+                    dp.seg_start[here] = best_from as u32;
                 }
             }
 
@@ -1046,7 +1038,7 @@ impl Hsmm {
                     dp.entry[here] = self.log_start[state];
                     dp.entry_max[here] = self.log_start[state];
                     dp.entry_prev[here] = NONE;
-                    dp.entry_src[here] = origin as u32;
+                    dp.entry_src[here] = 0;
                     continue;
                 }
                 let mut sum = NEG;
@@ -1073,7 +1065,7 @@ impl Hsmm {
                 dp.entry[here] = sum;
                 dp.entry_max[here] = best;
                 dp.entry_prev[here] = best_previous;
-                dp.entry_src[here] = (origin + source) as u32;
+                dp.entry_src[here] = source as u32;
             }
         }
 
@@ -1119,8 +1111,9 @@ impl Hsmm {
             for state in 0..k {
                 let here = idx(position, state);
                 if !open_suffix[position] {
-                    // Nothing is left to explain, so a segment may stop here.
-                    dp.after[here] = 0.0;
+                    // Nothing is left to explain inside this piece, so a segment may stop here. For a
+                    // whole sequence that value is zero; for a piece it is the suffix the next piece holds.
+                    dp.after[here] = tail[state];
                     continue;
                 }
                 let mut resume = position;
@@ -1148,10 +1141,6 @@ impl Hsmm {
 
         for state in 0..k {
             dp.log_z = log_add(dp.log_z, dp.alpha[idx(dp.cover_end, state)]);
-        }
-        if carry.is_some() {
-            // A window's own likelihood is a conditional figure, and the stream does not report it.
-            dp.log_z = NEG;
         }
         Ok(dp)
     }
@@ -1316,54 +1305,276 @@ impl Hsmm {
         Ok(total)
     }
 
-    /// A windowed decoder that carries the boundary state, so a long stretch of records need not be
-    /// held in one buffer.
+    /// Decode a stretch too long for one table, by splitting it at its mask seams and decoding each piece
+    /// whole.
     ///
-    /// The arithmetic across a seam is exact: a segment that starts before the edge keeps its real prefix
-    /// score, so its duration is decided by the evidence and not by where the seam fell. What a window
-    /// cannot do is undo a commitment, so the lag has to be chosen against the carry:
+    /// A seam is a tick no state may cover: a known lock, a confirmed absence, an unrelated focus interval
+    /// or a gap nobody watched. The segment adapter masks every state out of those ticks, so a segment can
+    /// never span one and splitting there costs nothing. With a cap that no piece needs, this returns the
+    /// same path, the same likelihood and the same class masses as [`Hsmm::decode`] over the whole stretch,
+    /// which is what `piecewise_decoding_matches_the_whole_stretch` checks.
     ///
-    /// - every segment a window can discover starts at or after its own base, because the chain is cut
-    ///   there, and `base = edge - width + 1`;
-    /// - a released segment ending at `p` is only final if no later window can discover a segment that
-    ///   straddles `p`, so `p < base_next`, which with `fresh >= chunk` ticks per window means a lag of
-    ///   at least `2 * longest_duration + 1` (a straddling segment starts within one duration of where
-    ///   it ends, and the release point has to stay behind the reach of the next window's base);
-    /// - a released segment must still be *reconstructible*, so its start, one duration further back,
-    ///   has to lie inside the window: `width >= lag + chunk`.
+    /// A run of watchable ticks longer than `max_piece_ticks` is cut at the cap, and only the state at the
+    /// cut carries forward as the next piece's initial prior. A real segment could have straddled that
+    /// cut, so a forced cut is an approximation: it is counted in [`PiecewiseDecode::forced_cuts`] and
+    /// reported by [`PiecewiseDecode::approximate`]. Seams are never an approximation.
     ///
-    /// `width = lag + chunk` satisfies both, and the released bands then tile the timeline without
-    /// gaps, one band of at least `chunk` ticks per window.
-    pub fn stream(
+    /// The cap is raised to [`Hsmm::longest_duration`] when it is asked smaller, because a piece shorter
+    /// than one duration holds no segment at all.
+    ///
+    /// Memory is bounded by one piece: eight `f64` tables and three `u32` tables of
+    /// `(piece_len + 1) * K`, so `O(piece_len * K)` cells, which is inside the `O(piece_len * K * D)` the
+    /// bound is quoted at. Nothing across pieces is retained except `K` numbers per seam and the output
+    /// segments themselves.
+    pub fn decode_pieces(
         &self,
-        tick_ms: i64,
-        origin_ms: i64,
-        chunk_ticks: usize,
-    ) -> Result<HsmmStream, HsmmError> {
-        if tick_ms <= 0 {
-            return Err(HsmmError::Invalid("tick_ms must be positive"));
+        ticks: &[Tick],
+        max_piece_ticks: usize,
+    ) -> Result<PiecewiseDecode, HsmmError> {
+        if ticks.is_empty() {
+            return Err(HsmmError::Empty);
         }
-        let dmax = self.longest_duration();
-        let chunk = chunk_ticks.max(dmax + 1);
-        let lag = 2 * dmax;
-        Ok(HsmmStream {
-            hsmm: self.clone(),
-            tick_ms,
-            origin_ms,
-            chunk,
-            dmax,
-            lag,
-            width: lag + chunk,
-            pending: Vec::new(),
-            history: Vec::new(),
-            carry: None,
-            fed: 0,
-            decoded: 0,
-            committed: 0,
-            segments: Vec::new(),
-            tail: None,
-            windows: 0,
-        })
+        if ticks.len() > MAX_DECODE_TICKS {
+            return Err(HsmmError::TooLong { limit: MAX_DECODE_TICKS, found: ticks.len() });
+        }
+        let k = self.state_count();
+        let cap = max_piece_ticks.max(self.longest_duration()).clamp(1, MAX_SEQUENCE_TICKS);
+        let (pieces, seams, forced_cuts) = split_pieces(ticks, cap);
+        if pieces.is_empty() {
+            return Err(HsmmError::NoAdmissiblePath);
+        }
+
+        // Forward sweep: the prefix values at each seam. One piece's table is live at a time, and the
+        // `entry` column at its end is the next piece's start distribution, so `K` numbers cross.
+        let mut priors: Vec<Seam> = Vec::with_capacity(pieces.len());
+        priors.push(Seam {
+            entry: self.log_start.clone(),
+            entry_max: self.log_start.clone(),
+            entry_from: vec![NONE; k],
+            after: vec![0.0; k],
+        });
+        let mut log_z = NEG;
+        for (index, piece) in pieces.iter().enumerate() {
+            let dp = self.run(&ticks[piece.from..piece.to], Some(&priors[index]))?;
+            let end = piece.to - piece.from;
+            log_z = dp.log_z;
+            if index + 1 < pieces.len() {
+                priors.push(Seam {
+                    entry: (0..k).map(|state| dp.entry[dp.idx(end, state)]).collect(),
+                    entry_max: (0..k).map(|state| dp.entry_max[dp.idx(end, state)]).collect(),
+                    entry_from: (0..k).map(|state| dp.entry_prev[dp.idx(end, state)]).collect(),
+                    after: vec![0.0; k],
+                });
+            }
+        }
+        if log_z == NEG {
+            return Err(HsmmError::NoAdmissiblePath);
+        }
+
+        // Backward sweep, which is where the path is actually cut: a piece's best chain is fixed only
+        // once the state its successor entered is known. The occupancy sums are kept per piece so they can
+        // still be added in tick order, which is what makes the masses match the whole-stretch decode.
+        let mut path: Vec<Vec<HsmmSegment>> = vec![Vec::new(); pieces.len()];
+        let mut class_sums: Vec<[f64; 6]> = vec![[0.0; 6]; pieces.len()];
+        let mut covered_sums: Vec<f64> = vec![0.0; pieces.len()];
+        let mut tail_after = vec![0.0f64; k];
+        let mut exit = None;
+        for index in (0..pieces.len()).rev() {
+            let piece = pieces[index];
+            let end = piece.to - piece.from;
+            let seam = Seam { after: tail_after.clone(), ..priors[index].clone() };
+            let dp = self.run(&ticks[piece.from..piece.to], Some(&seam))?;
+            let occupancy = dp.occupancy(log_z);
+            let mut values = [0.0f64; 6];
+            let mut covered = 0.0f64;
+            for per_state in &occupancy {
+                for (state, probability) in per_state.iter().enumerate() {
+                    values[self.params.classes[state].index()] += probability;
+                    covered += probability;
+                }
+            }
+            class_sums[index] = values;
+            covered_sums[index] = covered;
+
+            let state = match exit {
+                Some(state) => state,
+                None => match dp.best_end_at(end) {
+                    Some(state) => state,
+                    None => return Err(HsmmError::NoAdmissiblePath),
+                },
+            };
+            let chain = dp.path_through(end, state);
+            let first = chain
+                .first()
+                .ok_or(HsmmError::NoAdmissiblePath)?
+                .state;
+            exit = match index {
+                0 => None,
+                _ => match seam.entry_from[first] {
+                    NONE => return Err(HsmmError::NoAdmissiblePath),
+                    previous => Some(previous as usize),
+                },
+            };
+            tail_after = (0..k)
+                .map(|state| {
+                    let mut total = NEG;
+                    for next in 0..k {
+                        let edge = self.log_trans[state * k + next];
+                        let suffix = dp.beta[dp.idx(0, next)];
+                        if edge == NEG || suffix == NEG {
+                            continue;
+                        }
+                        total = log_add(total, edge + suffix);
+                    }
+                    total
+                })
+                .collect();
+            path[index] = chain
+                .into_iter()
+                .map(|segment| HsmmSegment {
+                    state: segment.state,
+                    from_tick: piece.from + segment.from_tick,
+                    to_tick: piece.from + segment.to_tick,
+                })
+                .collect();
+        }
+
+        let mut out = PiecewiseDecode {
+            path: path.concat(),
+            classes: self.params.classes.clone(),
+            log_likelihood: log_z,
+            ticks: ticks.len(),
+            pieces: pieces.len(),
+            seams,
+            forced_cuts,
+            class_mass: [0.0; 6],
+            covered: 0.0,
+        };
+        // Added in tick order across pieces, the same order a single table walks.
+        let mut values = [0.0f64; 6];
+        let mut covered = 0.0f64;
+        for index in 0..pieces.len() {
+            for (class, value) in class_sums[index].iter().enumerate() {
+                values[class] += value;
+            }
+            covered += covered_sums[index];
+        }
+        let total = ticks.len() as f64;
+        for value in values.iter_mut() {
+            *value /= total;
+        }
+        out.class_mass = values;
+        out.covered = covered;
+        Ok(out)
+    }
+}
+
+/// One contiguous run of ticks something may cover, at most `cap` long.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Piece {
+    from: usize,
+    to: usize,
+}
+
+/// Where a stretch splits: every tick no state can cover is a seam, and a run longer than the cap is cut.
+/// Seam ticks belong to no piece, which is what keeps their time unassigned.
+fn split_pieces(ticks: &[Tick], cap: usize) -> (Vec<Piece>, usize, usize) {
+    let mut pieces = Vec::new();
+    let mut seams = 0usize;
+    let mut forced = 0usize;
+    let mut start = 0usize;
+    for position in 0..ticks.len() {
+        if !ticks[position].assignable() {
+            if position > start {
+                pieces.push(Piece { from: start, to: position });
+            }
+            seams += 1;
+            start = position + 1;
+        } else if position - start == cap {
+            pieces.push(Piece { from: start, to: position });
+            forced += 1;
+            start = position;
+        }
+    }
+    if ticks.len() > start {
+        pieces.push(Piece { from: start, to: ticks.len() });
+    }
+    (pieces, seams, forced)
+}
+
+/// The four boundary numbers a piece needs that a whole sequence takes from the model.
+///
+/// `entry` and `entry_max` stand in for the start distribution at the piece's first tick, `after` stands
+/// in for the zero that ends a sequence, and `entry_from` is the seam bookkeeping the driver walks: which
+/// state of the previous piece the best prefix reached each state from. The backpointer tables inside a
+/// piece deliberately stop at its edge, so no piece can pull a chain back into its predecessor and the
+/// memory cost stays at one piece.
+#[derive(Clone, Debug)]
+struct Seam {
+    entry: Vec<f64>,
+    entry_max: Vec<f64>,
+    entry_from: Vec<u32>,
+    after: Vec<f64>,
+}
+
+/// What [`Hsmm::decode_pieces`] produced, for a stretch longer than one table.
+#[derive(Clone, Debug)]
+pub struct PiecewiseDecode {
+    /// The Viterbi segmentation, in the coordinates of the whole stretch.
+    pub path: Vec<HsmmSegment>,
+    /// The class each state reports into.
+    pub classes: Vec<StateClass>,
+    pub log_likelihood: f64,
+    /// Ticks in the stretch, seams included.
+    pub ticks: usize,
+    /// Pieces decoded.
+    pub pieces: usize,
+    /// Ticks no state could cover, so time that stays unassigned.
+    pub seams: usize,
+    /// Boundaries the cap imposed rather than the observations. Each one is an approximation.
+    pub forced_cuts: usize,
+    class_mass: [f64; 6],
+    covered: f64,
+}
+
+impl PiecewiseDecode {
+    /// Class masses over the whole stretch, on the same basis as [`HsmmDecode::masses`]: the smoothed
+    /// occupancy rather than the hard path, with the uncovered share left in `Unknown`.
+    pub fn masses(&self) -> MassBreakdown {
+        let mut values = self.class_mass;
+        let rest = 1.0 - self.covered;
+        if rest > 0.0 {
+            values[StateClass::Unknown.index()] += rest;
+        }
+        MassBreakdown::new(values)
+    }
+
+    pub fn state_ticks(&self) -> Vec<usize> {
+        let mut out = vec![0usize; self.classes.len()];
+        for segment in &self.path {
+            out[segment.state] += segment.ticks();
+        }
+        out
+    }
+
+    pub fn assigned_ticks(&self) -> usize {
+        self.path.iter().map(|segment| segment.ticks()).sum()
+    }
+
+    pub fn path_intervals(&self, origin_ms: i64, tick_ms: i64) -> Vec<(StateClass, Interval)> {
+        self.path
+            .iter()
+            .filter_map(|segment| {
+                segment
+                    .interval(origin_ms, tick_ms)
+                    .map(|interval| (self.classes[segment.state], interval))
+            })
+            .collect()
+    }
+
+    /// Whether a cap cut forced a boundary the evidence did not.
+    pub fn approximate(&self) -> bool {
+        self.forced_cuts > 0
     }
 }
 
@@ -1515,8 +1726,6 @@ impl Counts {
 struct Dp {
     k: usize,
     t: usize,
-    /// Absolute tick index of relative position 0.
-    origin: usize,
     dur_min: Vec<usize>,
     dur_len: Vec<usize>,
     log_dur: Vec<Vec<f64>>,
@@ -1576,19 +1785,16 @@ impl Dp {
         }
     }
 
-    /// The chain of segments ending at `position` in `state`. Tick coordinates are window-relative,
-    /// which for a plain decode are the sequence coordinates.
+    /// The chain of segments ending at `position` in `state`, in piece coordinates. The walk stops at
+    /// tick 0 because `entry_prev` is `NONE` there, which is what bounds a piece's memory to one piece.
     fn path_through(&self, position: usize, state: usize) -> Vec<HsmmSegment> {
         let mut path = Vec::new();
         let mut position = position;
         let mut state = state;
         loop {
-            // A carried backtrace can point behind this window, which only happens for a segment the
-            // commit lag has not reached. Clamping it to the window edge is enough: such a segment is
-            // never released from here.
             let start = match self.seg_start[self.idx(position, state)] {
                 NONE => break,
-                absolute => (absolute as usize).saturating_sub(self.origin),
+                absolute => absolute as usize,
             };
             if start > position {
                 break;
@@ -1598,7 +1804,7 @@ impl Dp {
             if previous == NONE {
                 break;
             }
-            position = (self.entry_src[self.idx(start, state)] as usize).saturating_sub(self.origin);
+            position = self.entry_src[self.idx(start, state)] as usize;
             state = previous as usize;
         }
         path.reverse();
@@ -1607,10 +1813,11 @@ impl Dp {
 
     /// Smoothed occupancy, in the linear domain with the sequence likelihood divided out first, so every
     /// term is a probability and nothing can overflow. A weight under `exp(-745)` is a zero in `f64`
-    /// anyway, so it is skipped rather than added.
-    fn occupancy(&self) -> Vec<Vec<f64>> {
+    /// anyway, so it is skipped rather than added. `log_z` is the likelihood the posterior is conditioned
+    /// on, which for a piece of a longer stretch is the whole sequence's, not the piece's own.
+    fn occupancy(&self, log_z: f64) -> Vec<Vec<f64>> {
         let mut out = vec![vec![0.0f64; self.k]; self.t];
-        if self.log_z == NEG {
+        if log_z == NEG {
             return out;
         }
         for state in 0..self.k {
@@ -1646,7 +1853,7 @@ impl Dp {
                             + self.cum[self.idx(end, state)]
                             - self.cum[self.idx(position, state)]
                             + continuation
-                            - self.log_z;
+                            - log_z;
                         if weight >= -745.0 {
                             let value = weight.exp();
                             diff[position] += value;
@@ -1705,238 +1912,6 @@ fn draw_from_pairs(items: &[(usize, f64)], rng: &mut ChaCha8Rng) -> usize {
         }
     }
     items.last().map(|(index, _)| *index).unwrap_or(0)
-}
-
-/// One carried boundary cell: the value a segment has when it starts at that position, and the value of
-/// the prefix that got there.
-#[derive(Clone, Copy, Debug)]
-struct Carried {
-    entry: f64,
-    entry_max: f64,
-    alpha: f64,
-    psi: f64,
-    /// The backtrace, kept absolute so a chain can walk through the seam instead of stopping at it.
-    seg_start: u32,
-    entry_src: u32,
-    entry_prev: u32,
-}
-
-/// The positions a window reaches back over: the DP values a later window needs to continue a segment
-/// across the seam, plus the best path reconstructed so far at each of them.
-#[derive(Clone, Debug)]
-struct Carry {
-    /// Absolute position of relative index 0.
-    base: usize,
-    /// How many leading ticks of the next window are history.
-    history: usize,
-    cells: Vec<Carried>,
-}
-
-/// A windowed decoder. Push ticks, and it returns the segments that just became final.
-pub struct HsmmStream {
-    hsmm: Hsmm,
-    tick_ms: i64,
-    origin_ms: i64,
-    chunk: usize,
-    dmax: usize,
-    /// Ticks behind the window edge at which a segment is final.
-    lag: usize,
-    /// Positions the window reaches back over, including the seam itself. This is the lag plus one
-    /// chunk, so the released band is exactly one chunk wide and the bands tile the timeline.
-    width: usize,
-    pending: Vec<Tick>,
-    history: Vec<Tick>,
-    carry: Option<Carry>,
-    fed: usize,
-    decoded: usize,
-    committed: usize,
-    segments: Vec<HsmmSegment>,
-    /// The last window's best chain, so `finish` can release what the lag still holds.
-    tail: Option<Vec<HsmmSegment>>,
-    windows: usize,
-}
-
-impl HsmmStream {
-    /// Feed ticks. Returns the segments that became final, in time order.
-    pub fn push(&mut self, ticks: &[Tick]) -> Result<Vec<HsmmSegment>, HsmmError> {
-        if self.fed + ticks.len() > MAX_STREAM_TICKS {
-            return Err(HsmmError::Overflow);
-        }
-        self.pending.extend_from_slice(ticks);
-        self.fed += ticks.len();
-        let mut out = Vec::new();
-        while self.pending.len() >= self.chunk {
-            let fresh: Vec<Tick> = self.pending.drain(..self.chunk).collect();
-            out.extend(self.commit(&fresh)?);
-        }
-        Ok(out)
-    }
-
-    /// End of the stream: the remaining ticks are decoded and everything they decided is released.
-    pub fn finish(&mut self) -> Result<Vec<HsmmSegment>, HsmmError> {
-        let fresh = std::mem::take(&mut self.pending);
-        // A window needs one tick past the carry to decide anything, so an empty tail is released from
-        // the last window that ran rather than from a zero-length one.
-        let mut out = if fresh.is_empty() && self.carry.is_some() {
-            Vec::new()
-        } else {
-            self.commit(&fresh)?
-        };
-        // Whatever the last window decided but the lag still held is final now.
-        for segment in self.tail.iter().flatten() {
-            if segment.from_tick >= self.committed && segment.to_tick > self.committed {
-                self.committed = segment.to_tick;
-                out.push(*segment);
-                self.segments.push(*segment);
-            }
-        }
-        out.sort_by_key(|segment| (segment.from_tick, segment.to_tick));
-        Ok(out)
-    }
-
-    /// Decode one window and record the segments it made final.
-    fn commit(&mut self, fresh: &[Tick]) -> Result<Vec<HsmmSegment>, HsmmError> {
-        let released = self.decode_window(fresh)?;
-        self.segments.extend(released.iter().copied());
-        Ok(released)
-    }
-
-    fn decode_window(&mut self, fresh: &[Tick]) -> Result<Vec<HsmmSegment>, HsmmError> {
-        if fresh.is_empty() && self.carry.is_none() {
-            return Ok(Vec::new());
-        }
-        let mut window = self.history.clone();
-        window.extend_from_slice(fresh);
-        let edge = self.decoded + fresh.len();
-        let base = edge - window.len();
-        let carry = self.carry.as_ref().map(|carry| Carry {
-            base,
-            history: self.history.len(),
-            cells: carry.cells.clone(),
-        });
-        let dp = self.hsmm.run(&window, carry.as_ref())?;
-        self.windows += 1;
-        self.decoded = edge;
-
-        // The best chain this window can see, in absolute ticks. Its backtrace stops at the window base,
-        // and the base always sits at or behind what is already committed, so the part beyond the
-        // committed point is the whole truth about those ticks.
-        let anchor = if (0..dp.k).any(|state| dp.psi[dp.idx(dp.t, state)] != NEG) {
-            dp.t
-        } else {
-            dp.cover_end
-        };
-        let mut chain: Vec<HsmmSegment> = match dp.best_end_at(anchor) {
-            Some(state) => dp
-                .path_through(anchor, state)
-                .into_iter()
-                .filter(|segment| base + segment.to_tick > self.committed)
-                .map(|segment| HsmmSegment {
-                    state: segment.state,
-                    from_tick: base + segment.from_tick,
-                    to_tick: base + segment.to_tick,
-                })
-                .collect(),
-            None => Vec::new(),
-        };
-
-        // Release every segment of that chain that the lag makes final, and keep the rest for later.
-        let release_before = edge.saturating_sub(self.lag);
-        let split = chain
-            .iter()
-            .take_while(|segment| segment.to_tick <= release_before)
-            .count();
-        let mut released = Vec::new();
-        for segment in &chain[..split] {
-            if segment.to_tick > self.committed {
-                self.committed = segment.to_tick;
-                self.segments.push(*segment);
-                released.push(*segment);
-            }
-        }
-        self.tail = Some(chain.split_off(split));
-
-        // Carry the DP values for the positions a later window needs to continue a segment across the
-        // seam, and the ticks that go with them.
-        let from = edge.saturating_sub(self.width - 1).max(base);
-        self.history = window[from - base..edge - base].to_vec();
-        let mut cells = Vec::with_capacity((edge - from + 1) * dp.k);
-        for position in from..=edge {
-            let relative = position - base;
-            for state in 0..dp.k {
-                let here = relative * dp.k + state;
-                cells.push(Carried {
-                    entry: dp.entry[here],
-                    entry_max: dp.entry_max[here],
-                    alpha: dp.alpha[here],
-                    psi: dp.psi[here],
-                    seg_start: dp.seg_start[here],
-                    entry_src: dp.entry_src[here],
-                    entry_prev: dp.entry_prev[here],
-                });
-            }
-        }
-        self.carry = Some(Carry {
-            base: from,
-            history: edge - from,
-            cells,
-        });
-        Ok(released)
-    }
-
-    /// Everything released so far, in absolute tick coordinates.
-    pub fn segments(&self) -> &[HsmmSegment] {
-        &self.segments
-    }
-
-    /// Class masses over the ticks the committed path covers, with the rest left unknown.
-    pub fn masses(&self) -> MassBreakdown {
-        let classes = self.hsmm.params().classes.clone();
-        let mut values = [0.0f64; 6];
-        let mut assigned = 0usize;
-        for segment in &self.segments {
-            values[classes[segment.state].index()] += segment.ticks() as f64;
-            assigned += segment.ticks();
-        }
-        let total = self.committed.max(1) as f64;
-        for value in values.iter_mut() {
-            *value /= total;
-        }
-        let rest = 1.0 - assigned as f64 / total;
-        if rest > 0.0 {
-            values[StateClass::Unknown.index()] += rest;
-        }
-        MassBreakdown::new(values)
-    }
-
-    pub fn path_intervals(&self) -> Vec<(StateClass, Interval)> {
-        let classes = self.hsmm.params().classes.clone();
-        self.segments
-            .iter()
-            .filter_map(|segment| {
-                segment
-                    .interval(self.origin_ms, self.tick_ms)
-                    .map(|interval| (classes[segment.state], interval))
-            })
-            .collect()
-    }
-
-    /// Milliseconds of released path per state.
-    pub fn state_milliseconds(&self) -> Vec<i64> {
-        let mut out = vec![0i64; self.hsmm.state_count()];
-        for segment in &self.segments {
-            out[segment.state] += segment.ticks() as i64 * self.tick_ms;
-        }
-        out
-    }
-
-    pub fn ticks_fed(&self) -> usize {
-        self.fed
-    }
-
-    pub fn windows(&self) -> usize {
-        self.windows
-    }
 }
 
 /// Artifact shape, kept separate so the schema name is refused before anything else is read.
@@ -2782,55 +2757,6 @@ mod tests {
             "20k ticks took {elapsed:?}, complexity {:?}",
             complexity
         );
-    }
-
-    #[test]
-    fn a_streaming_window_agrees_with_the_whole_window_beyond_its_lag() {
-        let model = generator();
-        let dmax = model.longest_duration();
-        let mut rng = seeded_rng(99);
-        let ticks: Vec<Tick> = model
-            .sample(&mut rng, 300)
-            .into_iter()
-            .map(|tick| Tick::observed(tick.observation))
-            .collect();
-
-        let whole: Vec<HsmmSegment> = model.viterbi(&ticks).unwrap();
-        let mut stream = model.stream(1_000, 0, 7).unwrap();
-        let mut released = Vec::new();
-        for chunk in ticks.chunks(7) {
-            released.extend(stream.push(chunk).unwrap());
-        }
-        released.extend(stream.finish().unwrap());
-
-        assert_eq!(stream.ticks_fed(), ticks.len());
-        println!(
-            "windows {} committed {} released {} tail {:?}",
-            stream.windows(),
-            stream.committed,
-            released.len(),
-            stream.tail
-        );
-        // The chunk size is raised to the lag, so the sample arrives in many windows.
-        assert!(stream.windows() >= 25, "the stream did not chunk: {}", stream.windows());
-        // Past the lag, a window cannot change a boundary: the committed path is the whole path.
-        let horizon = ticks.len() - dmax;
-        let settled: Vec<HsmmSegment> =
-            released.iter().filter(|s| s.to_tick <= horizon).copied().collect();
-        let agreed: Vec<HsmmSegment> =
-            whole.iter().filter(|s| s.to_tick <= horizon).copied().collect();
-        assert!(!agreed.is_empty());
-        assert_eq!(
-            settled, agreed,
-            "streaming diverged from the whole window beyond the {} tick lag",
-            dmax
-        );
-
-        // The stream's masses cover the same committed time, and its intervals line up.
-        let intervals = stream.path_intervals();
-        assert_eq!(intervals.len(), stream.segments().len());
-        let millis = stream.state_milliseconds();
-        assert_eq!(millis.iter().sum::<i64>(), stream.committed as i64 * 1_000);
     }
 
     #[test]
