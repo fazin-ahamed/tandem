@@ -472,3 +472,31 @@ ALTER TABLE release_approvals
 ALTER TABLE validator.dataset_usages
     ADD CONSTRAINT dataset_usages_cycle_fkey
     FOREIGN KEY (cycle_id) REFERENCES research_cycles(id) ON DELETE SET NULL;
+
+-- The scheduler's switchboard: one row, so every worker sees the same answer and a stop survives a restart.
+-- Two holds, because they have different owners. An operator's stop is only ever released by an operator; an
+-- automatic stop releases itself once the reading has come back inside the resume threshold, and the gap
+-- between the two thresholds is the hysteresis that keeps a queue sitting on the line from making research
+-- stutter. Only bounded numbers and closed vocabularies are kept: gauges a person could read, never a log line.
+CREATE TABLE research_scheduler (
+    id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    operator_hold boolean NOT NULL DEFAULT false,
+    auto_hold boolean NOT NULL DEFAULT false,
+    auto_hold_reason text CHECK (
+        auto_hold_reason IS NULL OR auto_hold_reason IN ('queue_delay', 'storage_watermark', 'health')
+    ),
+    -- The last reading, kept so the ops page can say why research is waiting without asking the gauges again.
+    observed_queue_delay_ms bigint CHECK (
+        observed_queue_delay_ms IS NULL OR observed_queue_delay_ms BETWEEN 0 AND 86400000
+    ),
+    observed_storage_used_pct smallint CHECK (
+        observed_storage_used_pct IS NULL OR observed_storage_used_pct BETWEEN 0 AND 100
+    ),
+    consecutive_health_failures smallint NOT NULL DEFAULT 0 CHECK (
+        consecutive_health_failures BETWEEN 0 AND 100
+    ),
+    paused boolean GENERATED ALWAYS AS (operator_hold OR auto_hold) STORED,
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CHECK (auto_hold = (auto_hold_reason IS NOT NULL))
+);
+INSERT INTO research_scheduler (id) VALUES (1) ON CONFLICT (id) DO NOTHING;

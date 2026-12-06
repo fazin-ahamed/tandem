@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub mod intake;
 pub mod release;
 pub mod runner;
+pub mod scheduler;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
