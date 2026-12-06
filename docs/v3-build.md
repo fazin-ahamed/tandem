@@ -123,6 +123,7 @@ Seen in the other tools and not built: lines typed by hand (needs the editor ext
 - **Settings:** public profile, handle, Hack Club connection, WakaTime keys with the exact config file, devices, app access, export, account deletion.
 - **Problems you worked through:** on My week, with the recorder dashboard's card. Picking a day narrows it.
 - **Developers:** OAuth apps and webhooks with delivery history, ping and resend. Plus sign-in (invite code or Hack Club), app consent and the public profile.
+- **API reference (`/docs`):** reads `/api/v1/openapi.json` in the browser, so it can only describe routes this server has. Grouped by tag, searchable by path, description or credential, with parameters, response types and the fields of each schema. Descriptions are rendered as text and ticked words as code, never as HTML, so the page needs no CSP exception. Anyone can open it without signing in.
 
 Checks: `pnpm check` (no errors or warnings), `pnpm test` (dot chart, formatting and week boundaries), and a Chromium run against the real server with seeded activity at 1440 and 390 px: no console errors beyond the expected signed-out 401s, no CSP violations, no horizontal scrolling. It found and led to fixes for a week page that never finished loading, query parameters published as path parameters in the OpenAPI document, and phone reordering rules leaking onto other pages. ECharts, TanStack Table and Superforms from the stack list weren't needed.
 

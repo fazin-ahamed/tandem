@@ -13,6 +13,7 @@ export const keys = {
   integrations: ['integrations'] as const,
   accessLog: ['access-log'] as const,
   evidenceRequests: ['evidence-requests'] as const,
+  docs: ['docs'] as const,
 };
 
 export const me = () => ({ queryKey: keys.me, queryFn: () => unwrap(api.GET('/api/v1/me')) });
