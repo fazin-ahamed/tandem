@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+pub mod holdout;
 pub mod registry;
 pub mod scenario;
 pub mod temporal;

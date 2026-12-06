@@ -49,7 +49,9 @@ CREATE TABLE validator.dataset_manifests (
         invalidation_reason IS NULL
         OR invalidation_reason IN ('contamination', 'expired', 'label_agreement', 'provenance', 'operator')
     ),
-    CHECK ((status = 'invalidated') = (invalidation_reason IS NOT NULL)),
+    -- The reason is why the dataset left circulation, so it stays after a later retire: an invalidated set that
+    -- was retired the next day must still say it was contaminated.
+    CHECK (status <> 'invalidated' OR invalidation_reason IS NOT NULL),
     expires_at_ms bigint NOT NULL CHECK (expires_at_ms > 0),
     signature jsonb NOT NULL CHECK (
         jsonb_typeof(signature) = 'object'
@@ -113,54 +115,126 @@ CREATE TABLE validator.dataset_members (
     UNIQUE (manifest_id, trace_digest)
 );
 
--- One participant, project, source family and generator family lives in exactly one split of a manifest. Four
--- partial unique indexes, because the split dimension that does not apply must stay NULL rather than pretend.
-CREATE UNIQUE INDEX dataset_members_participant_split
-    ON validator.dataset_members (manifest_id, participant_key) WHERE participant_key IS NOT NULL;
-CREATE UNIQUE INDEX dataset_members_project_split
-    ON validator.dataset_members (manifest_id, project_key) WHERE project_key IS NOT NULL;
-CREATE UNIQUE INDEX dataset_members_source_split
-    ON validator.dataset_members (manifest_id, source_family) WHERE source_family IS NOT NULL;
-CREATE UNIQUE INDEX dataset_members_generator_split
-    ON validator.dataset_members (manifest_id, generator_family) WHERE generator_family IS NOT NULL;
+-- One participant, project, source family or generator family lives in exactly one split of a manifest, and
+-- one group may hold several traces. That is a functional dependency (the group key determines the split),
+-- which no index over the member rows can state: an index on (manifest_id, participant_key) would forbid a
+-- person from contributing two traces, which is the normal case for a by-participant split. So the dependency
+-- gets its own table, where the primary key is the constraint, and the trigger below maintains it.
+--
+-- Only the dimension the manifest declared is placed. A dataset that holds out by participant may legitimately
+-- mix source families in one partition; it is the participants that must not straddle. The other keys are
+-- still stored on the member rows, and the cross-version audit compares all of them.
+CREATE TABLE validator.dataset_group_splits (
+    manifest_id uuid NOT NULL REFERENCES validator.dataset_manifests(id) ON DELETE CASCADE,
+    -- Which member column the key came from, so the four group kinds share one placement rule.
+    key_kind text NOT NULL CHECK (
+        key_kind IN ('participant_key', 'project_key', 'source_family', 'generator_family')
+    ),
+    -- A minimized identity digest, or a family name from the members' own vocabulary.
+    group_key text NOT NULL CHECK (group_key ~ '^(sha256:[0-9a-f]{64}|[a-z0-9._-]{1,40})$'),
+    split text NOT NULL CHECK (split IN ('development', 'validation', 'release', 'regression', 'held_out')),
+    placed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (manifest_id, key_kind, group_key)
+);
+CREATE INDEX dataset_group_splits_by_split ON validator.dataset_group_splits (manifest_id, key_kind, split);
+
+CREATE TRIGGER dataset_group_splits_immutable
+    BEFORE DELETE ON validator.dataset_group_splits
+    FOR EACH ROW EXECUTE FUNCTION forbid_row_change();
+
+-- Lookup indexes for the audit's joins. These are not constraints: the placement rule is the primary key
+-- above, and duplicate content inside one version is the members' own unique key.
+CREATE INDEX dataset_members_participant ON validator.dataset_members (participant_key)
+    WHERE participant_key IS NOT NULL;
+CREATE INDEX dataset_members_project ON validator.dataset_members (project_key) WHERE project_key IS NOT NULL;
+CREATE INDEX dataset_members_source ON validator.dataset_members (source_family) WHERE source_family IS NOT NULL;
+CREATE INDEX dataset_members_generator ON validator.dataset_members (generator_family)
+    WHERE generator_family IS NOT NULL;
+CREATE INDEX dataset_members_trace ON validator.dataset_members (trace_digest);
+CREATE INDEX dataset_members_derived ON validator.dataset_members (derived_from) WHERE derived_from IS NOT NULL;
 CREATE TRIGGER dataset_members_frozen
     BEFORE UPDATE OR DELETE ON validator.dataset_members
     FOR EACH ROW EXECUTE FUNCTION forbid_row_change();
 
--- A transformed copy may not sit in a different split from the trace it came from, in either insertion order.
--- This is I25's "keep the augmented version out of train and test" rule, and it has to be a trigger: the origin
--- row may be written after the copy, so no index over a single row can see the pair.
-CREATE FUNCTION validator.derived_copy_stays_in_split() RETURNS trigger
+-- A member may not sit apart from the group it belongs to, and a transformed copy may not sit apart from the
+-- trace it came from, in either insertion order. This is I25's "keep the augmented version out of train and
+-- test" rule, and it has to be a trigger: the origin row may be written after the copy, so no index over a
+-- single row can see the pair.
+CREATE FUNCTION validator.member_stays_with_its_group() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
-    origin text;
-    copy text;
+    other text;
+    assigned text;
+    dimension text;
+    kind text;
+    placed_key text;
 BEGIN
     IF NEW.derived_from IS NOT NULL THEN
-        SELECT split INTO origin FROM validator.dataset_members
+        SELECT split INTO other FROM validator.dataset_members
             WHERE manifest_id = NEW.manifest_id AND trace_digest = NEW.derived_from
                 AND ordinal <> NEW.ordinal;
-        IF origin IS NOT NULL AND origin <> NEW.split THEN
-            RAISE EXCEPTION 'a transformed copy is in split "%", its origin is in "%"', NEW.split, origin
+        IF other IS NOT NULL AND other <> NEW.split THEN
+            RAISE EXCEPTION 'a transformed copy is in split "%", its origin is in "%"', NEW.split, other
                 USING ERRCODE = 'check_violation';
         END IF;
+
     END IF;
 
-    SELECT split INTO copy FROM validator.dataset_members
+    -- The pairing works in both directions and in either insertion order: a row may not arrive in a split that
+    -- an already-written copy of it disagrees with, which is the case where the origin is written second.
+    SELECT split INTO other FROM validator.dataset_members
         WHERE manifest_id = NEW.manifest_id AND derived_from = NEW.trace_digest
             AND ordinal <> NEW.ordinal AND split <> NEW.split
         LIMIT 1;
-    IF copy IS NOT NULL THEN
-        RAISE EXCEPTION 'this trace already has a transformed copy in split "%"', copy
+    IF other IS NOT NULL THEN
+        RAISE EXCEPTION 'this trace already has a transformed copy in split "%"', other
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    SELECT split_dimension INTO dimension FROM validator.dataset_manifests WHERE id = NEW.manifest_id;
+    kind := CASE dimension
+        WHEN 'participant' THEN 'participant_key'
+        WHEN 'project' THEN 'project_key'
+        WHEN 'source_family' THEN 'source_family'
+        WHEN 'generator_family' THEN 'generator_family'
+        ELSE NULL
+    END;
+    IF kind IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    placed_key := CASE kind
+        WHEN 'participant_key' THEN NEW.participant_key
+        WHEN 'project_key' THEN NEW.project_key
+        WHEN 'source_family' THEN NEW.source_family
+        ELSE NEW.generator_family
+    END;
+    IF placed_key IS NULL THEN
+        RAISE EXCEPTION 'a % dataset must carry a group key on every member', dimension
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    -- Placing a group is one atomic act: the first member of a group writes its partition and every later
+    -- member of that group has to agree with it. The ON CONFLICT arm takes the row lock while it reads, so two
+    -- workers placing one group into two splits cannot both win, which a read-then-write check would allow.
+    INSERT INTO validator.dataset_group_splits AS placed (manifest_id, key_kind, group_key, split)
+        VALUES (NEW.manifest_id, kind, placed_key, NEW.split)
+    ON CONFLICT (manifest_id, key_kind, group_key)
+        DO UPDATE SET split = placed.split
+    RETURNING placed.split INTO assigned;
+    IF assigned <> NEW.split THEN
+        -- The key itself is a digest, and it still does not belong in an error message that may be logged.
+        RAISE EXCEPTION 'a % cannot sit in two splits of one dataset, and that group is already in "%"',
+            kind, assigned
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
 END
 $$;
 
-CREATE TRIGGER dataset_members_derived_split
+CREATE TRIGGER dataset_members_group_split
     BEFORE INSERT ON validator.dataset_members
-    FOR EACH ROW EXECUTE FUNCTION validator.derived_copy_stays_in_split();
+    FOR EACH ROW EXECUTE FUNCTION validator.member_stays_with_its_group();
 
 -- The ordinal must fall inside the manifest's claimed member count, so a dataset cannot claim a thousand
 -- members and be evaluated on one. Row-count and digest equality is checked again at the release gate.
@@ -182,6 +256,34 @@ $$;
 CREATE TRIGGER dataset_members_ordinal_bound
     BEFORE INSERT ON validator.dataset_members
     FOR EACH ROW EXECUTE FUNCTION validator.member_ordinal_is_in_range();
+
+-- Every use of a holdout dataset, written in the same transaction that spends the budget. Without this row a
+-- budget counter is a claim rather than a record: it cannot answer which cycle took the final release attempt,
+-- or when a validation set was quietly consumed three times. Append-only, like the release history.
+CREATE TABLE validator.dataset_usages (
+    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    manifest_id uuid NOT NULL REFERENCES validator.dataset_manifests(id) ON DELETE CASCADE,
+    use_kind text NOT NULL CHECK (use_kind IN ('development', 'regression', 'validation', 'release')),
+    -- The cycle that asked, when it was a cycle. SET NULL, because retiring a research record must not erase
+    -- the evidence that a dataset was spent.
+    cycle_id uuid,
+    -- Derived from use_kind rather than trusted from the caller: exactly one logged row may say it was final,
+    -- and it cannot be set to something the use kind does not say.
+    release_attempt boolean NOT NULL GENERATED ALWAYS AS (use_kind = 'release') STORED,
+    -- The budget left after this use, so the ledger can be replayed without a counter that can drift.
+    budget_left integer NOT NULL CHECK (budget_left BETWEEN 0 AND 100),
+    used_at_ms bigint NOT NULL CHECK (used_at_ms >= 0),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX dataset_usages_manifest ON validator.dataset_usages (manifest_id, created_at DESC);
+CREATE TRIGGER dataset_usages_append_only
+    BEFORE UPDATE OR DELETE ON validator.dataset_usages
+    FOR EACH ROW EXECUTE FUNCTION forbid_row_change();
+
+-- The final attempt is the one thing a dataset may not have twice, and the log says so independently of the
+-- counter on the manifest row: a second release use cannot be recorded even by a writer that got the counter
+-- wrong.
+CREATE UNIQUE INDEX dataset_usages_one_release ON validator.dataset_usages (manifest_id) WHERE use_kind = 'release';
 
 -- The research record: what a cycle set out to find, what it was allowed to spend, and what came out.
 CREATE TABLE research_cycles (
@@ -366,3 +468,7 @@ ALTER TABLE evaluation_runs
 ALTER TABLE release_approvals
     ADD CONSTRAINT release_approvals_manifest_fkey
     FOREIGN KEY (dataset_manifest_id) REFERENCES validator.dataset_manifests(id) ON DELETE RESTRICT;
+
+ALTER TABLE validator.dataset_usages
+    ADD CONSTRAINT dataset_usages_cycle_fkey
+    FOREIGN KEY (cycle_id) REFERENCES research_cycles(id) ON DELETE SET NULL;

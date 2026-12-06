@@ -3111,6 +3111,7 @@ dependencies = [
  "tandem-events",
  "tandem-manifest",
  "tempfile",
+ "tokio",
  "uuid",
 ]
 
