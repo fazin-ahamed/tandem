@@ -357,6 +357,24 @@ Not verified:
   `feature.record` are unexercised, and nothing about what a dashboard would show with these records is built.
 - Windows and macOS were not built, run or tested here.
 
+## Adaptive measurement groundwork (v4 spec, built in shadow)
+
+The [v4 specification](../Tandem_Adaptive_PRD_TRD.md) asks for a learned, calibrated measurement of productive work. What exists now is the machinery around such a model. No trained model exists, no real label exists, and the official figure is still `strict-v1`.
+
+| Piece | Where | State |
+|---|---|---|
+| Exact weighted ledger (parts per million, prefix integral, one total split into lanes, global non-overlap) | `crates/engine/src/weighted.rs` | Built, 84 engine tests, mutation-checked |
+| Feature record schema v2, local extractor, segmentation, evidence graph with task splitting and joining | `crates/features`, `crates/events` | Built, closed vocabulary only, privacy property tests |
+| Opt-in extraction in the Claude Code, Codex and Cursor hooks (`tandem features on`, off by default) | `crates/daemon/src/features.rs` | Built. Nothing is read when it is off. Never run against a live harness |
+| Inference interface, release digests, tree ensemble, isotonic and temperature calibration, metrics, HSMM (split at hard seams) | `crates/inference` | Built and tested on synthetic data only. No accuracy claim of any kind |
+| Shadow weighted ledger (`learned-human-v1`), owner-only `GET /api/v1/experimental/time`, additive time fields, `metric_boundary` error | `crates/server/src/shadow.rs`, migrations 0014 and 0015 | Built. The only release is the strict baseline, so the shadow figure equals strict by construction |
+| Signed manifests (canonical JSON, Ed25519, key rotation and revocation, Merkle checkpoints), release and research registry, holdout budgets, candidate rule DSL, scheduler, evidence packs, operator `/ops` | `crates/manifest`, `crates/research`, `crates/research-jobs`, migrations 0012, 0013, 0016, 0017 | Built and tested with synthetic cases and one real chain of runs. No real candidate has been trained or approved |
+| Auditor evidence requests, WakaTime read API, `/docs`, per-day credit chunks | `crates/server`, migrations 0010 and 0011 | Built, not run by a real plugin |
+| Tool-call evidence from Codex and Cursor ([harness matrix](harness-matrix.md)) | `crates/daemon` | Built from published payload shapes, not live tools |
+| Load generator, cost model and a measured small-scale run ([capacity](capacity.md)) | `crates/loadtest` | Run at 1/100 scale on one machine. Six bottlenecks listed with reproductions |
+
+Whole-workspace test run on the merged tree: 897 passed, 1 failed. The failure is `a_hook_asks_the_daemon_how_long_input_has_been_idle`, which needs port 8765 and fails on a machine where a Tandem daemon already holds it. Dashboard `pnpm check` 0 errors, 76 dashboard tests, 61 SDK tests.
+
 ## CI
 
 `.github/workflows/build.yml` now runs the Rust tests with PostgreSQL, the dashboard checks and the new Docker build, and builds the recorder on Windows and macOS. All jobs passed on `35d304f` on 5 December 2026. The format check is pinned to rustfmt from Rust 1.99.1.
@@ -372,7 +390,7 @@ These stay open until someone outside this repository acts or measures:
 - Real Windows, macOS and old low-spec hardware tests (A01-A03, A62). Signed and notarized installers.
 - Browser pairing in a real browser on a desktop (run so far with a fake opener and the page's API calls).
 - Reviewer-labelled accuracy data and paired reviewer studies (A63, A64, I46).
-- Load tests and real invoices against the $500 monthly limit (A61, I42).
+- Real invoices against the $500 monthly limit (A61, I42). The load tests exist but ran at 1/100 scale on one computer.
 - 1,000 organizer-confirmed weighted projects (A66).
 - The browser extension ([apps/browser-extension](../apps/browser-extension/README.md)) isn't in any browser store. Granting a docs or AI chat site, Firefox and Edge haven't been run.
 - Windows browser hosts (registry keys), and screen lock detection on macOS and Windows.
