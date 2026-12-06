@@ -12,8 +12,12 @@
 //! - Forward and backward are `O(T K D)`; the state joins, the marginals and the transition counts are
 //!   `O(T K^2)`; emission sums are precomputed in `O(T K)`. [`Hsmm::complexity`] returns those counts for
 //!   a request, and the timing test holds the bound.
-//! - Memory is eight `f64` tables of `(T+1) K` plus three `u32` tables: roughly 0.9 MB per 1_000 ticks at
+//! - Memory is seven `f64` tables of `(T+1) K` plus four `u32` tables: roughly 0.9 MB per 1_000 ticks at
 //!   `K = 12`. The tick cap exists because of that, not because a longer window is illegal.
+//! - [`Hsmm::decode_pieces`] lifts the tick cap without lifting the memory bound. It splits a stretch at
+//!   its mask seams, passes `K` numbers across each seam and decodes every piece whole, so a seam-crossing
+//!   boundary is exact rather than windowed; only a piece cut by the length cap is an approximation, and it
+//!   counts those in [`PiecewiseDecode::forced_cuts`].
 //! - Everything runs in the log domain, so a long chain of transitions cannot underflow into a zero.
 //!
 //! # Masks are walls, not penalties
@@ -58,7 +62,6 @@ pub const DEFAULT_PIECE_TICKS: usize = 20_000;
 pub const MAX_BUCKETS: usize = 16;
 pub const MAX_EDGES: usize = MAX_STATES * MAX_STATES;
 pub const MAX_EM_ROUNDS: usize = 200;
-pub const MAX_STREAM_TICKS: usize = 1_000_000;
 /// The floor a fitted count is smoothed by. It is not zero, because a state the labels never happened to
 /// use must not be erased from a frozen model.
 pub const MIN_SMOOTHING: f64 = 1e-6;
@@ -211,7 +214,9 @@ pub fn state_bit(state: HiddenState) -> u16 {
 
 /// The mask bit for a set of states.
 pub fn state_bits(states: &[HiddenState]) -> u16 {
-    states.iter().fold(0u16, |bits, state| bits | state_bit(*state))
+    states
+        .iter()
+        .fold(0u16, |bits, state| bits | state_bit(*state))
 }
 
 /// Every state may cover the tick.
@@ -235,17 +240,26 @@ pub struct Tick {
 
 impl Tick {
     pub fn observed(observation: Observation) -> Self {
-        Tick { observation, allowed: mask_all() }
+        Tick {
+            observation,
+            allowed: mask_all(),
+        }
     }
 
     /// A tick with a bucket but with some states ruled out.
     pub fn masked(observation: Observation, blocked: &[HiddenState]) -> Self {
-        Tick { observation, allowed: mask_without(blocked) }
+        Tick {
+            observation,
+            allowed: mask_without(blocked),
+        }
     }
 
     /// A tick with no records at all. No state may cover it, so no time is invented inside it.
     pub fn unobserved() -> Self {
-        Tick { observation: Observation::Unobserved, allowed: 0 }
+        Tick {
+            observation: Observation::Unobserved,
+            allowed: 0,
+        }
     }
 
     pub fn allows(&self, state: HiddenState) -> bool {
@@ -267,7 +281,10 @@ pub struct DurationModel {
 
 impl DurationModel {
     pub fn new(min_ticks: usize, probabilities: Vec<f64>) -> Self {
-        DurationModel { min_ticks: min_ticks.max(1), probabilities }
+        DurationModel {
+            min_ticks: min_ticks.max(1),
+            probabilities,
+        }
     }
 
     pub fn uniform(min_ticks: usize, max_ticks: usize) -> Self {
@@ -363,7 +380,11 @@ impl HsmmParams {
             start: vec![uniform; k],
             transitions: listed
                 .iter()
-                .map(|(from, to)| Transition { from: *from, to: *to, probability: weight })
+                .map(|(from, to)| Transition {
+                    from: *from,
+                    to: *to,
+                    probability: weight,
+                })
                 .collect(),
             durations: states
                 .iter()
@@ -636,7 +657,9 @@ impl Hsmm {
             return Err(HsmmError::Invalid("start needs one value per state"));
         }
         if !params.start.iter().all(|p| p.is_finite() && *p >= 0.0) {
-            return Err(HsmmError::Invalid("a start value is not a number in [0, 1]"));
+            return Err(HsmmError::Invalid(
+                "a start value is not a number in [0, 1]",
+            ));
         }
         if !(params.start.iter().sum::<f64>() > 0.0) {
             return Err(HsmmError::Invalid("no state may start a sequence"));
@@ -651,7 +674,10 @@ impl Hsmm {
             return Err(HsmmError::Invalid("emissions must align with states"));
         }
 
-        let log_start: Vec<f64> = normalize_row(&params.start).iter().map(|p| p.ln()).collect();
+        let log_start: Vec<f64> = normalize_row(&params.start)
+            .iter()
+            .map(|p| p.ln())
+            .collect();
 
         let mut weights = vec![vec![0.0f64; k]; k];
         for edge in &params.transitions {
@@ -659,7 +685,9 @@ impl Hsmm {
                 return Err(HsmmError::Invalid("an edge points outside the state set"));
             }
             if !edge.probability.is_finite() || edge.probability <= 0.0 || edge.probability > 1.0 {
-                return Err(HsmmError::Invalid("an edge weight is not a number in (0, 1]"));
+                return Err(HsmmError::Invalid(
+                    "an edge weight is not a number in (0, 1]",
+                ));
             }
             if weights[edge.from][edge.to] > 0.0 {
                 return Err(HsmmError::Invalid("an edge appears twice"));
@@ -682,10 +710,14 @@ impl Hsmm {
         let mut log_emit = Vec::with_capacity(k * b);
         for row in &params.emissions {
             if row.len() != b {
-                return Err(HsmmError::Invalid("an emission row must cover every observation"));
+                return Err(HsmmError::Invalid(
+                    "an emission row must cover every observation",
+                ));
             }
             if !row.iter().all(|p| p.is_finite() && *p >= 0.0) {
-                return Err(HsmmError::Invalid("an emission value is not a number in [0, 1]"));
+                return Err(HsmmError::Invalid(
+                    "an emission value is not a number in [0, 1]",
+                ));
             }
             if !(row.iter().sum::<f64>() > 0.0) {
                 return Err(HsmmError::Invalid("an emission row is all zero"));
@@ -700,13 +732,21 @@ impl Hsmm {
         let mut dur_len = Vec::with_capacity(k);
         for model in &params.durations {
             if model.probabilities.is_empty() {
-                return Err(HsmmError::Invalid("a duration model needs at least one length"));
+                return Err(HsmmError::Invalid(
+                    "a duration model needs at least one length",
+                ));
             }
             if model.min_ticks.max(1) > MAX_DURATION || model.max_ticks() > MAX_DURATION {
                 return Err(HsmmError::Invalid("a duration reaches past the cap"));
             }
-            if !model.probabilities.iter().all(|p| p.is_finite() && *p >= 0.0) {
-                return Err(HsmmError::Invalid("a duration value is not a number in [0, 1]"));
+            if !model
+                .probabilities
+                .iter()
+                .all(|p| p.is_finite() && *p >= 0.0)
+            {
+                return Err(HsmmError::Invalid(
+                    "a duration value is not a number in [0, 1]",
+                ));
             }
             if !(model.probabilities.iter().sum::<f64>() > 0.0) {
                 return Err(HsmmError::Invalid("a duration row is all zero"));
@@ -756,7 +796,10 @@ impl Hsmm {
     }
 
     /// Load through a manifest-verified artifact, which is the path a server should use.
-    pub fn from_artifact(artifact: &VerifiedArtifact, release: ReleaseId) -> Result<Self, HsmmError> {
+    pub fn from_artifact(
+        artifact: &VerifiedArtifact,
+        release: ReleaseId,
+    ) -> Result<Self, HsmmError> {
         if artifact.kind() != ArtifactKind::Hsmm {
             return Err(HsmmError::WrongKind);
         }
@@ -807,6 +850,12 @@ impl Hsmm {
             .unwrap_or(1)
     }
 
+    /// Bytes one piece decode allocates for a piece of `piece_ticks` ticks at this model's state count.
+    /// The stretch length is not an argument: that is the whole point of splitting at seams.
+    pub fn piecewise_bound(&self, piece_ticks: usize) -> usize {
+        piecewise_bytes(piece_ticks, self.state_count())
+    }
+
     /// The exact term counts a decode of `ticks` ticks runs, so a bound is a number and not a claim.
     pub fn complexity(&self, ticks: usize) -> HsmmComplexity {
         let k = self.state_count();
@@ -836,11 +885,7 @@ impl Hsmm {
 
     pub fn transition_probability(&self, from: usize, to: usize) -> f64 {
         let value = self.log_trans[from * self.state_count() + to];
-        if value == NEG {
-            0.0
-        } else {
-            value.exp()
-        }
+        if value == NEG { 0.0 } else { value.exp() }
     }
 
     pub fn start_probability(&self, state: usize) -> f64 {
@@ -892,7 +937,10 @@ impl Hsmm {
             return Err(HsmmError::Empty);
         }
         if t > MAX_SEQUENCE_TICKS {
-            return Err(HsmmError::TooLong { limit: MAX_SEQUENCE_TICKS, found: t });
+            return Err(HsmmError::TooLong {
+                limit: MAX_SEQUENCE_TICKS,
+                found: t,
+            });
         }
         let k = self.state_count();
         let idx = |position: usize, state: usize| position * k + state;
@@ -1173,7 +1221,10 @@ impl Hsmm {
                 .collect();
             for _ in 0..length {
                 let bucket = draw_from_log_row(&row, rng);
-                out.push(SampledTick { state, observation: Observation::ALL[bucket] });
+                out.push(SampledTick {
+                    state,
+                    observation: Observation::ALL[bucket],
+                });
             }
             position += length;
             if position >= ticks {
@@ -1193,7 +1244,12 @@ impl Hsmm {
 
     /// One Baum-Welch expectation step: the likelihood of `sequences` and the sufficient counts.
     fn expectation(&self, sequences: &[Vec<Tick>]) -> Result<(f64, Counts), HsmmError> {
-        let mut counts = Counts::new(self.state_count(), self.buckets, &self.dur_len, self.smoothing());
+        let mut counts = Counts::new(
+            self.state_count(),
+            self.buckets,
+            &self.dur_len,
+            self.smoothing(),
+        );
         let mut total = 0.0f64;
         for sequence in sequences {
             let dp = self.run(sequence, None)?;
@@ -1289,7 +1345,12 @@ impl Hsmm {
         let (likelihood, _) = model.expectation(sequences)?;
         trace.push(likelihood);
         let rounds = trace.len().saturating_sub(1);
-        Ok(HsmmFit { model, trace, converged, rounds })
+        Ok(HsmmFit {
+            model,
+            trace,
+            converged,
+            rounds,
+        })
     }
 
     /// The total likelihood of a set of sequences under this model.
@@ -1308,11 +1369,12 @@ impl Hsmm {
     /// Decode a stretch too long for one table, by splitting it at its mask seams and decoding each piece
     /// whole.
     ///
-    /// A seam is a tick no state may cover: a known lock, a confirmed absence, an unrelated focus interval
-    /// or a gap nobody watched. The segment adapter masks every state out of those ticks, so a segment can
-    /// never span one and splitting there costs nothing. With a cap that no piece needs, this returns the
-    /// same path, the same likelihood and the same class masses as [`Hsmm::decode`] over the whole stretch,
-    /// which is what `piecewise_decoding_matches_the_whole_stretch` checks.
+    /// A seam is a tick no state may cover, which is what an unobserved gap becomes in
+    /// [`HsmmSegmentModel::ticks_for`]. Nothing can sit there, so no segment spans it and splitting costs
+    /// nothing; a mask that blocks some states but not others is a wall for those states only and stays
+    /// inside the piece, where the per-state wall logic already enforces it. With a cap no piece
+    /// needs, this returns the same path, the same likelihood and the same class masses as
+    /// [`Hsmm::decode`] over the whole stretch.
     ///
     /// A run of watchable ticks longer than `max_piece_ticks` is cut at the cap, and only the state at the
     /// cut carries forward as the next piece's initial prior. A real segment could have straddled that
@@ -1322,10 +1384,11 @@ impl Hsmm {
     /// The cap is raised to [`Hsmm::longest_duration`] when it is asked smaller, because a piece shorter
     /// than one duration holds no segment at all.
     ///
-    /// Memory is bounded by one piece: eight `f64` tables and three `u32` tables of
-    /// `(piece_len + 1) * K`, so `O(piece_len * K)` cells, which is inside the `O(piece_len * K * D)` the
-    /// bound is quoted at. Nothing across pieces is retained except `K` numbers per seam and the output
-    /// segments themselves.
+    /// Memory is bounded by one piece, not by the stretch: [`piecewise_bytes`] counts it, and it is
+    /// `O(piece_len * K)` cells, inside the looser `O(piece_len * K * D)` a duration-carrying table would
+    /// need. Nothing is retained across a seam but `K` numbers per boundary, and `K <= 12` and `D <= 64`
+    /// are capped by [`MAX_STATES`] and [`MAX_DURATION`], so the widest piece the crate admits is
+    /// [`MAX_SEQUENCE_TICKS`] * [`MAX_STATES`] * 72 bytes, about 43 MB.
     pub fn decode_pieces(
         &self,
         ticks: &[Tick],
@@ -1335,10 +1398,15 @@ impl Hsmm {
             return Err(HsmmError::Empty);
         }
         if ticks.len() > MAX_DECODE_TICKS {
-            return Err(HsmmError::TooLong { limit: MAX_DECODE_TICKS, found: ticks.len() });
+            return Err(HsmmError::TooLong {
+                limit: MAX_DECODE_TICKS,
+                found: ticks.len(),
+            });
         }
         let k = self.state_count();
-        let cap = max_piece_ticks.max(self.longest_duration()).clamp(1, MAX_SEQUENCE_TICKS);
+        let cap = max_piece_ticks
+            .max(self.longest_duration())
+            .clamp(1, MAX_SEQUENCE_TICKS);
         let (pieces, seams, forced_cuts) = split_pieces(ticks, cap);
         if pieces.is_empty() {
             return Err(HsmmError::NoAdmissiblePath);
@@ -1361,8 +1429,12 @@ impl Hsmm {
             if index + 1 < pieces.len() {
                 priors.push(Seam {
                     entry: (0..k).map(|state| dp.entry[dp.idx(end, state)]).collect(),
-                    entry_max: (0..k).map(|state| dp.entry_max[dp.idx(end, state)]).collect(),
-                    entry_from: (0..k).map(|state| dp.entry_prev[dp.idx(end, state)]).collect(),
+                    entry_max: (0..k)
+                        .map(|state| dp.entry_max[dp.idx(end, state)])
+                        .collect(),
+                    entry_from: (0..k)
+                        .map(|state| dp.entry_prev[dp.idx(end, state)])
+                        .collect(),
                     after: vec![0.0; k],
                 });
             }
@@ -1382,7 +1454,10 @@ impl Hsmm {
         for index in (0..pieces.len()).rev() {
             let piece = pieces[index];
             let end = piece.to - piece.from;
-            let seam = Seam { after: tail_after.clone(), ..priors[index].clone() };
+            let seam = Seam {
+                after: tail_after.clone(),
+                ..priors[index].clone()
+            };
             let dp = self.run(&ticks[piece.from..piece.to], Some(&seam))?;
             let occupancy = dp.occupancy(log_z);
             let mut values = [0.0f64; 6];
@@ -1404,10 +1479,7 @@ impl Hsmm {
                 },
             };
             let chain = dp.path_through(end, state);
-            let first = chain
-                .first()
-                .ok_or(HsmmError::NoAdmissiblePath)?
-                .state;
+            let first = chain.first().ok_or(HsmmError::NoAdmissiblePath)?.state;
             exit = match index {
                 0 => None,
                 _ => match seam.entry_from[first] {
@@ -1464,9 +1536,21 @@ impl Hsmm {
             *value /= total;
         }
         out.class_mass = values;
-        out.covered = covered;
+        out.covered = covered / total;
         Ok(out)
     }
+}
+
+/// Bytes the dynamic program behind [`Hsmm::decode`] and [`Hsmm::decode_pieces`] allocates for one piece,
+/// so a caller can size a cap before handing a stretch over: the seven `f64` and four `u32` tables of
+/// `(piece_ticks + 1) * K`, plus the tick copy it holds while they live. Everything else a run needs is
+/// `O(K * D)`.
+pub fn piecewise_bytes(piece_ticks: usize, states: usize) -> usize {
+    const CELLS: usize = 7 * size_of::<f64>() + 4 * size_of::<u32>();
+    let cells = piece_ticks.saturating_add(1).saturating_mul(states);
+    cells
+        .saturating_mul(CELLS)
+        .saturating_add(piece_ticks.saturating_mul(size_of::<Tick>()))
 }
 
 /// One contiguous run of ticks something may cover, at most `cap` long.
@@ -1486,18 +1570,27 @@ fn split_pieces(ticks: &[Tick], cap: usize) -> (Vec<Piece>, usize, usize) {
     for position in 0..ticks.len() {
         if !ticks[position].assignable() {
             if position > start {
-                pieces.push(Piece { from: start, to: position });
+                pieces.push(Piece {
+                    from: start,
+                    to: position,
+                });
             }
             seams += 1;
             start = position + 1;
         } else if position - start == cap {
-            pieces.push(Piece { from: start, to: position });
+            pieces.push(Piece {
+                from: start,
+                to: position,
+            });
             forced += 1;
             start = position;
         }
     }
     if ticks.len() > start {
-        pieces.push(Piece { from: start, to: ticks.len() });
+        pieces.push(Piece {
+            from: start,
+            to: ticks.len(),
+        });
     }
     (pieces, seams, forced)
 }
@@ -1632,7 +1725,11 @@ impl Counts {
             resume += 1;
         }
         for state in 0..k {
-            let suffix = if resume >= dp.t { 0.0 } else { dp.beta[idx(resume, state)] };
+            let suffix = if resume >= dp.t {
+                0.0
+            } else {
+                dp.beta[idx(resume, state)]
+            };
             if suffix == NEG {
                 continue;
             }
@@ -1694,9 +1791,7 @@ impl Counts {
                         if continuation == NEG {
                             continue;
                         }
-                        let weight = entry
-                            + duration
-                            + dp.cum[idx(end, state)]
+                        let weight = entry + duration + dp.cum[idx(end, state)]
                             - dp.cum[idx(position, state)]
                             + continuation
                             + shift;
@@ -1799,7 +1894,11 @@ impl Dp {
             if start > position {
                 break;
             }
-            path.push(HsmmSegment { state, from_tick: start, to_tick: position });
+            path.push(HsmmSegment {
+                state,
+                from_tick: start,
+                to_tick: position,
+            });
             let previous = self.entry_prev[self.idx(start, state)];
             if previous == NONE {
                 break;
@@ -1848,9 +1947,7 @@ impl Dp {
                         if self.bad[self.idx(end, state)] != self.bad[self.idx(position, state)] {
                             break;
                         }
-                        let weight = entry
-                            + duration
-                            + self.cum[self.idx(end, state)]
+                        let weight = entry + duration + self.cum[self.idx(end, state)]
                             - self.cum[self.idx(position, state)]
                             + continuation
                             - log_z;
@@ -1993,8 +2090,14 @@ pub fn fit_supervised(
         let mut run_state: Option<usize> = None;
         let mut run_from = 0usize;
         for (position, tick) in sequence.iter().enumerate() {
-            let Some(label) = skeleton.states.iter().position(|state| *state == tick.state) else {
-                return Err(HsmmError::Invalid("a label names a state the skeleton does not have"));
+            let Some(label) = skeleton
+                .states
+                .iter()
+                .position(|state| *state == tick.state)
+            else {
+                return Err(HsmmError::Invalid(
+                    "a label names a state the skeleton does not have",
+                ));
             };
             emissions[label * buckets + tick.observation.index()] += 1.0;
             match run_state {
@@ -2023,9 +2126,14 @@ pub fn fit_supervised(
 
     let mut params = skeleton.clone();
     for state in 0..k {
-        let support = skeleton.durations[state].probabilities.len().max(longest[state]);
+        let support = skeleton.durations[state]
+            .probabilities
+            .len()
+            .max(longest[state]);
         if support > MAX_DURATION {
-            return Err(HsmmError::Invalid("a labeled run is longer than the duration cap"));
+            return Err(HsmmError::Invalid(
+                "a labeled run is longer than the duration cap",
+            ));
         }
         let row: Vec<f64> = (0..support)
             .map(|offset| durations[state][offset] + smoothing)
@@ -2083,7 +2191,11 @@ impl<'h> HsmmSegmentModel<'h> {
     }
 
     pub fn with_tick_ms(hsmm: &'h Hsmm, tick_ms: i64) -> Self {
-        HsmmSegmentModel { hsmm, tick_ms: tick_ms.max(1), required: Vec::new() }
+        HsmmSegmentModel {
+            hsmm,
+            tick_ms: tick_ms.max(1),
+            required: Vec::new(),
+        }
     }
 
     pub fn hsmm(&self) -> &Hsmm {
@@ -2109,7 +2221,13 @@ impl<'h> HsmmSegmentModel<'h> {
 
         let observed_ticks = (input.observed_ms() / tick_ms).clamp(0, count as i64) as usize;
         let gap_ticks = count - observed_ticks;
-        let mut ticks = vec![Tick { observation: bucket, allowed: mask }; count];
+        let mut ticks = vec![
+            Tick {
+                observation: bucket,
+                allowed: mask
+            };
+            count
+        ];
         for index in 0..gap_ticks {
             let at = (index + 1) * count / (gap_ticks + 1);
             ticks[at.min(count - 1)] = Tick::unobserved();
@@ -2200,11 +2318,19 @@ mod tests {
     }
 
     fn edge(from: usize, to: usize, probability: f64) -> Transition {
-        Transition { from, to, probability }
+        Transition {
+            from,
+            to,
+            probability,
+        }
     }
 
     fn seg(state: usize, from_tick: usize, to_tick: usize) -> HsmmSegment {
-        HsmmSegment { state, from_tick, to_tick }
+        HsmmSegment {
+            state,
+            from_tick,
+            to_tick,
+        }
     }
 
     /// Two states, duration one or two, and emissions that identify the state outright, so a three tick
@@ -2384,8 +2510,14 @@ mod tests {
             "dp {exact} vs enumeration {counted}"
         );
         // A sequence nothing can explain has no likelihood rather than a small one.
-        let stuck = vec![Tick { observation: Observation::Intense, allowed: 0 }];
-        assert_eq!(model.log_likelihood(&stuck).unwrap_err(), HsmmError::NoAdmissiblePath);
+        let stuck = vec![Tick {
+            observation: Observation::Intense,
+            allowed: 0,
+        }];
+        assert_eq!(
+            model.log_likelihood(&stuck).unwrap_err(),
+            HsmmError::NoAdmissiblePath
+        );
     }
 
     #[test]
@@ -2430,7 +2562,12 @@ mod tests {
             states: vec![HiddenState::DeepBuild, HiddenState::Away],
             classes: vec![StateClass::EligibleHuman, StateClass::Absence],
             start: vec![1.0, 1.0],
-            transitions: vec![edge(0, 0, 1.0), edge(0, 1, 1.0), edge(1, 0, 1.0), edge(1, 1, 1.0)],
+            transitions: vec![
+                edge(0, 0, 1.0),
+                edge(0, 1, 1.0),
+                edge(1, 0, 1.0),
+                edge(1, 1, 1.0),
+            ],
             durations: vec![
                 DurationModel::new(1, vec![1.0; 4]),
                 DurationModel::new(1, vec![1.0; 4]),
@@ -2455,10 +2592,22 @@ mod tests {
         let only_build = state_bits(&[HiddenState::DeepBuild]);
         let ticks = vec![
             Tick::observed(Observation::Intense),
-            Tick { observation: Observation::Intense, allowed: only_build },
-            Tick { observation: Observation::Idle, allowed: only_away },
-            Tick { observation: Observation::Idle, allowed: only_away },
-            Tick { observation: Observation::Idle, allowed: only_away },
+            Tick {
+                observation: Observation::Intense,
+                allowed: only_build,
+            },
+            Tick {
+                observation: Observation::Idle,
+                allowed: only_away,
+            },
+            Tick {
+                observation: Observation::Idle,
+                allowed: only_away,
+            },
+            Tick {
+                observation: Observation::Idle,
+                allowed: only_away,
+            },
             Tick::observed(Observation::Intense),
         ];
         let decode = model.decode(&ticks).unwrap();
@@ -2471,15 +2620,24 @@ mod tests {
         // The three locked ticks are absence, and no build segment runs across them.
         assert_eq!(decode.state_ticks()[1], 3);
         let masses = decode.masses();
-        assert!((masses.get(StateClass::Absence) - 0.5).abs() < 0.25, "{masses:?}");
+        assert!(
+            (masses.get(StateClass::Absence) - 0.5).abs() < 0.25,
+            "{masses:?}"
+        );
         assert!(decode.path.iter().all(|s| s.to_tick - s.from_tick <= 4));
 
         // A tick that only a state this model does not have could cover leaves nothing to say.
         let blocked = vec![
             Tick::observed(Observation::Intense),
-            Tick { observation: Observation::Intense, allowed: state_bits(&[HiddenState::Reading]) },
+            Tick {
+                observation: Observation::Intense,
+                allowed: state_bits(&[HiddenState::Reading]),
+            },
         ];
-        assert_eq!(model.decode(&blocked).unwrap_err(), HsmmError::NoAdmissiblePath);
+        assert_eq!(
+            model.decode(&blocked).unwrap_err(),
+            HsmmError::NoAdmissiblePath
+        );
     }
 
     #[test]
@@ -2526,7 +2684,11 @@ mod tests {
 
         // Starts: deep_build four times, reading once, agent_wait never.
         // Three of the four sequences start in deep build, one in reading.
-        assert!((model.start_probability(build) - 0.75).abs() < 1e-5, "{:?}", model.log_start);
+        assert!(
+            (model.start_probability(build) - 0.75).abs() < 1e-5,
+            "{:?}",
+            model.log_start
+        );
         assert!((model.start_probability(reading) - 0.25).abs() < 1e-5);
         assert!(model.start_probability(agent) < 1e-6);
 
@@ -2534,7 +2696,10 @@ mod tests {
         // Deep build runs are 2, 1, 1 and 1 ticks long.
         assert!((model.duration_probability(build, 1) - 0.8).abs() < 1e-5);
         assert!((model.duration_probability(build, 2) - 0.2).abs() < 1e-5);
-        assert!(model.duration_probability(build, 4) < 1e-5, "a length the labels never showed");
+        assert!(
+            model.duration_probability(build, 4) < 1e-5,
+            "a length the labels never showed"
+        );
         // Reading runs: 1 and 2. Agent wait: one run of 2.
         assert!((model.duration_probability(reading, 1) - 0.5).abs() < 1e-5);
         assert!((model.duration_probability(agent, 2) - 1.0).abs() < 1e-5);
@@ -2608,7 +2773,10 @@ mod tests {
             let sampled = truth.sample(&mut rng, 240);
             labeled.push(sampled.clone());
             sequences.push(
-                sampled.iter().map(|tick| Tick::observed(tick.observation)).collect(),
+                sampled
+                    .iter()
+                    .map(|tick| Tick::observed(tick.observation))
+                    .collect(),
             );
         }
 
@@ -2630,7 +2798,11 @@ mod tests {
 
         let fit = start.fit(&sequences, 60, 1e-6).unwrap();
         let found = &fit.model;
-        assert!(fit.trace.windows(2).all(|w| w[1] >= w[0] - 1e-9), "EM went backwards: {:?}", fit.trace);
+        assert!(
+            fit.trace.windows(2).all(|w| w[1] >= w[0] - 1e-9),
+            "EM went backwards: {:?}",
+            fit.trace
+        );
 
         // Duration means: 7, 4, 4.5 for the three states.
         let means = |model: &Hsmm| -> Vec<f64> {
@@ -2701,7 +2873,10 @@ mod tests {
         let first = truth.decode(&ticks).unwrap();
         let second = truth.decode(&ticks).unwrap();
         assert_eq!(first.path, second.path);
-        assert_eq!(first.log_likelihood.to_bits(), second.log_likelihood.to_bits());
+        assert_eq!(
+            first.log_likelihood.to_bits(),
+            second.log_likelihood.to_bits()
+        );
         assert_eq!(first.occupancy, second.occupancy);
         assert_eq!(first.masses().quantized(), second.masses().quantized());
 
@@ -2749,13 +2924,705 @@ mod tests {
         let decode = model.decode(&ticks).unwrap();
         let elapsed = started.elapsed();
         assert!(decode.path.len() > 1_000, "no meaningful path");
-        assert_eq!(decode.assigned_ticks(), ticks.len(), "every tick was observable");
-        assert!(ticks.len() > 19_900, "the sample came back short: {}", ticks.len());
+        assert_eq!(
+            decode.assigned_ticks(),
+            ticks.len(),
+            "every tick was observable"
+        );
+        assert!(
+            ticks.len() > 19_900,
+            "the sample came back short: {}",
+            ticks.len()
+        );
         // A loose bound: the point is that the work is polynomial and bounded, not a benchmark.
         assert!(
             elapsed.as_secs() < 20,
             "20k ticks took {elapsed:?}, complexity {:?}",
             complexity
+        );
+    }
+
+    /// A long stretch with gaps punched in: runs of watchable ticks separated by three ticks nothing may
+    /// cover, which is what dropped heartbeats leave behind.
+    fn stretch_with_gaps(
+        model: &Hsmm,
+        ticks: usize,
+        seed: u64,
+        every: usize,
+    ) -> (Vec<Tick>, usize) {
+        let mut out: Vec<Tick> = model
+            .sample(&mut seeded_rng(seed), ticks)
+            .into_iter()
+            .map(|tick| Tick::observed(tick.observation))
+            .collect();
+        let mut gaps = 0usize;
+        let mut at = every;
+        while at + 3 < out.len() {
+            for offset in 0..3 {
+                out[at + offset] = Tick::unobserved();
+            }
+            gaps += 3;
+            at += every;
+        }
+        (out, gaps)
+    }
+
+    /// The generator with every edge filled in and every duration able to start at one tick.
+    ///
+    /// A seam forces a segment boundary, so a chain across it needs a transition out of the state the piece
+    /// before ended in and a segment short enough to fit what is left. A release-like skeleton such as
+    /// [`generator`] is deliberately sparse on both counts, so a gap can land where nothing can cross it and
+    /// the stretch becomes undecodable: that is a property of the model, not of the split, and
+    /// `a_sparse_model_reports_a_seam_it_cannot_cross` pins it. The split tests want a model no single seam
+    /// can block.
+    fn open_generator() -> Hsmm {
+        let mut params = generator().params().clone();
+        let k = params.states.len();
+        for from in 0..k {
+            for to in 0..k {
+                if !params
+                    .transitions
+                    .iter()
+                    .any(|e| e.from == from && e.to == to)
+                {
+                    params.transitions.push(Transition {
+                        from,
+                        to,
+                        probability: 1.0,
+                    });
+                }
+            }
+        }
+        for duration in params.durations.iter_mut() {
+            duration.min_ticks = 1;
+        }
+        let digest = params.artifact_digest();
+        Hsmm::new(params, digest).expect("open generator")
+    }
+
+    /// Four states on a cycle with no self transition, so a decoded path can never put two segments of the
+    /// same state side by side.
+    ///
+    /// That matters for exactness. A chain that covers `[x, x+a+b)` as one state scores
+    /// `d(a) * d(b) * emissions`, and `d(b) * d(a)` is the same product however lopsided the duration table
+    /// is, so an adjacent same-state pair is a genuine arithmetic tie and either split is optimal. A model
+    /// without self edges removes that tie class outright, which is what lets
+    /// `piecewise_decoding_returns_the_same_boundaries_as_the_whole_stretch` demand path equality rather
+    /// than score equality.
+    fn cycle_generator() -> Hsmm {
+        let params = HsmmParams {
+            schema_version: HsmmParams::SCHEMA_VERSION,
+            feature_schema_version: FEATURE_SCHEMA_VERSION,
+            states: vec![
+                HiddenState::Reflecting,
+                HiddenState::DeepBuild,
+                HiddenState::AgentWait,
+                HiddenState::Reading,
+            ],
+            classes: vec![
+                StateClass::EligibleHuman,
+                StateClass::EligibleHuman,
+                StateClass::EligibleDelegated,
+                StateClass::Unrelated,
+            ],
+            start: vec![1.0, 0.5, 0.25, 0.25],
+            transitions: vec![
+                edge(0, 1, 1.0),
+                edge(1, 2, 1.0),
+                edge(2, 3, 1.0),
+                edge(3, 0, 1.0),
+            ],
+            durations: vec![
+                DurationModel::new(1, vec![1.0, 0.6, 0.2]),
+                DurationModel::new(1, vec![0.3, 1.0, 0.05]),
+                DurationModel::new(1, vec![0.2, 0.4, 1.0]),
+                DurationModel::new(1, vec![1.0, 0.9, 0.7]),
+            ],
+            emissions: vec![
+                emit(&[
+                    (Observation::Idle, 20.0),
+                    (Observation::Light, 1.0),
+                    (Observation::Active, 1.0),
+                    (Observation::Intense, 1.0),
+                    (Observation::Agent, 1.0),
+                ]),
+                emit(&[
+                    (Observation::Intense, 20.0),
+                    (Observation::Light, 1.0),
+                    (Observation::Active, 1.0),
+                    (Observation::Idle, 1.0),
+                    (Observation::Agent, 1.0),
+                ]),
+                emit(&[
+                    (Observation::Agent, 20.0),
+                    (Observation::Light, 1.0),
+                    (Observation::Active, 1.0),
+                    (Observation::Idle, 1.0),
+                    (Observation::Intense, 1.0),
+                ]),
+                emit(&[
+                    (Observation::Active, 20.0),
+                    (Observation::Light, 1.0),
+                    (Observation::Intense, 1.0),
+                    (Observation::Idle, 1.0),
+                    (Observation::Agent, 1.0),
+                ]),
+            ],
+        };
+        let digest = params.artifact_digest();
+        Hsmm::new(params, digest).expect("cycle generator")
+    }
+
+    /// Scores and masses compared at a tolerance well inside one ppm, which is the only resolution this
+    /// crate outputs. The split adds each piece's log terms in a different order from one long table, so
+    /// the last bits of an `f64` differ; equality is asked for at one part in 10^9, never bit for bit.
+    fn assert_masses_close(got: &MassBreakdown, want: &MassBreakdown, why: &str) {
+        for (class, value) in StateClass::ALL.iter().enumerate() {
+            let left = got.classes()[class];
+            let right = want.classes()[class];
+            assert!(
+                (left - right).abs() < 1e-9,
+                "{why}: {value:?} {} vs {}",
+                left,
+                right
+            );
+        }
+    }
+
+    /// The log score of one concrete chain, multiplied out from the model accessors: no dynamic program, no
+    /// tables, nothing shared with the code under test. `None` if the chain is not admissible, which
+    /// includes leaving a watchable tick uncovered or starting outside the first tick.
+    fn path_score(model: &Hsmm, ticks: &[Tick], path: &[HsmmSegment]) -> Option<f64> {
+        let mut total = 0.0f64;
+        let mut position = 0usize;
+        let mut previous: Option<usize> = None;
+        for segment in path {
+            while position < ticks.len() && !ticks[position].assignable() {
+                position += 1;
+            }
+            if segment.from_tick != position
+                || segment.to_tick <= position
+                || segment.to_tick > ticks.len()
+                || segment.state >= model.state_count()
+            {
+                return None;
+            }
+            let state = model.state(segment.state);
+            let edge = match previous {
+                None => model.start_probability(segment.state),
+                Some(from) => model.transition_probability(from, segment.state),
+            };
+            let duration = model.duration_probability(segment.state, segment.ticks());
+            if edge <= 0.0 || duration <= 0.0 {
+                return None;
+            }
+            total += edge.ln() + duration.ln();
+            for tick in &ticks[segment.from_tick..segment.to_tick] {
+                if !tick.allows(state) {
+                    return None;
+                }
+                let emission = model.emission_probability(segment.state, tick.observation);
+                if emission <= 0.0 {
+                    return None;
+                }
+                total += emission.ln();
+            }
+            position = segment.to_tick;
+            previous = Some(segment.state);
+        }
+        while position < ticks.len() && !ticks[position].assignable() {
+            position += 1;
+        }
+        (position == ticks.len()).then_some(total)
+    }
+
+    /// The best chain and its score, found by walking every segmentation. Unassignable ticks are stepped
+    /// over, which is what a seam means. This is the definition [`Hsmm::decode_pieces`] has to hit, written
+    /// without a dynamic program, so it only runs on a handful of ticks.
+    fn brute_force_best(
+        model: &Hsmm,
+        ticks: &[Tick],
+        position: usize,
+        previous: Option<usize>,
+        running: f64,
+        chain: Vec<HsmmSegment>,
+    ) -> Option<(f64, Vec<HsmmSegment>)> {
+        let mut position = position;
+        while position < ticks.len() && !ticks[position].assignable() {
+            position += 1;
+        }
+        if position == ticks.len() {
+            return Some((running, chain));
+        }
+        let mut best: Option<(f64, Vec<HsmmSegment>)> = None;
+        for state in 0..model.state_count() {
+            let edge = match previous {
+                None => model.start_probability(state),
+                Some(from) => model.transition_probability(from, state),
+            };
+            if edge <= 0.0 {
+                continue;
+            }
+            let mut emissions = 1.0f64;
+            for length in 1..=model.longest_duration() {
+                let end = position + length;
+                if end > ticks.len() {
+                    break;
+                }
+                let tick = ticks[end - 1];
+                if !tick.allows(model.state(state)) {
+                    break;
+                }
+                emissions *= model.emission_probability(state, tick.observation);
+                let duration = model.duration_probability(state, length);
+                if duration <= 0.0 || emissions <= 0.0 {
+                    continue;
+                }
+                let mut next = chain.clone();
+                next.push(HsmmSegment {
+                    state,
+                    from_tick: position,
+                    to_tick: end,
+                });
+                let score = running + edge.ln() + duration.ln() + emissions.ln();
+                if let Some((total, full)) =
+                    brute_force_best(model, ticks, end, Some(state), score, next)
+                {
+                    if best.as_ref().map_or(true, |(top, _)| total > *top) {
+                        best = Some((total, full));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn the_piecewise_split_finds_the_brute_force_best_chain_across_seams() {
+        // Small enough to enumerate every chain, and no state may follow itself, so the optimum is unique.
+        let params = HsmmParams {
+            schema_version: HsmmParams::SCHEMA_VERSION,
+            feature_schema_version: FEATURE_SCHEMA_VERSION,
+            states: vec![HiddenState::DeepBuild, HiddenState::Reading],
+            classes: vec![StateClass::EligibleHuman, StateClass::EligibleHuman],
+            start: vec![1.0, 0.0],
+            transitions: vec![edge(0, 1, 1.0), edge(1, 0, 1.0)],
+            durations: vec![
+                DurationModel::new(1, vec![1.0, 0.5, 0.25]),
+                DurationModel::new(1, vec![0.25, 1.0, 0.5]),
+            ],
+            emissions: vec![
+                emit(&[
+                    (Observation::Active, 20.0),
+                    (Observation::Idle, 1.0),
+                    (Observation::Light, 1.0),
+                ]),
+                emit(&[
+                    (Observation::Idle, 20.0),
+                    (Observation::Light, 2.0),
+                    (Observation::Active, 1.0),
+                ]),
+            ],
+        };
+        let model = Hsmm::new(params.clone(), params.artifact_digest()).expect("two state model");
+        // A,A,I | gap | I,I,A | gap | A,I : three pieces, two seams, no self transitions.
+        let ticks: Vec<Tick> = [
+            Observation::Active,
+            Observation::Active,
+            Observation::Idle,
+            Observation::Unobserved,
+            Observation::Idle,
+            Observation::Idle,
+            Observation::Active,
+            Observation::Unobserved,
+            Observation::Active,
+            Observation::Idle,
+        ]
+        .iter()
+        .map(|o| {
+            if *o == Observation::Unobserved {
+                Tick::unobserved()
+            } else {
+                Tick::observed(*o)
+            }
+        })
+        .collect();
+
+        let decode = model
+            .decode_pieces(&ticks, ticks.len())
+            .expect("piecewise decode");
+        assert_eq!(decode.forced_cuts, 0, "no piece was long enough to cut");
+        assert_eq!(decode.seams, 2);
+        assert_eq!(
+            decode.pieces, 3,
+            "two seams did not split into three pieces"
+        );
+
+        let (best, _) = brute_force_best(&model, &ticks, 0, None, 0.0, Vec::new())
+            .expect("an admissible chain exists");
+        // Checked against a score multiplied out from the parameters, not the score the engine reports.
+        let scored = path_score(&model, &ticks, &decode.path).expect("the path is admissible");
+        assert!(
+            (scored - best).abs() < 1e-12,
+            "the split scored {scored}, the best chain scores {best}"
+        );
+        assert!(
+            decode.path.len() >= decode.pieces,
+            "a piece returned no segment"
+        );
+        // The reported likelihood is a marginal over every chain, so it bounds that optimum from above.
+        assert!(best <= decode.log_likelihood + 1e-9);
+        assert!(
+            decode.log_likelihood - best < 1.0,
+            "the top chain is not near the mode: {best} vs {}",
+            decode.log_likelihood
+        );
+
+        let whole = model.decode(&ticks).expect("whole decode");
+        assert_eq!(decode.path, whole.path);
+        assert_eq!(decode.state_ticks(), whole.state_ticks());
+        assert_masses_close(
+            &decode.masses(),
+            &whole.masses(),
+            "masses drifted on a split",
+        );
+    }
+
+    #[test]
+    fn piecewise_decoding_returns_the_same_boundaries_as_the_whole_stretch() {
+        let model = cycle_generator();
+        let (ticks, gaps) = stretch_with_gaps(&model, 240, 5, 55);
+        let whole = model.decode(&ticks).expect("whole decode");
+        let piecewise = model
+            .decode_pieces(&ticks, ticks.len())
+            .expect("piecewise decode");
+        assert_eq!(piecewise.seams, gaps);
+        assert_eq!(piecewise.forced_cuts, 0);
+        assert!(piecewise.pieces > 1);
+        // No state follows itself here, so there is no arithmetic tie to break differently: the split has
+        // to return the very same boundaries, not merely an equally good answer.
+        assert_eq!(piecewise.path, whole.path);
+        assert_eq!(piecewise.state_ticks(), whole.state_ticks());
+        assert_eq!(piecewise.assigned_ticks(), whole.assigned_ticks());
+        assert!(
+            (piecewise.log_likelihood - whole.log_likelihood).abs() < 1e-9,
+            "{} vs {}",
+            piecewise.log_likelihood,
+            whole.log_likelihood
+        );
+        assert_masses_close(&piecewise.masses(), &whole.masses(), "masses drifted");
+    }
+
+    #[test]
+    fn piecewise_decoding_matches_the_whole_stretch_below_the_cap() {
+        let model = open_generator();
+        let (ticks, gaps) = stretch_with_gaps(&model, 900, 7, 97);
+        let whole = model.decode(&ticks).expect("whole decode");
+        let piecewise = model
+            .decode_pieces(&ticks, ticks.len() + 1)
+            .expect("piecewise decode");
+
+        assert_eq!(piecewise.seams, gaps);
+        assert_eq!(
+            piecewise.forced_cuts, 0,
+            "a cap no piece needed cut nothing"
+        );
+        assert!(!piecewise.approximate());
+        assert!(piecewise.pieces > 1, "the gaps did not split the stretch");
+
+        // Same likelihood, same state totals, same masses: the split is exact, not a cheaper estimate.
+        assert!(
+            (piecewise.log_likelihood - whole.log_likelihood).abs() < 1e-9,
+            "likelihood drifted: {} vs {}",
+            piecewise.log_likelihood,
+            whole.log_likelihood
+        );
+        assert_eq!(piecewise.state_ticks(), whole.state_ticks());
+        assert_eq!(piecewise.assigned_ticks(), whole.assigned_ticks());
+        assert_masses_close(&piecewise.masses(), &whole.masses(), "masses drifted");
+
+        // Boundary for boundary this model can differ, and that is not a bug in the split. Two adjacent
+        // segments of one state covering `[x, x+a+b)` score `d(a) * d(b)` either way round, so the tie is
+        // arithmetic and the last bits of the emission prefix sum decide it. What has to hold is that both
+        // engines return a chain worth the same, scored here independently of the dynamic program.
+        let got = path_score(&model, &ticks, &piecewise.path).expect("admissible path");
+        let want = path_score(&model, &ticks, &whole.path).expect("admissible path");
+        assert!(
+            (got - want).abs() < 1e-9,
+            "the split lost score: {got} vs {want}"
+        );
+        assert!(want <= whole.log_likelihood + 1e-9);
+    }
+
+    #[test]
+    fn a_forced_cut_bounds_the_path_and_says_so() {
+        let model = open_generator();
+        let dmax = model.longest_duration();
+        let (ticks, gaps) = stretch_with_gaps(&model, 900, 7, 97);
+        let whole = model.decode(&ticks).expect("whole decode");
+        let cap = 40;
+        assert!(cap > dmax, "a piece has to hold at least one segment");
+        let cut = model.decode_pieces(&ticks, cap).expect("forced cut decode");
+
+        let (pieces, seams, forced) = split_pieces(&ticks, cap);
+        assert_eq!(seams, gaps);
+        assert_eq!(forced, cut.forced_cuts);
+        assert!(forced > 0, "the cap never bound: {} pieces", cut.pieces);
+        assert_eq!(pieces.len(), cut.pieces);
+        assert_eq!(cut.seams, gaps, "a cap does not move where the records are");
+        assert!(cut.approximate());
+        for piece in &pieces {
+            assert!(piece.to > piece.from, "an empty piece: {piece:?}");
+            assert!(
+                piece.to - piece.from <= cap,
+                "a piece outran the cap: {piece:?}"
+            );
+        }
+
+        // A cut imposes a boundary; it cannot invent time inside a gap or drop a watchable tick.
+        assert_eq!(cut.ticks, ticks.len());
+        assert_eq!(cut.assigned_ticks(), whole.assigned_ticks());
+        for segment in &cut.path {
+            assert!(
+                pieces
+                    .iter()
+                    .any(|piece| piece.from <= segment.from_tick && segment.to_tick <= piece.to),
+                "a segment spanned a seam: {segment:?}"
+            );
+        }
+        assert_ne!(
+            cut.path, whole.path,
+            "the cap changed nothing, so it proved nothing"
+        );
+
+        // A chain space with extra boundaries is a subset of the one without, so it cannot score higher,
+        // and the likelihood it reports has to be worth at least its own best chain.
+        let scored = path_score(&model, &ticks, &cut.path).expect("the cut path is admissible");
+        let whole_scored = path_score(&model, &ticks, &whole.path).expect("admissible path");
+        assert!(
+            scored <= whole_scored + 1e-9,
+            "a restricted chain space scored better: {scored} vs {whole_scored}"
+        );
+        assert!(
+            scored <= cut.log_likelihood + 1e-9,
+            "the reported likelihood underprices its own best chain: {scored} vs {}",
+            cut.log_likelihood
+        );
+        assert!(
+            cut.log_likelihood <= whole.log_likelihood + 1e-9,
+            "a restricted chain space reported more likelihood: {} vs {}",
+            cut.log_likelihood,
+            whole.log_likelihood
+        );
+
+        // The gaps stay unassigned and the masses stay a partition.
+        let masses = cut.masses();
+        assert!(masses.all_finite());
+        assert!(
+            (masses.total() - 1.0).abs() < 1e-9,
+            "masses do not sum: {masses:?}"
+        );
+        assert!(
+            masses.get(StateClass::Unknown) >= gaps as f64 / ticks.len() as f64 - 1e-9,
+            "seam time was given away: {masses:?}"
+        );
+    }
+
+    #[test]
+    fn a_cap_below_one_duration_is_raised_rather_than_refused() {
+        let model = open_generator();
+        let dmax = model.longest_duration();
+        let (ticks, gaps) = stretch_with_gaps(&model, 300, 11, 60);
+        // One tick per piece would hold no segment, so the cap is lifted to a duration and still decodes.
+        let decode = model.decode_pieces(&ticks, 1).expect("raised cap");
+        let (pieces, seams, forced) = split_pieces(&ticks, dmax);
+        assert_eq!(decode.pieces, pieces.len());
+        assert_eq!(decode.forced_cuts, forced);
+        assert_eq!(decode.seams, seams);
+        assert_eq!(decode.seams, gaps);
+        assert_eq!(decode.assigned_ticks(), ticks.len() - gaps);
+        assert!(forced > 0, "a one tick cap should bind");
+        assert_eq!(
+            decode.path.last().expect("a path").to_tick,
+            ticks.len(),
+            "the raised cap dropped the tail"
+        );
+        for piece in &pieces {
+            assert_eq!(piece.to - piece.from, dmax.min(piece.to - piece.from));
+        }
+    }
+
+    #[test]
+    fn seam_time_stays_unassigned_and_a_wholly_unwatchable_stretch_is_refused() {
+        let model = open_generator();
+        let (ticks, gaps) = stretch_with_gaps(&model, 400, 3, 50);
+        let decode = model.decode_pieces(&ticks, 500).expect("piecewise decode");
+        assert_eq!(decode.seams, gaps);
+        assert_eq!(decode.assigned_ticks(), ticks.len() - gaps);
+        let masses = decode.masses();
+        // Seam ticks get no occupancy, so the whole gap share is left in Unknown and nowhere else.
+        assert!(
+            (masses.get(StateClass::Unknown) - gaps as f64 / ticks.len() as f64).abs() < 1e-9,
+            "seam mass is not the gap share: {masses:?} vs {}",
+            gaps as f64 / ticks.len() as f64
+        );
+        assert!(
+            masses.get(StateClass::Routine) < gaps as f64 / ticks.len() as f64,
+            "seam time was booked as something else: {masses:?}"
+        );
+        assert_masses_close(
+            &masses,
+            &model.decode(&ticks).expect("whole decode").masses(),
+            "seam mass",
+        );
+
+        // Nothing may cover any tick, so there is no path at all rather than an empty one.
+        let dark = vec![Tick::unobserved(); 30];
+        assert_eq!(
+            model.decode_pieces(&dark, 10).err(),
+            Some(HsmmError::NoAdmissiblePath)
+        );
+        assert_eq!(model.decode_pieces(&[], 10).err(), Some(HsmmError::Empty));
+        let enormous = vec![Tick::observed(Observation::Idle); MAX_DECODE_TICKS + 1];
+        assert!(matches!(
+            model.decode_pieces(&enormous, 10),
+            Err(HsmmError::TooLong { limit: MAX_DECODE_TICKS, found }) if found == enormous.len()
+        ));
+    }
+
+    #[test]
+    fn a_longer_stretch_than_one_table_all_costs_one_piece_of_memory() {
+        let model = open_generator();
+        // Wider than `decode` admits, so the split is the only way through, and it is the case it exists for.
+        let ticks: Vec<Tick> = model
+            .sample(&mut seeded_rng(4_711), MAX_SEQUENCE_TICKS + 40_000)
+            .into_iter()
+            .map(|tick| Tick::observed(tick.observation))
+            .collect();
+        assert!(matches!(
+            model.decode(&ticks),
+            Err(HsmmError::TooLong { limit: MAX_SEQUENCE_TICKS, found }) if found == ticks.len()
+        ));
+
+        let started = std::time::Instant::now();
+        let decode = model
+            .decode_pieces(&ticks, DEFAULT_PIECE_TICKS)
+            .expect("piecewise decode of a long stretch");
+        let elapsed = started.elapsed();
+        assert_eq!(decode.ticks, ticks.len());
+        assert_eq!(decode.forced_cuts, ticks.len() / DEFAULT_PIECE_TICKS);
+        assert_eq!(decode.seams, 0);
+        assert_eq!(decode.assigned_ticks(), ticks.len());
+        assert!(
+            elapsed.as_secs() < 120,
+            "{:?} for {} ticks",
+            elapsed,
+            ticks.len()
+        );
+
+        // One piece table is live at a time, so the working set is the cap wide rather than the stretch
+        // wide, and the widest table the crate admits still fits well under the test memory budget.
+        let per_piece = model.piecewise_bound(DEFAULT_PIECE_TICKS);
+        let single_table = piecewise_bytes(ticks.len(), model.state_count());
+        assert!(
+            per_piece * 4 < single_table,
+            "{per_piece} vs {single_table}"
+        );
+        assert_eq!(
+            per_piece,
+            piecewise_bytes(DEFAULT_PIECE_TICKS, model.state_count())
+        );
+        assert!(
+            per_piece == piecewise_bytes(cap_of(&model, DEFAULT_PIECE_TICKS), model.state_count()),
+            "the bound must be the piece the cap actually produces"
+        );
+        let widest = piecewise_bytes(MAX_SEQUENCE_TICKS, MAX_STATES);
+        assert!(widest < 300_000_000, "widest piece table is {widest} bytes");
+        assert!(
+            piecewise_bytes(DEFAULT_PIECE_TICKS, MAX_STATES) < widest,
+            "the default cap must be smaller than the hard one"
+        );
+    }
+
+    /// The piece length `decode_pieces` would actually run at, mirroring its cap clamp.
+    fn cap_of(model: &Hsmm, asked: usize) -> usize {
+        asked
+            .max(model.longest_duration())
+            .clamp(1, MAX_SEQUENCE_TICKS)
+    }
+
+    #[test]
+    fn a_piecewise_decode_is_byte_identical_run_after_run() {
+        let model = open_generator();
+        let (ticks, _) = stretch_with_gaps(&model, 600, 21, 71);
+        let first = model.decode_pieces(&ticks, 90).expect("first");
+        let second = model.decode_pieces(&ticks, 90).expect("second");
+        assert_eq!(first.path, second.path);
+        assert_eq!(first.masses(), second.masses());
+        assert_eq!(
+            first.log_likelihood.to_bits(),
+            second.log_likelihood.to_bits()
+        );
+        assert_eq!(first.forced_cuts, second.forced_cuts);
+        assert_eq!(
+            first.path_intervals(0, 1_000),
+            second.path_intervals(0, 1_000)
+        );
+    }
+
+    #[test]
+    fn a_sparse_model_reports_a_seam_it_cannot_cross() {
+        // Two states that each emit one bucket, and no edge back from the second to the first. A seam that
+        // forces a return leaves no admissible chain, and both engines say so rather than inventing an edge.
+        let params = HsmmParams {
+            schema_version: HsmmParams::SCHEMA_VERSION,
+            feature_schema_version: FEATURE_SCHEMA_VERSION,
+            states: vec![HiddenState::DeepBuild, HiddenState::Reading],
+            classes: vec![StateClass::EligibleHuman, StateClass::EligibleHuman],
+            start: vec![1.0, 0.0],
+            transitions: vec![edge(0, 0, 1.0), edge(1, 1, 1.0), edge(0, 1, 1.0)],
+            durations: vec![DurationModel::uniform(1, 4), DurationModel::uniform(1, 4)],
+            emissions: vec![
+                emit(&[(Observation::Active, 1.0)]),
+                emit(&[(Observation::Intense, 1.0)]),
+            ],
+        };
+        let model = Hsmm::new(params.clone(), params.artifact_digest()).expect("two state model");
+        let forward = vec![
+            Tick::observed(Observation::Active),
+            Tick::observed(Observation::Active),
+            Tick::observed(Observation::Intense),
+            Tick::observed(Observation::Intense),
+        ];
+        let whole = model.decode(&forward).expect("forward decode");
+        let split = model
+            .decode_pieces(&forward, 100)
+            .expect("piecewise decode");
+        assert_eq!(split.pieces, 1, "a seam-free stretch should not split");
+        assert_eq!(split.seams, 0);
+        assert_eq!(split.path, whole.path);
+        assert_eq!(split.masses(), whole.masses());
+        assert!(
+            (split.log_likelihood - whole.log_likelihood).abs() < 1e-9,
+            "{} vs {}",
+            split.log_likelihood,
+            whole.log_likelihood
+        );
+
+        let mut stranded = forward.clone();
+        stranded.extend([
+            Tick::unobserved(),
+            Tick::observed(Observation::Active),
+            Tick::observed(Observation::Active),
+        ]);
+        assert_eq!(
+            model.decode(&stranded).err(),
+            Some(HsmmError::NoAdmissiblePath)
+        );
+        assert_eq!(
+            model.decode_pieces(&stranded, 100).err(),
+            Some(HsmmError::NoAdmissiblePath),
+            "the split must not paper over a model that cannot reach its own observations"
         );
     }
 
@@ -2769,7 +3636,10 @@ mod tests {
         case.transitions = vec![edge(0, 0, 1.0)];
         case.durations = vec![DurationModel::new(1, vec![1.0])];
         case.emissions = vec![emit(&[(Observation::Idle, 1.0)])];
-        assert!(Hsmm::new(case, Digest::ZERO).is_err(), "one hidden state is not a sequence model");
+        assert!(
+            Hsmm::new(case, Digest::ZERO).is_err(),
+            "one hidden state is not a sequence model"
+        );
 
         let mut case = base.clone();
         case.transitions.push(edge(0, 1, 0.5));
@@ -2777,31 +3647,52 @@ mod tests {
 
         let mut case = base.clone();
         case.transitions.push(edge(0, 9, 0.5));
-        assert!(Hsmm::new(case, Digest::ZERO).is_err(), "an edge outside the state set");
+        assert!(
+            Hsmm::new(case, Digest::ZERO).is_err(),
+            "an edge outside the state set"
+        );
 
         let mut case = base.clone();
         case.transitions.retain(|edge| edge.from != 1);
-        assert!(Hsmm::new(case, Digest::ZERO).is_err(), "a state with no way out");
+        assert!(
+            Hsmm::new(case, Digest::ZERO).is_err(),
+            "a state with no way out"
+        );
 
         let mut case = base.clone();
         case.emissions[1] = vec![0.0; Observation::ALL.len()];
-        assert!(Hsmm::new(case, Digest::ZERO).is_err(), "an emission row of zeroes");
+        assert!(
+            Hsmm::new(case, Digest::ZERO).is_err(),
+            "an emission row of zeroes"
+        );
 
         let mut case = base.clone();
         case.emissions[2].truncate(4);
-        assert!(Hsmm::new(case, Digest::ZERO).is_err(), "a short emission row");
+        assert!(
+            Hsmm::new(case, Digest::ZERO).is_err(),
+            "a short emission row"
+        );
 
         let mut case = base.clone();
         case.durations[0] = DurationModel::new(1, vec![1.0; MAX_DURATION + 1]);
-        assert!(Hsmm::new(case, Digest::ZERO).is_err(), "a duration past the cap");
+        assert!(
+            Hsmm::new(case, Digest::ZERO).is_err(),
+            "a duration past the cap"
+        );
 
         let mut case = base.clone();
         case.durations[1] = DurationModel::new(MAX_DURATION + 1, vec![1.0]);
-        assert!(Hsmm::new(case, Digest::ZERO).is_err(), "a minimum length past the cap");
+        assert!(
+            Hsmm::new(case, Digest::ZERO).is_err(),
+            "a minimum length past the cap"
+        );
 
         let mut case = base.clone();
         case.start = vec![f64::NAN, 1.0, 1.0];
-        assert!(Hsmm::new(case, Digest::ZERO).is_err(), "NaN is not a probability");
+        assert!(
+            Hsmm::new(case, Digest::ZERO).is_err(),
+            "NaN is not a probability"
+        );
 
         let mut case = base.clone();
         case.states.push(HiddenState::DeepBuild);
@@ -2809,13 +3700,19 @@ mod tests {
         case.start.push(1.0);
         case.durations.push(DurationModel::new(1, vec![1.0]));
         case.emissions.push(emit(&[(Observation::Idle, 1.0)]));
-        assert!(Hsmm::new(case, Digest::ZERO).is_err(), "a state listed twice");
+        assert!(
+            Hsmm::new(case, Digest::ZERO).is_err(),
+            "a state listed twice"
+        );
 
         let model = generator();
         let too_long = vec![Tick::observed(Observation::Idle); MAX_SEQUENCE_TICKS + 1];
         assert_eq!(
             model.log_likelihood(&too_long).unwrap_err(),
-            HsmmError::TooLong { limit: MAX_SEQUENCE_TICKS, found: too_long.len() }
+            HsmmError::TooLong {
+                limit: MAX_SEQUENCE_TICKS,
+                found: too_long.len()
+            }
         );
         assert_eq!(model.log_likelihood(&[]).unwrap_err(), HsmmError::Empty);
     }
@@ -2841,23 +3738,35 @@ mod tests {
 
         // A tree document is not an hsmm document, and neither is a pickle.
         let tree = br#"{"schema":"tandem.tree-ensemble.v1","trees":[]}"#;
-        assert!(Hsmm::from_json(tree).is_err(), "the wrong schema is refused");
+        assert!(
+            Hsmm::from_json(tree).is_err(),
+            "the wrong schema is refused"
+        );
         let pickle = b"\x80\x04\x95\x00\x00\x00\x00\x00\x00\x00";
         assert!(matches!(Hsmm::from_json(pickle), Err(HsmmError::Json(_))));
         let missing = br#"{"schema":"tandem.hsmm.v1"}"#;
         assert!(matches!(Hsmm::from_json(missing), Err(HsmmError::Json(_))));
         let extra = format!("{}extra", String::from_utf8_lossy(&bytes));
-        assert!(matches!(Hsmm::from_json(extra.as_bytes()), Err(HsmmError::Json(_))));
+        assert!(matches!(
+            Hsmm::from_json(extra.as_bytes()),
+            Err(HsmmError::Json(_))
+        ));
         let duplicated = String::from_utf8_lossy(&bytes).replacen(
             "\"schema_version\"",
             "\"schema_version\": 1, \"schema_version\"",
             1,
         );
-        assert!(matches!(Hsmm::from_json(duplicated.as_bytes()), Err(HsmmError::Json(_))));
+        assert!(matches!(
+            Hsmm::from_json(duplicated.as_bytes()),
+            Err(HsmmError::Json(_))
+        ));
 
         // Only a document that names this schema loads.
         let wrong = String::from_utf8_lossy(&bytes).replacen(HSMM_SCHEMA, "tandem.hsmm.v2", 1);
-        assert_eq!(Hsmm::from_json(wrong.as_bytes()).unwrap_err(), HsmmError::WrongSchema);
+        assert_eq!(
+            Hsmm::from_json(wrong.as_bytes()).unwrap_err(),
+            HsmmError::WrongSchema
+        );
     }
 
     fn released(model: &Hsmm) -> [u8; 32] {
@@ -2897,8 +3806,12 @@ mod tests {
         assert_eq!(loaded.digest(), model.digest());
         assert_eq!(loaded.release(), &named.release_id());
         assert_eq!(
-            loaded.log_likelihood(&vec![Tick::observed(Observation::Idle); 12]).unwrap(),
-            model.log_likelihood(&vec![Tick::observed(Observation::Idle); 12]).unwrap()
+            loaded
+                .log_likelihood(&vec![Tick::observed(Observation::Idle); 12])
+                .unwrap(),
+            model
+                .log_likelihood(&vec![Tick::observed(Observation::Idle); 12])
+                .unwrap()
         );
 
         // A release that names a different model digest cannot adopt these bytes, even though the
@@ -2935,33 +3848,40 @@ mod tests {
         let model = generator();
         let project = uuid::Uuid::from_u128(7);
         let adapter = HsmmSegmentModel::new(&model);
-        let sources = || SourceCoverage::from_kinds([SourceKind::Editor, SourceKind::Terminal].into_iter());
+        let sources =
+            || SourceCoverage::from_kinds([SourceKind::Editor, SourceKind::Terminal].into_iter());
 
-        let mut input = SegmentInput::new(0, 60_000, project).with_full_coverage(&[
-            SourceKind::Editor,
-            SourceKind::Terminal,
-        ]);
+        let mut input = SegmentInput::new(0, 60_000, project)
+            .with_full_coverage(&[SourceKind::Editor, SourceKind::Terminal]);
         input.features = input
             .features
             .observed(Feature::HumanActiveMs, 45_000.0)
             .observed(Feature::HumanEditCount, 30.0);
         let ticks = adapter.ticks_for(&input);
         assert_eq!(ticks.len(), 60);
-        assert!(ticks.iter().all(|tick| tick.assignable()), "no gaps were recorded");
+        assert!(
+            ticks.iter().all(|tick| tick.assignable()),
+            "no gaps were recorded"
+        );
         assert_eq!(ticks[0].observation, Observation::Intense);
         let masses = adapter.predict(&input).unwrap();
         assert!(masses.get(StateClass::EligibleHuman) > 0.0);
 
         // A known absence leaves only the away state able to cover the window.
-        let mut absent = SegmentInput::new(0, 60_000, project).with_full_coverage(&[SourceKind::Editor]);
+        let mut absent =
+            SegmentInput::new(0, 60_000, project).with_full_coverage(&[SourceKind::Editor]);
         absent.gates.known_absent = true;
         let ticks = adapter.ticks_for(&absent);
         assert!(ticks.iter().all(|tick| tick.allows(HiddenState::Away)));
         assert!(!ticks.iter().any(|tick| tick.allows(HiddenState::DeepBuild)));
         // This model has no away state, so it has nothing to say rather than guessing presence.
-        assert_eq!(adapter.predict(&absent).unwrap_err(), InferenceError::Unavailable);
+        assert_eq!(
+            adapter.predict(&absent).unwrap_err(),
+            InferenceError::Unavailable
+        );
 
-        let mut unrelated = SegmentInput::new(0, 60_000, project).with_full_coverage(&[SourceKind::Editor]);
+        let mut unrelated =
+            SegmentInput::new(0, 60_000, project).with_full_coverage(&[SourceKind::Editor]);
         unrelated.gates.other_project_active = true;
         let ticks = adapter.ticks_for(&unrelated);
         assert!(ticks.iter().all(|tick| tick.allows(HiddenState::Unrelated)));
@@ -2975,17 +3895,30 @@ mod tests {
             .observed(Feature::QuietGapMs, 10_000.0);
         let ticks = adapter.ticks_for(&quiet);
         let gaps = ticks.iter().filter(|tick| !tick.assignable()).count();
-        assert!(gaps >= 9 && gaps <= 11, "a twelfth of the window was unwatched: {gaps}");
+        assert!(
+            gaps >= 9 && gaps <= 11,
+            "a twelfth of the window was unwatched: {gaps}"
+        );
         let decode = model.decode(&ticks).unwrap();
-        assert!(decode.masses().get(StateClass::Unknown) > 0.0, "gaps were invented as time");
+        assert!(
+            decode.masses().get(StateClass::Unknown) > 0.0,
+            "gaps were invented as time"
+        );
 
         // A tick series longer than the cap is refused, not truncated in silence.
-        let mut wide = SegmentInput::new(0, 90_000_000, project).with_full_coverage(&[SourceKind::Editor]);
+        let mut wide =
+            SegmentInput::new(0, 90_000_000, project).with_full_coverage(&[SourceKind::Editor]);
         wide.features = wide.features.observed(Feature::HumanActiveMs, 1_000.0);
         let ticks = adapter.ticks_for(&wide);
-        assert!(ticks.len() <= MAX_SEQUENCE_TICKS, "the adapter overshot the cap");
+        assert!(
+            ticks.len() <= MAX_SEQUENCE_TICKS,
+            "the adapter overshot the cap"
+        );
         assert_eq!(ticks[0].observation, Observation::Light);
-        assert!(model.decode(&ticks).is_ok(), "the adapter stays inside the bound");
+        assert!(
+            model.decode(&ticks).is_ok(),
+            "the adapter stays inside the bound"
+        );
     }
 
     #[test]
@@ -3005,7 +3938,11 @@ mod tests {
         assert!(MAX_SEQUENCE_TICKS * MAX_STATES * MAX_DURATION < 40_000_000);
         let oversized = MAX_SEQUENCE_TICKS + 1;
         assert!(Hsmm::new(generator().params().clone(), Digest::ZERO).is_ok());
-        assert!(model.decode(&vec![Tick::observed(Observation::Idle); oversized]).is_err());
+        assert!(
+            model
+                .decode(&vec![Tick::observed(Observation::Idle); oversized])
+                .is_err()
+        );
     }
 
     #[test]
@@ -3022,7 +3959,10 @@ mod tests {
             let mut cursor = 0usize;
             for segment in &path {
                 assert_eq!(segment.from_tick, cursor, "segments must touch: {path:?}");
-                assert!(segment.to_tick > segment.from_tick, "empty segment: {segment:?}");
+                assert!(
+                    segment.to_tick > segment.from_tick,
+                    "empty segment: {segment:?}"
+                );
                 let length = segment.to_tick - segment.from_tick;
                 assert!(
                     model.duration_probability(segment.state, length) > 0.0,

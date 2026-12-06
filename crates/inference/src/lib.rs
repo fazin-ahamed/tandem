@@ -23,8 +23,8 @@
 //! - [`calibrate`]: isotonic and temperature calibration fitted on duration-weighted examples, release
 //!   metrics with builder-clustered bootstrap intervals, and the selective rule that abstains (9.2).
 //! - [`hsmm`]: a bounded hidden semi-Markov model with hard observation masks, log-domain
-//!   forward-backward, Viterbi, streaming windows that carry the boundary state, supervised counts and
-//!   Baum-Welch EM (6.3).
+//!   forward-backward, Viterbi, exact piecewise decoding of long stretches split at their mask seams,
+//!   supervised counts and Baum-Welch EM (6.3).
 //!
 //! ## Determinism
 //!
@@ -60,9 +60,14 @@ pub use calibrate::{
 };
 pub use digest::Digest;
 pub use estimate::{
-    EstimateSource, EstimateStatus, MassBreakdown, PPM_UNIT, ReasonCode, SegmentEstimate, StateClass,
+    EstimateSource, EstimateStatus, MassBreakdown, PPM_UNIT, ReasonCode, SegmentEstimate,
+    StateClass,
 };
-// pub use hsmm::Hsmm;
+pub use hsmm::{
+    DEFAULT_PIECE_TICKS, DurationModel, HiddenState, Hsmm, HsmmDecode, HsmmError, HsmmFit,
+    HsmmParams, HsmmSegment, LabeledTick, MAX_DECODE_TICKS, MAX_DURATION, MAX_SEQUENCE_TICKS,
+    MAX_STATES, Observation, PiecewiseDecode, Tick, Transition, piecewise_bytes,
+};
 pub use model::{Estimator, EstimatorConfig, InferenceError, InferenceModel, PolicyMode};
 pub use release::{ReleaseId, ReleaseManifest, VerifiedArtifact};
 pub use segment::{Coverage, Feature, FeatureVector, HardGates, SegmentInput, SourceKind};
