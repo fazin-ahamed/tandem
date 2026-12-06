@@ -2220,6 +2220,116 @@ mod tests {
         }
     }
 
+    /// Ids, times, durations and hashes change every run, so a golden compares the shape of what was written:
+    /// every field name, event type, closed label and number stays, and every long run of hex digits, which is
+    /// what an id, a hash or a time looks like, becomes `#`.
+    fn blanked(text: &str) -> String {
+        let volatile = |c: char| c.is_ascii_hexdigit() || c == '-';
+        let mut out = String::with_capacity(text.len());
+        let mut run = String::new();
+        for c in text.chars() {
+            if volatile(c) {
+                run.push(c);
+                continue;
+            }
+            if run.len() >= 12 {
+                out.push('#');
+            } else {
+                out.push_str(&run);
+            }
+            run.clear();
+            out.push(c);
+        }
+        if run.len() >= 12 {
+            out.push('#');
+        } else {
+            out.push_str(&run);
+        }
+        out
+    }
+
+    /// Only strings hold ids. Numbers are the times and counts the replay fixes, so they are kept as written.
+    fn blanked_value(value: Value) -> Value {
+        match value {
+            Value::String(text) => Value::String(blanked(&text)),
+            Value::Array(items) => Value::Array(items.into_iter().map(blanked_value).collect()),
+            Value::Object(fields) => Value::Object(
+                fields
+                    .into_iter()
+                    .map(|(key, item)| (key, blanked_value(item)))
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+
+    /// The events one replay wrote, in the order they were stored.
+    fn written(store: &Store) -> Vec<Value> {
+        store
+            .db
+            .prepare("SELECT event_type, body FROM events ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .map(|row| {
+                let (kind, body) = row.unwrap();
+                json!({
+                    "type": kind,
+                    "body": blanked_value(serde_json::from_str(&body).unwrap()),
+                })
+            })
+            .collect()
+    }
+
+    /// What the fixtures produce with nothing switched on, kept as a file per harness. A run of them is one
+    /// session, so the list holds the whole conversation: a prompt, the calls, the patched files, the editor's
+    /// own report of one of them. The extractor may only ever add `feature.record` rows to this.
+    #[test]
+    fn a_replay_writes_the_events_on_record() {
+        let write = std::env::var("TANDEM_GOLDEN").is_ok();
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+        for harness in ["codex", "cursor"] {
+            let session = Session::new();
+            let names = fixtures(harness);
+            for (index, name) in names.iter().enumerate() {
+                let payload = fixture(harness, name, &session.folder);
+                // Each harness's session is separate, so one run's rows are not hidden by the other's.
+                let at = START
+                    + if harness == "codex" { 0 } else { 60 * MINUTE }
+                    + index as i64 * MINUTE;
+                hook(&session.store, harness, &payload, live(0), at).unwrap();
+                editor(
+                    &session.store,
+                    "editor-activity",
+                    &json!({ "file": session.file }),
+                    None,
+                    at + SECOND,
+                )
+                .unwrap();
+            }
+            let found = written(&session.store);
+            assert!(
+                !found.iter().any(|row| row["type"] == "feature.record"),
+                "{harness} wrote a feature record while nothing was switched on"
+            );
+            let path = folder.join(format!("{harness}.json"));
+            let text = serde_json::to_string_pretty(&found).unwrap() + "\n";
+            if write {
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(&path, &text).unwrap();
+            } else {
+                let want = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                assert_eq!(
+                    want.trim(),
+                    text.trim(),
+                    "{harness} writes other events than the ones on record"
+                );
+            }
+            assert!(!found.is_empty(), "{harness} wrote nothing at all");
+        }
+    }
+
     /// The work a hook does, timed in this process: the same call the binary makes, without its own start-up.
     #[test]
     fn a_hook_answers_within_its_bound() {
