@@ -35,6 +35,78 @@
         ]
       }
     },
+    "/api/compat/wakatime/v1/users/current/all_time_since_today": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "Everything counted so far, from the first credited moment to the last. The sum is the native routes' own\n`credit` over the published ledger, so a lifetime figure cannot drift from the day figures that add up to it.",
+        "operationId": "lifetime_total",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
+    "/api/compat/wakatime/v1/users/current/durations": {
+      "get": {
+        "tags": [
+          "compat"
+        ],
+        "summary": "The credited stretches of one UTC day, earliest first. A WakaTime duration names a file; Tandem stores no paths,\nso an entry names its project and the stretch itself, and the fields there is no value for are absent rather than\nfilled in. `kind` and `reason` say how each stretch was counted, the same words the native evidence read uses.",
+        "operationId": "day_durations",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "description": "UTC date such as `2026-12-06`. Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "wakatime": []
+          }
+        ]
+      }
+    },
     "/api/compat/wakatime/v1/users/current/heartbeats": {
       "post": {
         "tags": [

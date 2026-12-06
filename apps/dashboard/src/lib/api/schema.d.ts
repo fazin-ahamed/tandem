@@ -21,6 +21,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/compat/wakatime/v1/users/current/all_time_since_today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Everything counted so far, from the first credited moment to the last. The sum is the native routes' own
+         *     `credit` over the published ledger, so a lifetime figure cannot drift from the day figures that add up to it.
+         */
+        get: operations["lifetime_total"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/compat/wakatime/v1/users/current/durations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The credited stretches of one UTC day, earliest first. A WakaTime duration names a file; Tandem stores no paths,
+         *     so an entry names its project and the stretch itself, and the fields there is no value for are absent rather than
+         *     filled in. `kind` and `reason` say how each stretch was counted, the same words the native evidence read uses.
+         */
+        get: operations["day_durations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/compat/wakatime/v1/users/current/heartbeats": {
         parameters: {
             query?: never;
@@ -1849,6 +1890,49 @@ export interface operations {
     this_user: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    lifetime_total: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    day_durations: {
+        parameters: {
+            query?: {
+                /** @description UTC date such as `2026-12-06`. Defaults to today. */
+                date?: string;
+                /** @description Only this project. */
+                project?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

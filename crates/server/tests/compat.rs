@@ -197,6 +197,127 @@ async fn a_read_answers_with_the_published_ledger(db: PgPool) {
     assert_eq!(listed[0]["key"], listed[0]["name"]);
     assert_eq!(listed[0]["total_seconds"], 360);
 
+    // One day's stretches, and the same day's summary: the stretches add up to what the day counted.
+    let durations = read(
+        &h,
+        &auth,
+        &format!("/api/compat/wakatime/v1/users/current/durations?date={to}"),
+    )
+    .await;
+    assert_eq!(durations.status, 200, "{}", durations.body);
+    assert_eq!(durations.body["date"], to);
+    let stretches = durations.body["data"].as_array().unwrap();
+    assert!(
+        !stretches.is_empty(),
+        "a day with counted time has stretches"
+    );
+    for stretch in stretches {
+        let mut fields: Vec<String> = stretch.as_object().unwrap().keys().cloned().collect();
+        fields.sort();
+        assert_eq!(
+            fields,
+            [
+                "end",
+                "kind",
+                "project",
+                "reason",
+                "seconds",
+                "start",
+                "time",
+                "total_seconds"
+            ],
+            "{stretch}"
+        );
+        assert_eq!(stretch["time"], stretch["start"]);
+        assert_eq!(stretch["total_seconds"], stretch["seconds"]);
+        assert!(stretch["seconds"].as_i64().unwrap() > 0, "{stretch}");
+        assert!(
+            stretch["end"].as_str().unwrap() > stretch["start"].as_str().unwrap(),
+            "{stretch}"
+        );
+        assert!(
+            ["direct", "inferred"].contains(&stretch["kind"].as_str().unwrap()),
+            "{stretch}"
+        );
+    }
+    let day_total: i64 = stretches
+        .iter()
+        .map(|s| s["seconds"].as_i64().unwrap())
+        .sum();
+    let summary = &summaries.body["data"].as_array().unwrap()[2];
+    assert_eq!(day_total, seconds_of(summary), "{}", durations.body);
+    let names: Vec<&str> = stretches
+        .iter()
+        .map(|s| s["project"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["orchard", "ledger"], "{names:?}");
+
+    // A project filter reads one project's stretches, and three days of them add up to the three day total.
+    let one = read(
+        &h,
+        &auth,
+        &format!("/api/compat/wakatime/v1/users/current/durations?date={to}&project=Orchard"),
+    )
+    .await;
+    let only = one.body["data"].as_array().unwrap();
+    assert_eq!(
+        only.iter()
+            .map(|s| s["project"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["orchard"]
+    );
+    // Three days of stretches add up to the three day total the stats route reports.
+    let mut across = 0i64;
+    for day in 1..=3 {
+        let reply = read(
+            &h,
+            &auth,
+            &format!(
+                "/api/compat/wakatime/v1/users/current/durations?date={}",
+                date(day)
+            ),
+        )
+        .await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        across += reply.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["seconds"].as_i64().unwrap())
+            .sum::<i64>();
+    }
+    assert_eq!(across, data["grand_total_seconds"]);
+
+    let lifetime = read(
+        &h,
+        &auth,
+        "/api/compat/wakatime/v1/users/current/all_time_since_today",
+    )
+    .await;
+    assert_eq!(lifetime.status, 200, "{}", lifetime.body);
+    let life = &lifetime.body["data"];
+    assert_eq!(life["range"]["start_date"], from);
+    assert_eq!(life["range"]["end_date"], to);
+    assert_eq!(life["total_seconds"], data["grand_total_seconds"]);
+    assert_eq!(life["range"]["seconds"], life["total_seconds"]);
+    assert_eq!(life["text"], "9 mins");
+    let (first, last) = (
+        life["range"]["first_timestamp"].as_i64().unwrap(),
+        life["range"]["last_timestamp"].as_i64().unwrap(),
+    );
+    assert!(last > first, "{life}");
+
+    assert_eq!(
+        read(
+            &h,
+            &auth,
+            "/api/compat/wakatime/v1/users/current/durations?date=soon",
+        )
+        .await
+        .status,
+        400
+    );
+
     // The same days read the native way: one ledger, not two answers.
     let native = h
         .get(
@@ -246,6 +367,22 @@ async fn a_window_without_time_reads_as_zero(db: PgPool) {
     assert_eq!(projects.body["data"], json!([]));
     assert_eq!(projects.body["start"], date(6));
     assert_eq!(projects.body["end"], date(0));
+    // A member with nothing counted has no stretches today and no lifetime range to show.
+    let durations = read(&h, &auth, "/api/compat/wakatime/v1/users/current/durations").await;
+    assert_eq!(durations.status, 200, "{}", durations.body);
+    assert_eq!(durations.body["data"], json!([]));
+    assert_eq!(durations.body["date"], date(0));
+    assert_eq!(durations.body["total_seconds"], 0);
+    let lifetime = read(
+        &h,
+        &auth,
+        "/api/compat/wakatime/v1/users/current/all_time_since_today",
+    )
+    .await;
+    assert_eq!(lifetime.status, 200, "{}", lifetime.body);
+    assert_eq!(lifetime.body["data"]["total_seconds"], 0);
+    assert_eq!(lifetime.body["data"]["text"], "0 mins");
+    assert_eq!(lifetime.body["data"]["range"], Value::Null);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -277,6 +414,39 @@ async fn a_key_reads_only_its_own_member_and_bad_ranges_are_refused(db: PgPool) 
     .await;
     assert_eq!(empty.body["data"].as_array().unwrap().len(), 1);
     assert_eq!(empty.body["data"][0]["projects"][0]["name"], "harbor");
+
+    // Stretches and the lifetime total follow the same key holder. Each reads only its own project, and both members
+    // counted one minute, so a shared aggregate would show as two minutes.
+    for (key, name) in [(&mine, "orchard"), (&theirs, "harbor")] {
+        let stretches = read(
+            &h,
+            key,
+            &format!(
+                "/api/compat/wakatime/v1/users/current/durations?date={}",
+                date(1)
+            ),
+        )
+        .await;
+        assert_eq!(stretches.status, 200, "{}", stretches.body);
+        let projects: Vec<&str> = stretches.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["project"].as_str().unwrap())
+            .collect();
+        assert_eq!(projects, [name], "{}", stretches.body);
+        let life = read(
+            &h,
+            key,
+            "/api/compat/wakatime/v1/users/current/all_time_since_today",
+        )
+        .await;
+        assert_eq!(life.status, 200, "{}", life.body);
+        assert_eq!(life.body["data"]["total_seconds"], 60, "{}", life.body);
+        assert_eq!(life.body["data"]["range"]["start_date"], date(1));
+        assert_eq!(life.body["data"]["range"]["end_date"], date(1));
+        assert!(!life.body.to_string().contains("harbor"), "{}", life.body);
+    }
 
     // A native device token is not a WakaTime key, even though both are UUID-shaped secrets.
     let member = h.sign_in("reader-five").await;

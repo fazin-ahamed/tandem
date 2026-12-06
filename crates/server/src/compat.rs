@@ -366,6 +366,15 @@ fn spoken(seconds: i64) -> String {
     }
 }
 
+/// A lifetime total is read in days, which one day's figure never is.
+fn spoken_lifetime(seconds: i64) -> String {
+    let unit = |n: i64, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    match seconds / 86_400 {
+        0 => spoken(seconds),
+        days => format!("{} {}", unit(days, "day"), spoken(seconds % 86_400)),
+    }
+}
+
 /// Today's published total (UTC day), in the shape `wakatime-cli --today` reads.
 #[utoipa::path(get, path = "/api/compat/wakatime/v1/users/current/statusbar/today", tag = "compat",
     responses((status = 200, body = Object)), security(("wakatime" = [])))]
@@ -481,6 +490,28 @@ fn percent(part: i64, whole: i64) -> f64 {
     }
 }
 
+/// The member's projects by id, in the order a client reads them.
+async fn project_names(state: &AppState, user: Uuid) -> Result<BTreeMap<Uuid, String>> {
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM projects WHERE user_id = $1 ORDER BY name, id")
+            .bind(user)
+            .fetch_all(&state.db)
+            .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// The ids whose project name is `only`, ignoring case, or every project when no name was sent.
+fn matching(names: &BTreeMap<Uuid, String>, only: Option<&str>) -> Vec<Uuid> {
+    match only.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(wanted) => names
+            .iter()
+            .filter(|(_, name)| name.eq_ignore_ascii_case(wanted))
+            .map(|(id, _)| *id)
+            .collect(),
+        None => names.keys().copied().collect(),
+    }
+}
+
 /// The published ledger for a window, split by UTC day and project. Every read shape below comes from this, so a
 /// dashboard's numbers match the status bar and `GET /api/v1/time` for the same days.
 async fn counted(
@@ -489,20 +520,8 @@ async fn counted(
     range: &DayRange,
     project: Option<&str>,
 ) -> Result<Vec<Slice>> {
-    let rows: Vec<(Uuid, String)> =
-        sqlx::query_as("SELECT id, name FROM projects WHERE user_id = $1 ORDER BY name, id")
-            .bind(user)
-            .fetch_all(&state.db)
-            .await?;
-    let names: BTreeMap<Uuid, String> = rows.into_iter().collect();
-    let wanted: Vec<Uuid> = match project.map(str::trim).filter(|p| !p.is_empty()) {
-        Some(only) => names
-            .iter()
-            .filter(|(_, name)| name.eq_ignore_ascii_case(only))
-            .map(|(id, _)| *id)
-            .collect(),
-        None => names.keys().copied().collect(),
-    };
+    let names = project_names(state, user).await?;
+    let wanted = matching(&names, project);
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
@@ -709,6 +728,100 @@ pub async fn category_stats(
     })))
 }
 
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DurationParams {
+    /// UTC date such as `2026-12-06`. Defaults to today.
+    pub date: Option<String>,
+    /// Only this project.
+    pub project: Option<String>,
+}
+
+/// The credited stretches of one UTC day, earliest first. A WakaTime duration names a file; Tandem stores no paths,
+/// so an entry names its project and the stretch itself, and the fields there is no value for are absent rather than
+/// filled in. `kind` and `reason` say how each stretch was counted, the same words the native evidence read uses.
+#[utoipa::path(get, path = "/api/compat/wakatime/v1/users/current/durations", tag = "compat",
+    params(DurationParams), responses((status = 200, body = Object)), security(("wakatime" = [])))]
+pub async fn day_durations(
+    State(state): State<AppState>,
+    key: WakaKey,
+    Query(params): Query<DurationParams>,
+) -> Result<Json<Value>> {
+    let day = match params.date.as_deref() {
+        Some(value) => day_ms(value, "date")?,
+        None => chrono::Utc::now().timestamp_millis().div_euclid(DAY_MS) * DAY_MS,
+    };
+    let range = DayRange {
+        start: day,
+        end: day + DAY_MS,
+    };
+    let names = project_names(&state, key.user).await?;
+    let wanted = matching(&names, params.project.as_deref());
+    let ledger = time::current(&state, key.user, &state.config.policy.id, None).await?;
+    let data: Vec<Value> = time::intervals(&state, key.user, &ledger, None, range.span())
+        .await?
+        .iter()
+        .filter(|interval| wanted.contains(&interval.project_id))
+        .map(|interval| {
+            json!({
+                "time": interval.start, "start": interval.start, "end": interval.end,
+                "project": names.get(&interval.project_id),
+                "seconds": interval.seconds, "total_seconds": interval.seconds,
+                "kind": interval.kind, "reason": interval.reason,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "data": data,
+        "date": range.date(day),
+        // Each stretch is floored to a second on its own, so this can sit a second or two under the day's total.
+        "total_seconds": data
+            .iter()
+            .map(|entry| entry["seconds"].as_i64().unwrap_or_default())
+            .sum::<i64>(),
+    })))
+}
+
+/// Everything counted so far, from the first credited moment to the last. The sum is the native routes' own
+/// `credit` over the published ledger, so a lifetime figure cannot drift from the day figures that add up to it.
+#[utoipa::path(get, path = "/api/compat/wakatime/v1/users/current/all_time_since_today", tag = "compat",
+    responses((status = 200, body = Object)), security(("wakatime" = [])))]
+pub async fn lifetime_total(State(state): State<AppState>, key: WakaKey) -> Result<Json<Value>> {
+    let ledger = time::current(&state, key.user, &state.config.policy.id, None).await?;
+    let bounds: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT min(lower(span)), max(upper(span)) FROM credit_spans
+         WHERE user_id = $1 AND policy_id = $2 AND revision = $3",
+    )
+    .bind(key.user)
+    .bind(&ledger.policy_id)
+    .bind(ledger.revision)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((first, last)) = bounds.and_then(|(first, last)| Some((first?, last?))) else {
+        return Ok(Json(
+            json!({"data": {"total_seconds": 0, "text": spoken(0), "range": null}}),
+        ));
+    };
+    let seconds: i64 = time::credit(&state, key.user, &ledger, None, Span::new(first, last))
+        .await?
+        .values()
+        .sum::<i64>()
+        / 1000;
+    Ok(Json(json!({
+        "data": {
+            "total_seconds": seconds,
+            "text": spoken_lifetime(seconds),
+            "range": {
+                "start_date": time::rfc3339(first)[..10].to_owned(),
+                "end_date": time::rfc3339(last - 1)[..10].to_owned(),
+                "first_timestamp": first / 1000,
+                "last_timestamp": (last - 1) / 1000,
+                "seconds": seconds,
+            },
+        },
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -730,6 +843,17 @@ mod tests {
         assert_eq!(editor(&headers).as_deref(), Some("vscode"));
         assert_eq!(spoken(3_660), "1 hr 1 min");
         assert_eq!(spoken(120), "2 mins");
+    }
+
+    #[test]
+    fn a_lifetime_total_is_spoken_in_days() {
+        assert_eq!(spoken_lifetime(90_060), "1 day 1 hr 1 min");
+        assert_eq!(
+            spoken_lifetime(86_400 * 17 + 5 * 3600 + 60),
+            "17 days 5 hrs 1 min"
+        );
+        assert_eq!(spoken_lifetime(3_660), "1 hr 1 min");
+        assert_eq!(spoken_lifetime(0), "0 mins");
     }
 
     #[test]
