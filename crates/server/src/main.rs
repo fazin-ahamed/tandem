@@ -59,6 +59,13 @@ enum Command {
             default_value = "https://auth.hackclub.com"
         )]
         hackclub_issuer: String,
+        /// Where a new member's Slack display name is looked up, for their handle. Empty turns the lookup off.
+        #[arg(
+            long,
+            env = "TANDEM_SLACK_PROFILES",
+            default_value = "https://cachet.dunkirk.sh"
+        )]
+        slack_profiles: String,
     },
     /// Recompute ledgers and send webhooks in a separate process.
     Worker {
@@ -159,6 +166,7 @@ async fn main() -> anyhow::Result<()> {
             hackclub_client_id,
             hackclub_client_secret,
             hackclub_issuer,
+            slack_profiles,
         } => {
             MIGRATOR.run(&db).await.context("migration failed")?;
             let mut config = Config::new(&origin, Policy::strict())?;
@@ -166,7 +174,9 @@ async fn main() -> anyhow::Result<()> {
                 &hackclub_issuer,
                 hackclub_client_id,
                 hackclub_client_secret,
-            )?;
+            )?
+            .map(|settings| settings.with_profiles(&slack_profiles))
+            .transpose()?;
             if let Some(dir) = &dashboard {
                 anyhow::ensure!(
                     dir.join("200.html").is_file(),

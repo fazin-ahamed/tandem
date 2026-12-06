@@ -3,7 +3,7 @@
 //! no key is ever committed. Needs DATABASE_URL, as the other API tests do.
 
 use axum::body::{Body, to_bytes};
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -75,6 +75,23 @@ struct Mock {
     served: Arc<Mutex<Served>>,
 }
 
+/// Stands in for the Slack profile lookup.
+async fn slack_profile(Path(id): Path<String>) -> Response {
+    let name = match id.as_str() {
+        "U0HEIDI" => "Heidi H. (she/her)",
+        // Not cached yet.
+        "U0SLOW" => {
+            return (
+                StatusCode::ACCEPTED,
+                Json(json!({"displayName": "Unknown"})),
+            )
+                .into_response();
+        }
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    Json(json!({"id": id, "displayName": name, "realName": "Never Used"})).into_response()
+}
+
 async fn discovery(State(mock): State<Mock>) -> Json<Value> {
     Json(json!({
         "issuer": mock.base,
@@ -136,6 +153,7 @@ async fn start_mock() -> Mock {
         .route("/.well-known/openid-configuration", get(discovery))
         .route("/oauth/discovery/keys", get(keys))
         .route("/oauth/token", post(token))
+        .route("/users/{id}", get(slack_profile))
         .with_state(mock.clone());
     tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
     mock
@@ -217,7 +235,11 @@ impl Harness {
     async fn setup(db: PgPool, edit: impl FnOnce(&Mock, &mut Config)) -> Self {
         let mock = start_mock().await;
         let mut config = Config::new(ORIGIN, Policy::strict()).unwrap();
-        config.hackclub = Some(Settings::new(&mock.base, CLIENT_ID.into(), SECRET.into()).unwrap());
+        config.hackclub = Some(
+            Settings::new(&mock.base, CLIENT_ID.into(), SECRET.into())
+                .and_then(|settings| settings.with_profiles(&mock.base))
+                .unwrap(),
+        );
         edit(&mock, &mut config);
         let state = AppState::new(db, config);
         Harness {
@@ -324,7 +346,10 @@ impl Harness {
         assert_eq!(param("response_type"), "code");
         assert_eq!(param("client_id"), CLIENT_ID);
         assert_eq!(param("redirect_uri"), REDIRECT);
-        assert_eq!(param("scope"), "openid verification_status");
+        assert_eq!(
+            param("scope"),
+            "openid profile slack_id verification_status"
+        );
         Attempt {
             state: param("state"),
             nonce: param("nonce"),
@@ -367,6 +392,60 @@ impl Harness {
         let session = cookie_named(&reply.headers, "tandem_session");
         (reply, session)
     }
+}
+
+/// Signs `subject` in with these profile claims and says what their handle is afterwards.
+async fn handle_after(h: &Harness, db: &PgPool, subject: &str, profile: Value) -> String {
+    let attempt = h.attempt("next=/", None).await;
+    let token = id_token(&h.mock, &attempt.nonce, |claims| {
+        claims["sub"] = json!(subject);
+        for (key, value) in profile.as_object().expect("claims") {
+            claims[key] = value.clone();
+        }
+    });
+    let reply = h.complete(&attempt, token, None).await;
+    assert_eq!(location(&reply), "/", "{}", reply.body);
+    sqlx::query_scalar(
+        "SELECT u.handle FROM users u JOIN identities i ON i.user_id = u.id WHERE i.subject = $1",
+    )
+    .bind(subject)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_new_member_is_named_after_slack_then_their_first_name(db: PgPool) {
+    let h = Harness::new(db.clone()).await;
+    let heidi = json!({"slack_id": "U0HEIDI", "nickname": "Heidi"});
+    assert_eq!(handle_after(&h, &db, "a", heidi.clone()).await, "heidi-h");
+    assert_eq!(
+        handle_after(&h, &db, "b", heidi).await,
+        "heidi-h-2",
+        "the first one is taken"
+    );
+    for (subject, slack, expected) in [
+        ("c", "U0SLOW", "orpheus"),
+        ("d", "U0GONE", "orpheus-2"),
+        ("e", "../x", "orpheus-3"),
+    ] {
+        let profile = json!({"slack_id": slack, "nickname": "Orpheus", "name": "Orpheus Dino"});
+        assert_eq!(handle_after(&h, &db, subject, profile).await, expected);
+    }
+    let unspellable = handle_after(&h, &db, "f", json!({"nickname": "Al"})).await;
+    assert!(unspellable.starts_with("builder-"), "{unspellable}");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn only_a_placeholder_handle_is_replaced_at_the_next_sign_in(db: PgPool) {
+    let h = Harness::new(db.clone()).await;
+    let first = handle_after(&h, &db, SUBJECT, json!({})).await;
+    assert!(first.starts_with("builder-"), "{first}");
+    let named = handle_after(&h, &db, SUBJECT, json!({"nickname": "Orpheus"})).await;
+    assert_eq!(named, "orpheus");
+    let kept = handle_after(&h, &db, SUBJECT, json!({"slack_id": "U0HEIDI"})).await;
+    assert_eq!(kept, "orpheus", "a real handle stays");
+    assert_eq!(count(&db, "SELECT count(*) FROM users").await, 1);
 }
 
 async fn count(db: &PgPool, sql: &'static str) -> i64 {

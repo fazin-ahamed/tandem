@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Sign in with Hack Club (OpenID Connect, authorization code flow). Off unless the server has a client ID and secret.
-//! Only the subject, issuer, verification fields and times are stored; the ID token is checked and then dropped.
+//! Only the subject, issuer, verification fields and times are stored; the ID token is checked and then dropped. The
+//! Slack display name (or first name) is used once, to give a new member a handle they recognise.
 //!
 //! The attempt is bound to the browser that started it by a cookie whose digest is stored with the state, so a link
 //! planted by someone else can't sign this browser into their account. Every failure is a redirect carrying a short
@@ -22,12 +23,16 @@ use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
 use tokio::sync::{OnceCell, RwLock};
+use unicode_normalization::UnicodeNormalization;
 use url::Url;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-/// The only scopes asked for. No profile, email, Slack ID, name, address or birthdate is requested or stored.
-const SCOPE: &str = "openid verification_status";
+/// The only scopes asked for: no email, address, phone or birthdate. `profile` and `slack_id` are only read to pick a
+/// handle; the Hack Club app has to have all four ticked.
+const SCOPE: &str = "openid profile slack_id verification_status";
+/// The longest handle taken from a name, leaving room for a suffix under the 32-character limit.
+const NAME_LENGTH: usize = 27;
 const BINDING: &str = "tandem_hackclub";
 const BINDING_PATH: &str = "/api/v1/auth/hackclub";
 const LOGIN: &str = "/login";
@@ -46,6 +51,8 @@ pub struct Settings {
     pub issuer: String,
     pub client_id: String,
     client_secret: String,
+    /// Where Slack display names are looked up by Slack ID: a Cachet server. None skips the lookup.
+    pub profiles: Option<String>,
 }
 
 impl fmt::Debug for Settings {
@@ -104,7 +111,22 @@ impl Settings {
             issuer: url.as_str().trim_end_matches('/').to_owned(),
             client_id,
             client_secret,
+            profiles: None,
         })
+    }
+
+    /// Looks Slack display names up on this Cachet server. An empty string leaves the lookup off.
+    pub fn with_profiles(mut self, url: &str) -> anyhow::Result<Settings> {
+        let url = url.trim_end_matches('/');
+        if url.is_empty() {
+            return Ok(self);
+        }
+        anyhow::ensure!(
+            Url::parse(url).is_ok_and(|u| allowed(&u)),
+            "TANDEM_SLACK_PROFILES must be an https URL such as https://cachet.dunkirk.sh, or empty"
+        );
+        self.profiles = Some(url.to_owned());
+        Ok(self)
     }
 }
 
@@ -135,6 +157,9 @@ pub struct Claims {
     pub nonce: Option<String>,
     pub verification_status: Option<String>,
     pub ysws_eligible: Option<bool>,
+    /// The member's first name, in Hack Club's words.
+    nickname: Option<String>,
+    slack_id: Option<String>,
 }
 
 impl Provider {
@@ -180,7 +205,7 @@ impl Provider {
 
     /// Sends a request and reads a JSON body of at most `MAX_BODY` bytes. Redirects are never followed.
     async fn fetch<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Outcome<T> {
-        let mut response = request.send().await.map_err(|error| {
+        let response = request.send().await.map_err(|error| {
             tracing::warn!(%error, "Hack Club didn't answer");
             "provider"
         })?;
@@ -188,14 +213,45 @@ impl Provider {
             tracing::warn!(status = %response.status(), "Hack Club refused a request");
             return Err("provider");
         }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| "provider")? {
-            if body.len() + chunk.len() > MAX_BODY {
-                return Err("provider");
-            }
-            body.extend_from_slice(&chunk);
-        }
+        let body = read(response).await?;
         serde_json::from_slice(&body).map_err(|_| "provider")
+    }
+
+    /// The Slack display name for a Slack ID. None when there's no lookup server or it has nothing: a sign-in never
+    /// fails or waits long for a name.
+    async fn slack_name(&self, id: &str) -> Option<String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Profile {
+            display_name: String,
+        }
+        let base = self.settings.profiles.as_deref()?;
+        // The ID goes into a path.
+        if !(2..=20).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        for attempt in 0..2 {
+            let response = self
+                .http
+                .get(format!("{base}/users/{id}"))
+                .timeout(Duration::from_secs(3))
+                .send()
+                .await
+                .ok()?;
+            match response.status() {
+                StatusCode::OK => {
+                    let body = read(response).await.ok()?;
+                    let profile: Profile = serde_json::from_slice(&body).ok()?;
+                    return Some(profile.display_name).filter(|name| name != "Unknown");
+                }
+                // Not cached yet: the server fetches it from Slack in the background.
+                StatusCode::ACCEPTED if attempt == 0 => {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                }
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// Trades the one-time code for an ID token. The access and refresh tokens aren't wanted and are dropped.
@@ -281,6 +337,77 @@ impl Provider {
         *self.keys.write().await = fresh;
         found.ok_or("identity")
     }
+}
+
+async fn read(mut response: reqwest::Response) -> Outcome<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "provider")? {
+        if body.len() + chunk.len() > MAX_BODY {
+            return Err("provider");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// A handle made from a name, such as "Zoë Q. (she/her)" to zoe-q. None when too little of it can be spelled in a handle.
+fn handle_from(name: &str) -> Option<String> {
+    // Slack names often carry pronouns or a status after a bracket or a bar.
+    let name = name.split(['(', '[', '|']).next().unwrap_or_default();
+    let mut handle = String::new();
+    // Decomposed, so an accented letter keeps its letter and only the accent is dropped.
+    for c in name.nfkd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)) {
+        if c.is_ascii_alphanumeric() {
+            handle.push(c.to_ascii_lowercase());
+        } else if !handle.is_empty() && !handle.ends_with('-') {
+            handle.push('-');
+        }
+    }
+    handle.truncate(NAME_LENGTH);
+    let handle = handle.trim_end_matches('-');
+    accounts::valid_handle(handle).then(|| handle.to_owned())
+}
+
+/// A handle nobody chose, like builder-1a2b3c4d.
+fn placeholder(handle: &str) -> bool {
+    handle.strip_prefix("builder-").is_some_and(|rest| {
+        rest.len() == 8 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// The handle to give whoever is signing in, when they're new or still have a placeholder. Looked up before the
+/// sign-in's transaction, so nothing is locked while another server answers.
+async fn wanted_handle(
+    state: &AppState,
+    provider: &Provider,
+    claims: &Claims,
+) -> Outcome<Option<String>> {
+    let current: Option<String> = sqlx::query_scalar(
+        "SELECT u.handle FROM identities i JOIN users u ON u.id = i.user_id WHERE i.issuer = $1 AND i.subject = $2",
+    )
+    .bind(provider.settings.issuer.as_str())
+    .bind(&claims.sub)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db)?;
+    if current.is_some_and(|handle| !placeholder(&handle)) {
+        return Ok(None);
+    }
+    let slack = match claims.slack_id.as_deref() {
+        Some(id) => provider.slack_name(id).await,
+        None => None,
+    };
+    Ok(slack
+        .as_deref()
+        .and_then(handle_from)
+        .or_else(|| claims.nickname.as_deref().and_then(handle_from)))
+}
+
+/// The name itself, then numbered, then with a random ending, for when others got there first.
+fn choices(base: &str) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(base.to_owned())
+        .chain((2..=5).map(move |n| format!("{base}-{n}")))
+        .chain((0..3).map(move |_| format!("{base}-{:04x}", rand::random::<u16>())))
 }
 
 fn endpoint(text: &str) -> Outcome<Url> {
@@ -593,7 +720,12 @@ async fn complete(
     if claims.nonce.as_deref().map(auth::digest) != Some(flow.nonce.clone()) {
         return Err("identity");
     }
-    land(state, provider, flow, &claims).await
+    // Only a plain sign-in names anyone: connecting or confirming leaves the member's handle alone.
+    let handle = match flow.user {
+        None => wanted_handle(state, provider, &claims).await?,
+        Some(_) => None,
+    };
+    land(state, provider, flow, &claims, handle.as_deref()).await
 }
 
 /// Signs the member in, or connects the account, in one transaction. The subject is locked while it's handled, so two
@@ -603,6 +735,7 @@ async fn land(
     provider: &Provider,
     flow: &Flow,
     claims: &Claims,
+    handle: Option<&str>,
 ) -> Outcome<Landing> {
     let mut tx = state.db.begin().await.map_err(db)?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
@@ -670,8 +803,13 @@ async fn land(
             .await
             .map_err(db)?;
             let user = match existing {
-                Some(user) => user,
-                None => new_member(&mut tx).await?,
+                Some(user) => {
+                    if let Some(base) = handle {
+                        rename(&mut tx, user, base).await.map_err(db)?;
+                    }
+                    user
+                }
+                None => new_member(&mut tx, handle).await?,
             };
             if !record(&mut tx, issuer, claims, status, user)
                 .await
@@ -716,11 +854,11 @@ async fn record(
     Ok(owner.is_some())
 }
 
-/// A member for a first sign-in. The handle is random, like builder-1a2b3c4d, and never comes from the name.
-async fn new_member(tx: &mut Transaction<'_, Postgres>) -> Outcome<Uuid> {
+/// A member for a first sign-in, named after `base` when there is one, and otherwise like builder-1a2b3c4d.
+async fn new_member(tx: &mut Transaction<'_, Postgres>, base: Option<&str>) -> Outcome<Uuid> {
     let id = Uuid::new_v4();
-    for _ in 0..8 {
-        let handle = format!("builder-{:08x}", rand::random::<u32>());
+    let random = std::iter::repeat_with(|| format!("builder-{:08x}", rand::random::<u32>()));
+    for handle in base.into_iter().flat_map(choices).chain(random.take(8)) {
         let created: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO users (id, handle) VALUES ($1, $2) ON CONFLICT (handle) DO NOTHING RETURNING id",
         )
@@ -734,6 +872,24 @@ async fn new_member(tx: &mut Transaction<'_, Postgres>) -> Outcome<Uuid> {
         }
     }
     Err("unavailable")
+}
+
+/// Swaps a placeholder handle for the first free choice. A handle the member chose is never touched.
+async fn rename(tx: &mut Transaction<'_, Postgres>, user: Uuid, base: &str) -> sqlx::Result<()> {
+    for handle in choices(base) {
+        let done = sqlx::query(
+            "UPDATE users SET handle = $2 WHERE id = $1 AND handle ~ '^builder-[0-9a-f]{8}$'
+             AND NOT EXISTS (SELECT 1 FROM users WHERE handle = $2)",
+        )
+        .bind(user)
+        .bind(handle)
+        .execute(&mut **tx)
+        .await?;
+        if done.rows_affected() > 0 {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// The Hack Club account linked to a member, for the member's own settings.
@@ -810,6 +966,34 @@ mod tests {
             assert_eq!(safe_next(Some(bad), origin), None, "{bad:?}");
         }
         assert_eq!(safe_next(None, origin).as_deref(), Some("/"));
+    }
+
+    #[test]
+    fn handles_come_from_names() {
+        for (name, handle) in [
+            ("Heidi", "heidi"),
+            ("zrl", "zrl"),
+            ("Zoë Q. (she/her)", "zoe-q"),
+            ("  Orpheus the Dino | shipping ", "orpheus-the-dino"),
+            (
+                "abcdefghijklmnopqrstuvwxyz-0123456789",
+                "abcdefghijklmnopqrstuvwxyz",
+            ),
+        ] {
+            assert_eq!(handle_from(name).as_deref(), Some(handle), "{name}");
+        }
+        for nothing in [
+            "",
+            "Al",
+            "\u{1f996}\u{1f996}\u{1f996}",
+            "(he/him)",
+            "\u{645}\u{62d}",
+        ] {
+            assert_eq!(handle_from(nothing), None, "{nothing:?}");
+        }
+        assert!(choices("abcdefghijklmnopqrstuvwxyzz").all(|h| accounts::valid_handle(&h)));
+        assert!(placeholder("builder-0a1b2c3d"));
+        assert!(!placeholder("builder-one") && !placeholder("heidi"));
     }
 
     #[test]
