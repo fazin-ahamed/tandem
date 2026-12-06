@@ -148,16 +148,22 @@ The same arithmetic, printed by `plan` at 0.01 scale for the three variants this
 
 | | 1x | 2x | 4x |
 |---|---:|---:|---:|
-| members provisioned | 155 | 155 | 153 |
+| members the plan provisions | 155 | 155 | 155 |
+| members that actually signed in and paired | 155 | 155 | 153 |
 | devices | 155 | 155 | 153 |
 | tracked hours the model assigns them | 1,097.6 | 1,097.6 | 1,097.6 |
 | events the model generates | 592,685 | 1,053,673 | 1,975,644 |
-| uploads at 200 events a batch | 395,130 | 395,130 | 395,130 |
-| reference hours per measured hour | 99.5 | 99.5 | 99.5 |
+| uploads the recorder's 10 s cadence implies | 395,130 | 395,130 | 395,130 |
+| reference members per measured member | 99.9 | 99.9 | 99.9 |
 
 The hours are the same in every variant because the variants multiply events per tracked hour, not tracked hours; the
-per-hour rate is 540, 960 and 1,800. The 4x run provisions 153 members rather than 155 because the seeded spread of
-the population rounds differently at that rate, and its report says so.
+per-hour rate is 540, 960 and 1,800. Every member stands in for 99.9 reference members (15,488/155), and the plan's
+1,097.6 hours are 1/100th of the reference month's 109,759.
+
+The 4x run paired **153 of the 155** members it planned: two never finished sign-in or pairing, and the run says so
+itself in `not_measured`. Their share of the model's hours was therefore never sent, which is part of why 4x
+accepted 97.9% of its planned volume against 1x and 2x at 98.7 and 98.8%. The reason those two members failed is
+not in the artifact: the driver records the shortfall, not the response that caused it.
 
 ## Measured results
 
@@ -332,17 +338,80 @@ about it: it refused them. 500 uploads a second as an aggregate across 15,488 me
 500 uploads a second from one credential, and the limiter answers only the second. The honest line in the report is
 that the rate is modelled, not measured, and this page cannot claim 18.3's sustained-rate target was met.
 
+## How far this model is the reference month
+
+The model is a claim about what a month of Tandem traffic weighs, so it is worth stating which parts of the claim
+come from the recorder's own code and which are guesses.
+
+**From the recorder or the server, not invented:** one heartbeat per 30 s of work (120 an hour, which reproduces
+section 18.1's 13,171,080 exactly); one focus sample per 20 s (180 an hour, `FOCUS_EVERY_MS`,
+`crates/daemon/src/observe.rs:47`); uploads no more often than every 10 s (`crates/daemon/src/local.rs:30`), so 360
+requests per tracked hour at most; batches capped at 200 events and 512 KiB (`crates/daemon/src/upload.rs:21`, and
+`crates/server/src/limits.rs` refuses larger); events older than 30 days refused (`crates/server/src/ingest.rs:22`),
+which sets the replay length; the hourly, daily, weekly and monthly envelope limits
+(`crates/server/src/limits.rs:36-54`); and the reference month's 15,488 members and 109,759 tracked hours, from
+section 18.1.
+
+**Assumed, with the assumption written in the rate table:** everything else. The other 240 events per tracked hour
+(the 12 prompts, 6 agent runs with their liveness and tool events, waits, interventions, artifact changes, terminal
+runs, test and build results, previews, research reads, commits, presence changes and source refreshes) are
+inferences about how agent-heavy work looks, not measurements of any recorder. Their only evidence is that they are
+the same order as the spec's own "4 events per minute" for the recorder's non-heartbeat signals.
+
+That is where the model and section 18.1 part company: **the spec's arithmetic implies 360 events per tracked hour
+(13,171,080 + 26,342,160 = 39,513,240 records), and this model generates 540 at 1x**, 1.5 times the spec's record
+count. The gap is the focus sample, which the recorder really emits and section 18.1 does not count. A reader who
+prefers the spec's total should multiply every storage and CPU figure below by 2/3; a reader who thinks an
+agent-heavy month carries more than 240 non-heartbeat events an hour should multiply it up. The run measures cost
+per event, so the choice of total only scales the answer.
+
+**What a run can check against its own plan.**
+
+| | planned | 1x delivered | 2x delivered | 4x delivered |
+|---|---:|---:|---:|---:|
+| members paired | 155 | 155 | 155 | 153 |
+| tracked hours accepted | 1,097.6 | 1,083.7 (98.7%) | 1,084.6 (98.8%) | 1,074.8 (97.9%) |
+| events accepted | 592,685 / 1,053,673 / 1,975,644 | 585,211 (98.7%) | 1,041,179 (98.8%) | 1,934,705 (97.9%) |
+| replay days sent | 29 of 30 | 29 | 29 | 29 |
+| ingest requests, replay and live phases | 395,130 at the 10 s cadence | 5,197 | 7,418 | 11,713 |
+| events per ingest request | about 1.5 at that cadence | 118.3 | 147.8 | 170.8 |
+
+The last two rows are the model's biggest known divergence from real traffic, and it is deliberate: a 30-day replay
+has to arrive in minutes, so it fills batches to near the 200-event cap instead of uploading a trickle every 10 s.
+A run therefore makes 1.3-3.0% of the requests a real month of the same volume would make. What that costs the
+reader: per-event figures (bytes an event occupies, CPU an event costs, ledger work an event triggers) are measured
+soundly, and per-request figures are not, at volume. The live phases do hold the cadence (1x steady: 15 requests
+carrying 13 events over 95 s against a 0.19/s target), and the ceiling phase tests the request path on its own, at
+1,925 to 23,851 attempts in 10-13 s from one credential.
+
+**Where the model is certainly wrong, and in which direction.**
+
+- 155 members stand in for 15,488, so anything that grows with *population* rather than volume is under-measured:
+  SSE connections (3 k a month, 8 here), connection-pool pressure (24 backends seen against a 100-connection
+  default), and the per-member advisory-lock contention in reconciliation, where 155 members cycling a lock is a
+  fraction of what 15,488 do.
+- The seeded day spread has no weekday, no timezone clustering and no standup-evening peak: the model's "peak" is
+  the 20x and 33x factors applied uniformly, not a shape taken from real usage. Real peaks are narrower and
+  therefore harsher per second than these runs.
+- Every device is real HTTP to a server on the same host over loopback, so there is no network latency, no TLS
+  termination cost, and no proxy in the numbers. Real p95s will be higher by the network's own contribution.
+- Events are synthetic and uniform in size, so they exercise the ledger's arithmetic without exercising the awkward
+  cases (a member with 40 projects, a 90-day history at the retention edge, an import of another tool's data).
+- Nothing here observed a real user's idle pattern: heartbeats stop when work stops, which the model does, but real
+  sessions start and end at wall-clock times the model only approximates.
+
 ## How the month was extrapolated
 
 Every reference figure in a report is the measured one multiplied by one number: `to_reference`, the reference
 month's tracked hours divided by the hours the run actually loaded. A report gets its loaded hours from the events
-the server accepted, not from the plan: the 1x run below accepted 585,211 events, which at the model's 540 events per
-tracked hour is 1,084 hours, against the 1,097.6 hours the plan spread over its members. So the factor the report
-prints is 101 (`hours measured per reference hour: 1 in 101`), not the 99.5 that `plan` arithmetic gives at 0.01
-scale, and it is the figure every extrapolated total uses. The gap is the replay's own delivery, not a server loss:
-the 1x backfill sent 583,856 events and the server accepted 583,856 of them, with zero duplicates, conflicts and
-rejections, against the 592,685 the model generated. The 1.5% that was never sent is the model rounding a member's
-hours down as it splits them into days and event types.
+the server accepted, not from the plan: the 1x run accepted 585,211 events, which at the model's 540 events per
+tracked hour is 1,083.7 hours, against the 1,097.6 hours the plan spread over its members. So the factor a report
+prints is 101.3, 101.2 and 102.1 for 1x, 2x and 4x (`derived.to_reference`), where the plan's own arithmetic says
+100.0 (109,759 reference hours over 1,097.6 planned) and 99.9 members standing in per measured member. The difference
+is what the run actually delivered, and it is small because the plan is nearly what happens: the replay covers 29 of
+the month's 30 days (583,856 of 592,685 events at 1x) and the live phases cannot cover the 30th day in 180 s of wall
+clock, which is most of the 1.3% shortfall. What the server refused is separate and counted by name in the phase
+tables: conflicts and out-of-window rejections in the peak phases, and 429s in the ceiling phase.
 `report.derived.usage_factors` prints that factor per usage input, `report.derived.basis` says
 `extrapolated`, and `report.derived.extrapolated` lists each figure that was multiplied, so a reader can tell a
 measured number from a scaled one without reading this page. `plan` runs the same arithmetic without starting
@@ -554,7 +623,62 @@ A rate of 0.0 in that file is a claim about the provider, not an unknown, and ea
 who made it. A field that cannot be cited stays commented out instead, which is why `Cost.missing` exists and why
 `within_cap` is `None` until a total is real.
 
-TO FILL: the priced month, per variant.
+**How the pricing was run.** None of the three runs above passed `--prices`, on purpose: a load run measures the
+system, not the vendor. Each artifact's `cost` block therefore holds `total: null` and lists all seven rates under
+`missing`. The figures below come from pricing the saved artifacts afterwards, which is the same code path:
+
+```sh
+./target/release/tandem-loadtest cost --from /tmp/lt-ref/1x/run-1x-<timestamp>-lt_1x_01000.json \
+  --prices crates/loadtest/prices.example.toml
+```
+
+Usage, each extrapolated to a reference month the way the table above says:
+
+| Usage input | 1x | 2x | 4x |
+|---|---:|---:|---:|
+| vCPU-months of compute | 0.0025 | 0.0051 | 0.0094 |
+| GiB-months of RAM (measured peak, unscaled) | 0.585 | 1.008 | 1.938 |
+| GiB of database at the month's end | 68.1 | 119.9 | 196.1 |
+| millions of statements | 34.3 | 89.0 | 189.1 |
+| GiB-months of backups (one dump a day) | 215.6 | 389.3 | 724.5 |
+| GiB of egress | 1.98 | 3.70 | 6.50 |
+| monitoring units | 0 (not metered) | 0 | 0 |
+
+The month those usages price:
+
+| Component | 1x | 2x | 4x | From |
+|---|---:|---:|---:|---|
+| compute | $0.023 | $0.046 | $0.086 | vCPU-months x $9.18; RAM adds nothing at this ratio |
+| database | $0.00 | $0.00 | $0.00 | rates are 0 for this shape, but see the two caveats below |
+| objects (backups) | $1.596 | $2.881 | $5.361 | GiB-months x $0.0074 |
+| egress | $0.00 | $0.00 | $0.00 | 2-6.5 GiB against a 19,073 GiB allowance |
+| monitoring | $0.00 | $0.00 | $0.00 | nothing was metered, so nothing is priced |
+| **total** | **$1.62** | **$2.93** | **$5.45** | `within_cap: true`, `unverified: "no invoice"` |
+
+**What those totals are not.** They are the marginal cost of the work at list prices, and every one of them is
+smaller than the price of the box the work sits on, because nobody pays for fractions of a vCPU. On the same cited
+pages, the cheapest shape that could hold Tandem at all is a CPX22 (16.99 EUR = $18.35 a month) plus an Object
+Storage bucket (6.49 EUR = $7.01 a month, 1 TB included, which holds the backups of all three variants), so
+**$25.36 a month** is what the cited list prices add up to for a 1x-shaped month, and $39.94 if the month needs a
+CPX32 (30.49 EUR = $32.93) instead. That is the number a plan-based estimate lands on; it is still a list price, not
+an invoice.
+
+**Two caveats that make the 2x and 4x database lines optimistic as printed.** The `$0.00` database rate is true only
+while the month's database fits the plan's included NVMe, which is 80 GiB on CPX22 and 160 GiB on CPX32. 1x's
+extrapolated 68.1 GiB fits with 15% spare. 2x's 119.9 GiB does not fit a CPX22 and needs the CPX32 step ($32.93 a
+month, cited above). 4x's 196.1 GiB fits no cited plan, and Hetzner publishes no per-GiB rate for local disk beyond
+a plan, so 4x's database storage is **unpriced, not free**: adding a volume price to `prices.example.toml` requires
+a source line, and none of the pages read on 2026-12-06 gives one that fits. The same applies to the growth of that
+number: 4x's 196.1 GiB is already close to the 90-day retention window's own estimate in section 18.1 (60-180 GB),
+which means the spec's storage envelope is about as tight as this model's 4x case, and the model is 1.5x the spec's
+event count.
+
+**No claim about the cap.** The output says `within_cap: true` for the marginal arithmetic against the 500 USD cap in
+`Tandem_PRD_TRD.md:104` and `:121`, and it says `unverified: "no invoice"` on every variant. The second field is the
+one that matters here: this page does not claim the cap is met, or that section 18.2's 400 USD budget or Addendum
+11's 475 USD envelope is met. `cost --invoices invoices.toml` is the only thing that clears `unverified`, and it
+needs real invoice numbers from a real deployment, which nobody has yet. A reader who wants the cap closed needs an
+invoice, a 30-day trial on a named plan, and a reference-scale run, in that order.
 
 Two limits of this section are structural, not incidental. First, the model prices the work a month does, not the
 machine it sits on: the compute line is CPU seconds, so a quiet month prices near zero even though a hosted
