@@ -6,11 +6,24 @@
 //! argument to a function that ends here. It is never a stored value, so there is nothing to redact.
 
 use crate::report;
-use crate::store::Store;
+use crate::store::{Draft, Store};
 use anyhow::Result;
+use serde_json::json;
+use std::cell::{RefCell, UnsafeCell};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+use tandem_events::Actor;
+use tandem_features::{
+    ClockQuality, ComponentRef, DiffContext, EvidenceOrigin, FeatureRecord, Opaque, PromptContext,
+    RecordContext, SimilarityBucket, Slug, SourceGroup, TaskLink, TaskLinkBasis,
+    extract_diff_features, extract_prompt_features, source_group_of,
+};
 use tandem_features::{
     DIFF_EXTRACTOR_ID, PROMPT_EXTRACTOR_ID, diff_rules_digest, prompt_rules_digest,
 };
+use uuid::Uuid;
 
 /// The journal key that holds the switch. Absence means off, as every other setting here does.
 pub const SWITCH: &str = "features";
@@ -156,4 +169,330 @@ pub fn describe(store: &Store, now: i64) -> Result<String> {
     } else {
         "  features     off: prompt and patch text is hashed, never read for features".to_owned()
     })
+}
+
+/// A reported fault is repeated at most this often, so a broken extractor is not a new event per hook.
+const NOTE_MS: &str = "features_note_ms";
+const NOTE_GAP: i64 = 10 * 60 * 1000;
+
+/// Which harnesses hand over prompt or patch text, and so are the only ones this reads. A plugin that reports a
+/// prompt in its own field is not one of them: the disclosure was written for these three tools.
+fn extracts(source: &str) -> bool {
+    matches!(source, "claude" | "codex" | "cursor")
+}
+
+/// Whether to bother reading at all: the switch, and a harness that carries text. Checked before any patch is
+/// assembled, so a journal with the switch off copies nothing and builds nothing.
+pub(crate) fn wants(store: &Store, source: &str) -> bool {
+    on(store) && extracts(source)
+}
+
+/// How long a hook waits for one record. The hook's own bound is 50 ms, and a harness never waits for us.
+const BUDGET: Duration = Duration::from_millis(25);
+/// A text past either limit is a paste of a whole tree or a vendored diff. It is not read at all.
+const MAX_TEXT_BYTES: usize = 256 * 1024;
+const MAX_TEXT_LINES: usize = 20_000;
+
+/// Names whose contents are keys rather than code, and names that hold no source text. Both stop a record: a
+/// private key is never worth reading, and a PNG has no structure to describe. `.env` and the build trees are
+/// already covered by `projects::excluded`.
+const SECRET_NAMES: [&str; 9] = [
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    ".htpasswd",
+];
+/// A name with one of these in it holds a secret. A lexer's `token.rs` is lost with them, which is the right way
+/// to be wrong: a skipped file costs a record, a read one costs privacy.
+const SECRET_WORDS: [&str; 6] = [
+    "secret",
+    "token",
+    "password",
+    "credential",
+    "apikey",
+    "api_key",
+];
+const SECRET_ENDS: [&str; 7] = [".pem", ".key", ".p12", ".pfx", ".crt", ".asc", ".kdbx"];
+const NOT_TEXT: [&str; 14] = [
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".xz", ".tar",
+    ".woff", ".woff2", ".so",
+];
+
+/// The ids a hook already holds for this piece of work. Not one of them comes out of the text it carries.
+pub(crate) struct Links<'a> {
+    source: &'a str,
+    actor: Actor,
+    task: &'a str,
+    run: Option<&'a str>,
+    project: &'a str,
+    /// The project's name, which the rules match words against here and never send anywhere.
+    name: String,
+    at: i64,
+}
+
+impl<'a> Links<'a> {
+    /// The links for one report, from the ids a hook resolved. `None` is a project this journal does not know or
+    /// has been told to leave alone, and both stop extraction as surely as the switch does.
+    pub(crate) fn new(
+        store: &Store,
+        source: &'a str,
+        task: &'a str,
+        project: &'a str,
+        run: Option<&'a str>,
+        actor: Actor,
+        at: i64,
+    ) -> Option<Self> {
+        let known = store
+            .projects()
+            .ok()?
+            .into_iter()
+            .find(|listed| listed.id == project)?;
+        if store.is_ignored(&known.root).unwrap_or(true) {
+            return None;
+        }
+        Some(Links {
+            source,
+            actor,
+            task,
+            run,
+            project,
+            name: known.name,
+            at,
+        })
+    }
+}
+
+impl Links<'_> {
+    /// Everything a record needs that is not the text: which event it describes, which project owns it, where the
+    /// report came from and how good that clock was.
+    fn identity(&self) -> RecordContext {
+        let mut ctx = RecordContext::new(Uuid::new_v4(), Uuid::nil(), self.at);
+        ctx.source_group = Slug::new(self.source)
+            .as_ref()
+            .map_or(SourceGroup::Other, source_group_of);
+        ctx.origin = EvidenceOrigin::NativeHook;
+        // The device's own wall clock, uncorrected. Saying so is part of the record being honest.
+        ctx.clock = ClockQuality::Local;
+        ctx.task_link = Opaque::new(self.task).map(|id| TaskLink {
+            id,
+            basis: TaskLinkBasis::Native,
+        });
+        ctx
+    }
+}
+
+/// A fault, told the way a missing screen lock is: a `source.health` note with a closed code, at most once per
+/// gap, and never a word of the input that caused it.
+fn note(store: &Store, code: &str, at: i64) {
+    let last: Option<i64> = store
+        .meta(NOTE_MS)
+        .ok()
+        .flatten()
+        .and_then(|raw| raw.parse().ok());
+    if last.is_some_and(|then| at - then < NOTE_GAP) {
+        return;
+    }
+    let mut draft = Draft::new("recourse", "source.health", Actor::Unknown, at);
+    draft.payload = json!({ "capabilities": [], "code": code, "gap_ms": 0u64 });
+    if store.append(draft).is_ok() {
+        let _ = store.set_meta(NOTE_MS, Some(&at.to_string()));
+    }
+}
+
+/// How long a hook may wait. Read once per process, and settable by a test that has to prove the wait is a bound
+/// rather than a hope on a loaded machine.
+fn budget() -> Duration {
+    static ONCE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| {
+        std::env::var("TANDEM_FEATURES_BUDGET_MS")
+            .ok()
+            .and_then(|raw| raw.parse::<u64>().ok())
+            .map_or(BUDGET, Duration::from_millis)
+    })
+}
+
+/// A worker that outlasted its hook, kept until the next hook in this process joins it. The slot it writes is
+/// freed only after that join, so a late record lands in memory that is still there.
+struct Waiting {
+    slot: Box<UnsafeCell<Option<FeatureRecord>>>,
+    handle: JoinHandle<()>,
+}
+
+thread_local! {
+    static PENDING: RefCell<Option<Waiting>> = const { RefCell::new(None) };
+}
+
+/// Runs one extraction where it cannot hold a hook up. `work` owns the text, so the text is alive only inside it,
+/// and `None` says the record was not written. A hook never waits twice for one slow worker: the last is joined
+/// before the next starts, so the thread ends as a thread rather than as a leak.
+fn guarded<F>(store: &Store, at: i64, work: F) -> Option<FeatureRecord>
+where
+    F: FnOnce() -> FeatureRecord + Send + 'static,
+{
+    if let Some(Waiting { slot, handle }) = PENDING.with(|pending| pending.borrow_mut().take()) {
+        // A worker that panicked leaves its slot empty, which is the only safe thing it can do.
+        let _ = handle.join();
+        drop(slot);
+    }
+    let slot = Box::new(UnsafeCell::new(None));
+    let target = slot.get() as usize;
+    let (done, waiting) = mpsc::channel();
+    let Ok(handle) = std::thread::Builder::new().spawn(move || {
+        let record = work();
+        // Safety: this is the only write, and the hook that reads it waits for this thread to end, either now or
+        // in the join above. Nothing else holds or frees `target`.
+        unsafe { *(target as *mut Option<FeatureRecord>) = Some(record) };
+        let _ = done.send(());
+    }) else {
+        return None;
+    };
+    if waiting.recv_timeout(budget()).is_ok() {
+        // Safety: the worker has finished, so this is the last touch of the slot and nothing writes it again.
+        return unsafe { (*slot.get()).take() };
+    }
+    // Still running, or dead before it answered. Either way the hook carries on with nothing to write.
+    PENDING.with(|pending| {
+        *pending.borrow_mut() = Some(Waiting { slot, handle });
+    });
+    note(store, "features-late", at);
+    None
+}
+
+/// Stores one record. It names the event it describes, so the envelope is written with that id rather than a new
+/// one, which is what the shared check requires of the pair.
+fn write(store: &Store, links: &Links, found: Option<FeatureRecord>) {
+    let Some(record) = found else { return };
+    if record.validate().is_err() {
+        note(store, "features-refused", links.at);
+        return;
+    }
+    let mut draft = Draft::new(links.source, "feature.record", links.actor, links.at);
+    draft.project = Some(links.project);
+    draft.task = Some(links.task);
+    draft.run = links.run;
+    draft.payload = json!(record);
+    if store
+        .append_as(draft, record.event_id, Uuid::nil())
+        .is_err()
+    {
+        note(store, "features-refused", links.at);
+    }
+}
+
+/// Whether a path holds something the extractor must not read.
+fn unreadable(file: &str) -> bool {
+    let path = PathBuf::from(file.replace('\\', "/"));
+    if crate::projects::excluded(&path) {
+        return true;
+    }
+    let name = |part: &std::ffi::OsStr| part.to_string_lossy().to_lowercase();
+    let hidden = |text: &str| {
+        SECRET_NAMES.contains(&text) || SECRET_WORDS.iter().any(|word| text.contains(word))
+    };
+    if path
+        .components()
+        .any(|part| hidden(&name(part.as_os_str())))
+    {
+        return true;
+    }
+    let leaf = name(path.file_name().unwrap_or_default());
+    SECRET_ENDS.iter().any(|end| leaf.ends_with(end))
+        || NOT_TEXT.iter().any(|end| leaf.ends_with(end))
+        // A NUL or another control byte is a machine's output. No patch someone wrote holds one.
+        || file
+            .bytes()
+            .any(|byte| byte < 14 && byte != b'\t' && byte != b'\n' && byte != b'\r')
+}
+
+/// A text within the caps, copied so the worker owns it and it dies with the record.
+fn readable(text: &str) -> Option<String> {
+    (text.len() <= MAX_TEXT_BYTES && text.lines().count() <= MAX_TEXT_LINES)
+        .then(|| text.to_owned())
+}
+
+fn slug(name: &str) -> Slug {
+    Slug::new(name).unwrap_or_else(|| Slug::new("local").expect("a short name is a slug"))
+}
+
+/// Whether this very prompt was already sent in this task: the one comparison the journal can make without
+/// keeping the text. `None` means it was never compared, which a record reads as unknown rather than as new.
+fn repeat(store: &Store, task: &str, text: &str) -> Option<SimilarityBucket> {
+    let times: i64 = store
+        .db
+        .query_row(
+            "SELECT times FROM prompts WHERE task = ?1 AND digest = ?2",
+            rusqlite::params![task, store.hash("prompt", text.trim())],
+            |r| r.get(0),
+        )
+        .ok()?;
+    Some(match times {
+        0 | 1 => SimilarityBucket::Distinct,
+        _ => SimilarityBucket::Repeat,
+    })
+}
+
+/// One prompt, read in the process that received it. The record is the only thing that outlives the call.
+pub(crate) fn prompt(store: &Store, text: &str, links: &Links) {
+    if !on(store) {
+        return;
+    }
+    let Some(words) = readable(text) else {
+        note(store, "features-too-large", links.at);
+        return;
+    };
+    let mut identity = links.identity();
+    identity.capabilities = vec![slug("prompt-lexicon"), slug("local-repeats")];
+    let named = links.name.trim();
+    let ctx = PromptContext {
+        identity,
+        similarity: repeat(store, links.task, &words),
+        // The project's own folder name is the one component this journal tracks. Matching is local, and only
+        // the closed label `referenced` survives it.
+        name_known_components: !named.is_empty(),
+        components: Opaque::new(links.project)
+            .map(|id| {
+                vec![ComponentRef {
+                    alias: named.to_owned(),
+                    id,
+                }]
+            })
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    let found = guarded(store, links.at, move || {
+        extract_prompt_features(&words, &ctx)
+    });
+    write(store, links, found);
+}
+
+/// One patch, read in the process that received it. Structure leaves: which kinds of file moved, in what size
+/// buckets, and whether lines came back again.
+pub(crate) fn diff(store: &Store, patch: &str, file: &str, links: &Links) {
+    if !on(store) {
+        return;
+    }
+    if unreadable(file) {
+        note(store, "features-skipped", links.at);
+        return;
+    }
+    let Some(body) = readable(patch) else {
+        note(store, "features-too-large", links.at);
+        return;
+    };
+    let mut identity = links.identity();
+    identity.capabilities = vec![slug("diff-structure")];
+    let ctx = DiffContext {
+        identity,
+        attached_to_run: links.run.is_some(),
+        // The change event was written by the same call, one step before this one.
+        artifact_recorded: true,
+        ..Default::default()
+    };
+    let found = guarded(store, links.at, move || extract_diff_features(&body, &ctx));
+    write(store, links, found);
 }
