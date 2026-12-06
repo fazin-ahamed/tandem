@@ -14,11 +14,12 @@
   const missing = $derived(profile.error instanceof ApiError && profile.error.status === 404);
 </script>
 
-<svelte:head><title>{handle} · Tandem</title></svelte:head>
+<svelte:head><title>{profile.data?.display_name ?? handle} · Tandem</title></svelte:head>
 
 <main class="center" id="main" tabindex="-1">
   {#if profile.data}
-    <h1>{profile.data.handle}</h1>
+    <h1>{profile.data.display_name}</h1>
+    {#if profile.data.display_name !== profile.data.handle}<p class="text-muted">@{profile.data.handle}</p>{/if}
     {#if profile.data.total_hours !== undefined && profile.data.total_hours !== null}
       <p><span class="big">{profile.data.total_hours}h</span><br /><span class="text-muted">Counted in the last year, up to yesterday</span></p>
     {/if}

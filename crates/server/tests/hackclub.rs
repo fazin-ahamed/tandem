@@ -448,6 +448,54 @@ async fn only_a_placeholder_handle_is_replaced_at_the_next_sign_in(db: PgPool) {
     assert_eq!(count(&db, "SELECT count(*) FROM users").await, 1);
 }
 
+async fn shown_after(h: &Harness, db: &PgPool, subject: &str, profile: Value) -> String {
+    handle_after(h, db, subject, profile).await;
+    sqlx::query_scalar(
+        "SELECT COALESCE(u.display_name, '') FROM users u JOIN identities i ON i.user_id = u.id WHERE i.subject = $1",
+    )
+    .bind(subject)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_shown_name_follows_slack_at_each_sign_in(db: PgPool) {
+    let h = Harness::new(db.clone()).await;
+    let first = shown_after(&h, &db, SUBJECT, json!({"nickname": "Heidi"})).await;
+    assert_eq!(first, "Heidi", "no Slack ID: the first name");
+    let slack = shown_after(
+        &h,
+        &db,
+        SUBJECT,
+        json!({"slack_id": "U0HEIDI", "nickname": "Heidi"}),
+    )
+    .await;
+    assert_eq!(
+        slack, "Heidi H.",
+        "spacing and capitals stay, the pronouns go"
+    );
+    let kept = shown_after(
+        &h,
+        &db,
+        SUBJECT,
+        json!({"slack_id": "U0GONE", "nickname": "Other"}),
+    )
+    .await;
+    assert_eq!(
+        kept, "Heidi H.",
+        "when Slack has nothing, the name already shown stays"
+    );
+    let handle: String = sqlx::query_scalar("SELECT handle FROM users")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        handle, "heidi",
+        "a handle made from the first name stays as it was"
+    );
+}
+
 async fn count(db: &PgPool, sql: &'static str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
 }

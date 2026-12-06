@@ -55,7 +55,7 @@ pub fn digest(secret: &str) -> Vec<u8> {
 }
 
 pub const SCOPES: &[(&str, &str)] = &[
-    ("profile:read", "See your handle"),
+    ("profile:read", "See your handle and name"),
     (
         "projects:read",
         "See your project names and repository links",

@@ -166,7 +166,8 @@
   <section class="card panel" id="account" aria-labelledby="account-title">
     <h2 id="account-title">Profile</h2>
     {#if member.data}
-      <p>Your handle is <strong>{member.data.handle}</strong>.</p>
+      <p>You show up as <strong>{member.data.display_name}</strong>. Your handle, used in links, is <strong>{member.data.handle}</strong>.</p>
+      {#if member.data.hackclub}<p class="text-muted">The name comes from your Slack profile and is read again each time you sign in with Hack Club.</p>{/if}
       <form
         class="inline-form"
         onsubmit={(event) => {
@@ -179,7 +180,7 @@
       </form>
       <p class="text-muted">Lowercase letters, digits and hyphens. Your old handle stops working at once and isn’t kept anywhere.</p>
       <Problem error={changeHandle.error} />
-      <Switch label="Public profile" hint="Shows your handle and the projects you mark public." checked={member.data.public ?? true} disabled={profile.isPending} onchange={(value) => change({ public: value })} />
+      <Switch label="Public profile" hint="Shows your name and the projects you mark public." checked={member.data.public ?? true} disabled={profile.isPending} onchange={(value) => change({ public: value })} />
       <Switch label="Show total hours" hint="Whole hours over the last year, up to yesterday. Never dates or live activity." checked={member.data.share_total ?? false} disabled={profile.isPending || !member.data.public} onchange={(value) => change({ share_total: value })} />
       <Switch label="Leaderboard" hint="Ranks your counted hours against other members who joined, for fun. Off until you turn it on. Turning it off removes you at once." checked={member.data.leaderboard ?? false} disabled={board.isPending} onchange={(value) => board.mutate(value)} />
       {#if member.data.public}<p><a href="/u/{member.data.handle}">See your public profile</a></p>{/if}

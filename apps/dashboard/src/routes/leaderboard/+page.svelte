@@ -49,9 +49,9 @@
           <p>You have no counted time in this period yet.</p>
         {/if}
         <button type="button" class="pill" onclick={() => join.mutate(false)} disabled={join.isPending}>Leave the leaderboard</button>
-        <p>Other signed-in members see your handle and total. Leaving removes you at once.</p>
+        <p>Other signed-in members see your name and total. Leaving removes you at once.</p>
       {:else}
-        <p>You’re not on the leaderboard. Once you join, other signed-in members see your handle and total.</p>
+        <p>You’re not on the leaderboard. Once you join, other signed-in members see your name and total.</p>
         <button type="button" class="pill pill--primary" onclick={() => join.mutate(true)} disabled={join.isPending}>Join the leaderboard</button>
       {/if}
       <Problem error={join.error} />
@@ -69,7 +69,7 @@
         <ol class="rows">
           {#each board.data.entries as entry (entry.handle)}
             <li>
-              <span><b>{entry.rank}. {#if entry.public}<a href="/u/{entry.handle}">{entry.handle}</a>{:else}{entry.handle}{/if}</b></span>
+              <span><b>{entry.rank}. {#if entry.public}<a href="/u/{entry.handle}">{entry.display_name}</a>{:else}{entry.display_name}{/if}</b></span>
               <strong>{duration(entry.seconds)}</strong>
             </li>
           {/each}

@@ -57,7 +57,7 @@
 <Onboard wide steps={route(signUpFirst, added || arrived ? signUpFirst.length : 1)}>
   <div class="onboard-head">
     <h1>Add this computer</h1>
-    <p>{#if who.data}Signed in as <strong>{who.data.handle}</strong>. <a href="/settings#account">Change your handle</a> or {/if}<a href="/">go to my week</a>.</p>
+    <p>{#if who.data}Signed in as <strong>{who.data.display_name}</strong>. <a href="/settings#account">Change your handle</a> or {/if}<a href="/">go to my week</a>.</p>
   </div>
 
   <section class="card arrival" data-state={arrived ? 'active' : added ? 'paired' : 'waiting'} aria-live="polite">

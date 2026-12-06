@@ -102,7 +102,7 @@
     <div class="title-row">
       <div>
         <p class="today">{fullDay.format(new Date())}</p>
-        <h1>{week === 0 ? `${greeting()}${member.data ? `, ${member.data.handle}` : ''}` : 'An earlier week'}</h1>
+        <h1>{week === 0 ? `${greeting()}${member.data ? `, ${member.data.display_name}` : ''}` : 'An earlier week'}</h1>
       </div>
       {#if !never}
         <div class="week-nav" role="group" aria-label="Week navigation">

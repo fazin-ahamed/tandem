@@ -970,7 +970,10 @@ async fn members_never_see_each_other_and_deletion_removes_everything(db: PgPool
 
     // The public profile shows only what the member chose.
     let public = h.get("/api/v1/public/member-one", &Auth::default()).await;
-    assert_eq!(public.body, json!({"handle": "member-one", "projects": []}));
+    assert_eq!(
+        public.body,
+        json!({"handle": "member-one", "display_name": "member-one", "projects": []})
+    );
     let updated = h
         .send(
             "PATCH",

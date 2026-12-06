@@ -627,7 +627,10 @@ async fn the_response_holds_only_the_fields_it_says(db: PgPool) {
     assert_eq!(board.body["entries"][0]["public"], json!(false));
     assert_eq!(board.body["entries"][1]["public"], json!(true));
     for entry in board.body["entries"].as_array().unwrap() {
-        assert_eq!(keys(entry), ["handle", "public", "rank", "seconds"]);
+        assert_eq!(
+            keys(entry),
+            ["display_name", "handle", "public", "rank", "seconds"]
+        );
     }
     let text = board.body.to_string();
     for id in [alice_id, bob_id] {

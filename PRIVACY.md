@@ -80,7 +80,7 @@ A project is a folder. The server gets the folder name, not the full path. A fol
 
 ### Hack Club sign-in (optional)
 
-If the server has Hack Club sign-in turned on, you can link your Hack Club account from Settings. Tandem requests `openid` for your account ID, `verification_status` for verification and eligibility, and `profile` and `slack_id` so your handle can be a name you recognise.
+If the server has Hack Club sign-in turned on, you can link your Hack Club account from Settings. Tandem requests `openid` for your account ID, `verification_status` for verification and eligibility, and `profile` and `slack_id` so you are shown by a name you recognise.
 
 Tandem keeps only:
 
@@ -88,9 +88,9 @@ Tandem keeps only:
 - your verification status and eligibility flag,
 - when you linked the account and when it was last checked.
 
-When you first sign up, your handle is made from your Slack display name, or from your first name if there is no Slack name. To read the Slack name, the server sends your Slack ID to [Cachet](https://cachet.dunkirk.sh), a Slack profile cache run by a Hack Club member. A handle that looks like `builder-1a2b3c4d` is replaced the same way at your next sign-in. Change your handle in **Settings** at any time; it is only shown to others if you make your profile or leaderboard entry public.
+The name Tandem shows for you is your Slack display name, or your first name if there is no Slack name, with its spacing and capitals, and without anything after a bracket or bar (so pronouns are left out). It is read again each time you sign in with Hack Club, so a change of name in Slack shows up at your next sign-in; if Slack has nothing, the name already shown stays. Your handle, the short lowercase name used in links, is made from the same name when you first sign up. To read the Slack name, the server sends your Slack ID to [Cachet](https://cachet.dunkirk.sh), a Slack profile cache run by a Hack Club member. A handle that looks like `builder-1a2b3c4d` is replaced the same way at your next sign-in. Change your handle in **Settings** at any time; it is only shown to others if you make your profile or leaderboard entry public.
 
-Hack Club also sends your full name with the `profile` permission. Tandem does not keep your name, email address, Slack ID or any token beyond the handle. The sign-in token is checked and then thrown away. Disconnect in **Settings, Hack Club, Disconnect Hack Club**.
+Hack Club also sends your full name with the `profile` permission. Tandem keeps the name it shows for you and your handle, but not your full name, email address, Slack ID or any token. The sign-in token is checked and then thrown away. Disconnect in **Settings, Hack Club, Disconnect Hack Club**.
 
 ### Dashboard
 
@@ -176,8 +176,8 @@ The data export is made when you ask for it and is not stored by the server.
 | Who | Can see | Notes |
 |---|---|---|
 | You | Everything about your account, through the dashboard and the export | |
-| Anyone, without signing in | Your handle. Your total hours, if you turn on **Show total hours**. The names of projects you mark public. | The public profile is on by default, but it shows only the handle until you add more. Dashboard pages carry `noindex`. |
-| Other signed-in members | If you join the leaderboard: your handle, your counted time and your rank | This shows even when your profile is private. Your handle links to your profile only when your profile is public. The leaderboard is off until you join. |
+| Anyone, without signing in | Your handle and displayed name. Your total hours, if you turn on **Show total hours**. The names of projects you mark public. | The public profile is on by default, but it shows only your name and handle until you add more. Dashboard pages carry `noindex`. |
+| Other signed-in members | If you join the leaderboard: your displayed name, your counted time and your rank | This shows even when your profile is private. Your name links to your profile only when your profile is public. The leaderboard is off until you join. |
 | Your computers' device keys | They can send events. They can list your project names and repo links. | A device key cannot read events or hours. |
 | Apps you approve (OAuth) | Only the scopes you approve, for the projects you choose | Every read is logged in the access log. |
 | The people who run the server | Whatever the database holds, which is the minimized data above | The code has no admin screen for member data. Whoever can open the database can still read it. |

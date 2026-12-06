@@ -209,6 +209,8 @@ pub async fn logout(
 pub struct Me {
     pub id: Uuid,
     pub handle: String,
+    /// The name to show: the member's Slack or Hack Club name, or the handle when there is none.
+    pub display_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub public: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -226,7 +228,7 @@ pub struct Me {
 pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me>> {
     let user = caller.reader("profile:read")?;
     let row =
-        sqlx::query("SELECT handle, public, share_total, leaderboard FROM users WHERE id = $1")
+        sqlx::query("SELECT handle, COALESCE(display_name, handle) AS display_name, public, share_total, leaderboard FROM users WHERE id = $1")
             .bind(user)
             .fetch_one(&state.db)
             .await?;
@@ -239,6 +241,7 @@ pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me
     Ok(Json(Me {
         id: user,
         handle: row.get("handle"),
+        display_name: row.get("display_name"),
         public: member.then(|| row.get("public")),
         share_total: member.then(|| row.get("share_total")),
         leaderboard: member.then(|| row.get("leaderboard")),
@@ -747,6 +750,8 @@ pub async fn link_repo(
 #[derive(Serialize, ToSchema)]
 pub struct PublicProfile {
     pub handle: String,
+    /// The name to show: the member's Slack or Hack Club name, or the handle when there is none.
+    pub display_name: String,
     /// Whole hours over the last 365 days, only when the member shares it. Never dates or live activity.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_hours: Option<i64>,
@@ -761,7 +766,7 @@ pub async fn public_profile(
     if !valid_handle(&handle) {
         return Err(Problem::not_found());
     }
-    let row = sqlx::query("SELECT id, share_total FROM users WHERE handle = $1 AND public")
+    let row = sqlx::query("SELECT id, COALESCE(display_name, handle) AS display_name, share_total FROM users WHERE handle = $1 AND public")
         .bind(&handle)
         .fetch_optional(&state.db)
         .await?
@@ -787,6 +792,7 @@ pub async fn public_profile(
             .await?;
     Ok(Json(PublicProfile {
         handle,
+        display_name: row.get("display_name"),
         total_hours,
         projects,
     }))
@@ -812,7 +818,7 @@ pub async fn export(
     let body = json!({
         "exported_at": chrono::Utc::now(),
         "policy": state.config.policy,
-        "account": one("SELECT jsonb_agg(to_jsonb(u)) FROM (SELECT id, handle, public, share_total, leaderboard, created_at FROM users WHERE id = $1) u").await?,
+        "account": one("SELECT jsonb_agg(to_jsonb(u)) FROM (SELECT id, handle, display_name, public, share_total, leaderboard, created_at FROM users WHERE id = $1) u").await?,
         "projects": one("SELECT jsonb_agg(to_jsonb(p)) FROM (SELECT id, name, repo_url, repo_managed, public, archived_at, created_at FROM projects WHERE user_id = $1) p").await?,
         "devices": one("SELECT jsonb_agg(to_jsonb(d)) FROM (SELECT id, label, platform, created_at, last_seen_at, revoked_at FROM devices WHERE user_id = $1) d").await?,
         "events": one("SELECT jsonb_agg(envelope ORDER BY occurred_at_ms) FROM events WHERE user_id = $1").await?,

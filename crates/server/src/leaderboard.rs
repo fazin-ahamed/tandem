@@ -48,6 +48,8 @@ pub struct Params {
 pub struct Entry {
     pub rank: i64,
     pub handle: String,
+    /// The name to show: the member's Slack or Hack Club name, or the handle when there is none.
+    pub display_name: String,
     /// True when the member made their public profile public, so the handle can link to it.
     pub public: bool,
     pub seconds: i64,
@@ -98,7 +100,7 @@ pub async fn ranked(
     // retention carries every older moment forward into it, so no span is counted twice.
     let rows = sqlx::query(
         "WITH totals AS (
-             SELECT u.id, u.handle, u.public,
+             SELECT u.id, u.handle, COALESCE(u.display_name, u.handle) AS display_name, u.public,
                     sum(upper(s.span * w.span) - lower(s.span * w.span))::bigint / 1000 AS seconds
              FROM users u
              JOIN current_ledgers c ON c.user_id = u.id AND c.policy_id = $1
@@ -107,13 +109,13 @@ pub async fn ranked(
              WHERE u.leaderboard AND s.span && w.span
              GROUP BY u.id
          ), ranked AS (
-             SELECT handle, public, seconds, id = $4 AS me,
+             SELECT handle, display_name, public, seconds, id = $4 AS me,
                     RANK() OVER (ORDER BY seconds DESC) AS rank,
                     ROW_NUMBER() OVER (ORDER BY seconds DESC, handle) AS place
              FROM totals
              WHERE seconds > 0
          )
-         SELECT rank, handle, public, seconds, me, place FROM ranked WHERE place <= $5 OR me ORDER BY place",
+         SELECT rank, handle, display_name, public, seconds, me, place FROM ranked WHERE place <= $5 OR me ORDER BY place",
     )
     .bind(&state.config.policy.id)
     .bind(window.start)
@@ -139,6 +141,7 @@ pub async fn ranked(
             entries.push(Entry {
                 rank: row.get("rank"),
                 handle: row.get("handle"),
+                display_name: row.get("display_name"),
                 public: row.get("public"),
                 seconds,
             });

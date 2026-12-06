@@ -2846,10 +2846,15 @@
         "required": [
           "rank",
           "handle",
+          "display_name",
           "public",
           "seconds"
         ],
         "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "The name to show: the member's Slack or Hack Club name, or the handle when there is none."
+          },
           "handle": {
             "type": "string"
           },
@@ -3152,9 +3157,14 @@
         "type": "object",
         "required": [
           "id",
-          "handle"
+          "handle",
+          "display_name"
         ],
         "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "The name to show: the member's Slack or Hack Club name, or the handle when there is none."
+          },
           "hackclub": {
             "oneOf": [
               {
@@ -3748,9 +3758,14 @@
         "type": "object",
         "required": [
           "handle",
+          "display_name",
           "projects"
         ],
         "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "The name to show: the member's Slack or Hack Club name, or the handle when there is none."
+          },
           "handle": {
             "type": "string"
           },

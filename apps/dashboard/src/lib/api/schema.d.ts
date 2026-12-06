@@ -1071,6 +1071,8 @@ export interface components {
             parts: components["schemas"]["Part"][];
         };
         Entry: {
+            /** @description The name to show: the member's Slack or Hack Club name, or the handle when there is none. */
+            display_name: string;
             handle: string;
             /** @description True when the member made their public profile public, so the handle can link to it. */
             public: boolean;
@@ -1163,6 +1165,8 @@ export interface components {
             code: string;
         };
         Me: {
+            /** @description The name to show: the member's Slack or Hack Club name, or the handle when there is none. */
+            display_name: string;
             hackclub?: null | components["schemas"]["Link"];
             handle: string;
             /** Format: uuid */
@@ -1361,6 +1365,8 @@ export interface components {
             total_seconds: number;
         };
         PublicProfile: {
+            /** @description The name to show: the member's Slack or Hack Club name, or the handle when there is none. */
+            display_name: string;
             handle: string;
             projects: string[];
             /**

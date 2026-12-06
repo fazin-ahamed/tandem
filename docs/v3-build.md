@@ -189,7 +189,7 @@ What the server asks for and keeps:
 
 Behaviour:
 
-- A first sign-in creates a member whose handle comes from their Slack display name, or their first name. Taken names get a number. When neither can be spelled in a handle, it is random, like `builder-1a2b3c4d`; such a handle is replaced at a later sign-in once a name is available. The member can change it in Settings. The old handle is kept nowhere.
+- A first sign-in creates a member whose handle comes from their Slack display name, or their first name. Taken names get a number. When neither can be spelled in a handle, it is random, like `builder-1a2b3c4d`; such a handle is replaced at a later sign-in once a name is available. The member can change it in Settings. The old handle is kept nowhere. Each plain sign-in also refreshes the shown name (`users.display_name`, migration 0009) from Slack, falling back to the name already shown and then the first name, so the dashboard, leaderboard and public profile show "Heidi H." while links keep using the handle.
 - A signed-in member connects Hack Club from Settings. Each Hack Club account belongs to one member, and each member has one Hack Club account.
 - Disconnecting keeps the account and its hours. Once disconnected, the member needs an invite code to sign in again. Operators issue a code for an existing member with `tandem-server invite --existing HANDLE` after confirming account ownership.
 - Deleting the account removes the link. The deletion journal still applies, so restoring an older backup deletes the account and its link again, and a later Hack Club sign-in makes a new member rather than bringing the old one back.

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Sign in with Hack Club (OpenID Connect, authorization code flow). Off unless the server has a client ID and secret.
 //! Only the subject, issuer, verification fields and times are stored; the ID token is checked and then dropped. The
-//! Slack display name (or first name) is used once, to give a new member a handle they recognise.
+//! Slack display name (or first name) names the member: it becomes the name shown, refreshed at each sign-in, and
+//! the handle of a new member.
 //!
 //! The attempt is bound to the browser that started it by a cookie whose digest is stored with the state, so a link
 //! planted by someone else can't sign this browser into their account. Every failure is a redirect carrying a short
@@ -33,6 +34,8 @@ use uuid::Uuid;
 const SCOPE: &str = "openid profile slack_id verification_status";
 /// The longest handle taken from a name, leaving room for a suffix under the 32-character limit.
 const NAME_LENGTH: usize = 27;
+/// Longest name shown for a member.
+const SHOWN_LENGTH: usize = 80;
 const BINDING: &str = "tandem_hackclub";
 const BINDING_PATH: &str = "/api/v1/auth/hackclub";
 const LOGIN: &str = "/login";
@@ -363,9 +366,48 @@ fn handle_from(name: &str) -> Option<String> {
             handle.push('-');
         }
     }
-    handle.truncate(NAME_LENGTH);
+    // A long name stops after a whole word, not in the middle of one.
+    if handle.len() > NAME_LENGTH {
+        let mid_word = handle.as_bytes()[NAME_LENGTH] != b'-';
+        handle.truncate(NAME_LENGTH);
+        if mid_word && let Some(dash) = handle.rfind('-').filter(|dash| *dash >= 3) {
+            handle.truncate(dash);
+        }
+    }
     let handle = handle.trim_end_matches('-');
     accounts::valid_handle(handle).then(|| handle.to_owned())
+}
+
+/// Control characters and the invisible ones that steer text direction or hide in a name.
+fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// The name to show for a member, from "Heidi H. (she/her)" to "Heidi H.". Spacing and capitals are kept; a bracket
+/// or a bar ends it, as in a handle. A long one stops after a whole word. None when there is no letter or digit.
+fn shown_name(name: &str) -> Option<String> {
+    let name = name.split(['(', '[', '|']).next().unwrap_or_default();
+    let name = name
+        .split_whitespace()
+        .map(|word| word.chars().filter(|c| !invisible(*c)).collect::<String>())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let name = match name.char_indices().nth(SHOWN_LENGTH) {
+        Some((end, _)) => {
+            let cut = &name[..end];
+            let whole = name[end..].starts_with(' ');
+            match cut.rfind(' ') {
+                Some(space) if !whole && space > 0 => &cut[..space],
+                _ => cut,
+            }
+            .to_owned()
+        }
+        None => name,
+    };
+    let name = name.trim();
+    (name.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then(|| name.to_owned())
 }
 
 /// A handle nobody chose, like builder-1a2b3c4d.
@@ -375,32 +417,53 @@ fn placeholder(handle: &str) -> bool {
     })
 }
 
-/// The handle to give whoever is signing in, when they're new or still have a placeholder. Looked up before the
-/// sign-in's transaction, so nothing is locked while another server answers.
-async fn wanted_handle(
-    state: &AppState,
-    provider: &Provider,
-    claims: &Claims,
-) -> Outcome<Option<String>> {
-    let current: Option<String> = sqlx::query_scalar(
-        "SELECT u.handle FROM identities i JOIN users u ON u.id = i.user_id WHERE i.issuer = $1 AND i.subject = $2",
+/// What a sign-in names the member: the name shown, and a handle when they're new or still have a placeholder.
+#[derive(Default)]
+struct Names {
+    shown: Option<String>,
+    handle: Option<String>,
+}
+
+/// Looked up before the sign-in's transaction, so nothing is locked while another server answers. The Slack name is
+/// asked for at every sign-in, so a change of name there shows up here; when Slack has nothing, the name already
+/// shown stays, and a first name is used only if there is none.
+async fn wanted_names(state: &AppState, provider: &Provider, claims: &Claims) -> Outcome<Names> {
+    let row = sqlx::query(
+        "SELECT u.handle, u.display_name FROM identities i JOIN users u ON u.id = i.user_id WHERE i.issuer = $1 AND i.subject = $2",
     )
     .bind(provider.settings.issuer.as_str())
     .bind(&claims.sub)
     .fetch_optional(&state.db)
     .await
     .map_err(db)?;
-    if current.is_some_and(|handle| !placeholder(&handle)) {
-        return Ok(None);
-    }
+    let (current, shown) = match &row {
+        Some(row) => (
+            Some(row.get::<String, _>("handle")),
+            row.get::<Option<String>, _>("display_name"),
+        ),
+        None => (None, None),
+    };
     let slack = match claims.slack_id.as_deref() {
         Some(id) => provider.slack_name(id).await,
         None => None,
     };
-    Ok(slack
+    let first = claims.nickname.as_deref();
+    let shown = slack
         .as_deref()
-        .and_then(handle_from)
-        .or_else(|| claims.nickname.as_deref().and_then(handle_from)))
+        .and_then(shown_name)
+        .or(shown)
+        .or_else(|| first.and_then(shown_name));
+    let handle = current
+        .as_deref()
+        .is_none_or(placeholder)
+        .then(|| {
+            slack
+                .as_deref()
+                .and_then(handle_from)
+                .or_else(|| first.and_then(handle_from))
+        })
+        .flatten();
+    Ok(Names { shown, handle })
 }
 
 /// The name itself, then numbered, then with a random ending, for when others got there first.
@@ -720,12 +783,12 @@ async fn complete(
     if claims.nonce.as_deref().map(auth::digest) != Some(flow.nonce.clone()) {
         return Err("identity");
     }
-    // Only a plain sign-in names anyone: connecting or confirming leaves the member's handle alone.
-    let handle = match flow.user {
-        None => wanted_handle(state, provider, &claims).await?,
-        Some(_) => None,
+    // Only a plain sign-in names anyone: connecting or confirming leaves the member's names alone.
+    let names = match flow.user {
+        None => wanted_names(state, provider, &claims).await?,
+        Some(_) => Names::default(),
     };
-    land(state, provider, flow, &claims, handle.as_deref()).await
+    land(state, provider, flow, &claims, &names).await
 }
 
 /// Signs the member in, or connects the account, in one transaction. The subject is locked while it's handled, so two
@@ -735,7 +798,7 @@ async fn land(
     provider: &Provider,
     flow: &Flow,
     claims: &Claims,
-    handle: Option<&str>,
+    names: &Names,
 ) -> Outcome<Landing> {
     let mut tx = state.db.begin().await.map_err(db)?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
@@ -804,12 +867,20 @@ async fn land(
             .map_err(db)?;
             let user = match existing {
                 Some(user) => {
-                    if let Some(base) = handle {
+                    if let Some(base) = &names.handle {
                         rename(&mut tx, user, base).await.map_err(db)?;
+                    }
+                    if let Some(shown) = &names.shown {
+                        sqlx::query("UPDATE users SET display_name = $2 WHERE id = $1 AND display_name IS DISTINCT FROM $2")
+                            .bind(user)
+                            .bind(shown)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(db)?;
                     }
                     user
                 }
-                None => new_member(&mut tx, handle).await?,
+                None => new_member(&mut tx, names).await?,
             };
             if !record(&mut tx, issuer, claims, status, user)
                 .await
@@ -854,16 +925,18 @@ async fn record(
     Ok(owner.is_some())
 }
 
-/// A member for a first sign-in, named after `base` when there is one, and otherwise like builder-1a2b3c4d.
-async fn new_member(tx: &mut Transaction<'_, Postgres>, base: Option<&str>) -> Outcome<Uuid> {
+/// A member for a first sign-in, with a handle after their name when there is one, and otherwise like builder-1a2b3c4d.
+async fn new_member(tx: &mut Transaction<'_, Postgres>, names: &Names) -> Outcome<Uuid> {
     let id = Uuid::new_v4();
     let random = std::iter::repeat_with(|| format!("builder-{:08x}", rand::random::<u32>()));
+    let base = names.handle.as_deref();
     for handle in base.into_iter().flat_map(choices).chain(random.take(8)) {
         let created: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO users (id, handle) VALUES ($1, $2) ON CONFLICT (handle) DO NOTHING RETURNING id",
+            "INSERT INTO users (id, handle, display_name) VALUES ($1, $2, $3) ON CONFLICT (handle) DO NOTHING RETURNING id",
         )
         .bind(id)
         .bind(handle)
+        .bind(&names.shown)
         .fetch_optional(&mut **tx)
         .await
         .map_err(db)?;
@@ -991,9 +1064,38 @@ mod tests {
         ] {
             assert_eq!(handle_from(nothing), None, "{nothing:?}");
         }
+        // A long name stops after a whole word.
+        assert_eq!(
+            handle_from("Fazin Ahamed Pallikkara Valappil").as_deref(),
+            Some("fazin-ahamed-pallikkara")
+        );
         assert!(choices("abcdefghijklmnopqrstuvwxyzz").all(|h| accounts::valid_handle(&h)));
         assert!(placeholder("builder-0a1b2c3d"));
         assert!(!placeholder("builder-one") && !placeholder("heidi"));
+    }
+
+    #[test]
+    fn shown_names_keep_their_spacing_and_capitals() {
+        for (name, shown) in [
+            ("Heidi", "Heidi"),
+            ("Heidi H. (she/her)", "Heidi H."),
+            ("  Zoë   Q.\u{200b} | shipping ", "Zoë Q."),
+            (
+                "Fazin Ahamed Pallikkara Valappil",
+                "Fazin Ahamed Pallikkara Valappil",
+            ),
+        ] {
+            assert_eq!(shown_name(name).as_deref(), Some(shown), "{name}");
+        }
+        let long = "Wolfeschlegelsteinhausenbergerdorff ".repeat(4);
+        let cut = shown_name(&long).unwrap();
+        assert!(
+            cut.chars().count() <= SHOWN_LENGTH && cut.ends_with("dorff"),
+            "{cut}"
+        );
+        for nothing in ["", " ", "(he/him)", "\u{1f996}", "x"] {
+            assert_eq!(shown_name(nothing), None, "{nothing:?}");
+        }
     }
 
     #[test]

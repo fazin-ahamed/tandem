@@ -52,7 +52,7 @@
     <section class="shares" aria-labelledby="shares-title">
       <h2 id="shares-title">What comes over from Hack Club</h2>
       <ul>
-        <li><span class="shares-mark" aria-hidden="true">@</span><span><strong>Your Slack name</strong>It becomes your handle. Change it any time in Settings.</span></li>
+        <li><span class="shares-mark" aria-hidden="true">@</span><span><strong>Your Slack name</strong>Shown as your name, and kept current at each sign-in. Your link handle comes from it too, and you can change that in Settings.</span></li>
         <li><span class="shares-mark" aria-hidden="true"><Icon name="shield-check" size={20} /></span><span><strong>Account ID and verification</strong>So you can sign back in.</span></li>
         <li><span class="shares-mark" aria-hidden="true"><Icon name="key-round" size={20} /></span><span><strong>No email, address or birthday</strong>Tandem doesn’t ask for them.</span></li>
       </ul>
