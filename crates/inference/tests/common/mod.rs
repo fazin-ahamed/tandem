@@ -6,7 +6,6 @@
 
 use std::cell::Cell;
 
-use serde::Serialize;
 use tandem_events::{Label, Slug};
 use tandem_inference::baseline::BaselineModel;
 use tandem_inference::calibrate::SelectivePrediction;
