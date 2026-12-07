@@ -61,7 +61,10 @@ fn focus(store: &Store, project: &str, at: i64) {
 }
 
 fn add_project(store: &Store, root: &Path) -> String {
-    store.add_project(root).unwrap().id
+    // Resolved first, as `tandem add` does: on Windows the temp folder arrives in its short form.
+    // Some tests add a folder that isn't there.
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    store.add_project(&root).unwrap().id
 }
 
 fn origin(root: &Path, url: &str) {
