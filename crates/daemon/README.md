@@ -145,13 +145,17 @@ It uses the number three ways:
 
 On Wayland, a short idle time is trusted only after the recorder has seen your input return at least once, and never on a compositor with only the older protocol, which reports you as active while an app keeps the screen awake. Without a trusted reading, focus and scrolling earn nothing.
 
+## Prompt and patch labels
+
+Off by default. `tandem features on` prints every field a record can hold, then has the recorder turn each prompt and patch into one record of fixed labels and numbers; the text is dropped in the same call. Records are sent like other events and feed only the experimental estimate. `tandem features off` stops it, `tandem features status` shows it. See [PRIVACY.md](../../PRIVACY.md#prompt-and-patch-labels-off-by-default).
+
 ## What counts and what doesn't
 
 The recorder sends facts, and the server's engine decides the credit. The rules below are the ones the recorder applies before it records anything. A source that doesn't count is recorded as nothing at all, so it can't be credited later.
 
 | Source | What counts | What doesn't count |
 | --- | --- | --- |
-| Your prompt, Claude Code (and Codex, Cursor, Gemini CLI, Copilot CLI, Hermes, pi, oh-my-pi, opencode) | Each prompt you type, as your time from when you sent it | Prompts the harness sends on its own (task notifications, loops, scheduled runs), a prompt repeated word for word a third time in one session, and any prompt sent when the desktop shows no input |
+| Your prompt, Claude Code (and Codex, Cursor, Gemini CLI, Copilot CLI, Hermes, pi, oh-my-pi, opencode) | Each prompt you type, as your time from when you sent it | Prompts the harness sends on its own (task notifications, loops, scheduled runs) and any prompt sent when the desktop shows no input. A prompt repeated word for word a third time in one session counts only when the desktop shows input in the last minute; otherwise it is kept with no author and adds no time |
 | Agent runs and tool calls (Claude Code) | The agent's runtime, recorded as agent time. Test, build and lint results | Agent time is never your time in `strict-v1`. Under the proposed `delegated-v2` it can count only when you directed and evaluated it |
 | Approvals (Claude Code) | A permission prompt that you decided (permission mode `default` or `acceptEdits`), followed by its tool running, with the desktop showing input after the prompt. The approval is placed at that last input | Tools a rule or a mode allowed, classifier or policy decisions (`auto`, `bypassPermissions`, `dontAsk`, `plan`), any prompt whose mode is missing, rejections (the hooks don't say they were yours), and approvals with no input seen |
 | Interruptions (Claude Code) | An aborted tool, when the desktop showed input within the last 5 seconds. The interruption is placed at that input | An abort with no recent input |

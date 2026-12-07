@@ -22,8 +22,9 @@ const AUTOMATED: [&str; 6] = [
     "<<autonomous-loop",
     "[SYSTEM NOTIFICATION",
 ];
-/// Loops and scheduled tasks send the same words again and again, with nothing to mark them. From the third
-/// identical prompt in a session, nobody is assumed to have typed it.
+/// Loops and scheduled tasks send the same words again and again, with nothing to mark them. Repeating a request is
+/// also ordinary work, so from the third identical prompt in a session the words alone prove neither: it counts as
+/// yours only when the desktop shows recent input, and is otherwise kept with no author and no time.
 const TYPED_REPEATS: i64 = 2;
 /// A prompt that arrives after this long without keyboard or mouse input was sent by software.
 const PROMPT_IDLE_MS: i64 = 60_000;
@@ -949,24 +950,25 @@ fn intervene(
     store.append(draft)
 }
 
-/// Whether a harness sent this prompt on its own. `idle_ms` is how long input has been idle, when known.
-fn automated(
+/// Who sent this prompt: `None` when something shows software did, otherwise the actor to record it under.
+/// `idle` is how long input has been idle, when known.
+fn author(
     store: &Store,
     task: &str,
     payload: &Value,
     idle: Option<Reading>,
     now: i64,
-) -> Result<bool> {
+) -> Result<Option<Actor>> {
     if payload.get("tandem_automated").and_then(Value::as_bool) == Some(true)
         || idle.is_some_and(|reading| reading.idle_ms > PROMPT_IDLE_MS)
     {
-        return Ok(true);
+        return Ok(None);
     }
     let Some(prompt) = text(payload, "prompt") else {
-        return Ok(false);
+        return Ok(Some(Actor::Human));
     };
     if AUTOMATED.iter().any(|a| prompt.trim_start().starts_with(a)) {
-        return Ok(true);
+        return Ok(None);
     }
     // Only this computer sees the hash, and only to count repeats.
     let digest = store.hash("prompt", prompt.trim());
@@ -976,7 +978,8 @@ fn automated(
         params![task, digest, now],
         |r| r.get(0),
     )?;
-    Ok(times > TYPED_REPEATS)
+    let typed = times <= TYPED_REPEATS || idle.is_some_and(|r| r.recent(PROMPT_IDLE_MS));
+    Ok(Some(if typed { Actor::Human } else { Actor::Unknown }))
 }
 
 /// One hook call from an agent harness. Unknown shapes are ignored.
@@ -1078,9 +1081,12 @@ pub fn hook(
             let Some(project) = project else {
                 return Ok(());
             };
-            let automated = found == Phase::Prompt && automated(store, &task, payload, idle, now)?;
-            if found == Phase::Prompt && !automated {
-                let mut draft = Draft::new(source, "human.prompt.submit", Actor::Human, now);
+            let author = match found {
+                Phase::Prompt => author(store, &task, payload, idle, now)?,
+                _ => None,
+            };
+            if let Some(actor) = author {
+                let mut draft = Draft::new(source, "human.prompt.submit", actor, now);
                 draft.project = Some(&project);
                 draft.task = Some(&task);
                 draft.payload = json!({ "turn_id": uuid::Uuid::new_v4().simple().to_string() });
@@ -1094,7 +1100,7 @@ pub fn hook(
                     start_run(store, source, &task, &project, text(payload, "model"), now)?.into();
                 usage::mark(store, &task, text(payload, "transcript_path"))?;
             }
-            if found == Phase::Prompt && !automated && features::wants(store, source) {
+            if author == Some(Actor::Human) && features::wants(store, source) {
                 // Your own words, read once in this process. The record it makes holds labels and numbers, and
                 // the text is dropped when this call ends, before anything is written.
                 let open = run.as_ref().or(started.as_ref());
@@ -1801,6 +1807,37 @@ mod tests {
         // The first two bridge into about a minute and a half; the other 58 add nothing.
         let credit = session.totals(&Policy::strict()).credit_ms;
         assert!(credit <= 2 * MINUTE, "{credit}");
+    }
+
+    /// M13: saying the same thing again is not proof of software. With the desktop showing input it stays yours;
+    /// without that it is kept, with no author.
+    #[test]
+    fn a_repeated_request_is_never_thrown_away() {
+        for (idle, mine) in [(live(2 * SECOND), 5), (None, 2)] {
+            let session = Session::new();
+            for i in 0..5 {
+                session.claude_idle(
+                    i * 10 * MINUTE,
+                    "UserPromptSubmit",
+                    json!({"prompt": "run the tests again"}),
+                    idle,
+                );
+                session.claude(i * 10 * MINUTE + SECOND, "Stop", json!({}));
+            }
+            let count = |actor: &str| -> i64 {
+                session
+                    .store
+                    .db
+                    .query_row(
+                        "SELECT count(*) FROM events WHERE event_type = 'human.prompt.submit'
+                         AND json_extract(body, '$.actor') = ?1",
+                        [actor],
+                        |r| r.get(0),
+                    )
+                    .unwrap()
+            };
+            assert_eq!((count("human"), count("unknown")), (mine, 5 - mine));
+        }
     }
 
     #[test]

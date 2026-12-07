@@ -87,7 +87,7 @@ pub fn research(store: &Store, now: i64) -> Found {
     let ids = (|| -> rusqlite::Result<Vec<String>> {
         let mut statement = store.db.prepare(
             "SELECT DISTINCT project FROM events WHERE project IS NOT NULL AND occurred_at_ms BETWEEN ?1 AND ?2
-             AND ((event_type = 'human.activity.span' AND source = 'vscode') OR event_type = 'human.prompt.submit')",
+             AND ((event_type = 'human.activity.span' AND source = 'vscode') OR (event_type = 'human.prompt.submit' AND json_extract(body, '$.actor') = 'human'))",
         )?;
         let rows = statement.query_map(params![now - RESEARCH_WINDOW_MS, now], |r| r.get(0))?;
         rows.collect()

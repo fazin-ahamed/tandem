@@ -669,6 +669,20 @@ fn a_hook_asks_the_daemon_how_long_input_has_been_idle() {
     .unwrap();
     std::fs::set_permissions(&gdbus, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(&idle_file, "600000\n").unwrap();
+    // A port of its own: a recorder already running on this computer holds the default one.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    machine.ok(&["status"]);
+    Connection::open(machine.state().join("recorder.sqlite3"))
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('port', ?1)",
+            [port.to_string()],
+        )
+        .unwrap();
     let mut daemon = machine
         .command(&["daemon"])
         // No compositor answers here, so the recorder falls back to asking GNOME.
