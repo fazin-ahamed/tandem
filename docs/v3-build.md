@@ -374,7 +374,7 @@ The [v4 specification](../Tandem_Adaptive_PRD_TRD.md) asks for a learned, calibr
 | Tool-call evidence from Codex and Cursor ([harness matrix](harness-matrix.md)) | `crates/daemon` | Built from published payload shapes, not live tools |
 | Load generator, cost model and a measured small-scale run ([capacity](capacity.md)) | `crates/loadtest` | Run at 1/100 scale on one machine. Bottlenecks listed with reproductions and what was fixed |
 
-`prior-v1` keeps counted time exactly as published and adds two things at weights chosen by hand: quiet gaps between your own work on one project (70% up to 5 minutes, 40% up to 10, 20% up to 15, nothing past that or across a lock, pause or switch), and agent runs you directed beforehand and checked afterwards (50%, or 80% if you acted during the run). No figure is ever more than elapsed time. The weights are guesses: no labelled data exists to test them.
+`prior-v1` keeps counted time exactly as published and adds two things at weights chosen by hand: quiet gaps between your own work on one project (70% up to 5 minutes, 40% up to 10, 20% up to 15, nothing past that or across a lock, pause or switch), and agent runs you directed beforehand and checked afterwards (50%, or 80% if you then edited or tested that task's own work). No figure is ever more than elapsed time. The weights are guesses: no labelled data exists to test them.
 
 [v4 audit](v4-audit.md) goes through the 78 acceptance cases one by one.
 
@@ -399,3 +399,20 @@ These stay open until someone outside this repository acts or measures:
 - 1,000 organizer-confirmed weighted projects (A66).
 - The browser extension ([apps/browser-extension](../apps/browser-extension/README.md)) isn't in any browser store. Granting a docs or AI chat site, Firefox and Edge haven't been run.
 - Windows browser hosts (registry keys), and screen lock detection on macOS and Windows.
+
+## Connecting the evidence to the model input (2026-12-07 source audit)
+
+The shadow pass built an evidence graph and extraction records, then handed the model neither. Fixed:
+
+- **Model inputs** (`crates/server/src/projection.rs`, feature schema 2, 34 features): person, agent and unknown checks are separate; person and agent time include the overlap; focus, gap and file-change durations are real durations or `Missing`; the graph's task link and the extraction labels reach the model. A pass reads absence only from a lock, suspend, pause or idle report; before, "no presence report" was read as absence.
+- **Release identity**: the model that decides a pass supplies the release id recorded for it. If it fails part way, the whole pass is decided again by the fallback and recorded as the fallback.
+- **Repeated prompts**: from the third identical prompt, one counts only with desktop input in the last minute, and is otherwise kept with an unknown actor. This changes the published figure only where it was discarding real repeats.
+- **`prior-v1`**: the higher delegated weight needs an edit or test on that run's own task, not anywhere in the project.
+
+Still not built:
+
+- No trained model, so no signed-artifact loader, calibration or learned delegation. `signed_release` returns nothing.
+- No dataset registry, training job or artifact intake caller: they need consented labelled sessions.
+- Recalculation still reads a member's whole history, one member at a time. No checkpoints, incremental graph or parallel workers.
+- `prior-v1` is still computed when its owner asks. Storing it would add work to every recalculation to save it on a rarely read page.
+

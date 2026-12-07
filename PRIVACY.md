@@ -23,12 +23,26 @@ When one of these tools reports something, Tandem records:
 - That a run started and ended, the tool's name, and the model name if the tool reports one.
 - The category of each tool use (edit, read, search, shell, test, build, web, subagent or other), whether it worked, and a keyed hash of its arguments. The hash is made on your computer, so the server cannot read the arguments from it.
 - That you sent a prompt. The prompt text is read in memory and dropped. A keyed hash of it stays on your computer for one day, so repeated prompts can be counted.
+- If you turn it on, labels read from your prompts and patches. See [Prompt and patch labels](#prompt-and-patch-labels-off-by-default).
 - How many words the reply had. Never the words.
 - With Claude Code: how many lines an agent's edit added and removed, and how many model tokens the run used. The tokens are summed on your computer from the part of Claude Code's transcript written during the run; only the two totals are sent. Neither figure earns time.
 - When a run waits for your approval.
 - For test, build and lint commands: the tool name (such as `cargo test`) and pass or fail. Never the command text.
 
 Session and task IDs are hashed on your computer before anything is saved.
+
+### Prompt and patch labels (off by default)
+
+`tandem features on` makes the recorder read the prompt and patch text your tools already hand it and turn each into one record of labels and numbers. The text is read in that process and dropped. It is never written to disk by this feature, logged or sent.
+
+A record holds labels from fixed lists, for example what kind of request it was (plan, debug, test and so on), how many constraints it named, whether it referred to a failure or gave a reason, whether it repeated an earlier request, which kinds of file a patch changed and its size as a range. It also holds IDs Tandem already made. `tandem features on` prints every field before it switches anything.
+
+- **Sent:** the records are sent to the server like other events, and kept and deleted like other events.
+- **Used for:** only the experimental estimate that you alone can see. It does not change your counted time.
+- **Turn off:** `tandem features off` stops new records at once. Records already sent stay until they age out, or you delete your account.
+- **Research:** turning this on does not let anyone use your records to train a model. That needs a separate agreement, and nothing in this version asks for one or collects training data.
+
+`tandem features status` shows whether it is on and when you agreed.
 
 ### VS Code and the editors that use the Tandem extension
 

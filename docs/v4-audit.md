@@ -9,6 +9,10 @@ it and does not yet), **Blocked** (needs hardware, people or a third party).
 
 Totals: 54 Done, 14 Partial, 1 Open, 9 Blocked.
 
+A source audit on 2026-12-07 found cases where a component's own test passed while the path through the product did
+not do what the row said. The ones it named are fixed (see [the build record](v3-build.md)). The other rows have not
+been re-checked end to end, so read "Done" as "the cited test passes".
+
 | ID | Status | Evidence, or what is missing |
 |---|---|---|
 | M01 | Partial | Setup and capture tested on fixtures (`daemon/tests/recorder.rs`). No timed five-minute session on a clean machine was run. |
@@ -23,7 +27,7 @@ Totals: 54 Done, 14 Partial, 1 Open, 9 Blocked.
 | M10 | Done | `daemon/tests/native.rs` preview end to end. |
 | M11 | Done | `acceptance.rs` check outcomes never take your time away. |
 | M12 | Done | `features/tests/extract.rs` short prompts are not penalized. |
-| M13 | Done | `extract.rs` repetition is provenance, never a verdict. |
+| M13 | Done | `daemon/src/observe.rs` `a_repeated_request_is_never_thrown_away`: through the recorder's hook, a repeat counts with recent input and is otherwise kept with no author. Until 2026-12-07 the recorder discarded it, and this row cited only the extractor. |
 | M14 | Done | `extract.rs`; approval authorship tests in `daemon/src/observe.rs`. |
 | M15 | Partial | Unclear authorship is tested for editor commands (`engine/tests/loops.rs`). An uninstrumented AI writing into an editor was not tried. |
 | M16 | Partial | Missing sensors report as unreadable (`native.rs` doctor). Not tried on a compositor without focus support. |
@@ -37,7 +41,7 @@ Totals: 54 Done, 14 Partial, 1 Open, 9 Blocked.
 | M24 | Done | `loops.rs` an agent looping alone is not your struggle. |
 | M25 | Done | `observe.rs` waiting at a permission prompt is not agent runtime. |
 | M26 | Open | A slower equivalent run earns more under `prior-v1` and `delegated-v2`. Caps bound it; the incentive is not quantified. |
-| M27 | Partial | Missing features are flags, not negatives (`graph.rs`, `extract.rs`). Nothing is calibrated. |
+| M27 | Partial | Missing features are flags, not negatives (`graph.rs`, `extract.rs`, `server/tests/shadow.rs` model inputs). Silence is no longer read as absence. Nothing is calibrated. |
 | M28 | Done | `extract.rs`, `daemon/src/upload/tests.rs`. |
 | M29 | Done | Same, plus `daemon/tests/features.rs` secrets files are never read. |
 | M30 | Done | `events/tests/feature_record.rs`. |
