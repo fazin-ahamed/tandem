@@ -367,13 +367,18 @@ The [v4 specification](../Tandem_Adaptive_PRD_TRD.md) asks for a learned, calibr
 | Feature record schema v2, local extractor, segmentation, evidence graph with task splitting and joining | `crates/features`, `crates/events` | Built, closed vocabulary only, privacy property tests |
 | Opt-in extraction in the Claude Code, Codex and Cursor hooks (`tandem features on`, off by default) | `crates/daemon/src/features.rs` | Built. Nothing is read when it is off. Never run against a live harness |
 | Inference interface, release digests, tree ensemble, isotonic and temperature calibration, metrics, HSMM (split at hard seams) | `crates/inference` | Built and tested on synthetic data only. No accuracy claim of any kind |
-| Shadow weighted ledger (`learned-human-v1`), owner-only `GET /api/v1/experimental/time`, additive time fields, `metric_boundary` error | `crates/server/src/shadow.rs`, migrations 0014 and 0015 | Built. The only release is the strict baseline, so the shadow figure equals strict by construction |
+| Shadow weighted ledger (`learned-human-v1`), owner-only `GET /api/v1/experimental/time`, additive time fields, `metric_boundary` error | `crates/server/src/shadow.rs`, migrations 0014 and 0015 | Built. The only release is the strict baseline, so the stored shadow figure equals strict by construction |
+| Hand-set estimate (`prior-v1`) beside the counted figure | `crates/engine/src/prior.rs`, the experimental route and card | Built. Uncalibrated, owner-only, never given to programs. Computed on read |
 | Signed manifests (canonical JSON, Ed25519, key rotation and revocation, Merkle checkpoints), release and research registry, holdout budgets, candidate rule DSL, scheduler, evidence packs, operator `/ops` | `crates/manifest`, `crates/research`, `crates/research-jobs`, migrations 0012, 0013, 0016, 0017 | Built and tested with synthetic cases and one real chain of runs. No real candidate has been trained or approved |
 | Auditor evidence requests, WakaTime read API, `/docs`, per-day credit chunks | `crates/server`, migrations 0010 and 0011 | Built, not run by a real plugin |
 | Tool-call evidence from Codex and Cursor ([harness matrix](harness-matrix.md)) | `crates/daemon` | Built from published payload shapes, not live tools |
-| Load generator, cost model and a measured small-scale run ([capacity](capacity.md)) | `crates/loadtest` | Run at 1/100 scale on one machine. Six bottlenecks listed with reproductions |
+| Load generator, cost model and a measured small-scale run ([capacity](capacity.md)) | `crates/loadtest` | Run at 1/100 scale on one machine. Bottlenecks listed with reproductions and what was fixed |
 
-Whole-workspace test run on the merged tree: 897 passed, 1 failed. The failure is `a_hook_asks_the_daemon_how_long_input_has_been_idle`, which needs port 8765 and fails on a machine where a Tandem daemon already holds it. Dashboard `pnpm check` 0 errors, 76 dashboard tests, 61 SDK tests.
+`prior-v1` keeps counted time exactly as published and adds two things at weights chosen by hand: quiet gaps between your own work on one project (70% up to 5 minutes, 40% up to 10, 20% up to 15, nothing past that or across a lock, pause or switch), and agent runs you directed beforehand and checked afterwards (50%, or 80% if you acted during the run). No figure is ever more than elapsed time. The weights are guesses: no labelled data exists to test them.
+
+[v4 audit](v4-audit.md) goes through the 78 acceptance cases one by one.
+
+Whole-workspace test run on 7 December 2026: 910 passed, 1 failed. The failure is `a_hook_asks_the_daemon_how_long_input_has_been_idle`, which needs port 8765 and fails on a machine where a Tandem daemon already holds it.
 
 ## CI
 
@@ -386,7 +391,7 @@ The order for getting to an easy install and a hosted beta is in the [launch pla
 These stay open until someone outside this repository acts or measures:
 
 - Hack Club's approval of the productive-time definition and any allowance, and the weighted-project counting rule.
-- Hack Club sign-in credentials, and a sign-in against Hack Club's live servers. The tests use a mock provider.
+- Labelled data to calibrate any estimate. Sign in with Hack Club was confirmed working on the hosted app; the tests use a mock provider.
 - Real Windows, macOS and old low-spec hardware tests (A01-A03, A62). Signed and notarized installers.
 - Browser pairing in a real browser on a desktop (run so far with a fake opener and the page's API calls).
 - Reviewer-labelled accuracy data and paired reviewer studies (A63, A64, I46).

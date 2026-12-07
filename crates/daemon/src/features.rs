@@ -188,6 +188,7 @@ pub(crate) fn wants(store: &Store, source: &str) -> bool {
 }
 
 /// How long a hook waits for one record. The hook's own bound is 50 ms, and a harness never waits for us.
+#[cfg(not(test))]
 const BUDGET: Duration = Duration::from_millis(25);
 /// A text past either limit is a paste of a whole tree or a vendored diff. It is not read at all.
 const MAX_TEXT_BYTES: usize = 256 * 1024;

@@ -149,11 +149,14 @@ pub fn inspect(entries: &[Entry], budget: &Budget) -> Result<Plan> {
     }
     // A file that is also a directory in the same listing cannot be written twice, and the collision is
     // how a container overwrites one artifact with another.
-    for file in &files {
-        for ancestor in ancestors(file) {
+    if let Some(both) = files.intersection(&directories).next() {
+        return Err(anyhow!("{both} is listed as a file and as a directory"));
+    }
+    for path in files.iter().chain(&directories) {
+        for ancestor in ancestors(path) {
             ensure!(
                 !files.contains(ancestor),
-                "{file} sits inside {ancestor}, which the listing holds as a file"
+                "{path} sits inside {ancestor}, which the listing holds as a file"
             );
         }
     }
@@ -264,4 +267,88 @@ pub fn listing_digest(entries: &[Entry]) -> Result<String> {
         hash.update([1]);
     }
     Ok(format!("sha256:{:x}", hash.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(path: &str, kind: Kind) -> Entry {
+        let size = if kind == Kind::File { 10 } else { 0 };
+        Entry {
+            path: path.to_owned(),
+            kind,
+            size,
+            stored_size: size,
+            link_target: None,
+        }
+    }
+
+    fn file(path: &str) -> Entry {
+        entry(path, Kind::File)
+    }
+
+    fn accepts(entries: &[Entry]) -> bool {
+        inspect(entries, &Budget::STANDARD).is_ok()
+    }
+
+    #[test]
+    fn a_plain_listing_is_planned() {
+        let plan = inspect(
+            &[entry("a", Kind::Directory), file("a/b.json")],
+            &Budget::STANDARD,
+        )
+        .unwrap();
+        assert_eq!((plan.files, plan.bytes), (vec!["a/b.json".to_owned()], 10));
+    }
+
+    #[test]
+    fn a_path_that_leaves_the_destination_is_refused() {
+        for path in [
+            "",
+            "../a",
+            "a/../../b",
+            "/etc/passwd",
+            "a//b",
+            "./a",
+            "a\\b",
+            "c:a",
+            "a\n",
+        ] {
+            assert!(!accepts(&[file(path)]), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn links_devices_and_collisions_are_refused() {
+        assert!(!accepts(&[entry("a", Kind::SymLink)]));
+        assert!(!accepts(&[entry("a", Kind::CharacterDevice)]));
+        assert!(!accepts(&[Entry {
+            link_target: Some("/etc".to_owned()),
+            ..file("a")
+        }]));
+        assert!(!accepts(&[file("a"), file("a")]));
+        assert!(!accepts(&[file("a"), file("a/b")]));
+        assert!(!accepts(&[file("a"), entry("a", Kind::Directory)]));
+        assert!(!accepts(&[file("a"), entry("a/b", Kind::Directory)]));
+    }
+
+    #[test]
+    fn sizes_past_the_budget_and_bombs_are_refused() {
+        let huge = Budget::STANDARD.max_member_bytes + 1;
+        assert!(!accepts(&[Entry {
+            size: huge,
+            stored_size: huge,
+            ..file("a")
+        }]));
+        assert!(!accepts(&[Entry {
+            size: 10_000,
+            stored_size: 10,
+            ..file("a")
+        }]));
+        let many: Vec<Entry> = (0..=Budget::STANDARD.max_entries)
+            .map(|i| file(&i.to_string()))
+            .collect();
+        assert!(!accepts(&many));
+    }
 }

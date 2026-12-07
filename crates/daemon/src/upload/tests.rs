@@ -854,7 +854,13 @@ async fn a_record_leaves_the_machine_and_its_words_do_not() {
             assert_eq!(
                 records(&s),
                 2,
-                "one record for a prompt and one for a patch"
+                "one record for a prompt and one for a patch; health: {:?}; wrote: {:?}",
+                health(&s),
+                written_under(&shape.0.join("state"), &s)
+                    .iter()
+                    .map(|row| row.chars().take(120).collect::<String>())
+                    .take(8)
+                    .collect::<Vec<_>>()
             );
             let notes = health(&s);
             assert!(notes.is_empty(), "the shape run was refused: {notes:?}");

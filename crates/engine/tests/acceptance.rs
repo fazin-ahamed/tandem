@@ -720,3 +720,25 @@ proptest! {
         prop_assert_eq!(&again.digest, &strict.digest);
     }
 }
+
+/// M08, M09, M11: strict credit follows what you did, not how your checks went. Passing first time, failing, and
+/// running the same check again and again all leave your own minutes exactly as they were.
+#[test]
+fn check_outcomes_never_take_your_time_away() {
+    let worked = |outcomes: &[&str]| {
+        let mut t = Trace::default();
+        t.typing(T0, 10 * M, a());
+        for (i, outcome) in outcomes.iter().enumerate() {
+            let payload =
+                json!({"outcome": outcome, "tool": "npm test", "target": "all", "broad": true});
+            let at = T0 + 10 * M + i as i64 * 10 * S;
+            t.push(1, at, "test.result", "unknown", Some(a()), payload);
+        }
+        t.ms(a())
+    };
+    let alone = worked(&[]);
+    assert_eq!(alone, 10 * M);
+    for outcomes in [&["pass"][..], &["fail"], &["pass"; 12], &["fail"; 12]] {
+        assert!(worked(outcomes) >= alone, "{outcomes:?}");
+    }
+}
