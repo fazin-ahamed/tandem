@@ -99,7 +99,7 @@ pub fn fallback() -> BaselineModel {
 pub fn release_for(model_digest: Digest, calibration_digest: Digest) -> ReleaseId {
     ReleaseId::from_parts(
         engine_digest(),
-        FeatureSchema::v1().digest(),
+        FeatureSchema::current().digest(),
         model_digest,
         calibration_digest,
         Digest::sha256(b"strict-v1"),
@@ -140,7 +140,7 @@ impl Scripted {
     ) -> Self {
         Scripted {
             release,
-            schema_version: FeatureSchema::v1().version,
+            schema_version: FeatureSchema::current().version,
             required: Vec::new(),
             predict: Box::new(predict),
             calls: Cell::new(0),
@@ -344,11 +344,11 @@ pub fn manifest_for(
         state: ManifestState::Approved,
         policy_id: slug("strict-v1"),
         engine_digest: *engine_digest().as_bytes(),
-        feature_digest: *FeatureSchema::v1().digest().as_bytes(),
+        feature_digest: *FeatureSchema::current().digest().as_bytes(),
         model_digest: *model_digest.as_bytes(),
         calibration_digest: *Digest::sha256(b"calibration-none").as_bytes(),
         policy_digest: *Digest::sha256(b"strict-v1").as_bytes(),
-        feature_schema_version: FeatureSchema::v1().version,
+        feature_schema_version: FeatureSchema::current().version,
         exporter: label("python-exporter-1"),
         trained_on: slug("synthetic-dataset-1"),
         created_at_ms: DEFAULT_START_MS,

@@ -53,7 +53,7 @@ impl BaselineModel {
 
     /// The shipped fallback, whose policy part is the digest of these rules rather than a policy file.
     pub fn strict() -> Self {
-        Self::new(rules_digest(), FeatureSchema::v1())
+        Self::new(rules_digest(), FeatureSchema::current())
     }
 
     pub fn schema(&self) -> &FeatureSchema {
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(release.model_digest, *rules_digest().as_bytes());
         assert_eq!(
             release.feature_digest,
-            *FeatureSchema::v1().digest().as_bytes(),
+            *FeatureSchema::current().digest().as_bytes(),
             "the fallback names the schema it reads"
         );
         assert!(

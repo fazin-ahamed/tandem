@@ -600,7 +600,7 @@ mod tests {
                 unknown_ms: 500,
             }
         );
-        assert!(FeatureSchema::v1().allows(crate::segment::Feature::HumanEditCount));
+        assert!(FeatureSchema::current().allows(crate::segment::Feature::HumanEditCount));
     }
 
     fn release() -> ReleaseId {

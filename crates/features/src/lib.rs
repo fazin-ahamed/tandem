@@ -31,7 +31,7 @@ pub use graph::{
     DEFAULT_HORIZON_MS, DEFAULT_MAX_DEGREE, Edge, EdgeBasis, EdgeModel, Graph, GraphOptions, Node,
     NodeKind, NodeRef, Objective, ObjectiveGap, ObjectiveId, Veto, build_graph, build_graph_online,
 };
-pub use observe::{Boundary, ObsKind, Observation, Trace, source_group_of};
+pub use observe::{Boundary, ObsKind, Observation, Trace, human_initiated, source_group_of};
 pub use record::RecordContext;
 pub use record::{
     DIFF_EXTRACTOR_ID, FEATURE_SCHEMA_VERSION, PROMPT_EXTRACTOR_ID, RECORD_SCHEMA_VERSION,

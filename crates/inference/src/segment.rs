@@ -13,7 +13,7 @@ use tandem_events::Opaque;
 use uuid::Uuid;
 
 /// Bump when the feature vocabulary changes. A model trained against another version is incompatible.
-pub const FEATURE_SCHEMA_VERSION: u32 = 1;
+pub const FEATURE_SCHEMA_VERSION: u32 = 2;
 /// The longest segment we will estimate. A day is the accounting unit; longer is a caller error.
 pub const MAX_SEGMENT_MS: i64 = 86_400_000;
 /// Bounds on a feature value. Anything larger is a broken extractor, not a measurement.
@@ -24,49 +24,75 @@ pub const MAX_FEATURE_VALUE: f64 = 1e9;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    /// Direct edit observations inside the segment.
+    /// The person's edit or compose spans in the segment. Count.
     HumanEditCount,
-    /// Prompts the person composed.
+    /// Prompts reported with a person as the actor. Count.
     HumanPromptCount,
     HumanTerminalCount,
+    /// Tests and builds a person ran. Count.
     HumanTestCount,
     HumanPreviewCount,
-    /// Milliseconds of the segment with observed human input.
+    /// Milliseconds with the person acting, with or without an agent running.
     HumanActiveMs,
-    /// Milliseconds the project window had focus.
+    /// Milliseconds a window of this project had focus, from focus reports.
     FocusProjectMs,
-    /// Median gap between two interactions, in milliseconds.
+    /// Median time between the starts of two of the person's acts, in milliseconds.
     InteractionGapMs,
-    /// Longest quiet run inside the segment, in milliseconds.
+    /// Longest stretch with none of the person's acts, in milliseconds. Not a claim of absence or of thought.
     QuietGapMs,
-    /// 1 when an agent run was active for part of the segment, else 0.
+    /// 1 when an agent run was active for part of the segment, with or without the person.
     AgentRunActive,
-    /// Distinct operations the agent reported.
+    /// Distinct operation ids the agent started. Count.
     AgentRunOpCount,
     /// Operations that repeated a previous one without changing state.
     AgentRunRepeatedOpCount,
-    /// Milliseconds of agent file changes inside the segment.
+    /// Milliseconds of agent file changes that reported a duration.
     AgentFileChangeMs,
-    /// 1 when the segment links to a task.
+    /// 1 when the evidence graph puts the segment in an objective a harness named a task for.
     TaskLinked,
-    /// 1 when evaluation evidence exists for the linked task.
+    /// 1 when a person checked, previewed, decided on or commented on that objective. Agent checks do not count.
     TaskEvaluated,
     /// Milliseconds the linked task has been awaiting evaluation.
     TaskPendingMs,
-    /// Context at three scales, so a sparse segment can still show a trend.
+    /// The person's edit spans in the trailing 30 s, 2 min and 10 min.
     ContextEditCount30s,
     ContextEditCount2m,
     ContextEditCount10m,
+    /// Milliseconds an agent ran in the trailing 10 min.
     ContextAgentActiveMs,
-    /// 1 when the optional semantic extraction ran for this segment.
+    /// 1 when a device extraction record describes this segment.
     SemanticAvailable,
-    /// How many source kinds reported at all in the segment.
+    /// How many sources reported at all in the segment.
     ReportingSourceCount,
+    /// Tests and builds an agent ran. Count.
+    AgentCheckCount,
+    /// Tests and builds with no established actor. Count.
+    UnknownCheckCount,
+    /// Milliseconds with the person acting while an agent ran.
+    SharedActiveMs,
+    /// The person's acts across the linked objective. Count.
+    TaskHumanActionCount,
+    /// Constraints named in the person's prompts, from extraction records. Count.
+    SemanticConstraintCount,
+    /// 1 when a prompt referred to a failure, error or other feedback.
+    SemanticReferencesFeedback,
+    /// 1 when a prompt stated a hypothesis.
+    SemanticHypothesis,
+    /// 1 when a prompt gave a reason.
+    SemanticReasoning,
+    /// 1 when a prompt asked to plan, compare, learn or explain.
+    SemanticDesignIntent,
+    /// 1 when a prompt asked to debug, test or revise.
+    SemanticDebugIntent,
+    /// 1 when a prompt repeated an earlier request. A fact about the text, not about who sent it.
+    SemanticRepeatedRequest,
+    /// Distinct kinds of structural change in the segment's extraction records. Count.
+    SemanticStructuralCount,
 }
 
 impl Feature {
     /// Every feature the vocabulary defines, in index order.
-    pub const ALL: [Feature; 22] = [
+    pub const ALL: [Feature; 34] = [
         Feature::HumanEditCount,
         Feature::HumanPromptCount,
         Feature::HumanTerminalCount,
@@ -89,6 +115,18 @@ impl Feature {
         Feature::ContextAgentActiveMs,
         Feature::SemanticAvailable,
         Feature::ReportingSourceCount,
+        Feature::AgentCheckCount,
+        Feature::UnknownCheckCount,
+        Feature::SharedActiveMs,
+        Feature::TaskHumanActionCount,
+        Feature::SemanticConstraintCount,
+        Feature::SemanticReferencesFeedback,
+        Feature::SemanticHypothesis,
+        Feature::SemanticReasoning,
+        Feature::SemanticDesignIntent,
+        Feature::SemanticDebugIntent,
+        Feature::SemanticRepeatedRequest,
+        Feature::SemanticStructuralCount,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -115,6 +153,18 @@ impl Feature {
             Feature::ContextAgentActiveMs => "context_agent_active_ms",
             Feature::SemanticAvailable => "semantic_available",
             Feature::ReportingSourceCount => "reporting_source_count",
+            Feature::AgentCheckCount => "agent_check_count",
+            Feature::UnknownCheckCount => "unknown_check_count",
+            Feature::SharedActiveMs => "shared_active_ms",
+            Feature::TaskHumanActionCount => "task_human_action_count",
+            Feature::SemanticConstraintCount => "semantic_constraint_count",
+            Feature::SemanticReferencesFeedback => "semantic_references_feedback",
+            Feature::SemanticHypothesis => "semantic_hypothesis",
+            Feature::SemanticReasoning => "semantic_reasoning",
+            Feature::SemanticDesignIntent => "semantic_design_intent",
+            Feature::SemanticDebugIntent => "semantic_debug_intent",
+            Feature::SemanticRepeatedRequest => "semantic_repeated_request",
+            Feature::SemanticStructuralCount => "semantic_structural_count",
         }
     }
 
@@ -136,7 +186,18 @@ impl Feature {
             Feature::AgentRunActive
             | Feature::TaskLinked
             | Feature::TaskEvaluated
-            | Feature::SemanticAvailable => (0.0, 1.0),
+            | Feature::SemanticAvailable
+            | Feature::SemanticReferencesFeedback
+            | Feature::SemanticHypothesis
+            | Feature::SemanticReasoning
+            | Feature::SemanticDesignIntent
+            | Feature::SemanticDebugIntent
+            | Feature::SemanticRepeatedRequest => (0.0, 1.0),
+            Feature::AgentCheckCount
+            | Feature::UnknownCheckCount
+            | Feature::TaskHumanActionCount
+            | Feature::SemanticConstraintCount
+            | Feature::SemanticStructuralCount => (0.0, 100_000.0),
             Feature::HumanEditCount
             | Feature::HumanPromptCount
             | Feature::HumanTerminalCount
@@ -468,7 +529,7 @@ pub struct FeatureSchema {
 
 impl FeatureSchema {
     /// The schema the crate ships with: the whole closed vocabulary.
-    pub fn v1() -> Self {
+    pub fn current() -> Self {
         FeatureSchema {
             version: FEATURE_SCHEMA_VERSION,
             features: Feature::ALL.to_vec(),
@@ -676,7 +737,7 @@ mod tests {
 
     #[test]
     fn feature_names_and_indexes_are_a_closed_vocabulary() {
-        assert_eq!(Feature::ALL.len(), 22);
+        assert_eq!(Feature::ALL.len(), 34);
         assert_eq!(
             Feature::ALL.len(),
             Feature::ALL
@@ -720,7 +781,7 @@ mod tests {
 
     #[test]
     fn validation_refuses_values_the_vocabulary_cannot_hold() {
-        let schema = FeatureSchema::v1();
+        let schema = FeatureSchema::current();
         let good = SegmentInput::new(0, 1000, project());
         good.validate(&schema)
             .expect("an empty segment is still a segment");
@@ -755,8 +816,8 @@ mod tests {
         assert_eq!(
             wrong_schema.validate(&schema),
             Err(SegmentError::SchemaVersion {
-                expected: 1,
-                found: 2
+                expected: 2,
+                found: 3
             })
         );
     }
@@ -807,13 +868,13 @@ mod tests {
 
     #[test]
     fn a_schema_digest_freezes_the_vocabulary() {
-        let wide = FeatureSchema::v1();
+        let wide = FeatureSchema::current();
         let narrow = FeatureSchema::new(
             FEATURE_SCHEMA_VERSION,
             vec![Feature::HumanEditCount, Feature::AgentRunActive],
         )
         .unwrap();
-        assert_eq!(wide.digest(), FeatureSchema::v1().digest());
+        assert_eq!(wide.digest(), FeatureSchema::current().digest());
         assert_ne!(wide.digest(), narrow.digest());
         assert_ne!(
             narrow.digest(),

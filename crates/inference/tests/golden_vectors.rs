@@ -64,13 +64,13 @@ fn the_golden_artifact_routes_exactly_as_the_documented_contract_says() {
     );
     assert_eq!(
         ensemble.artifact_digest().to_hex(),
-        "595d6bca771f5d35e9b52fb823b6c22015aba485bd84d6a8fd956da235747327"
+        "51d3291f91286b941f4cd64e6ba7354a4e57514947797b9792810e7316f01572"
     );
     assert_eq!(
         digest_of(GOLDEN_ARTIFACT.as_bytes()),
         ensemble.artifact_digest()
     );
-    assert_eq!(InferenceModel::feature_schema_version(&ensemble), 1);
+    assert_eq!(InferenceModel::feature_schema_version(&ensemble), 2);
 
     // base [0.1, -0.1]; oblivious: 12 > 0.5 then 0.0 > 0.5 fails, so slot 2b0 = 2 -> [1.0, -1.0];
     // binary: 50000 > 30000 goes right -> node 2 -> [0.3, -0.3]
@@ -279,7 +279,7 @@ fn a_full_pass_over_the_golden_artifact_produces_a_frozen_estimate() {
     assert_eq!(estimate.release, manifest.release_id());
     assert_eq!(
         golden(&estimate),
-        "fba30ad6ae7b80062a4788dcbd448b4d1ddbb50c029b0f0e2d4b4931937a0a42"
+        "7e028e66337aaf27290b0109125eb2f4bce323dcb0920ea72fcd7cce04ab6ca4"
     );
 
     // a segment the model reads as an agent run lands in the uncredited class instead
@@ -377,7 +377,7 @@ fn canonical_json_is_stable_and_round_trips() {
     }
     assert_eq!(
         Digest::sha256(first.as_bytes()).to_hex(),
-        "9bf9661c423197cb5672ee570bbd1e25c1a839e3c78826f779c5f5bca227901f"
+        "62bfa806803a2a655ee0ff6eb0751ac6e7b7b475bb48b482b451dc5ccd4d2840"
     );
     // a field list a privacy reader can check, with no content anywhere in it
     for field in common::estimate_fields() {
@@ -459,14 +459,14 @@ fn the_golden_values_hold_across_repeated_runs() {
     );
     assert_eq!(
         seen[0].3,
-        "595d6bca771f5d35e9b52fb823b6c22015aba485bd84d6a8fd956da235747327"
+        "51d3291f91286b941f4cd64e6ba7354a4e57514947797b9792810e7316f01572"
     );
     assert_eq!(
         seen[0].1,
-        "da6f579e9970c5585762e5b5b77602ad349bb004b9dd91d00303486d5d64ceee"
+        "df74875b48c0ecd06295e4a8e4767c59727e54e4dcbbb3a0ff858b56b0f2da6c"
     );
     assert_eq!(
         seen[0].2,
-        "1478b1fa981a8e5719aaa8cd6b25fe5dd4d3eca7c2201f68f569fd0798d22302"
+        "c6bd4ead8ee2d66a629ac36fa0aba2de1f4309203de490a6b42207340f155da5"
     );
 }

@@ -690,7 +690,7 @@ mod tests {
 
         assert_eq!(
             once[0].0.to_hex(),
-            "595d6bca771f5d35e9b52fb823b6c22015aba485bd84d6a8fd956da235747327",
+            "51d3291f91286b941f4cd64e6ba7354a4e57514947797b9792810e7316f01572",
             "the artifact digest is the file, so editing the file must fail here"
         );
         let score_vectors: Vec<Vec<String>> = once.iter().map(|entry| entry.2.clone()).collect();
@@ -853,14 +853,14 @@ mod tests {
         let ensemble = golden();
         let input = SegmentInput::new(0, 60_000, Uuid::from_u128(9))
             .with_feature(Feature::HumanEditCount, 2.0);
-        assert_eq!(ensemble.feature_schema_version(), 1);
+        assert_eq!(ensemble.feature_schema_version(), 2);
         assert!(ensemble.predict(&input).is_ok());
-        let other = input.with_schema_version(2);
+        let other = input.with_schema_version(3);
         assert_eq!(
             ensemble.predict(&other),
             Err(InferenceError::IncompatibleSchema {
-                expected: 1,
-                found: 2
+                expected: 2,
+                found: 3
             })
         );
         assert_eq!(

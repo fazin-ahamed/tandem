@@ -251,7 +251,7 @@ fn a_model_from_another_release_is_never_consulted() {
 fn a_model_with_the_wrong_feature_schema_is_never_consulted() {
     let h = Harness::new();
     let mut model = Scripted::returning(*h.release(), human_masses());
-    model.schema_version = FeatureSchema::v1().version + 1;
+    model.schema_version = FeatureSchema::current().version + 1;
     let estimate = h.estimator(&model).estimate(&human_segment(60_000));
     assert_eq!(model.calls(), 0, "a model on another schema was asked");
     assert!(
@@ -264,7 +264,7 @@ fn a_model_with_the_wrong_feature_schema_is_never_consulted() {
 /// A model that needs a feature the release's schema does not ship is refused before it runs.
 #[test]
 fn a_model_asking_for_a_feature_the_release_does_not_have_is_refused() {
-    let narrow = FeatureSchema::new(1, vec![Feature::HumanEditCount, Feature::HumanActiveMs])
+    let narrow = FeatureSchema::new(2, vec![Feature::HumanEditCount, Feature::HumanActiveMs])
         .expect("a two-feature schema");
     let narrow_release = ReleaseId::from_parts(
         engine_digest(),
@@ -304,7 +304,7 @@ fn a_model_asking_for_a_feature_the_release_does_not_have_is_refused() {
     assert_eq!(second.eligible_human_ppm, 900_000, "{}", describe(&second));
 
     let fallback_model = BaselineModel::strict();
-    assert_eq!(InferenceModel::feature_schema_version(&fallback_model), 1);
+    assert_eq!(InferenceModel::feature_schema_version(&fallback_model), 2);
     assert!(InferenceModel::required_features(&fallback_model).is_empty());
 }
 
@@ -312,7 +312,7 @@ fn a_model_asking_for_a_feature_the_release_does_not_have_is_refused() {
 #[test]
 fn a_segment_outside_the_release_schema_is_rejected_not_guessed() {
     let narrow =
-        FeatureSchema::new(1, vec![Feature::HumanEditCount]).expect("a one-feature schema");
+        FeatureSchema::new(2, vec![Feature::HumanEditCount]).expect("a one-feature schema");
     let h = Harness::new();
     let est = h.without_model(config()).with_schema(narrow);
 

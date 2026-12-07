@@ -10,10 +10,14 @@ use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 use tandem_engine::{Ledger, Policy, Span, WeightedLedger, compute};
 use tandem_events::Event;
-use tandem_inference::BaselineModel;
-use tandem_inference::{InferenceModel, ReleaseId};
+use tandem_inference::segment::{FeatureValue, MissingReason};
+use tandem_inference::{
+    BaselineModel, Feature, InferenceError, InferenceModel, MassBreakdown, ReleaseId, SegmentInput,
+    StateClass,
+};
 use tandem_server::{MIGRATOR, reconcile, shadow};
 use uuid::Uuid;
 
@@ -689,55 +693,252 @@ fn shuffled_arrival_gives_the_same_shadow_ledger() {
     }
 }
 
-/// M42, the three refusals a signed pointer can bring back. Only `no_release` is reachable today.
+/// A model that claims one release and answers one way, for the paths no trained model reaches yet.
+struct Stub {
+    release: ReleaseId,
+    schema: u32,
+    fails: bool,
+    seen: Mutex<Vec<SegmentInput>>,
+}
+
+impl Stub {
+    fn new(release: ReleaseId) -> Self {
+        Stub {
+            release,
+            schema: tandem_inference::segment::FeatureSchema::current().version,
+            fails: false,
+            seen: Mutex::default(),
+        }
+    }
+}
+
+impl InferenceModel for Stub {
+    fn release(&self) -> &ReleaseId {
+        &self.release
+    }
+    fn feature_schema_version(&self) -> u32 {
+        self.schema
+    }
+    fn required_features(&self) -> &[Feature] {
+        &[]
+    }
+    fn predict(&self, input: &SegmentInput) -> Result<MassBreakdown, InferenceError> {
+        self.seen.lock().unwrap().push(input.clone());
+        if self.fails {
+            return Err(InferenceError::Unavailable);
+        }
+        let mut masses = MassBreakdown::ZERO;
+        masses.set(StateClass::EligibleHuman, 1.0);
+        Ok(masses)
+    }
+}
+
+/// M42: a release id is recorded only when the model that carries it decided the pass.
 #[test]
 fn an_unusable_release_changes_the_status_and_nothing_else() {
-    let schema = tandem_inference::segment::FeatureSchema::v1();
+    let schema = tandem_inference::segment::FeatureSchema::current();
     let baseline = *BaselineModel::strict().release();
-    let complete = whole_release(7);
-    let ok = shadow::PinnedRelease {
-        release: complete,
-        model_release: complete,
-        feature_schema_version: schema.version,
-        model_present: true,
-        model_answered: true,
-    };
-    // A usable pointer is the only case that does not fall back.
+    let usable = Stub::new(whole_release(7));
     assert_eq!(
-        shadow::select_release(Some(&ok), &baseline, &schema),
-        (complete, None)
+        shadow::select_release(Some(&usable), &baseline, &schema),
+        (usable.release, None)
     );
+    assert_eq!(
+        shadow::select_release(None, &baseline, &schema),
+        (baseline, Some(shadow::FallbackReason::NoRelease))
+    );
+    let incomplete = Stub::new(baseline);
+    assert_eq!(
+        shadow::select_release(Some(&incomplete), &baseline, &schema),
+        (baseline, Some(shadow::FallbackReason::IncompleteRelease))
+    );
+    let other_schema = Stub {
+        schema: schema.version + 1,
+        ..Stub::new(whole_release(7))
+    };
+    assert_eq!(
+        shadow::select_release(Some(&other_schema), &baseline, &schema),
+        (baseline, Some(shadow::FallbackReason::IncompatibleSchema))
+    );
+}
 
-    for (label, pinned, reason) in [
-        (
-            "incomplete",
-            shadow::PinnedRelease {
-                release: baseline,
-                ..ok.clone()
-            },
-            shadow::FallbackReason::IncompleteRelease,
-        ),
-        (
-            "wrong schema",
-            shadow::PinnedRelease {
-                feature_schema_version: schema.version + 1,
-                ..ok.clone()
-            },
-            shadow::FallbackReason::IncompatibleSchema,
-        ),
-        (
-            "silent model",
-            shadow::PinnedRelease {
-                model_answered: false,
-                ..ok.clone()
-            },
-            shadow::FallbackReason::ModelError,
-        ),
-    ] {
-        let (release, found) = shadow::select_release(Some(&pinned), &baseline, &schema);
-        assert_eq!(release, baseline, "{label} must fall back");
-        assert_eq!(found, Some(reason), "{label}");
+/// The identity on a pass is the identity of what computed it: the model's when it ran, the fallback's
+/// when it failed part way.
+#[test]
+fn a_pass_is_recorded_under_what_actually_decided_it() {
+    let (user, project) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let mut events = fixture();
+    let built = [events.typing(BASE, 5 * M, project)];
+    let parsed = parse(&built);
+    let cutoff = BASE + DAY;
+    let baseline = BaselineModel::strict().release().fingerprint().to_string();
+
+    let model = Stub::new(whole_release(7));
+    let ran = shadow::compute(user, &parsed, cutoff, Some(&model)).unwrap();
+    assert_eq!(
+        ran.shadow.release_digest,
+        model.release.fingerprint().to_string()
+    );
+    assert!(!ran.shadow.fallback_used);
+    assert!(!model.seen.lock().unwrap().is_empty());
+
+    let broken = Stub {
+        fails: true,
+        ..Stub::new(whole_release(7))
+    };
+    let fell = shadow::compute(user, &parsed, cutoff, Some(&broken)).unwrap();
+    let alone = shadow::compute(user, &parsed, cutoff, None).unwrap();
+    assert_eq!(fell.shadow.release_digest, baseline);
+    assert_eq!(
+        fell.shadow.fallback_reason,
+        Some(shadow::FallbackReason::ModelError)
+    );
+    assert_eq!(fell.shadow.spans(), alone.shadow.spans());
+}
+
+const BASE: i64 = 1_795_903_200_000;
+
+fn fixture() -> Events {
+    Events {
+        device: Uuid::from_u128(9),
+        sequence: 0,
     }
+}
+
+fn parse(built: &[Value]) -> Vec<Event> {
+    built
+        .iter()
+        .map(|e| Event::parse(e).expect("a well formed envelope"))
+        .collect()
+}
+
+/// What the model is handed for each segment of these events.
+fn inputs(built: &[Value]) -> Vec<SegmentInput> {
+    let model = Stub::new(whole_release(7));
+    shadow::compute(Uuid::from_u128(1), &parse(built), BASE + DAY, Some(&model)).unwrap();
+    model.seen.into_inner().unwrap()
+}
+
+fn total(inputs: &[SegmentInput], feature: Feature) -> f64 {
+    inputs
+        .iter()
+        .filter_map(|input| match input.features.get(feature) {
+            Some(FeatureValue::Observed(value)) => Some(value),
+            _ => None,
+        })
+        .sum()
+}
+
+/// A test the agent ran is not a person's test, and its passing is not a person's evaluation.
+#[test]
+fn an_agents_checks_never_count_as_the_persons() {
+    let project = Uuid::from_u128(2);
+    let mut events = fixture();
+    let mut built = events.run(BASE, BASE + 10_000, project, "run-a", "claude", None);
+    let mut check = events.event(
+        BASE + 5_000,
+        "test.result",
+        "agent",
+        Some(project),
+        json!({"outcome": "pass"}),
+    );
+    check["run_id"] = json!("run-a");
+    check["root_task_id"] = json!("task-a");
+    built.push(check);
+    let seen = inputs(&built);
+    assert_eq!(total(&seen, Feature::HumanTestCount), 0.0);
+    assert_eq!(total(&seen, Feature::AgentCheckCount), 1.0);
+    assert!(
+        total(&seen, Feature::TaskLinked) > 0.0,
+        "the task link reaches the model"
+    );
+    assert_eq!(total(&seen, Feature::TaskEvaluated), 0.0);
+}
+
+/// Working beside a running agent is still working: both durations include the overlap.
+#[test]
+fn simultaneous_work_counts_for_both_sides() {
+    let project = Uuid::from_u128(2);
+    let mut events = fixture();
+    let mut built = events.run(BASE, BASE + 10_000, project, "run-a", "claude", None);
+    built.push(events.typing(BASE + 1_000, 4_000, project));
+    let seen = inputs(&built);
+    assert_eq!(total(&seen, Feature::SharedActiveMs), 4_000.0);
+    assert_eq!(total(&seen, Feature::HumanActiveMs), 4_000.0);
+    assert!(total(&seen, Feature::AgentRunActive) > 0.0);
+}
+
+/// No presence report is not absence. A lock report is, and an absent segment is settled before any model runs.
+#[test]
+fn only_a_sensor_report_says_a_person_was_away() {
+    let project = Uuid::from_u128(2);
+    let mut events = fixture();
+    let run = events.run(BASE, BASE + 10_000, project, "run-a", "claude", None);
+    let unreported = inputs(&run);
+    assert!(!unreported.is_empty());
+    assert!(unreported.iter().all(|i| !i.gates.known_absent));
+
+    let mut events = fixture();
+    let mut locked = vec![events.event(
+        BASE - 1_000,
+        "presence.change",
+        "unknown",
+        None,
+        json!({"state": "lock"}),
+    )];
+    locked.extend(events.run(BASE, BASE + 10_000, project, "run-a", "claude", None));
+    assert!(inputs(&locked).is_empty());
+}
+
+/// Unanswerable questions are missing, not zero; extraction labels reach the model when a record exists.
+#[test]
+fn extraction_records_reach_the_model_and_their_absence_is_missing() {
+    let project = Uuid::from_u128(2);
+    let mut events = fixture();
+    let plain = [events.typing(BASE, 5_000, project)];
+    let seen = inputs(&plain);
+    for feature in [
+        Feature::SemanticConstraintCount,
+        Feature::SemanticDebugIntent,
+        Feature::FocusProjectMs,
+        Feature::AgentFileChangeMs,
+        Feature::InteractionGapMs,
+    ] {
+        assert!(
+            seen.iter().all(|i| i.features.is_missing(feature)),
+            "{} should be missing",
+            feature.as_str()
+        );
+    }
+
+    let mut record = events.event(
+        BASE + 1_000,
+        "feature.record",
+        "human",
+        Some(project),
+        json!({}),
+    );
+    record["payload"] = json!({
+        "schema_version": 2, "feature_schema_version": 1,
+        "extractor_id": "local-intent-v1",
+        "extractor_digest": format!("sha256:{}", "ab".repeat(32)),
+        "event_id": record["event_id"], "project_id": project, "source_group": "hook",
+        "features": {"intent": ["debug"], "intent_confidence": 750, "constraint_count": 2, "constraint_bucket": "s",
+                     "has_hypothesis": true},
+        "observed_at_ms": BASE + 1_000,
+    });
+    let built = [plain[0].clone(), record];
+    let seen = inputs(&built);
+    assert_eq!(total(&seen, Feature::SemanticAvailable), 1.0);
+    assert_eq!(total(&seen, Feature::SemanticConstraintCount), 2.0);
+    assert_eq!(total(&seen, Feature::SemanticDebugIntent), 1.0);
+    assert_eq!(total(&seen, Feature::SemanticHypothesis), 1.0);
+    assert_eq!(total(&seen, Feature::SemanticDesignIntent), 0.0);
+    assert!(
+        seen.iter()
+            .all(|i| i.features.get(Feature::HumanTerminalCount)
+                == Some(FeatureValue::Missing(MissingReason::NotInstrumented)))
+    );
 }
 
 /// A release with all five parts present, which is the shape a signed pointer has.

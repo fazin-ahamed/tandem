@@ -335,7 +335,7 @@ fn bytes_the_manifest_named_load_and_keep_their_digest() {
     assert_eq!(artifact.as_bytes(), bytes.as_slice());
     assert_eq!(
         artifact.digest().to_hex(),
-        "595d6bca771f5d35e9b52fb823b6c22015aba485bd84d6a8fd956da235747327"
+        "51d3291f91286b941f4cd64e6ba7354a4e57514947797b9792810e7316f01572"
     );
     let reference = m
         .artifact(ArtifactKind::TreeEnsemble)
@@ -458,7 +458,7 @@ fn a_verified_artifact_parses_into_the_declared_shape() {
         .expect("verified bytes");
     let raw: serde_json::Value = artifact.parse().expect("a json object");
     assert_eq!(raw["schema"].as_str(), Some(TREE_SCHEMA));
-    assert_eq!(raw["feature_schema_version"].as_u64(), Some(1));
+    assert_eq!(raw["feature_schema_version"].as_u64(), Some(2));
     assert_eq!(raw["trees"].as_array().map(|t| t.len()), Some(2));
     assert_eq!(raw["classes"].as_array().map(|c| c.len()), Some(2));
 
@@ -484,7 +484,7 @@ fn a_model_cannot_claim_a_release_that_named_another_artifact() {
 
     let swapped = ReleaseId::from_parts(
         engine_digest(),
-        FeatureSchema::v1().digest(),
+        FeatureSchema::current().digest(),
         digest_of(b"a-different-tree-file"),
         digest_of(b"calibration"),
         digest_of(b"strict-v1"),
@@ -567,7 +567,7 @@ fn json_that_is_not_a_tree_artifact_does_not_become_a_model() {
 fn a_release_fingerprint_changes_with_any_part() {
     let base = ReleaseId::from_parts(
         engine_digest(),
-        FeatureSchema::v1().digest(),
+        FeatureSchema::current().digest(),
         digest_of(b"model"),
         digest_of(b"calibration"),
         digest_of(b"strict-v1"),
@@ -585,7 +585,7 @@ fn a_release_fingerprint_changes_with_any_part() {
     {
         let parts = [
             digest_of(b"engine"),
-            FeatureSchema::v1().digest(),
+            FeatureSchema::current().digest(),
             digest_of(b"model"),
             digest_of(b"calibration"),
             digest_of(b"strict-v1"),
@@ -608,7 +608,7 @@ fn a_release_fingerprint_changes_with_any_part() {
 fn an_incomplete_release_names_its_missing_part() {
     let mut id = ReleaseId::from_parts(
         engine_digest(),
-        FeatureSchema::v1().digest(),
+        FeatureSchema::current().digest(),
         digest_of(b"model"),
         digest_of(b"calibration"),
         digest_of(b"strict-v1"),
@@ -710,15 +710,15 @@ fn the_engine_digest_is_frozen() {
 /// release rather than a silent redefinition.
 #[test]
 fn the_feature_schema_digest_is_frozen() {
-    let schema = FeatureSchema::v1();
-    assert_eq!(schema.version, 1);
-    assert_eq!(schema.features().len(), 22);
+    let schema = FeatureSchema::current();
+    assert_eq!(schema.version, 2);
+    assert_eq!(schema.features().len(), 34);
     assert_eq!(
         schema.digest().to_hex(),
-        "7f6972905446f2b38078942eb70ffd6f1314af75d8011c074be04406251da689"
+        "f1510a4544ae95f16e75a19664a3f2ea11f6688006bd45f7ae2b54d0ba1b181b"
     );
     // a narrower schema is a different digest, and so a different release
-    let narrow = FeatureSchema::new(1, vec![FeatureSchema::v1().features()[0]])
+    let narrow = FeatureSchema::new(1, vec![FeatureSchema::current().features()[0]])
         .expect("a one-feature schema");
     assert_ne!(narrow.digest(), schema.digest());
     assert_eq!(narrow.features().len(), 1);

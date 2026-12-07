@@ -25,12 +25,14 @@
 //! the events arrived (M34).
 
 use crate::AppState;
+use crate::projection::Projection;
 use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 use tandem_engine::weighted::{
     Allocation, EstimateSegment, HardGate, LaneMass, LanePolicy, WeightedLedger, WeightedSpan,
     WeightedTotals,
@@ -38,12 +40,10 @@ use tandem_engine::weighted::{
 use tandem_engine::{DAY_MS, Reason, Span, allocate};
 use tandem_events::Event;
 use tandem_features::{Boundary, Graph, GraphOptions, ObsKind, SegmentOptions, Trace};
-use tandem_inference::segment::{
-    FeatureSchema, FeatureValue, MAX_SEGMENT_MS, MissingReason, SourceCoverage,
-};
+use tandem_inference::segment::{FeatureSchema, FeatureValue};
 use tandem_inference::{
-    BaselineModel, Coverage, EstimateStatus, Estimator, EstimatorConfig, Feature, HardGates,
-    InferenceModel, PolicyMode, ReleaseId, SegmentInput, SourceKind,
+    BaselineModel, EstimateStatus, Estimator, EstimatorConfig, Feature, InferenceModel, PolicyMode,
+    ReasonCode, ReleaseId, SegmentInput,
 };
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -61,7 +61,7 @@ pub const METRIC_DEFINITION: &str = "experimental_learned_human_time_estimate";
 /// constant rather than recomputed so that a change to the baseline's decision table or feature schema lands as
 /// a different release id instead of shifting every shadow figure quietly.
 pub const BASELINE_RELEASE: &str =
-    "d73d448c46eb0e24bbe2c64b64222c36e2f0a06f4085868519d57aa56c97d8ed";
+    "691c8164a07571453a9e60f0df76ba1532b5f2814ae58f24db6fc3e49b420297";
 
 /// Why the fallback decided instead of a model, from a closed vocabulary. This becomes the `fallback_reason`
 /// column, and it is the only place a shadow reader learns that no model ran (M42).
@@ -88,53 +88,35 @@ impl FallbackReason {
     }
 }
 
-/// What a later stream hands back from the signed release registry: enough to decide compatibility without
-/// loading artifact bytes, which stay the signing stream's business.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PinnedRelease {
-    /// The release the manifest names, all five parts.
-    pub release: ReleaseId,
-    /// The release the loaded model itself claims. A disagreement means the model was not the frozen one.
-    pub model_release: ReleaseId,
-    /// The feature schema version the model was trained against.
-    pub feature_schema_version: u32,
-    /// Whether a model runtime answered for this pass at all.
-    pub model_present: bool,
-    /// Whether the model produced usable masses rather than failing or being rejected.
-    pub model_answered: bool,
-}
+/// A model that can decide a pass. What it claims about itself and what it computes come from this one object,
+/// so a release id can never be recorded for numbers something else produced.
+pub type Model = Arc<dyn InferenceModel + Send + Sync>;
 
-/// Where a signed release pointer will come from. It answers `None` because no model has been trained on real
-/// builder data, signed and approved, and because the `model_releases` registry belongs to the research signing
-/// stream rather than to this one.
-///
-/// Everything downstream already handles `Some`: fill in this one function and a shadow pass starts recording a
-/// real release with `fallback_used = false`. Nothing else changes, and no published figure is affected.
-pub fn signed_release(_state: &AppState, _user: Uuid) -> Option<PinnedRelease> {
+/// Where a signed release will come from. It answers `None` because no model has been trained on real builder
+/// data, signed and approved, and no artifact store holds one yet. Every shadow pass therefore records the
+/// fallback.
+pub fn signed_release(_state: &AppState, _user: Uuid) -> Option<Model> {
     None
 }
 
 /// Which release decides one pass, and why the fallback decides when it does (7.4, M42). Each refusal is
-/// explicit: an incomplete, mis-pinned or schema-mismatched release changes no number, only the status.
+/// explicit: an incomplete or schema-mismatched release changes no number, only the status. A model that fails
+/// while running is found by [`compute`], which then decides the whole pass again with the fallback.
 pub fn select_release(
-    pinned: Option<&PinnedRelease>,
+    model: Option<&dyn InferenceModel>,
     baseline: &ReleaseId,
     schema: &FeatureSchema,
 ) -> (ReleaseId, Option<FallbackReason>) {
-    let Some(release) = pinned else {
+    let Some(model) = model else {
         return (*baseline, Some(FallbackReason::NoRelease));
     };
-    if !release.release.is_complete() {
+    if !model.release().is_complete() {
         return (*baseline, Some(FallbackReason::IncompleteRelease));
     }
-    if release.model_release != release.release || release.feature_schema_version != schema.version
-    {
+    if model.feature_schema_version() != schema.version {
         return (*baseline, Some(FallbackReason::IncompatibleSchema));
     }
-    if !release.model_present || !release.model_answered {
-        return (*baseline, Some(FallbackReason::ModelError));
-    }
-    (release.release, None)
+    (*model.release(), None)
 }
 
 /// One weighted span as it is stored, ready to rebuild a [`WeightedLedger`] from.
@@ -417,55 +399,76 @@ impl ShadowPass {
 
 /// Computes the shadow weighted ledger for one member at one cutoff: features, graph, estimate, allocate.
 ///
-/// `pinned` is what [`signed_release`] found. The published ledger is not read here at all, which is what keeps a
+/// `model` is what [`signed_release`] found. The published ledger is not read here at all, which is what keeps a
 /// shadow figure from inheriting the published one's numbers (7.1).
 pub fn compute(
     user: Uuid,
     events: &[Event],
     cutoff: i64,
-    pinned: Option<&PinnedRelease>,
+    model: Option<&dyn InferenceModel>,
 ) -> anyhow::Result<ShadowPass> {
     let trace = Trace::new(events);
     let segments = tandem_features::segment_finalized(&trace, &SegmentOptions::default());
     let graph = tandem_features::build_graph(&trace, &GraphOptions::default(), None);
+    let projection = Projection::new(events, &trace, &graph, cutoff);
     let baseline = BaselineModel::strict();
-    let schema = baseline.schema().clone();
-    let (release, fallback_reason) = select_release(pinned, baseline.release(), &schema);
-    let estimator = Estimator::fallback_only(
-        &baseline,
-        EstimatorConfig {
-            // The shadow policy credits human time only, like strict-v1. A delegation-inclusive shadow figure
-            // is a different policy id, approved separately (7.1).
+    let (mut release, mut fallback_reason) =
+        select_release(model, baseline.release(), baseline.schema());
+    let mut model = model.filter(|_| fallback_reason.is_none());
+
+    // The second round only happens when a model failed: one release decides a whole ledger.
+    let (estimates, limited) = loop {
+        // The shadow policy credits human time only, like strict-v1. A delegation-inclusive shadow figure
+        // is a different policy id, approved separately (7.1).
+        let config = EstimatorConfig {
             policy: PolicyMode::Strict,
             ..EstimatorConfig::default()
-        },
-    );
-    let release_hex = release.fingerprint().to_string();
-
-    let mut estimates: Vec<EstimateSegment> = Vec::new();
-    let mut limited = false;
-    for segment in &segments {
-        // No one project means no owner, and 7.2 gives unowned time to nobody. A segment longer than the
-        // crate's own limit is refused rather than shortened, because inventing a shorter stretch of observed
-        // work is exactly the minting this pass must not do.
-        let Some(input) = segment_input(segment, cutoff) else {
-            limited = true;
-            continue;
         };
-        let estimate = estimator.estimate(&input);
-        if estimate.status != EstimateStatus::Supported {
-            limited = true;
+        let estimator = match model {
+            Some(model) => Estimator::new(model, &baseline, Some(&release), config),
+            None => Estimator::fallback_only(&baseline, config),
+        };
+        let mut estimates: Vec<EstimateSegment> = Vec::new();
+        let (mut limited, mut failed) = (false, false);
+        for segment in &segments {
+            // No one project means no owner, and 7.2 gives unowned time to nobody. A segment longer than the
+            // crate's own limit is refused rather than shortened, because inventing a shorter stretch of
+            // observed work is exactly the minting this pass must not do.
+            let Some(input) = projection.input(segment, cutoff) else {
+                limited = true;
+                continue;
+            };
+            let estimate = estimator.estimate(&input);
+            failed |= estimate.reasons.iter().any(|reason| {
+                matches!(
+                    reason,
+                    ReasonCode::ModelFailed
+                        | ReasonCode::ModelIncompatible
+                        | ReasonCode::ModelOutputRejected
+                )
+            });
+            if estimate.status != EstimateStatus::Supported {
+                limited = true;
+            }
+            estimates.push(EstimateSegment {
+                start_ms: estimate.start_ms,
+                end_ms: estimate.end_ms,
+                project: estimate.project,
+                eligible_human_ppm: estimate.eligible_human_ppm,
+                eligible_delegated_ppm: estimate.eligible_delegated_ppm,
+                unknown_ppm: estimate.unknown_ppm,
+                reason: reason_of(segment, &input),
+            });
         }
-        estimates.push(EstimateSegment {
-            start_ms: estimate.start_ms,
-            end_ms: estimate.end_ms,
-            project: estimate.project,
-            eligible_human_ppm: estimate.eligible_human_ppm,
-            eligible_delegated_ppm: estimate.eligible_delegated_ppm,
-            unknown_ppm: estimate.unknown_ppm,
-            reason: reason_of(segment),
-        });
-    }
+        if model.is_some() && failed {
+            model = None;
+            release = *baseline.release();
+            fallback_reason = Some(FallbackReason::ModelError);
+            continue;
+        }
+        break (estimates, limited);
+    };
+    let release_hex = release.fingerprint().to_string();
 
     let gates = absence_gates(&trace, cutoff);
     // One release for the whole ledger, attached before allocation so 6.5's "two releases in one ledger" is
@@ -509,196 +512,19 @@ pub fn compute(
     })
 }
 
-/// Turns one feature segment into the inference crate's input. `None` is a reason the pass records, never a
-/// guess it makes: the segment must name exactly one project and fit one estimate.
-fn segment_input(segment: &tandem_features::Segment, cutoff: i64) -> Option<SegmentInput> {
-    let [project] = segment.projects.as_slice() else {
-        return None;
-    };
-    let end_ms = segment.end_ms.min(cutoff);
-    if end_ms <= segment.start_ms || end_ms - segment.start_ms > MAX_SEGMENT_MS {
-        return None;
-    }
-    let features = &segment.span;
-    let span = end_ms - segment.start_ms;
-    let sources: Vec<SourceKind> = features
-        .coverage
-        .iter()
-        .filter_map(|c| source_kind(c.source.as_str()))
-        .collect();
-    let coverage = Coverage::from_milliseconds(
-        i64::try_from(features.active_ms).unwrap_or(i64::MAX),
-        span,
-        SourceCoverage::from_kinds(sources),
-        // `gaps` is capped by the crate's own list; a u16 is what the estimator reports.
-        u16::try_from(features.gaps.len()).unwrap_or(u16::MAX),
-    );
-    let gates = HardGates {
-        // A presence gap with no human signal is a known absence inside this segment. The lock and suspend
-        // intervals themselves are global gates, added in [`absence_gates`].
-        known_absent: features.human_ms == 0
-            && features
-                .gaps
-                .iter()
-                .any(|gap| matches!(gap, tandem_features::Gap::Presence)),
-        remote_activity_linked: false,
-        // The allocator resolves two projects claiming one instant, and reports it when it cannot. Zeroing
-        // both here would hide the conflict instead of showing it.
-        other_project_active: false,
-        unobserved_gap: features.gaps.iter().any(|gap| {
-            matches!(
-                gap,
-                tandem_features::Gap::Artifact | tandem_features::Gap::Tail
-            )
-        }),
-    };
-    let mut input = SegmentInput::new(segment.start_ms, end_ms, *project)
-        .with_coverage(coverage)
-        .with_gates(gates);
-    input = set(input, Feature::HumanEditCount, features.human_input as f64);
-    input = set(input, Feature::HumanPromptCount, features.prompts as f64);
-    input = set(input, Feature::HumanTestCount, features.checks as f64);
-    input = set_ms(input, Feature::HumanActiveMs, features.human_ms, span);
-    input = set(
-        input,
-        Feature::AgentRunActive,
-        if features.agent_ms > 0 { 1.0 } else { 0.0 },
-    );
-    input = set(
-        input,
-        Feature::AgentRunOpCount,
-        f64::from(features.tool_calls),
-    );
-    input = set(
-        input,
-        Feature::AgentFileChangeMs,
-        f64::from(features.artifacts),
-    );
-    input = set(
-        input,
-        Feature::TaskEvaluated,
-        if features.checks_passed > 0 { 1.0 } else { 0.0 },
-    );
-    input = set(
-        input,
-        Feature::SemanticAvailable,
-        if features.artifacts > 0 { 1.0 } else { 0.0 },
-    );
-    input = set(
-        input,
-        Feature::ReportingSourceCount,
-        f64::from(features.coverage.len() as u32),
-    );
-    input = set_ms(input, Feature::FocusProjectMs, features.human_ms, span);
-    input = set_ms(
-        input,
-        Feature::InteractionGapMs,
-        features.unattended_ms,
-        span,
-    );
-    input = set_ms(input, Feature::QuietGapMs, features.away_ms, span);
-    // The recorder reports no separate terminal, preview, repeated-op, pending or agent-context-per-window
-    // counts. Marked missing rather than zero, so absence stays a fact and not a negative label (M27).
-    for feature in [
-        Feature::HumanTerminalCount,
-        Feature::HumanPreviewCount,
-        Feature::AgentRunRepeatedOpCount,
-        Feature::TaskPendingMs,
-        Feature::ContextAgentActiveMs,
-    ] {
-        input = input.with_missing(feature, MissingReason::NotInstrumented);
-    }
-    // A task link is an identifier from an envelope, so it travels only when the segment's own events carried
-    // one. The features crate keeps it on the node, not the segment, so it is reported as out of window here.
-    for feature in [
-        Feature::TaskLinked,
-        Feature::ContextEditCount30s,
-        Feature::ContextEditCount2m,
-        Feature::ContextEditCount10m,
-    ] {
-        input = input.with_missing(feature, MissingReason::OutOfWindow);
-    }
-    if let Some(window) = segment.windows.first() {
-        input = set(
-            input,
-            Feature::ContextEditCount30s,
-            window.human_input as f64,
-        );
-    }
-    if let Some(window) = segment.windows.get(1) {
-        input = set(
-            input,
-            Feature::ContextEditCount2m,
-            window.human_input as f64,
-        );
-    }
-    if let Some(window) = segment.windows.get(2) {
-        input = set(
-            input,
-            Feature::ContextEditCount10m,
-            window.human_input as f64,
-        );
-    }
-    Some(input)
-}
-
-/// A count, clamped into the feature's own bounds so one out-of-range number cannot reject the whole segment.
-fn set(mut input: SegmentInput, feature: Feature, value: f64) -> SegmentInput {
-    input
-        .features
-        .set(feature, FeatureValue::Observed(clamped(feature, value)));
-    input
-}
-
-/// A duration inside this segment: clamped to the segment's own length as well as the feature's bounds,
-/// because a millisecond feature means "part of this segment" (7.2).
-fn set_ms(mut input: SegmentInput, feature: Feature, value: u64, span: i64) -> SegmentInput {
-    let ms = i64::try_from(value).unwrap_or(i64::MAX).clamp(0, span);
-    input
-        .features
-        .set(feature, FeatureValue::Observed(clamped(feature, ms as f64)));
-    input
-}
-
-fn clamped(feature: Feature, value: f64) -> f64 {
-    let (low, high) = feature.bounds();
-    if value.is_finite() {
-        value.clamp(low, high)
-    } else {
-        low
-    }
-}
-
-/// Which inference source kind a recorder slug reports. An unknown slug reports no kind: its seconds still count
-/// toward coverage, but it cannot corroborate a source group.
-fn source_kind(source: &str) -> Option<SourceKind> {
-    Some(match source {
-        "vscode" | "cursor" | "windsurf" | "zed" | "idea" | "jetbrains" | "vim" | "neovim"
-        | "sublime" | "emacs" | "helix" => SourceKind::Editor,
-        "terminal" | "shell" | "tmux" | "zsh" | "fish" => SourceKind::Terminal,
-        "browser" | "chrome" | "firefox" | "safari" | "edge" => SourceKind::Browser,
-        "claude" | "codex" | "opencode" | "copilot" | "gemini" | "kilo" | "aider" => {
-            SourceKind::AgentNative
-        }
-        "harness" => SourceKind::Harness,
-        "focus" | "window" => SourceKind::WindowFocus,
-        "recorder" | "wakatime" | "daemon" | "cli" => SourceKind::Device,
-        "remote" | "ssh" => SourceKind::RemoteSession,
-        _ => return None,
-    })
-}
-
 /// The closed-vocabulary reason that explains a segment's mass, chosen from what its window shows so the reason
 /// column stays inside the engine's own list and never becomes free text.
-fn reason_of(segment: &tandem_features::Segment) -> Reason {
+fn reason_of(segment: &tandem_features::Segment, input: &SegmentInput) -> Reason {
     let features = &segment.span;
+    let person =
+        |feature| matches!(input.features.get(feature), Some(FeatureValue::Observed(v)) if v > 0.0);
     if features.human_input > 0 {
         Reason::HumanEdit
-    } else if features.prompts > 0 {
+    } else if person(Feature::HumanPromptCount) {
         Reason::HumanPromptCompose
-    } else if features.checks > 0 {
+    } else if person(Feature::HumanTestCount) {
         Reason::HumanTest
-    } else if features.human_ms > 0 {
+    } else if features.human_ms + features.shared_ms > 0 {
         Reason::HumanActivity
     } else if features.agent_ms > 0 {
         Reason::AgentExecOnly
@@ -1136,9 +962,12 @@ pub async fn record(
     boundary: i64,
     inputs: &str,
 ) -> anyhow::Result<i64> {
-    let pinned = signed_release(state, user);
-    let pass = tokio::task::spawn_blocking(move || compute(user, &events, cutoff, pinned.as_ref()))
-        .await??;
+    let model = signed_release(state, user);
+    let pass = tokio::task::spawn_blocking(move || match model {
+        Some(model) => compute(user, &events, cutoff, Some(model.as_ref())),
+        None => compute(user, &events, cutoff, None),
+    })
+    .await??;
     let keep_edges = state.config.keep_graph_edges;
     write(tx, user, &pass, boundary, inputs, keep_edges).await
 }
@@ -1532,7 +1361,6 @@ fn figure(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tandem_inference::Digest;
 
     fn baseline() -> ReleaseId {
         *BaselineModel::strict().release()
@@ -1570,69 +1398,10 @@ mod tests {
 
     #[test]
     fn a_missing_pointer_falls_back_to_the_baseline() {
-        let schema = FeatureSchema::v1();
+        let schema = FeatureSchema::current();
         let (release, reason) = select_release(None, &baseline(), &schema);
         assert_eq!(release, baseline());
         assert_eq!(reason, Some(FallbackReason::NoRelease));
-    }
-
-    #[test]
-    fn an_incomplete_pointer_is_refused_before_anything_loads() {
-        let mut parts = baseline().parts();
-        parts[2] = Digest::ZERO;
-        let broken = ReleaseId::from_parts(parts[0], parts[1], parts[2], parts[3], parts[4]);
-        let pinned = PinnedRelease {
-            release: broken,
-            model_release: broken,
-            feature_schema_version: 1,
-            model_present: true,
-            model_answered: true,
-        };
-        let (release, reason) = select_release(Some(&pinned), &baseline(), &FeatureSchema::v1());
-        assert_eq!(release, baseline());
-        assert_eq!(reason, Some(FallbackReason::IncompleteRelease));
-    }
-
-    #[test]
-    fn a_model_that_is_not_the_pinned_release_or_schema_cannot_decide() {
-        let schema = FeatureSchema::v1();
-        let good = PinnedRelease {
-            release: model_release(),
-            model_release: model_release(),
-            feature_schema_version: schema.version,
-            model_present: true,
-            model_answered: true,
-        };
-        // A complete release of its own is accepted, which is the shape a signed pointer takes.
-        let (release, reason) = select_release(Some(&good), &baseline(), &schema);
-        assert_eq!(release, model_release());
-        assert_eq!(reason, None);
-
-        let mut wrong_name = good.clone();
-        wrong_name.model_release = baseline();
-        assert_eq!(
-            select_release(Some(&wrong_name), &baseline(), &schema).1,
-            Some(FallbackReason::IncompatibleSchema)
-        );
-
-        let mut wrong_schema = good.clone();
-        wrong_schema.feature_schema_version = schema.version + 1;
-        assert_eq!(
-            select_release(Some(&wrong_schema), &baseline(), &schema).1,
-            Some(FallbackReason::IncompatibleSchema)
-        );
-
-        let mut silent = good.clone();
-        silent.model_answered = false;
-        assert_eq!(
-            select_release(Some(&silent), &baseline(), &schema).1,
-            Some(FallbackReason::ModelError)
-        );
-    }
-
-    fn model_release() -> ReleaseId {
-        let d = |b: u8| Digest::from_bytes([b; 32]);
-        ReleaseId::from_parts(d(1), d(2), d(3), d(4), d(5))
     }
 
     #[test]

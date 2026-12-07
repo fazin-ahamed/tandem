@@ -1,6 +1,6 @@
 {
   "schema": "tandem.tree-ensemble.v1",
-  "feature_schema_version": 1,
+  "feature_schema_version": 2,
   "features": ["human_edit_count", "human_active_ms", "agent_run_active", "focus_project_ms"],
   "classes": ["eligible_human", "routine"],
   "missing_default": [0.0, 0.0, 0.0, 0.0],

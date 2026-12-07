@@ -20,6 +20,7 @@ pub mod oauth;
 pub mod ops;
 pub mod overview;
 pub mod problems;
+mod projection;
 pub mod reconcile;
 pub mod retention;
 pub mod shadow;
