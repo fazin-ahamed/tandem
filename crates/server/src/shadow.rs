@@ -814,6 +814,7 @@ pub async fn write(
     pass: &ShadowPass,
     boundary: i64,
     inputs: &str,
+    keep_edges: bool,
 ) -> anyhow::Result<i64> {
     let content = pass.content_digest();
     let current = sqlx::query(
@@ -884,44 +885,42 @@ pub async fn write(
     .execute(&mut **tx)
     .await?;
 
-    for span in &spans {
-        sqlx::query(
-            "INSERT INTO weighted_credit_spans (user_id, policy_id, revision, project_id, start_ms, end_ms,
-                weight_ppm, human_ppm, delegated_ppm, reason, release_digest)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-        )
-        .bind(user)
-        .bind(POLICY_ID)
-        .bind(revision)
-        .bind(span.project)
-        .bind(span.start_ms)
-        .bind(span.end_ms)
-        .bind(span.weight_ppm)
-        .bind(span.human_ppm)
-        .bind(span.delegated_ppm)
-        .bind(&span.reason)
-        .bind(span.release_digest.as_deref().map(|d| d.to_owned()))
-        .execute(&mut **tx)
-        .await?;
-    }
-    for day in &days {
-        sqlx::query(
-            "INSERT INTO daily_weighted_totals (user_id, policy_id, revision, day, project_id, total_ms,
-                human_ms, delegated_ms, owned_ms)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-        )
-        .bind(user)
-        .bind(POLICY_ID)
-        .bind(revision)
-        .bind(day.day)
-        .bind(day.project)
-        .bind(day.total_ms)
-        .bind(day.human_ms)
-        .bind(day.delegated_ms)
-        .bind(day.owned_ms)
-        .execute(&mut **tx)
-        .await?;
-    }
+    sqlx::query(
+        "INSERT INTO weighted_credit_spans (user_id, policy_id, revision, project_id, start_ms, end_ms,
+            weight_ppm, human_ppm, delegated_ppm, reason, release_digest)
+         SELECT $1, $2, $3, t.* FROM unnest($4::uuid[], $5::bigint[], $6::bigint[], $7::int[], $8::int[],
+            $9::int[], $10::text[], $11::text[]) AS t",
+    )
+    .bind(user)
+    .bind(POLICY_ID)
+    .bind(revision)
+    .bind(spans.iter().map(|s| s.project).collect::<Vec<_>>())
+    .bind(spans.iter().map(|s| s.start_ms).collect::<Vec<_>>())
+    .bind(spans.iter().map(|s| s.end_ms).collect::<Vec<_>>())
+    .bind(spans.iter().map(|s| s.weight_ppm).collect::<Vec<_>>())
+    .bind(spans.iter().map(|s| s.human_ppm).collect::<Vec<_>>())
+    .bind(spans.iter().map(|s| s.delegated_ppm).collect::<Vec<_>>())
+    .bind(spans.iter().map(|s| s.reason.clone()).collect::<Vec<_>>())
+    .bind(spans.iter().map(|s| s.release_digest.clone()).collect::<Vec<_>>())
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO daily_weighted_totals (user_id, policy_id, revision, day, project_id, total_ms,
+            human_ms, delegated_ms, owned_ms)
+         SELECT $1, $2, $3, t.* FROM unnest($4::bigint[], $5::uuid[], $6::bigint[], $7::bigint[],
+            $8::bigint[], $9::bigint[]) AS t",
+    )
+    .bind(user)
+    .bind(POLICY_ID)
+    .bind(revision)
+    .bind(days.iter().map(|d| d.day).collect::<Vec<_>>())
+    .bind(days.iter().map(|d| d.project).collect::<Vec<_>>())
+    .bind(days.iter().map(|d| d.total_ms).collect::<Vec<_>>())
+    .bind(days.iter().map(|d| d.human_ms).collect::<Vec<_>>())
+    .bind(days.iter().map(|d| d.delegated_ms).collect::<Vec<_>>())
+    .bind(days.iter().map(|d| d.owned_ms).collect::<Vec<_>>())
+    .execute(&mut **tx)
+    .await?;
     sqlx::query(
         "INSERT INTO objective_graphs (user_id, policy_id, revision, graph_revision, horizon_ms, cutoff_ms,
             digest, node_count, edge_count, objective_count, confidence_pm)
@@ -940,26 +939,33 @@ pub async fn write(
     .bind(pass.graph.confidence_pm)
     .execute(&mut **tx)
     .await?;
-    for edge in &pass.graph.edges {
-        sqlx::query(
-            "INSERT INTO objective_edges (user_id, policy_id, revision, from_node, to_node, basis, hard,
-                score_pm, proximity_pm, groups, confidence_pm)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-        )
+    // The graph's counts and digest stay with every revision. Its links are stored only when asked for, and then
+    // for the current revision alone: nothing reads an old one (13.1 asks for summarized edges).
+    sqlx::query("DELETE FROM objective_edges WHERE user_id = $1 AND policy_id = $2")
         .bind(user)
         .bind(POLICY_ID)
-        .bind(revision)
-        .bind(edge.from)
-        .bind(edge.to)
-        .bind(&edge.basis)
-        .bind(edge.hard)
-        .bind(edge.score_pm as i32)
-        .bind(edge.proximity_pm as i32)
-        .bind(edge.groups as i16)
-        .bind(edge.confidence_pm as i32)
         .execute(&mut **tx)
         .await?;
-    }
+    let edges: &[ShadowEdge] = if keep_edges { &pass.graph.edges } else { &[] };
+    sqlx::query(
+        "INSERT INTO objective_edges (user_id, policy_id, revision, from_node, to_node, basis, hard,
+            score_pm, proximity_pm, groups, confidence_pm)
+         SELECT $1, $2, $3, t.* FROM unnest($4::uuid[], $5::uuid[], $6::text[], $7::bool[], $8::int[],
+            $9::int[], $10::smallint[], $11::int[]) AS t",
+    )
+    .bind(user)
+    .bind(POLICY_ID)
+    .bind(revision)
+    .bind(edges.iter().map(|e| e.from).collect::<Vec<_>>())
+    .bind(edges.iter().map(|e| e.to).collect::<Vec<_>>())
+    .bind(edges.iter().map(|e| e.basis.clone()).collect::<Vec<_>>())
+    .bind(edges.iter().map(|e| e.hard).collect::<Vec<_>>())
+    .bind(edges.iter().map(|e| e.score_pm as i32).collect::<Vec<_>>())
+    .bind(edges.iter().map(|e| e.proximity_pm as i32).collect::<Vec<_>>())
+    .bind(edges.iter().map(|e| e.groups as i16).collect::<Vec<_>>())
+    .bind(edges.iter().map(|e| e.confidence_pm as i32).collect::<Vec<_>>())
+    .execute(&mut **tx)
+    .await?;
     // The pointer moves last, inside this same transaction, so a reader sees an old complete revision or a new
     // complete one and never a half-written pass.
     sqlx::query(
@@ -1125,14 +1131,16 @@ pub async fn record(
     state: &AppState,
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
-    events: &[Event],
+    events: Vec<Event>,
     cutoff: i64,
     boundary: i64,
     inputs: &str,
 ) -> anyhow::Result<i64> {
     let pinned = signed_release(state, user);
-    let pass = compute(user, events, cutoff, pinned.as_ref())?;
-    write(tx, user, &pass, boundary, inputs).await
+    let pass = tokio::task::spawn_blocking(move || compute(user, &events, cutoff, pinned.as_ref()))
+        .await??;
+    let keep_edges = state.config.keep_graph_edges;
+    write(tx, user, &pass, boundary, inputs, keep_edges).await
 }
 
 /// The revision an owner's read resolves to, with its spans rebuilt into a ledger so a range answer comes from

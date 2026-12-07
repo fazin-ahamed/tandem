@@ -181,8 +181,25 @@ fn day_activity(events: &mut Events, today: i64, days: i64, project: Uuid) -> Va
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn a_reconcile_pass_records_a_shadow_revision(db: PgPool) {
+async fn graph_links_are_not_stored_unless_asked_for(db: PgPool) {
     let h = Harness::new(db.clone());
+    let (_, user, device, mut events) = member(&h, "ada").await;
+    let project = h.project(&device, "Orchard").await;
+    let today = chrono::Utc::now().timestamp_millis();
+    send(
+        &h,
+        &device,
+        vec![day_activity(&mut events, today, 1, project)],
+    )
+    .await;
+    h.drain().await;
+
+    assert_eq!(counts(&db, user).await, (1, 0), "the graph row, no links");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_reconcile_pass_records_a_shadow_revision(db: PgPool) {
+    let h = Harness::keeping_edges(db.clone());
     let (member_auth, user, device, mut events) = member(&h, "ada").await;
     let project = h.project(&device, "Orchard").await;
     let today = chrono::Utc::now().timestamp_millis();
@@ -511,7 +528,7 @@ async fn a_late_upload_never_moves_an_existing_pin(db: PgPool) {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn deletion_and_export_cover_the_shadow_ledger(db: PgPool) {
-    let h = Harness::new(db.clone());
+    let h = Harness::keeping_edges(db.clone());
     let (member_auth, user, device, mut events) = member(&h, "ada").await;
     let project = h.project(&device, "Orchard").await;
     let today = chrono::Utc::now().timestamp_millis();

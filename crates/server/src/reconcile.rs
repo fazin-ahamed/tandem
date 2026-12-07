@@ -41,38 +41,50 @@ pub async fn mark_dirty(
 
 /// Takes one due user, if any, and recomputes them. Safe to run from several workers at once.
 pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
-    let mut tx = state.db.begin().await?;
-    let Some(row) = sqlx::query(
-        "SELECT user_id, seq FROM dirty_users WHERE due_at <= now() ORDER BY due_at
-         FOR UPDATE SKIP LOCKED LIMIT 1",
+    // A few candidates, so workers pass over members another one already holds.
+    let due: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM dirty_users WHERE due_at <= now() ORDER BY due_at LIMIT 32",
     )
-    .fetch_optional(&mut *tx)
-    .await?
-    else {
-        return Ok(false);
-    };
-    let user: Uuid = row.get("user_id");
-    let seq: i64 = row.get("seq");
-    finish(state, tx, user, seq).await?;
-    Ok(true)
+    .fetch_all(&state.db)
+    .await?;
+    for user in due {
+        let mut tx = state.db.begin().await?;
+        if let Some(seq) = claim(&mut tx, user).await? {
+            finish(state, tx, user, seq).await?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Recalculates one member now if they have input waiting, without the debounce. Another process already doing it
-/// holds the row, and then this read shows the figures as they were.
+/// holds the claim, and then this read shows the figures as they were.
 pub async fn catch_up(state: &AppState, user: Uuid) -> anyhow::Result<()> {
     let mut tx = state.db.begin().await?;
-    let seq: Option<i64> =
-        sqlx::query_scalar("SELECT seq FROM dirty_users WHERE user_id = $1 FOR UPDATE SKIP LOCKED")
-            .bind(user)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if let Some(seq) = seq {
+    if let Some(seq) = claim(&mut tx, user).await? {
         finish(state, tx, user, seq).await?;
     }
     Ok(())
 }
 
-/// Recomputes a member whose queue row `tx` holds, clears the row and tells open dashboards.
+/// Claims a member's waiting work until `tx` ends, and returns its sequence. The claim is the lock `recompute`
+/// takes, never a lock on the queue row: every upload updates that row and must not wait for a recompute.
+pub async fn claim(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Result<Option<i64>> {
+    let free: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(user.to_string())
+            .fetch_one(&mut **tx)
+            .await?;
+    if !free {
+        return Ok(None);
+    }
+    sqlx::query_scalar("SELECT seq FROM dirty_users WHERE user_id = $1")
+        .bind(user)
+        .fetch_optional(&mut **tx)
+        .await
+}
+
+/// Recomputes a member `tx` has claimed, clears their queue row and tells open dashboards.
 async fn finish(
     state: &AppState,
     mut tx: Transaction<'_, Postgres>,
@@ -124,21 +136,35 @@ pub async fn recompute(
         .bind(user.to_string())
         .execute(&mut **tx)
         .await?;
+    // Ordered in memory, not by the database: sorting a long history there spills to disk.
     let rows: Vec<serde_json::Value> =
-        sqlx::query_scalar("SELECT envelope FROM events WHERE user_id = $1 ORDER BY occurred_at_ms, device_id, event_id")
+        sqlx::query_scalar("SELECT envelope FROM events WHERE user_id = $1")
             .bind(user)
             .fetch_all(&mut **tx)
             .await?;
-    let events: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>()?;
     let cutoff = chrono::Utc::now().timestamp_millis();
-    let inputs = tandem_engine::input_digest(&events, cutoff);
     let boundary = retention::boundary(tx, user).await?;
-    for policy in policies(state) {
-        let ledger = compute(&events, &policy, cutoff);
+    let policies = policies(state);
+    // The engine is CPU work over the whole history, so it must not hold up a thread that serves requests.
+    let (events, inputs, ledgers) = tokio::task::spawn_blocking(move || {
+        let mut events: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>()?;
+        events.sort_by_key(|e| {
+            let env = &e.envelope;
+            (env.occurred_at_ms, env.device_id, env.event_id)
+        });
+        let inputs = tandem_engine::input_digest(&events, cutoff);
+        let ledgers: Vec<Ledger> = policies
+            .iter()
+            .map(|p| compute(&events, p, cutoff))
+            .collect();
+        anyhow::Ok((events, inputs, ledgers))
+    })
+    .await??;
+    for ledger in ledgers {
         let published = ledger.policy_id == state.config.policy.id;
         publish(tx, user, &ledger, boundary, published, &inputs).await?;
     }
-    shadow_pass(state, tx, user, &events, cutoff, boundary, &inputs).await;
+    shadow_pass(state, tx, user, events, cutoff, boundary, &inputs).await;
     Ok(())
 }
 
@@ -152,7 +178,7 @@ async fn shadow_pass(
     state: &AppState,
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
-    events: &[Event],
+    events: Vec<Event>,
     cutoff: i64,
     boundary: i64,
     inputs: &str,

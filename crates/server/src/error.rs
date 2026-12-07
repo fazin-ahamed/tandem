@@ -65,12 +65,20 @@ impl IntoResponse for Problem {
             "code": self.code,
             "detail": self.detail,
         });
-        (
+        let mut response = (
             self.status,
             [(header::CONTENT_TYPE, "application/problem+json")],
             body.to_string(),
         )
-            .into_response()
+            .into_response();
+        if self.status == StatusCode::SERVICE_UNAVAILABLE {
+            // A full connection pool clears in seconds, so say when to come back.
+            response
+                .headers_mut()
+                .entry(header::RETRY_AFTER)
+                .or_insert(header::HeaderValue::from_static("2"));
+        }
+        response
     }
 }
 

@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Postgres, Transaction};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use tandem_events::Event;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -93,49 +93,77 @@ pub(crate) async fn lock_device(
     Ok(())
 }
 
+/// Stores a batch with one lookup and one insert, judging each event as if it had arrived after the ones before it.
 /// The transaction holds the device lock; the channel authenticates key possession, not the reported activity.
 pub(crate) async fn store(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
     device: Uuid,
-    event: &Event,
+    events: &[&Event],
     channel: Channel,
-) -> sqlx::Result<Stored> {
-    let env = &event.envelope;
-    let digest = event.digest().to_vec();
-    let known: Vec<Vec<u8>> =
-        sqlx::query_scalar("SELECT digest FROM events WHERE device_id = $1 AND event_id = $2")
-            .bind(device)
-            .bind(env.event_id)
-            .fetch_all(&mut **tx)
-            .await?;
-    if known.contains(&digest) {
-        return Ok(Stored::Duplicate);
-    }
-    if known.len() >= 2 {
-        return Ok(Stored::Refused);
-    }
-    sqlx::query(
-        "INSERT INTO events (user_id, device_id, event_id, digest, occurred_at_ms, project_id, source_id, event_type, envelope, ingest_channel, observer_root)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $2)",
+) -> sqlx::Result<Vec<Stored>> {
+    let ids: Vec<Uuid> = events.iter().map(|e| e.envelope.event_id).collect();
+    let mut known: HashMap<Uuid, Vec<Vec<u8>>> = HashMap::new();
+    let rows: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
+        "SELECT event_id, digest FROM events WHERE device_id = $1 AND event_id = ANY($2)",
     )
-    .bind(user)
     .bind(device)
-    .bind(env.event_id)
-    .bind(&digest)
-    .bind(env.occurred_at_ms)
-    .bind(env.project_id)
-    .bind(env.source_id.as_str())
-    .bind(&env.event_type)
-    .bind(serde_json::to_value(env).expect("envelopes serialize"))
-    .bind(channel.code())
-    .execute(&mut **tx)
+    .bind(&ids)
+    .fetch_all(&mut **tx)
     .await?;
-    Ok(if known.is_empty() {
-        Stored::New
-    } else {
-        Stored::Conflict
-    })
+    for (id, digest) in rows {
+        known.entry(id).or_default().push(digest);
+    }
+
+    let mut fates = Vec::with_capacity(events.len());
+    let (mut id, mut digest, mut at, mut project) = (vec![], vec![], vec![], vec![]);
+    let (mut source, mut kind, mut envelope) = (vec![], vec![], vec![]);
+    for event in events {
+        let env = &event.envelope;
+        let hash = event.digest().to_vec();
+        let copies = known.entry(env.event_id).or_default();
+        let fate = if copies.contains(&hash) {
+            Stored::Duplicate
+        } else if copies.len() >= 2 {
+            Stored::Refused
+        } else if copies.is_empty() {
+            Stored::New
+        } else {
+            Stored::Conflict
+        };
+        if matches!(fate, Stored::New | Stored::Conflict) {
+            copies.push(hash.clone());
+            id.push(env.event_id);
+            digest.push(hash);
+            at.push(env.occurred_at_ms);
+            project.push(env.project_id);
+            source.push(env.source_id.as_str().to_owned());
+            kind.push(env.event_type.clone());
+            envelope.push(serde_json::to_value(env).expect("envelopes serialize"));
+        }
+        fates.push(fate);
+    }
+    if !id.is_empty() {
+        sqlx::query(
+            "INSERT INTO events (user_id, device_id, event_id, digest, occurred_at_ms, project_id, source_id, event_type, envelope, ingest_channel, observer_root)
+             SELECT $1, $2, t.event_id, t.digest, t.occurred_at_ms, t.project_id, t.source_id, t.event_type, t.envelope, $3, $2
+             FROM unnest($4::uuid[], $5::bytea[], $6::bigint[], $7::uuid[], $8::text[], $9::text[], $10::jsonb[])
+                  AS t(event_id, digest, occurred_at_ms, project_id, source_id, event_type, envelope)",
+        )
+        .bind(user)
+        .bind(device)
+        .bind(channel.code())
+        .bind(id)
+        .bind(digest)
+        .bind(at)
+        .bind(project)
+        .bind(source)
+        .bind(kind)
+        .bind(envelope)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(fates)
 }
 
 #[utoipa::path(post, path = "/api/v1/events/batch", tag = "devices", request_body = Batch,
@@ -163,56 +191,62 @@ pub async fn batch(
         .await?
         .into_iter()
         .collect();
-    let mut results = Vec::with_capacity(batch.events.len());
+    // Check every event first, then store the good ones together.
+    let checked: Vec<std::result::Result<Event, String>> = batch
+        .events
+        .iter()
+        .map(|value| {
+            let event = Event::parse(value).map_err(|reason| reason.to_string())?;
+            let env = &event.envelope;
+            let problem = if env.device_id != device {
+                Some("the device ID doesn't match this key")
+            } else if tandem_events::generated_source(env.source_id.as_str()).is_some() {
+                // A trace from a generator namespace is research evidence, not a measured hour (M62, I16).
+                Some("the source id is reserved for research generation")
+            } else if env.project_id.is_some_and(|p| !owned.contains(&p)) {
+                Some("unknown project")
+            } else if env.occurred_at_ms > now + tolerance {
+                Some("the time is in the future")
+            } else if env.occurred_at_ms < now - BACKFILL_MS {
+                Some("older than the 30-day backfill window")
+            } else {
+                None
+            };
+            match problem {
+                Some(problem) => Err(problem.to_owned()),
+                None => Ok(event),
+            }
+        })
+        .collect();
+    let good: Vec<&Event> = checked.iter().filter_map(|c| c.as_ref().ok()).collect();
+    let mut fates = store(&mut tx, caller.user, device, &good, Channel::DeviceKey)
+        .await?
+        .into_iter();
     let mut stored = false;
-    for (index, value) in batch.events.iter().enumerate() {
-        let reject = |reason: &str| EventResult {
-            index,
-            status: Outcome::Rejected,
-            reason: Some(reason.to_owned()),
-        };
-        let event = match Event::parse(value) {
-            Ok(event) => event,
-            Err(reason) => {
-                results.push(reject(&reason.to_string()));
-                continue;
+    let results = checked
+        .iter()
+        .enumerate()
+        .map(|(index, check)| {
+            let (status, reason) = match check {
+                Err(reason) => (Outcome::Rejected, Some(reason.clone())),
+                Ok(_) => match fates.next().expect("one fate per stored event") {
+                    Stored::New => (Outcome::Accepted, None),
+                    Stored::Conflict => (Outcome::Conflict, None),
+                    Stored::Duplicate => (Outcome::Duplicate, None),
+                    Stored::Refused => (
+                        Outcome::Rejected,
+                        Some("this event ID already conflicts".to_owned()),
+                    ),
+                },
+            };
+            stored |= matches!(status, Outcome::Accepted | Outcome::Conflict);
+            EventResult {
+                index,
+                status,
+                reason,
             }
-        };
-        let env = &event.envelope;
-        let problem = if env.device_id != device {
-            Some("the device ID doesn't match this key")
-        } else if tandem_events::generated_source(env.source_id.as_str()).is_some() {
-            // A trace from a generator namespace is research evidence, not a measured hour (M62, I16).
-            Some("the source id is reserved for research generation")
-        } else if env.project_id.is_some_and(|p| !owned.contains(&p)) {
-            Some("unknown project")
-        } else if env.occurred_at_ms > now + tolerance {
-            Some("the time is in the future")
-        } else if env.occurred_at_ms < now - BACKFILL_MS {
-            Some("older than the 30-day backfill window")
-        } else {
-            None
-        };
-        if let Some(problem) = problem {
-            results.push(reject(problem));
-            continue;
-        }
-        let status = match store(&mut tx, caller.user, device, &event, Channel::DeviceKey).await? {
-            Stored::New => Outcome::Accepted,
-            Stored::Conflict => Outcome::Conflict,
-            Stored::Duplicate => Outcome::Duplicate,
-            Stored::Refused => {
-                results.push(reject("this event ID already conflicts"));
-                continue;
-            }
-        };
-        stored |= matches!(status, Outcome::Accepted | Outcome::Conflict);
-        results.push(EventResult {
-            index,
-            status,
-            reason: None,
-        });
-    }
+        })
+        .collect();
     if stored {
         reconcile::mark_dirty(&state, &mut tx, caller.user).await?;
     }

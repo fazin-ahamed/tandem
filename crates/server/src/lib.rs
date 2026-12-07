@@ -66,6 +66,10 @@ pub struct Config {
     /// The handles allowed to read `/api/v1/ops/`. Empty by default, which is the same as saying nobody: a
     /// deployment has to name its operators on purpose (`TANDEM_OPERATORS`).
     pub operators: Vec<String>,
+    /// Stores every link of a member's evidence graph, for studying the graph itself. Off by default: the links
+    /// are most of a database, no route reads them, and the same events build the same graph again
+    /// (`TANDEM_KEEP_GRAPH_EDGES`).
+    pub keep_graph_edges: bool,
 }
 
 impl Config {
@@ -97,6 +101,7 @@ impl Config {
             dashboard: None,
             hackclub: None,
             operators: Vec::new(),
+            keep_graph_edges: false,
         })
     }
 

@@ -56,6 +56,17 @@ impl Harness {
         }
     }
 
+    /// A harness that stores the evidence graph's links, which a deployment has to ask for.
+    pub fn keeping_edges(db: PgPool) -> Self {
+        let mut config = Config::new(ORIGIN, Policy::strict()).unwrap();
+        config.keep_graph_edges = true;
+        let state = AppState::new(db, config);
+        Harness {
+            app: app(state.clone()),
+            state,
+        }
+    }
+
     /// A harness whose rate budget is wide enough for one test that walks every route in a single go. The
     /// deployed budget is the default; a sweep is not a client, and a 429 partway through would quietly turn an
     /// isolation check into a check of nothing.

@@ -101,3 +101,42 @@ async fn wakatime_upload_wakes_open_dashboards_without_a_worker(db: PgPool) {
     let me = h.get("/api/v1/me", &member).await;
     assert_eq!(event.payload(), me.body["id"].as_str().unwrap());
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_upload_never_waits_for_a_recompute(db: PgPool) {
+    let h = without_worker(db.clone(), false);
+    let member = h.sign_in("busy-member").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "app").await;
+    let mut events = common::Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let mut send = async |minutes_ago| {
+        let batch = json!({"events": [events.typing(common::recent(minutes_ago), M, project)]});
+        let sent = h.post("/api/v1/events/batch", &device, batch);
+        tokio::time::timeout(std::time::Duration::from_secs(5), sent)
+            .await
+            .expect("the upload waited")
+            .status
+    };
+    assert_eq!(send(30).await, 202);
+
+    // A worker holds this member for as long as its transaction lives.
+    let user: uuid::Uuid = sqlx::query_scalar("SELECT user_id FROM dirty_users")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let mut working = db.begin().await.unwrap();
+    let seq = tandem_server::reconcile::claim(&mut working, user)
+        .await
+        .unwrap();
+    assert_eq!(seq, Some(1));
+
+    assert_eq!(send(20).await, 202);
+    let mut second = db.begin().await.unwrap();
+    let taken = tandem_server::reconcile::claim(&mut second, user)
+        .await
+        .unwrap();
+    assert_eq!(taken, None, "one worker per member");
+}

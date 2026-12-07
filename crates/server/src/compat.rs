@@ -228,7 +228,7 @@ async fn accept(
         .await?;
     ingest::lock_device(&mut tx, key.user, key.device).await?;
     let mut fates = Vec::with_capacity(heartbeats.len());
-    let mut stored = false;
+    let mut events = Vec::new();
     for value in heartbeats {
         let Ok(heartbeat) = serde_json::from_value::<Heartbeat>(value) else {
             fates.push(Fate::Rejected("a heartbeat needs a numeric time".into()));
@@ -292,21 +292,18 @@ async fn accept(
                 continue;
             }
         };
-        let id = event.envelope.event_id;
-        if ingest::store(
-            &mut tx,
-            key.user,
-            key.device,
-            &event,
-            ingest::Channel::WakatimeCompat,
-        )
-        .await?
-            == ingest::Stored::New
-        {
-            stored = true;
-        }
-        fates.push(Fate::Stored(id));
+        fates.push(Fate::Stored(event.envelope.event_id));
+        events.push(event);
     }
+    let stored = ingest::store(
+        &mut tx,
+        key.user,
+        key.device,
+        &events.iter().collect::<Vec<_>>(),
+        ingest::Channel::WakatimeCompat,
+    )
+    .await?
+    .contains(&ingest::Stored::New);
     if stored {
         reconcile::mark_dirty(state, &mut tx, key.user).await?;
     }

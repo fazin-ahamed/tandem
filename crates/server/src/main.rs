@@ -21,6 +21,12 @@ use tandem_server::{
 struct Cli {
     #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
     database_url: Option<String>,
+    /// Database connections this process may hold. Keep every process's total under the database's own limit.
+    #[arg(long, env = "TANDEM_DB_CONNECTIONS", default_value_t = 20, value_parser = clap::value_parser!(u32).range(2..))]
+    db_connections: u32,
+    /// Store every link of the evidence graph, not only its counts and digest. For study; it multiplies storage.
+    #[arg(long, env = "TANDEM_KEEP_GRAPH_EDGES")]
+    keep_graph_edges: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -114,7 +120,7 @@ async fn main() -> anyhow::Result<()> {
         .database_url
         .context("set DATABASE_URL or pass --database-url")?;
     let db = PgPoolOptions::new()
-        .max_connections(20)
+        .max_connections(cli.db_connections)
         .acquire_timeout(Duration::from_secs(10))
         .connect(&url)
         .await
@@ -133,7 +139,9 @@ async fn main() -> anyhow::Result<()> {
             println!("{}", accounts::invite(&db, &handle).await?)
         }
         Command::Retention { origin } => {
-            let state = AppState::new(db, Config::new(&origin, Policy::strict())?);
+            let mut config = Config::new(&origin, Policy::strict())?;
+            config.keep_graph_edges = cli.keep_graph_edges;
+            let state = AppState::new(db, config);
             let summary = retention::expire(&state, chrono::Utc::now().timestamp_millis()).await?;
             println!(
                 "Deleted {} old events for {} members.",
@@ -144,7 +152,9 @@ async fn main() -> anyhow::Result<()> {
             origin,
             for_seconds,
         } => {
-            let state = AppState::new(db, Config::new(&origin, Policy::strict())?);
+            let mut config = Config::new(&origin, Policy::strict())?;
+            config.keep_graph_edges = cli.keep_graph_edges;
+            let state = AppState::new(db, config);
             let run = async {
                 tokio::select! {
                     _ = reconcile::work(state.clone()) => {}
@@ -175,6 +185,7 @@ async fn main() -> anyhow::Result<()> {
         } => {
             MIGRATOR.run(&db).await.context("migration failed")?;
             let mut config = Config::new(&origin, Policy::strict())?;
+            config.keep_graph_edges = cli.keep_graph_edges;
             config.hackclub = hackclub::Settings::from_options(
                 &hackclub_issuer,
                 hackclub_client_id,

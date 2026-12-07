@@ -174,6 +174,46 @@ requests, 1,951,960 events accepted against the second pass's 1,945,109. The two
 disagree about whether it turned into refusals, which is why the 503s are reported below as one pass's tail rather
 than as a defect that reproduces on demand.
 
+## Fixed on 7 December
+
+Same machine, same seed, 1% scale, 1x, with shorter live phases than the runs further down (30 s steady, 20 s
+peaks). "Before" is the server as of that morning, built and measured the same way.
+
+| 1x | before | after |
+|---|---:|---:|
+| packed batch ingest, p50 / p95 / p99 | 56 / 169 / 777 ms | 16 / 76 / 250 ms |
+| live ingest p95 at the 20x / 33x peaks | 302 / 380 ms | 8 / 7 ms |
+| read routes missing 300 ms at p95 | 5 of 18 | 0 of 18 |
+| server CPU over the run | 109.5 core-seconds | 23.0 core-seconds |
+| server peak memory | 844 MiB | 380 MiB |
+| database at the end | 1.6 GiB, 2,974 bytes per event | 682 MiB, 1,222 bytes per event |
+| members still waiting for a recompute at the end | 22 | 1 |
+| temporary files PostgreSQL wrote | 28 | 0 |
+
+At 4x the final server took the 11,408 replay requests with no failures (the 6 December pass lost 41 to HTTP 503),
+packed batches at p50 21 ms, p95 116 ms, p99 678 ms, and no read route over 300 ms.
+
+What changed, by the numbering below:
+
+1. A recompute no longer asks the database to sort a member's history, so nothing spills. It orders the events in
+   memory, and the engine runs off the threads that serve requests.
+2. A batch is one lookup and one insert instead of two round trips per event. A worker also held the member's queue
+   row locked for the whole recompute, so that member's uploads waited behind it, for up to 8 s at 4x. It now claims
+   the member with an advisory lock and uploads never wait. (Item 2's own explanation was wrong: a batch marks the
+   member once, not once per event.)
+3. The misses went with items 1 and 2 and the shadow writes. The run does not say which mattered most.
+4. Evidence graph links, added to the server after the 6 December runs, had become most of the database: every
+   shadow revision rewrote all of a member's links one insert at a time, and up to nine revisions were kept. Links are
+   now stored only with `TANDEM_KEEP_GRAPH_EDGES=1`; each revision still records the graph's digest and counts.
+   Event rows themselves are unchanged, so section 18.1's 250 to 500 bytes an event is still not met.
+5. Memory still grows with load (1.3 GiB peak at 4x, down from 1.9 GiB), less than before. `MALLOC_ARENA_MAX=2`
+   cut the 1x peak to 148 MiB but cost 66% more CPU and took batch p95 from 76 to 400 ms, so it is not set.
+6. The pool size is `TANDEM_DB_CONNECTIONS` (default 20), and a 503 now says `Retry-After: 2`.
+
+**Still open.** One worker recalculates one member at a time over their whole history. At 4x it ran at a full core
+and 80 of 155 members were still waiting 120 s after the replay ended. Incremental recalculation, or several workers,
+is the next thing to do. More than one worker is safe (`tandem-server worker`), and was not measured.
+
 ## Measured results
 
 All three runs: `--scale 0.01 --seed 20261206 --backfill-days 29 --steady-seconds 90 --peak-seconds 45
@@ -552,9 +592,9 @@ is in the bottlenecks section below.
 
 ## Bottlenecks and server defects
 
-Six things the runs showed, each with the evidence and the command that reproduces it. Nothing here is fixed: this
-stream's brief says to report a server defect with a reproduction rather than edit server code, and no file under
-`crates/server/` was touched.
+Six things the runs of 6 December showed, each with the evidence and the command that reproduces it. They are kept
+as found. What has changed since is in [Fixed on 7 December](#fixed-on-7-december), and the line numbers and tables
+below describe the server before it.
 
 ### 1. A recompute reads a member's whole history, and its sort spills to disk past a few thousand events
 

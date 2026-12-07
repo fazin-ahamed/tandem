@@ -307,7 +307,10 @@ async fn events_become_one_total_with_evidence(db: PgPool) {
     let foreign = events.typing(recent(20), M, Uuid::new_v4());
     let mut conflicting = heartbeat.clone();
     conflicting["payload"]["write"] = json!(false);
-    let reply = h.post("/api/v1/events/batch", &device, json!({"events": [first, heartbeat, prompt, wrong_device, future, foreign, first, conflicting]})).await;
+    // A third version of one ID adds nothing, even when all three arrive in the same request.
+    let mut third = conflicting.clone();
+    third["occurred_at_ms"] = json!(third["occurred_at_ms"].as_i64().unwrap() - 1);
+    let reply = h.post("/api/v1/events/batch", &device, json!({"events": [first, heartbeat, prompt, wrong_device, future, foreign, first, conflicting, third]})).await;
     assert_eq!(reply.status, 202, "{}", reply.body);
     assert_eq!(
         statuses(&reply),
@@ -319,7 +322,8 @@ async fn events_become_one_total_with_evidence(db: PgPool) {
             "rejected",
             "rejected",
             "duplicate",
-            "conflict"
+            "conflict",
+            "rejected"
         ]
     );
     let stored: i64 =
