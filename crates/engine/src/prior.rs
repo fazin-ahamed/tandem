@@ -22,6 +22,7 @@ use crate::span::{Span, subtract, union};
 use crate::weighted::{
     EstimateSegment, LanePolicy, PPM_SCALE, WeightedError, WeightedLedger, allocate,
 };
+use std::collections::BTreeMap;
 use tandem_events::Event;
 use uuid::Uuid;
 
@@ -176,6 +177,19 @@ fn quiet_gaps(built: &Reconstruction, bridged_ms: i64) -> Vec<(Span, Uuid, u32)>
     // A bare approval or interrupt cannot close a gap: the time before it is usually the agent's.
     let mut seen: Vec<_> = built.candidates.iter().filter(|c| !c.click).collect();
     seen.sort_by_key(|c| (c.span.start, c.span.end, c.project));
+    let mut working: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
+    for run in &built.runs {
+        working.entry(run.project).or_default().extend(&run.active);
+    }
+    for spans in working.values_mut() {
+        *spans = union(spans.drain(..));
+    }
+    // Both lists are in time order, so each gap looks only at its own stretch of them.
+    let overlaps = |spans: &[Span], gap: Span| {
+        let first = spans.partition_point(|s| s.end <= gap.start);
+        spans.get(first).is_some_and(|s| s.clip(gap).is_some())
+    };
+    let focus_from = |from: i64| &built.focus[built.focus.partition_point(|f| f.0 < from)..];
     let mut out = Vec::new();
     let mut last: Option<&credit::Candidate> = None;
     for next in seen {
@@ -183,18 +197,21 @@ fn quiet_gaps(built: &Reconstruction, bridged_ms: i64) -> Vec<(Span, Uuid, u32)>
             let (from, to) = (prev.span.end, next.span.start);
             let length = to - from;
             let gap = Span::new(from, to);
-            let away = built.absent.iter().any(|a| a.clip(gap).is_some())
-                || built.focus.iter().any(|&(at, p, focused)| {
-                    at > from && at < to && (focused != (p == prev.project))
-                });
+            let away = overlaps(&built.absent, gap)
+                || focus_from(from)
+                    .iter()
+                    .take_while(|f| f.0 < to)
+                    .any(|&(at, p, focused)| at > from && (focused != (p == prev.project)));
             let weight = QUIET.iter().find(|(upto, _)| length <= *upto);
             if let Some(&(_, mut weight)) = weight.filter(|_| length > bridged_ms && !away) {
                 // Something to read or watch in the gap: the project in front, or its agent at work.
-                let looking = built.focus.iter().any(|&(at, p, focused)| {
-                    focused && p == prev.project && at >= from && at <= to
-                }) || built.runs.iter().any(|run| {
-                    run.project == prev.project && run.active.iter().any(|a| a.clip(gap).is_some())
-                });
+                let looking = focus_from(from)
+                    .iter()
+                    .take_while(|f| f.0 <= to)
+                    .any(|&(_, p, focused)| focused && p == prev.project)
+                    || working
+                        .get(&prev.project)
+                        .is_some_and(|spans| overlaps(spans, gap));
                 if !looking {
                     weight /= 2;
                 }

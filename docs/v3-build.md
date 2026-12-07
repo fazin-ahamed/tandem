@@ -378,7 +378,7 @@ The [v4 specification](../Tandem_Adaptive_PRD_TRD.md) asks for a learned, calibr
 
 [v4 audit](v4-audit.md) goes through the 78 acceptance cases one by one.
 
-Whole-workspace test run on 7 December 2026: 910 passed, 1 failed. The failure is `a_hook_asks_the_daemon_how_long_input_has_been_idle`, which needs port 8765 and fails on a machine where a Tandem daemon already holds it.
+Whole-workspace test run on 7 December 2026: 911 passed, 1 failed. The failure is `a_hook_asks_the_daemon_how_long_input_has_been_idle`, which needs port 8765 and fails on a machine where a Tandem daemon already holds it.
 
 ## CI
 

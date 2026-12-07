@@ -228,8 +228,9 @@ pub fn resolve(
 struct Involvement {
     directed: BTreeMap<TaskKey, Vec<i64>>,
     evaluated: BTreeMap<TaskKey, Vec<i64>>,
-    /// The credited human stretches linked to each task.
+    /// The credited human stretches linked to each task, in time order.
     time: BTreeMap<TaskKey, Vec<Span>>,
+    invested: BTreeMap<TaskKey, i64>,
     /// What each task's observations other than bare clicks cover.
     worked: BTreeMap<TaskKey, Vec<Span>>,
 }
@@ -277,7 +278,15 @@ impl Involvement {
         for spans in worked.values_mut() {
             *spans = crate::span::union(spans.drain(..));
         }
+        for times in directed.values_mut().chain(evaluated.values_mut()) {
+            times.sort_unstable();
+        }
+        let invested = time
+            .iter()
+            .map(|(key, spans)| (key.clone(), crate::span::measure(spans)))
+            .collect();
         Involvement {
+            invested,
             directed,
             evaluated,
             time,
@@ -286,9 +295,7 @@ impl Involvement {
     }
 
     fn invested(&self, key: &TaskKey) -> i64 {
-        self.time
-            .get(key)
-            .map_or(0, |spans| crate::span::measure(spans))
+        self.invested.get(key).copied().unwrap_or(0)
     }
 
     /// A direction before the run started, and an evaluation after it finished, both within the horizon. The
@@ -302,28 +309,35 @@ impl Involvement {
         rules: &Diminishing,
     ) -> (bool, bool) {
         let horizon = rules.evaluation_horizon_ms;
-        let any = |times: Option<&Vec<i64>>, ok: &dyn Fn(i64) -> bool| {
-            times.is_some_and(|t| t.iter().any(|&at| ok(at)))
-        };
-        let directed = any(self.directed.get(key), &|at| {
-            at <= run_start && run_start - at <= horizon
-        });
+        let directed = any_within(self.directed.get(key), run_start - horizon, run_start);
         let after = Span::new(run_end, run_end + horizon);
         let worked = self.worked.get(key).map_or(&[][..], Vec::as_slice);
         let looked: i64 = self.time.get(key).map_or(0, |spans| {
-            spans
-                .iter()
+            overlapping(spans, after)
                 .filter_map(|s| s.clip(after))
-                .flat_map(|s| worked.iter().filter_map(move |w| s.clip(*w)))
+                .flat_map(|s| overlapping(worked, s).filter_map(move |w| s.clip(*w)))
                 .map(|s| s.len())
                 .sum()
         });
         let evaluated = looked >= rules.min_evaluation_ms
-            && any(self.evaluated.get(key), &|at| {
-                at >= run_end && at - run_end <= horizon
-            });
+            && any_within(self.evaluated.get(key), run_end, run_end + horizon);
         (directed && self.invested(key) > 0, evaluated)
     }
+}
+
+/// Whether sorted `times` hold one in `from..=to`.
+fn any_within(times: Option<&Vec<i64>>, from: i64, to: i64) -> bool {
+    times.is_some_and(|t| {
+        t.get(t.partition_point(|&at| at < from))
+            .is_some_and(|&at| at <= to)
+    })
+}
+
+/// The spans of a sorted, disjoint list that overlap `span`, without walking the rest of a long history.
+fn overlapping(spans: &[Span], span: Span) -> impl Iterator<Item = &Span> {
+    spans[spans.partition_point(|s| s.end <= span.start)..]
+        .iter()
+        .take_while(move |s| s.start < span.end)
 }
 
 /// A stretch of agent execution on a task, with what the person did about it.
@@ -353,17 +367,26 @@ pub(crate) fn owned_delegation(
         }
     }
     let involvement = Involvement::of(candidates, human, time);
+    // When you edited or tested each project.
+    let mut acts: BTreeMap<Uuid, Vec<i64>> = BTreeMap::new();
+    for c in candidates {
+        if matches!(c.reason, Reason::HumanEdit | Reason::HumanTest) {
+            acts.entry(c.project).or_default().push(c.span.start);
+        }
+    }
+    for times in acts.values_mut() {
+        times.sort_unstable();
+    }
     opportunities
         .iter()
         .filter_map(|o| {
             let key = (o.project, o.task.clone());
             let (directed, evaluated) = involvement.judge(&key, o.run_start, o.run_end, rules);
-            let acted = candidates.iter().any(|c| {
-                c.project == o.project
-                    && matches!(c.reason, Reason::HumanEdit | Reason::HumanTest)
-                    && c.span.start >= o.run_end
-                    && c.span.start - o.run_end <= rules.evaluation_horizon_ms
-            });
+            let acted = any_within(
+                acts.get(&o.project),
+                o.run_end,
+                o.run_end + rules.evaluation_horizon_ms,
+            );
             directed.then_some(Owned {
                 span: o.span,
                 project: o.project,

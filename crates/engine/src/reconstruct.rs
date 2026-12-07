@@ -78,30 +78,33 @@ struct Device {
     asleep: Vec<Span>,
 }
 
+/// The entries of a time-ordered list from `from` onwards. Scanning the whole list for every observation made a
+/// long history cost its square.
+fn since<T>(list: &[T], at: impl Fn(&T) -> i64, from: i64) -> &[T] {
+    &list[list.partition_point(|item| at(item) < from)..]
+}
+
 impl Device {
     /// Whether anything on this device points away from `project` between two moments.
     fn left(&self, project: Uuid, from: i64, to: i64) -> bool {
-        let moved = self.focus.iter().any(|&(at, p, focused)| {
-            at > from && at < to && ((focused && p != project) || (!focused && p == project))
-        });
-        moved
-            || self
-                .anchors
-                .iter()
-                .any(|a| a.project != project && a.span.start > from && a.span.start < to)
+        self.hold_end(project, from, to) < to
     }
 
     /// Where a forward hold from `at` on `project` must stop.
     fn hold_end(&self, project: Uuid, at: i64, mut end: i64) -> i64 {
-        for &(t, p, focused) in &self.focus {
-            if t > at && t < end && ((focused && p != project) || (!focused && p == project)) {
-                end = t;
-            }
+        let away = since(&self.focus, |f| f.0, at.saturating_add(1))
+            .iter()
+            .take_while(|f| f.0 < end)
+            .find(|&&(_, p, focused)| (focused && p != project) || (!focused && p == project));
+        if let Some(&(t, ..)) = away {
+            end = t;
         }
-        for a in &self.anchors {
-            if a.project != project && a.span.start > at && a.span.start < end {
-                end = a.span.start;
-            }
+        let other = since(&self.anchors, |a| a.span.start, at.saturating_add(1))
+            .iter()
+            .take_while(|a| a.span.start < end)
+            .find(|a| a.project != project);
+        if let Some(a) = other {
+            end = a.span.start;
         }
         end
     }
@@ -402,17 +405,18 @@ fn reading(
         let next = devices
             .values()
             .filter_map(|device| {
-                let action = device.anchors.iter().find(|a| {
-                    a.span.start > at && a.project == project && a.strong.is_some() && !a.click
-                })?;
-                (action.span.start - at <= window).then_some((action.span.start, device))
+                let action = since(&device.anchors, |a| a.span.start, at.saturating_add(1))
+                    .iter()
+                    .take_while(|a| a.span.start - at <= window)
+                    .find(|a| a.project == project && a.strong.is_some() && !a.click)?;
+                Some((action.span.start, device))
             })
             .min_by_key(|(start, _)| *start);
         let Some((to, device)) = next else { continue };
-        let focused = device
-            .focus
+        let focused = since(&device.focus, |f| f.0, at - rules.focus_validity_ms)
             .iter()
-            .any(|&(t, p, f)| f && p == project && t >= at - rules.focus_validity_ms && t <= to);
+            .take_while(|f| f.0 <= to)
+            .any(|&(_, p, f)| f && p == project);
         if focused
             && !touches(&device.absent, at, to)
             && !device.left(project, at, to)

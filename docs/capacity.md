@@ -210,9 +210,27 @@ What changed, by the numbering below:
    cut the 1x peak to 148 MiB but cost 66% more CPU and took batch p95 from 76 to 400 ms, so it is not set.
 6. The pool size is `TANDEM_DB_CONNECTIONS` (default 20), and a 503 now says `Retry-After: 2`.
 
-**Still open.** One worker recalculates one member at a time over their whole history. At 4x it ran at a full core
-and 80 of 155 members were still waiting 120 s after the replay ended. Incremental recalculation, or several workers,
-is the next thing to do. More than one worker is safe (`tandem-server worker`), and was not measured.
+**Later the same day: recalculation cost grew with the square of a history.** Each observation scanned a device's
+whole history (the engine's bridge, hold and reading rules), each feature segment re-read every observation and
+interval, and each graph objective re-read every edge. All of them now search their sorted lists. Figures are
+unchanged: the same random traces gave identical ledgers, estimates, segments and graphs before and after.
+
+| One member, 40,000 events, release build | before | after |
+|---|---:|---:|
+| counting engine, one policy (quiet-heartbeat history) | 1.70 s | 0.08 s |
+| experimental pass: features, graph, estimate (agent-heavy history) | 16.0 s | 0.80 s |
+
+| 4x, same machine and seed | before | after |
+|---|---:|---:|
+| members waiting 120 s after the replay | 80 of 155 | queue empty at 93 s |
+| server CPU over the run | 447.5 core-seconds | 81.9 core-seconds |
+| packed batch ingest, p95 / p99 | 116 / 678 ms | 46 / 245 ms |
+| watched uploads reaching a fresh ledger | 0 of 6 in 25 s | 6 of 6, p95 4.1 s |
+| server peak memory | about 1.3 GiB | 1.35 GiB |
+
+**Still open.** A recalculation still reads a member's whole history, so its cost grows in step with it, and one
+worker takes members one at a time. Checkpointed recalculation is the next step if histories outgrow that. Memory
+did not improve.
 
 ## Measured results
 

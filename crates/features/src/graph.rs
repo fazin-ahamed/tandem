@@ -519,7 +519,7 @@ fn build_from(
     rejected.sort_unstable();
     rejected.dedup();
 
-    let objectives = clusters.objectives(observations, &kept, previous);
+    let objectives = clusters.objectives(observations, &slots, &kept, previous);
     let mut graph = Graph {
         revision: previous.map_or(0, |graph| graph.revision),
         horizon_ms: options.horizon_ms,
@@ -887,12 +887,21 @@ impl Clusters {
     fn objectives(
         &mut self,
         observations: &[Observation],
+        slots: &BTreeMap<Uuid, Slot>,
         edges: &[Edge],
         previous: Option<&Graph>,
     ) -> Vec<Objective> {
         let mut by_root: BTreeMap<Slot, Vec<Slot>> = BTreeMap::new();
         for slot in 0..observations.len() {
             by_root.entry(self.find(slot)).or_default().push(slot);
+        }
+        // Each edge inside one objective, found once rather than searched for by every objective.
+        let mut inside: BTreeMap<Slot, Vec<&Edge>> = BTreeMap::new();
+        for edge in edges {
+            let root = self.find(slots[&edge.from]);
+            if root == self.find(slots[&edge.to]) {
+                inside.entry(root).or_default().push(edge);
+            }
         }
         let carried: BTreeMap<Vec<Uuid>, ObjectiveId> = previous
             .map(|graph| {
@@ -905,7 +914,7 @@ impl Clusters {
             .unwrap_or_default();
 
         let mut objectives: Vec<Objective> = Vec::new();
-        for members in by_root.values() {
+        for (root, members) in &by_root {
             let mut events: Vec<Uuid> = members
                 .iter()
                 .map(|slot| observations[*slot].event_id)
@@ -929,10 +938,7 @@ impl Clusters {
             let checks = collect(|o| o.check_target.as_ref());
             let tasks = collect(|o| o.root_task_id.as_ref());
 
-            let joined: Vec<&Edge> = edges
-                .iter()
-                .filter(|edge| events.contains(&edge.from) && events.contains(&edge.to))
-                .collect();
+            let joined = inside.remove(root).unwrap_or_default();
             let score_ppm = if joined.is_empty() {
                 0
             } else {

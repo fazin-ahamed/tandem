@@ -192,6 +192,12 @@ fn segment_over(
             ))
     });
     let observations = ordered.as_slice();
+    let longest = observations
+        .iter()
+        .map(|o| o.end_ms.saturating_sub(o.occurred_at_ms))
+        .max()
+        .unwrap_or(0)
+        .max(0);
     let intervals = Intervals::build(observations, cutoff_ms);
     let groups = cut(observations, options.max_stride_ms);
     let mut segments: Vec<Segment> = Vec::with_capacity(groups.len());
@@ -210,6 +216,7 @@ fn segment_over(
             group,
             next_cut,
             observations,
+            longest,
             &intervals,
             options,
             segments.len() as u32,
@@ -256,6 +263,7 @@ fn summarize_segment(
     group: &[&Observation],
     cut: Boundary,
     all: &[Observation],
+    longest: i64,
     intervals: &Intervals,
     options: &SegmentOptions,
     index: u32,
@@ -312,7 +320,8 @@ fn summarize_segment(
                 .iter()
                 .map(|&scale_ms| {
                     let from = start_ms.saturating_sub(scale_ms as i64);
-                    let mut window = count(all, intervals, from, end_ms);
+                    let reachable = near(all, |o| o.occurred_at_ms, longest, from, end_ms);
+                    let mut window = count(reachable, intervals, from, end_ms);
                     window.scale_ms = scale_ms;
                     window.start_ms = from;
                     window.end_ms = end_ms;
@@ -397,9 +406,10 @@ fn count(
     }
 
     // Only the part of an interval that falls inside the window counts.
-    let clip = |list: &[(i64, i64)]| -> Vec<(i64, i64)> {
+    let clip = |list: &Timeline| -> Vec<(i64, i64)> {
         merge(
             &list
+                .near(from, to)
                 .iter()
                 .filter_map(|(start, end)| {
                     let start = (*start).max(from);
@@ -448,8 +458,9 @@ fn count(
     // A presence change outside this window can still describe it, so the window is not blind.
     let covered_by_presence = intervals
         .away
+        .near(from, to)
         .iter()
-        .chain(intervals.waiting.iter())
+        .chain(intervals.waiting.near(from, to))
         .any(|(start, end)| *start < to && *end > from);
     if !presence_seen && !covered_by_presence {
         push_gap(&mut features.gaps, Gap::Presence);
@@ -499,16 +510,48 @@ fn slug(value: &str) -> Slug {
     Slug::new(value).unwrap_or_else(|| Slug::new("unknown").expect("literal slug"))
 }
 
+/// The part of a list ordered by start that can reach `from..=to`, given that nothing in it lasts longer than
+/// `longest`. Reading the whole history for every segment made a long one cost its square.
+fn near<T>(list: &[T], start: impl Fn(&T) -> i64, longest: i64, from: i64, to: i64) -> &[T] {
+    let first = list.partition_point(|item| start(item) < from.saturating_sub(longest));
+    let end = list.partition_point(|item| start(item) <= to);
+    &list[first..end.max(first)]
+}
+
+/// Intervals ordered by start, with the length of the longest.
+#[derive(Clone, Debug, Default)]
+struct Timeline {
+    list: Vec<(i64, i64)>,
+    longest: i64,
+}
+
+impl Timeline {
+    fn new(mut list: Vec<(i64, i64)>) -> Self {
+        list.sort_unstable();
+        let longest = list
+            .iter()
+            .map(|(start, end)| end.saturating_sub(*start))
+            .max()
+            .unwrap_or(0)
+            .max(0);
+        Timeline { list, longest }
+    }
+
+    fn near(&self, from: i64, to: i64) -> &[(i64, i64)] {
+        near(&self.list, |item| item.0, self.longest, from, to)
+    }
+}
+
 /// Human, agent, waiting and away intervals for a whole trace, paired across start and end events.
 #[derive(Clone, Debug, Default)]
 struct Intervals {
-    human: Vec<(i64, i64)>,
-    agent: Vec<(i64, i64)>,
-    waiting: Vec<(i64, i64)>,
-    away: Vec<(i64, i64)>,
+    human: Timeline,
+    agent: Timeline,
+    waiting: Timeline,
+    away: Timeline,
     /// Every interval this pass paired, before fusing. A segment uses it to reach as far as the
     /// work its own events started.
-    opened: Vec<(i64, i64)>,
+    opened: Timeline,
 }
 
 /// An activity whose end event had not arrived yet.
@@ -530,7 +573,8 @@ impl Intervals {
         let horizon = cutoff_ms
             .or_else(|| observations.iter().map(|o| o.end_ms).max())
             .unwrap_or(0);
-        let mut out = Intervals::default();
+        let (mut human, mut agent) = (Vec::new(), Vec::new());
+        let (mut waiting, mut away) = (Vec::new(), Vec::new());
         let mut runs: BTreeMap<String, Pending> = BTreeMap::new();
         let mut tools: BTreeMap<String, Pending> = BTreeMap::new();
         let mut waits: BTreeMap<String, Pending> = BTreeMap::new();
@@ -550,12 +594,12 @@ impl Intervals {
                 ObsKind::HumanSpan | ObsKind::Prompt
                     if human_initiated(observation.kind, observation.actor) =>
                 {
-                    out.human.push(observation.span());
+                    human.push(observation.span());
                 }
                 ObsKind::Artifact | ObsKind::TerminalStart | ObsKind::Surface
                     if observation.actor == Actor::Human =>
                 {
-                    out.human.push(observation.span());
+                    human.push(observation.span());
                 }
                 ObsKind::RunStart => {
                     let duration = observation
@@ -571,10 +615,10 @@ impl Intervals {
                 }
                 ObsKind::RunEnd => {
                     if let Some(mut run) = runs.remove(&run_key) {
-                        out.agent.push(run.closed(at));
+                        agent.push(run.closed(at));
                     } else {
                         // An end with no start: the run was already going. Count the instant only.
-                        out.agent.push((at, at));
+                        agent.push((at, at));
                     }
                 }
                 ObsKind::ToolStart => {
@@ -588,7 +632,7 @@ impl Intervals {
                 }
                 ObsKind::ToolEnd => {
                     if let Some(mut tool) = tools.remove(&op_key) {
-                        out.agent.push(tool.closed(at));
+                        agent.push(tool.closed(at));
                     }
                 }
                 ObsKind::WaitStart => {
@@ -602,7 +646,7 @@ impl Intervals {
                 }
                 ObsKind::WaitEnd => {
                     if let Some(mut wait) = waits.remove(&run_key) {
-                        out.waiting.push(wait.closed(at));
+                        waiting.push(wait.closed(at));
                     }
                 }
                 ObsKind::Presence | ObsKind::Focus => {
@@ -611,7 +655,7 @@ impl Intervals {
                     } else if reaches_attention(observation.boundary)
                         && let Some(start) = away_from.take()
                     {
-                        out.away.push((start, at.max(start)));
+                        away.push((start, at.max(start)));
                     }
                 }
                 _ => {}
@@ -626,34 +670,32 @@ impl Intervals {
         {
             let (start, end) = pending.closed(horizon);
             if end > start {
-                out.agent.push((start, end));
+                agent.push((start, end));
             }
         }
         if let Some(start) = away_from {
-            out.away.push((start, horizon.max(start)));
+            away.push((start, horizon.max(start)));
         }
-        for list in [
-            &mut out.human,
-            &mut out.agent,
-            &mut out.waiting,
-            &mut out.away,
-        ] {
-            list.sort_unstable();
+        let opened = [&human, &agent, &waiting, &away]
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        Intervals {
+            opened: Timeline::new(opened),
+            human: Timeline::new(human),
+            agent: Timeline::new(agent),
+            waiting: Timeline::new(waiting),
+            away: Timeline::new(away),
         }
-        let mut opened: Vec<(i64, i64)> = Vec::new();
-        for list in [&out.human, &out.agent, &out.waiting, &out.away] {
-            opened.extend(list.iter().copied());
-        }
-        opened.sort_unstable();
-        out.opened = opened;
-        out
     }
 
     /// How far an interval that begins inside `from..=to` runs. Never nearer than `to`.
     fn reaches(&self, from: i64, to: i64) -> i64 {
-        self.opened
+        let list = &self.opened.list;
+        list[list.partition_point(|(start, _)| *start < from)..]
             .iter()
-            .filter(|(start, _)| *start >= from && *start <= to)
+            .take_while(|(start, _)| *start <= to)
             .map(|(_, end)| *end)
             .max()
             .unwrap_or(to)
@@ -736,4 +778,17 @@ fn total(intervals: &[(i64, i64)]) -> u64 {
         .iter()
         .map(|(start, end)| end.saturating_sub(*start).max(0) as u64)
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Timeline;
+
+    #[test]
+    fn a_long_interval_is_still_found_behind_many_later_ones() {
+        let mut list: Vec<(i64, i64)> = (1..100).map(|i| (i * 10, i * 10 + 1)).collect();
+        list.push((0, 5_000));
+        let timeline = Timeline::new(list);
+        assert!(timeline.near(2_000, 2_001).contains(&(0, 5_000)));
+    }
 }
