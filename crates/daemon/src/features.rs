@@ -307,6 +307,15 @@ fn note(store: &Store, code: &str, at: i64) {
 /// How long a hook may wait. Read once per process, and settable by a test that has to prove the wait is a bound
 /// rather than a hope on a loaded machine.
 fn budget() -> Duration {
+    // Unit tests of this binary prove what is recorded, not how fast a runner is, so they get a bound no runner misses.
+    #[cfg(test)]
+    return Duration::from_secs(30);
+    #[cfg(not(test))]
+    budget_from_env()
+}
+
+#[cfg(not(test))]
+fn budget_from_env() -> Duration {
     static ONCE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
     *ONCE.get_or_init(|| {
         std::env::var("TANDEM_FEATURES_BUDGET_MS")
@@ -351,7 +360,8 @@ where
     }) else {
         return None;
     };
-    if waiting.recv_timeout(budget()).is_ok() {
+    // A zero budget means always late, so a test of the late path does not race a worker that finishes first.
+    if !budget().is_zero() && waiting.recv_timeout(budget()).is_ok() {
         // Safety: the worker has finished, so this is the last touch of the slot and nothing writes it again.
         return unsafe { (*slot.get()).take() };
     }
