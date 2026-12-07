@@ -934,9 +934,11 @@ mod tests {
         let stamp = day_range(None, Some("2026-12-06T18:00:00Z"), now).unwrap();
         assert_eq!(stamp.end, six + DAY_MS);
         assert_eq!(stamp.days(), 7);
-        let back = day_range(Some("2026-11-30"), None, now).unwrap();
-        assert_eq!(back.start, six - 6 * DAY_MS);
-        assert_eq!(back.end, six + DAY_MS);
+        let today = now - now.rem_euclid(DAY_MS);
+        let from = spoken_date(today - 6 * DAY_MS);
+        let back = day_range(Some(&from), None, now).unwrap();
+        assert_eq!(back.start, today - 6 * DAY_MS);
+        assert_eq!(back.end, today + DAY_MS);
         assert!(day_range(Some("2026-12-06"), Some("2026-12-01"), now).is_err());
         assert!(day_range(Some("soon"), None, now).is_err());
         assert!(day_range(Some("2026-13-01"), None, now).is_err());

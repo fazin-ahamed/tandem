@@ -13,7 +13,12 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Folder {
-        let root = std::env::temp_dir().join(format!("tandem-{name}-{}", Uuid::new_v4().simple()));
+        // The recorder resolves links, so the stand-in lives where the links already are resolved (macOS keeps
+        // its temp folder behind one).
+        let base = std::env::temp_dir();
+        #[cfg(unix)]
+        let base = base.canonicalize().unwrap_or(base);
+        let root = base.join(format!("tandem-{name}-{}", Uuid::new_v4().simple()));
         std::fs::create_dir_all(root.join("home/code/app")).unwrap();
         Folder(root)
     }

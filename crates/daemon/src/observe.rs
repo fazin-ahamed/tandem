@@ -1608,9 +1608,14 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap();
+        // A path goes into JSON text, so its backslashes and quotes are escaped the way a harness sends them.
+        let quoted = |path: std::path::PathBuf| {
+            let text = serde_json::to_string(&path.to_string_lossy()).unwrap();
+            text[1..text.len() - 1].to_string()
+        };
         let text = raw
-            .replace("__PROJECT__", &folder.join("home/app").to_string_lossy())
-            .replace("__HOME__", &folder.join("home").to_string_lossy());
+            .replace("__PROJECT__", &quoted(folder.join("home/app")))
+            .replace("__HOME__", &quoted(folder.join("home")));
         serde_json::from_str(&text).unwrap()
     }
 
