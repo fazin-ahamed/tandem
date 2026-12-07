@@ -1464,6 +1464,38 @@ export interface components {
             /** Format: int64 */
             seconds: number;
         };
+        /** @description `tandem_engine::prior`, for one window. Its weights have never been checked against labelled work. */
+        Estimate: {
+            /** @description Always false until labelled data exists to fit and test the weights. */
+            calibrated: boolean;
+            /**
+             * Format: int64
+             * @description The published rules' time, read from the retained events.
+             */
+            counted_milliseconds: number;
+            /** @description The earliest retained event. Time before it is not in this estimate. */
+            covered_from: string;
+            /** Format: int64 */
+            delegated_milliseconds: number;
+            /**
+             * Format: int64
+             * @description Counted plus quiet.
+             */
+            human_milliseconds: number;
+            method: string;
+            /**
+             * Format: int64
+             * @description Runs you directed and have not looked at yet. Not part of any total.
+             */
+            pending_milliseconds: number;
+            /** Format: int64 */
+            quiet_milliseconds: number;
+            /**
+             * Format: int64
+             * @description Human plus delegated.
+             */
+            total_milliseconds: number;
+        };
         Estimator: {
             /** @description Whether a ledger built under this definition can be added to another one. */
             aggregable: boolean;
@@ -1559,6 +1591,7 @@ export interface components {
         };
         /** @description The same window read under the published policy and under the owner-only shadow policy. */
         Experimental: {
+            estimate?: null | components["schemas"]["Estimate"];
             from: string;
             /** @description Always `experimental`. The shadow figure is not the official metric, and no program pays from it (7.1). */
             label: string;

@@ -4,7 +4,7 @@
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap, type Schemas } from '#lib/api/client.ts';
   import { duration, monthDay, sourceName, spokenDuration } from '#lib/format.ts';
-  import { experimentalCard, gapWords, releaseWords } from '#lib/experimental.ts';
+  import { experimentalCard } from '#lib/experimental.ts';
   import { keys } from '#lib/queries.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
@@ -197,10 +197,13 @@
       <section class="card panel stat--solo" aria-labelledby="experimental">
         <h2 id="experimental">Experimental</h2>
         <p>
-          Reading the same records with weights instead of a rule gives <strong>{duration(card.figure.total_seconds)}</strong>,
-          {gapWords(card.gap)}.
+          Weighting quiet thinking and checked agent work, this range comes to
+          <strong>{duration(card.total_milliseconds / 1000)}</strong>: {duration(card.counted_milliseconds / 1000)} counted,
+          {duration(card.quiet_milliseconds / 1000)} quiet thinking and {duration(card.delegated_milliseconds / 1000)} of agent work you
+          directed and checked.
         </p>
-        <p>{card.credited}% of the time it was shown was credited to you. {releaseWords(card)}</p>
+        {#if card.pending_milliseconds}<p>{duration(card.pending_milliseconds / 1000)} of agent work is waiting for you to check it.</p>{/if}
+        <p>The weights are hand-set guesses ({card.method}), not yet tested against anyone’s real work. It reads records since {new Date(card.covered_from).toLocaleDateString()}.</p>
         <p class="rule">{experimental.data?.notice}</p>
       </section>
     {/if}

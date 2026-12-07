@@ -326,6 +326,54 @@ impl Involvement {
     }
 }
 
+/// A stretch of agent execution on a task, with what the person did about it.
+pub(crate) struct Owned {
+    pub span: Span,
+    pub project: Uuid,
+    /// Looked at and judged after the run. False means directed but still waiting for you.
+    pub evaluated: bool,
+    /// After the run you edited or tested the project, not only looked at it.
+    pub acted: bool,
+}
+
+/// Agent execution on tasks a person directed, judged by the same direction and evaluation rule as the
+/// diminishing model, with no rate or cap applied. `human` is the counted human ledger.
+pub(crate) fn owned_delegation(
+    candidates: &[Candidate],
+    human: &[CreditSpan],
+    opportunities: &[Opportunity],
+    rules: &Diminishing,
+) -> Vec<Owned> {
+    let mut time: BTreeMap<TaskKey, Vec<Span>> = BTreeMap::new();
+    for span in human {
+        if let Some(task) = &span.task {
+            time.entry((span.project, task.clone()))
+                .or_default()
+                .push(span.span);
+        }
+    }
+    let involvement = Involvement::of(candidates, human, time);
+    opportunities
+        .iter()
+        .filter_map(|o| {
+            let key = (o.project, o.task.clone());
+            let (directed, evaluated) = involvement.judge(&key, o.run_start, o.run_end, rules);
+            let acted = candidates.iter().any(|c| {
+                c.project == o.project
+                    && matches!(c.reason, Reason::HumanEdit | Reason::HumanTest)
+                    && c.span.start >= o.run_end
+                    && c.span.start - o.run_end <= rules.evaluation_horizon_ms
+            });
+            directed.then_some(Owned {
+                span: o.span,
+                project: o.project,
+                evaluated,
+                acted,
+            })
+        })
+        .collect()
+}
+
 /// PRD v3.1 section 9.7: qualifying execution counts once as elapsed time across agents and projects, earns
 /// less the more of it there was in the rolling window, and stays within a multiple of each task's human time.
 fn diminishing(

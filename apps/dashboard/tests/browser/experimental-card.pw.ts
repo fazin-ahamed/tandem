@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The project page's experimental card, with the API mocked: it appears with a shadow figure, disappears without
+// The project page's experimental card, with the API mocked: it appears with an estimate, disappears without
 // one, keeps the counted figure in its own words, and does not break the page at phone width.
 import { expect, test, type Page } from '@playwright/test';
 
@@ -25,43 +25,29 @@ const TIME = {
   as_of: stamp(now),
 };
 
-const FIGURE = (over: Record<string, unknown> = {}) => ({
-  policy_id: 'learned-human-v1',
-  metric_definition: 'experimental_learned_human_time_estimate',
-  revision: 'rev_12',
-  status: 'supported',
-  as_of: stamp(now),
-  total_seconds: 4_500,
+const ESTIMATE = {
+  method: 'prior-v1',
+  calibrated: false,
+  counted_milliseconds: 2_700_000,
+  quiet_milliseconds: 600_000,
+  delegated_milliseconds: 1_200_000,
+  pending_milliseconds: 300_000,
+  human_milliseconds: 3_300_000,
   total_milliseconds: 4_500_000,
-  human_milliseconds: 4_500_000,
-  delegated_milliseconds: 0,
-  owned_milliseconds: 5_000_000,
-  credited_ppm: 900_000,
-  frozen_before_ms: now - 20 * DAY,
-  graph_confidence_pm: null,
-  release: {
-    engine_digest: '1'.repeat(64),
-    feature_digest: '2'.repeat(64),
-    model_digest: '3'.repeat(64),
-    calibration_digest: '4'.repeat(64),
-    policy_digest: '5'.repeat(64),
-    release_digest: '6'.repeat(64),
-    learned_model: false,
-    fallback_reason: 'no_release',
-  },
-  ...over,
-});
+  covered_from: from,
+};
 
-const EXPERIMENTAL = (learned: unknown) => ({
+const EXPERIMENTAL = (estimate: unknown) => ({
   label: 'experimental',
   official: false,
   usable_for_programs: false,
-  notice: 'The learned figure is an experiment on your own data. It is not Tandem’s official metric, and no program may be paid from it.',
+  notice: 'This is not Tandem’s official metric, and no program may be paid from it.',
   from,
   to,
   project_id: PROJECT,
   strict: TIME,
-  learned,
+  learned: null,
+  estimate,
 });
 
 const ROUTES: Record<string, unknown> = {
@@ -91,13 +77,13 @@ const ROUTES: Record<string, unknown> = {
   [`/api/v1/projects/${PROJECT}/analytics`]: { agent_wall_seconds: 0, alongside_agent_seconds: 0, harnesses: [] },
 };
 
-async function serve(page: Page, learned: unknown): Promise<string[]> {
+async function serve(page: Page, estimate: unknown): Promise<string[]> {
   const asked: string[] = [];
   await page.route('**/api/v1/**', (route) => {
     const url = new URL(route.request().url());
     asked.push(url.pathname + url.search);
     if (url.pathname === '/api/v1/experimental/time') {
-      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(EXPERIMENTAL(learned)) });
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(EXPERIMENTAL(estimate)) });
     }
     const body = ROUTES[url.pathname];
     if (body === undefined) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"code":"not_found"}' });
@@ -107,15 +93,15 @@ async function serve(page: Page, learned: unknown): Promise<string[]> {
 }
 
 test('the card shows beside the counted figure, labelled as an experiment', async ({ page }) => {
-  const asked = await serve(page, FIGURE());
+  const asked = await serve(page, ESTIMATE);
   await page.goto(`/projects/${PROJECT}`);
 
   const card = page.getByRole('region', { name: 'Experimental' });
   await expect(card).toBeVisible();
   await expect(card.getByText('1h 15m')).toBeVisible();
-  await expect(card.getByText('15m less than the figure above')).toBeVisible();
-  await expect(card.getByText('90% of the time it was shown was credited to you.')).toBeVisible();
-  await expect(card.getByText('No trained release has been approved yet', { exact: false })).toBeVisible();
+  await expect(card.getByText('45m counted', { exact: false })).toBeVisible();
+  await expect(card.getByText('5m of agent work is waiting', { exact: false })).toBeVisible();
+  await expect(card.getByText('hand-set guesses', { exact: false })).toBeVisible();
   // The label and the refusal travel with the number, so it cannot be read as the official metric.
   await expect(card.getByText('not Tandem’s official metric', { exact: false })).toBeVisible();
   await expect(card.getByText('1h 30m')).toHaveCount(0, 'the counted figure stays out of the experimental card');
@@ -124,7 +110,7 @@ test('the card shows beside the counted figure, labelled as an experiment', asyn
   expect(read, 'the card asks for its own window and project').toContain(`project=${PROJECT}`);
 });
 
-test('the card is absent when there is no shadow figure', async ({ page }) => {
+test('the card is absent when there is no estimate', async ({ page }) => {
   await serve(page, null);
   await page.goto(`/projects/${PROJECT}`);
   await expect(page.getByRole('region', { name: 'Counted time' })).toBeVisible();
@@ -149,7 +135,7 @@ test('a member the route refuses gets no card and no error', async ({ page }) =>
 });
 
 test('the card does not widen the page at 360px', async ({ page }) => {
-  await serve(page, FIGURE());
+  await serve(page, ESTIMATE);
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto(`/projects/${PROJECT}`);
   await expect(page.getByRole('region', { name: 'Experimental' })).toBeVisible();

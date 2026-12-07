@@ -116,6 +116,25 @@ async fn both_figures_answer_side_by_side(db: PgPool) {
         "human_productive_time_estimate"
     );
 
+    // The estimate says it is uncalibrated, starts from the counted time and adds its parts up.
+    let estimate = &body["estimate"];
+    let ms = |key: &str| {
+        estimate[key]
+            .as_i64()
+            .unwrap_or_else(|| panic!("{key}: {estimate}"))
+    };
+    assert_eq!(estimate["method"], "prior-v1");
+    assert_eq!(estimate["calibrated"], false);
+    assert_eq!(ms("counted_milliseconds"), 45 * M);
+    assert_eq!(
+        ms("human_milliseconds"),
+        ms("counted_milliseconds") + ms("quiet_milliseconds")
+    );
+    assert_eq!(
+        ms("total_milliseconds"),
+        ms("human_milliseconds") + ms("delegated_milliseconds")
+    );
+
     let learned = &body["learned"];
     assert_eq!(learned["policy_id"], shadow::POLICY_ID);
     assert_eq!(learned["metric_definition"], shadow::METRIC_DEFINITION);

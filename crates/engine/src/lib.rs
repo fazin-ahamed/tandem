@@ -5,6 +5,7 @@
 pub mod credit;
 pub mod loops;
 pub mod policy;
+pub mod prior;
 pub mod reason;
 pub mod reconstruct;
 pub mod span;
@@ -159,8 +160,8 @@ pub fn input_digest(events: &[Event], cutoff_ms: i64) -> String {
     format!("sha256:{:x}", hash.finalize())
 }
 
-/// The canonical computation. `events` may repeat and arrive in any order; they belong to one person.
-pub fn compute(events: &[Event], policy: &Policy, cutoff_ms: i64) -> Ledger {
+/// One delivery of each event in canonical order, with what was dropped and why.
+fn ordered_events(events: &[Event], cutoff_ms: i64) -> (Vec<(&Event, [u8; 32])>, Vec<Finding>) {
     let mut findings = Vec::new();
 
     // One delivery of each event. The same ID with different contents is a conflict: neither is trusted.
@@ -214,6 +215,12 @@ pub fn compute(events: &[Event], policy: &Policy, cutoff_ms: i64) -> Ledger {
             env.event_id,
         )
     });
+    (kept, findings)
+}
+
+/// The canonical computation. `events` may repeat and arrive in any order; they belong to one person.
+pub fn compute(events: &[Event], policy: &Policy, cutoff_ms: i64) -> Ledger {
+    let (kept, mut findings) = ordered_events(events, cutoff_ms);
     findings.extend(clock_conflicts(&kept, policy.evidence.clock_tolerance_ms));
     let ordered: Vec<&Event> = kept.iter().map(|(e, _)| *e).collect();
 

@@ -1276,6 +1276,70 @@ pub struct Experimental {
     pub strict: crate::time::TimeResult,
     /// Null when this member has no shadow revision yet, which is the case until a reconcile pass has run.
     pub learned: Option<ShadowFigure>,
+    /// A hand-weighted estimate of quiet thinking and delegated work, computed when you ask. Null when no events
+    /// are retained.
+    pub estimate: Option<Estimate>,
+}
+
+/// `tandem_engine::prior`, for one window. Its weights have never been checked against labelled work.
+#[derive(Serialize, ToSchema)]
+pub struct Estimate {
+    pub method: &'static str,
+    /// Always false until labelled data exists to fit and test the weights.
+    pub calibrated: bool,
+    /// The published rules' time, read from the retained events.
+    pub counted_milliseconds: i64,
+    pub quiet_milliseconds: i64,
+    pub delegated_milliseconds: i64,
+    /// Runs you directed and have not looked at yet. Not part of any total.
+    pub pending_milliseconds: i64,
+    /// Counted plus quiet.
+    pub human_milliseconds: i64,
+    /// Human plus delegated.
+    pub total_milliseconds: i64,
+    /// The earliest retained event. Time before it is not in this estimate.
+    pub covered_from: String,
+}
+
+async fn estimate(
+    state: &AppState,
+    user: Uuid,
+    project: Option<Uuid>,
+    window: Span,
+) -> anyhow::Result<Option<Estimate>> {
+    let rows: Vec<serde_json::Value> =
+        sqlx::query_scalar("SELECT envelope FROM events WHERE user_id = $1")
+            .bind(user)
+            .fetch_all(&state.db)
+            .await?;
+    let published = state.config.policy.clone();
+    // A long history is real CPU work, so it stays off the threads that serve requests.
+    let found = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let events: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>()?;
+        let cutoff = Utc::now().timestamp_millis();
+        Ok(tandem_engine::prior::estimate(
+            user, &events, &published, cutoff,
+        )?)
+    })
+    .await??;
+    let Some(from) = found
+        .covered_from_ms
+        .and_then(DateTime::from_timestamp_millis)
+    else {
+        return Ok(None);
+    };
+    let parts = found.breakdown(project, window);
+    Ok(Some(Estimate {
+        method: tandem_engine::prior::VERSION,
+        calibrated: false,
+        counted_milliseconds: parts.counted_ms,
+        quiet_milliseconds: parts.quiet_ms,
+        delegated_milliseconds: parts.delegated_ms,
+        pending_milliseconds: parts.pending_ms,
+        human_milliseconds: parts.human_ms(),
+        total_milliseconds: parts.total_ms(),
+        covered_from: from.to_rfc3339_opts(SecondsFormat::Secs, true),
+    }))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -1396,7 +1460,11 @@ pub async fn experimental_time(
         }
         None => None,
     };
+    let estimate = estimate(&state, user, query.project, window)
+        .await
+        .map_err(crate::time::internal)?;
     Ok(Json(Experimental {
+        estimate,
         label: LABEL,
         official: false,
         usable_for_programs: false,
@@ -1411,9 +1479,9 @@ pub async fn experimental_time(
 
 /// The plain words the figure travels with, so a screenshot of a number cannot lose its label.
 pub const LABEL: &str = "experimental";
-pub const NOTICE: &str = "The learned figure is an experiment on your own data. It is not Tandem's official \
-     metric, it is not reviewed by anyone, and no program may be paid from it. The counted figure is \
-     unchanged and stays the one that counts.";
+pub const NOTICE: &str = "The learned figure and the estimate are experiments on your own data. Each is \
+     not Tandem's official metric, nobody reviews it, and no program may be paid from it. The counted figure \
+     is unchanged and stays the one that counts.";
 
 fn figure(
     revision: &Revision,

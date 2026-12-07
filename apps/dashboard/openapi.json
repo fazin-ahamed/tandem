@@ -3876,6 +3876,62 @@
           }
         }
       },
+      "Estimate": {
+        "type": "object",
+        "description": "`tandem_engine::prior`, for one window. Its weights have never been checked against labelled work.",
+        "required": [
+          "method",
+          "calibrated",
+          "counted_milliseconds",
+          "quiet_milliseconds",
+          "delegated_milliseconds",
+          "pending_milliseconds",
+          "human_milliseconds",
+          "total_milliseconds",
+          "covered_from"
+        ],
+        "properties": {
+          "calibrated": {
+            "type": "boolean",
+            "description": "Always false until labelled data exists to fit and test the weights."
+          },
+          "counted_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The published rules' time, read from the retained events."
+          },
+          "covered_from": {
+            "type": "string",
+            "description": "The earliest retained event. Time before it is not in this estimate."
+          },
+          "delegated_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "human_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Counted plus quiet."
+          },
+          "method": {
+            "type": "string"
+          },
+          "pending_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs you directed and have not looked at yet. Not part of any total."
+          },
+          "quiet_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Human plus delegated."
+          }
+        }
+      },
       "Estimator": {
         "type": "object",
         "required": [
@@ -4208,6 +4264,17 @@
           "strict"
         ],
         "properties": {
+          "estimate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Estimate",
+                "description": "A hand-weighted estimate of quiet thinking and delegated work, computed when you ask. Null when no events\nare retained."
+              }
+            ]
+          },
           "from": {
             "type": "string"
           },

@@ -45,6 +45,10 @@ pub struct Reconstruction {
     pub runs: Vec<Run>,
     /// Devices that never reported window focus, per project, so reading estimates are limited there.
     pub focus_seen: BTreeSet<Uuid>,
+    /// Any device locked, asleep or paused.
+    pub absent: Vec<Span>,
+    /// Every focus report as (time, project, focused), in time order.
+    pub focus: Vec<(i64, Uuid, bool)>,
 }
 
 /// A human observation on one device.
@@ -307,12 +311,20 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
         ),
         _ => Default::default(),
     };
+    let absent = union(devices.values().flat_map(|d| d.absent.iter().copied()));
+    let mut focus: Vec<(i64, Uuid, bool)> = devices
+        .values()
+        .flat_map(|d| d.focus.iter().copied())
+        .collect();
+    focus.sort_unstable();
     Reconstruction {
         candidates,
         opportunities,
         closed,
         runs,
         focus_seen,
+        absent,
+        focus,
     }
 }
 

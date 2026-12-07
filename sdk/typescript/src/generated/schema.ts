@@ -829,6 +829,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ops/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the sources actually deliver: contracts, availability and the fields they populate. Operator only. */
+        get: operations["coverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Ingestion and reconciliation health, plus the state of the research queue. Operator only. */
+        get: operations["health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/research": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The research program: candidates and their gates, counterexamples, estimator versions, the day's cost against its ceiling and the pause switch. Operator only. */
+        get: operations["research"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/research/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Pause or resume research only. The switch is the scheduler's own operator hold, so a restart keeps it. */
+        post: operations["set_hold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/overview": {
         parameters: {
             query?: never;
@@ -1182,6 +1250,45 @@ export interface components {
             challenge: string;
             label: string;
         };
+        Candidate: {
+            artifact_digest: string;
+            /** @description What the proposer called it, kept beside the truth so a wrong label stays visible. */
+            declared_class: string;
+            /** @description What the controller derived from the capabilities and the measured output diff. Only this gates. */
+            derived_class?: string | null;
+            engine_version: string;
+            gate?: null | components["schemas"]["Gate"];
+            /** @description `rule_search`, `parameter_sweep`, `hand_written`, `mutation_control` or `baseline`. */
+            generated_by: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `submitted`, `validated`, `rejected`, `evaluating`, `shadow`, `promoted`, `retired` or `cancelled`. */
+            state: string;
+            updated_at: string;
+        };
+        Capability: {
+            /** Format: int64 */
+            absent: number;
+            /** Format: int64 */
+            available: number;
+            /** Format: int64 */
+            contracts: number;
+            /** Format: int64 */
+            degraded: number;
+            last_observed_at?: string | null;
+            /**
+             * @description One of the source kinds the registry accepts: device_key, wakatime_compat, adapter, git_host,
+             *     program_feedback.
+             */
+            source_kind: string;
+            /**
+             * Format: int64
+             * @description Claims backed by observed traffic rather than a client's own word.
+             */
+            transport_verified: number;
+            /** Format: int64 */
+            unknown: number;
+        };
         CapabilityReport: {
             /** @description Client-reported flags, not an attestation that these capabilities work. */
             capabilities: string[];
@@ -1192,12 +1299,32 @@ export interface components {
         };
         /** @enum {string} */
         CapabilityState: "reported" | "stale";
+        Channel: {
+            /** @description `device_key`, `wakatime_compat` or `unattributed`, which is intake that predates the provenance column. */
+            channel: string;
+            /** Format: int64 */
+            events_last_day: number;
+        };
         /** @enum {string} */
         CheckOutcome: "pass" | "fail" | "ran";
         Consent: {
             app_name: string;
             redirect_host: string;
             scopes: components["schemas"]["ScopeInfo"][];
+        };
+        Counterexample: {
+            expires_at: string;
+            failure_digest: string;
+            fixture_ref?: string | null;
+            /** Format: uuid */
+            id: string;
+            minimized: boolean;
+            opened_at: string;
+            /** @description The failure's shape, from the closed signature list. */
+            signature: string;
+            /** @description Which partition it was found in. A release-split one is the validator's to see. */
+            split: string;
+            status: string;
         };
         Coverage: {
             /** @description The intervals handed over, of both kinds. */
@@ -1337,6 +1464,49 @@ export interface components {
             /** Format: int64 */
             seconds: number;
         };
+        /** @description `tandem_engine::prior`, for one window. Its weights have never been checked against labelled work. */
+        Estimate: {
+            /** @description Always false until labelled data exists to fit and test the weights. */
+            calibrated: boolean;
+            /**
+             * Format: int64
+             * @description The published rules' time, read from the retained events.
+             */
+            counted_milliseconds: number;
+            /** @description The earliest retained event. Time before it is not in this estimate. */
+            covered_from: string;
+            /** Format: int64 */
+            delegated_milliseconds: number;
+            /**
+             * Format: int64
+             * @description Counted plus quiet.
+             */
+            human_milliseconds: number;
+            method: string;
+            /**
+             * Format: int64
+             * @description Runs you directed and have not looked at yet. Not part of any total.
+             */
+            pending_milliseconds: number;
+            /** Format: int64 */
+            quiet_milliseconds: number;
+            /**
+             * Format: int64
+             * @description Human plus delegated.
+             */
+            total_milliseconds: number;
+        };
+        Estimator: {
+            /** @description Whether a ledger built under this definition can be added to another one. */
+            aggregable: boolean;
+            /** @description The metric definition this epoch was approved under. */
+            metric_definition: string;
+            policy_digest: string;
+            policy_id: string;
+            valid_from: string;
+            /** @description Null for the definition in force now. */
+            valid_to?: string | null;
+        };
         EventResult: {
             index: number;
             reason?: string | null;
@@ -1421,6 +1591,7 @@ export interface components {
         };
         /** @description The same window read under the published policy and under the owner-only shadow policy. */
         Experimental: {
+            estimate?: null | components["schemas"]["Estimate"];
             from: string;
             /** @description Always `experimental`. The shadow figure is not the official metric, and no program pays from it (7.1). */
             label: string;
@@ -1433,6 +1604,12 @@ export interface components {
             strict: components["schemas"]["TimeResult"];
             to: string;
             usable_for_programs: boolean;
+        };
+        Field: {
+            /** Format: int64 */
+            contracts_claiming_it: number;
+            /** @description A field name from the capability vocabulary, and how many source contracts say they populate it. */
+            field: string;
         };
         FindingView: {
             /** Format: int32 */
@@ -1452,6 +1629,20 @@ export interface components {
              * @description The time the dropped events covered, when the recorder said.
              */
             gap_seconds?: number | null;
+        };
+        Gate: {
+            /** Format: int32 */
+            cases: number;
+            /** Format: double */
+            ci_high?: number | null;
+            /**
+             * Format: double
+             * @description The interval the estimate came with. A gate that shows a point without its interval is not readable.
+             */
+            ci_low?: number | null;
+            finished_at?: string | null;
+            /** @description `running`, `passed`, `failed`, `inconclusive`, `cancelled` or `invalid_dataset`. */
+            state: string;
         };
         Grant: {
             app_name: string;
@@ -1474,8 +1665,47 @@ export interface components {
             /** Format: int64 */
             seconds: number;
         };
+        Health: {
+            at: string;
+            ingest: components["schemas"]["Ingest"];
+            notice: string;
+            reconcile: components["schemas"]["Reconcile"];
+            research: components["schemas"]["ResearchQueue"];
+        };
+        Hold: {
+            /**
+             * @description True stops research dispatching, false lets the gauges decide again. It says nothing about anything
+             *     else: ingestion, reads and streams keep running either way (I41).
+             */
+            hold: boolean;
+        };
         /** @enum {string} */
         Independence: "unknown";
+        Ingest: {
+            /**
+             * Format: int64
+             * @description Accounts with at least one arriving event in the last day. A count, never a list.
+             */
+            accounts_last_day: number;
+            /** Format: int64 */
+            devices_seen_last_day: number;
+            /** Format: int64 */
+            devices_total: number;
+            /** Format: int64 */
+            events_last_day: number;
+            /**
+             * Format: int64
+             * @description Events accepted in the last hour, counted by arrival time.
+             */
+            events_last_hour: number;
+            /** @description When the newest event arrived, or null when nothing ever has. */
+            last_received_at?: string | null;
+            /**
+             * Format: int64
+             * @description Sessions that signed in during the last day.
+             */
+            sign_ins_last_day: number;
+        };
         /** @description One credited stretch of one revision, clipped to the range it was read with. */
         Interval: {
             /** @description RFC 3339, excluded. */
@@ -1504,6 +1734,34 @@ export interface components {
             /** @description Such as "Laptop editors". */
             label: string;
         };
+        /**
+         * @description The shadow lane as an operator sees it: how much of it exists, which estimator release produced it and how
+         *     it graded itself. It counts the lane and never lists a member, because coverage is the thing worth reading
+         *     and a ranking of people is not (M47).
+         */
+        Lane: {
+            /**
+             * Format: int64
+             * @description Accounts that have a shadow revision at all. A coverage number, not a leaderboard.
+             */
+            covered_accounts: number;
+            /**
+             * @description Why a revision came from the fallback rather than a loaded model release. `no_release` is the honest
+             *     answer on a deployment with nothing trained.
+             */
+            fallback_reasons: {
+                [key: string]: number;
+            };
+            latest_at?: string | null;
+            metric_definition: string;
+            policy_id: string;
+            /** Format: int64 */
+            revisions: number;
+            /** @description How many revisions graded themselves `supported`, `limited`, `conflicting` or `unavailable`. */
+            statuses: {
+                [key: string]: number;
+            };
+        };
         /** @description The Hack Club account linked to a member, for the member's own settings. */
         Link: {
             /** Format: date-time */
@@ -1524,6 +1782,11 @@ export interface components {
             id: string;
             /** @description Whether the member is on the leaderboard, shown to the signed-in member only. */
             leaderboard?: boolean | null;
+            /**
+             * @description Whether this sign-in may read `/api/v1/ops/`, which is a server setting and not something a member
+             *     chooses. Only a browser session is told: an app's token never runs the machine.
+             */
+            operator?: boolean | null;
             public?: boolean | null;
             share_total?: boolean | null;
         };
@@ -1582,6 +1845,13 @@ export interface components {
         NewWebhook: {
             url: string;
         };
+        OpsCoverage: {
+            at: string;
+            capabilities: components["schemas"]["Capability"][];
+            channels: components["schemas"]["Channel"][];
+            fields: components["schemas"]["Field"][];
+            notice: string;
+        };
         /** @enum {string} */
         Outcome: "accepted" | "duplicate" | "conflict" | "rejected";
         Overview: {
@@ -1613,6 +1883,15 @@ export interface components {
         };
         /** @enum {string} */
         Period: "week" | "month";
+        Pointer: {
+            artifact_digest: string;
+            estimator_version: string;
+            policy_digest: string;
+            previous_artifact_digest?: string | null;
+            promoted_at: string;
+            /** Format: int64 */
+            revision: number;
+        };
         ProblemLoop: {
             /** @description Unsolved and recent. */
             active: boolean;
@@ -1740,6 +2019,24 @@ export interface components {
              */
             total_hours?: number | null;
         };
+        Quota: {
+            /** @description Cycles dispatched today, by band, against the 40/40/20 floors. */
+            bands: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            cases_ceiling: number;
+            /** Format: int64 */
+            cases_today: number;
+            /** Format: int64 */
+            cpu_ms_ceiling: number;
+            /** Format: int64 */
+            cpu_ms_today: number;
+            /** @description Where the waiting cycles are, by state. */
+            states: {
+                [key: string]: number;
+            };
+        };
         /** @enum {string} */
         RanBy: "you" | "agent" | "unclear";
         Read: {
@@ -1769,6 +2066,29 @@ export interface components {
             milliseconds: number;
             /** Format: int64 */
             seconds: number;
+        };
+        Reconcile: {
+            /** @description When a ledger was last rewritten, or null on a server that has never reconciled. */
+            last_pass_at?: string | null;
+            /** Format: int64 */
+            ledgers: number;
+            oldest_due_at?: string | null;
+            /**
+             * Format: int64
+             * @description Days whose credit chunk is still open, which is what a pin may still move.
+             */
+            open_chunks: number;
+            /** Format: int64 */
+            queue_depth: number;
+            /**
+             * Format: int64
+             * @description Work in the queue whose due time has passed: what the worker is behind on right now.
+             */
+            queue_overdue: number;
+            /** Format: int64 */
+            webhook_failed_last_day: number;
+            /** Format: int64 */
+            webhook_pending: number;
         };
         Redirect: {
             redirect: string;
@@ -1804,8 +2124,60 @@ export interface components {
             policy_digest: string;
             release_digest: string;
         };
+        ReleaseEvent: {
+            /** @description `promote` or `rollback`. */
+            action: string;
+            at: string;
+            estimator_version: string;
+            from_artifact_digest?: string | null;
+            /**
+             * @description The closed reason list: gate_passed, preauthorized_c0, slo_regression, invariant_failure,
+             *     signature_mismatch, unauthorized_access, anomalous_missingness, approved_drift, operator_decision.
+             */
+            reason: string;
+            to_artifact_digest: string;
+        };
         RepoLink: {
             repo_url: string;
+        };
+        Research: {
+            at: string;
+            candidates: components["schemas"]["Candidate"][];
+            /** @description Open counterexamples first, newest first, bounded: a list of shapes, not traces. */
+            counterexamples: components["schemas"]["Counterexample"][];
+            /** @description Every approved metric definition, published and shadow-named, with the window it covers. */
+            estimators: components["schemas"]["Estimator"][];
+            history: components["schemas"]["ReleaseEvent"][];
+            lane?: null | components["schemas"]["Lane"];
+            notice: string;
+            pointer?: null | components["schemas"]["Pointer"];
+            quota: components["schemas"]["Quota"];
+            switch: components["schemas"]["Switch"];
+        };
+        ResearchQueue: {
+            /** Format: int64 */
+            completed_last_day: number;
+            /**
+             * Format: int64
+             * @description Cycles still marked running whose lease has lapsed. The next tick reclaims them under a higher fence.
+             */
+            expired_leases: number;
+            /** Format: int64 */
+            paused: number;
+            /** Format: int64 */
+            queued: number;
+            /**
+             * Format: int64
+             * @description Cycles that ended with a refusal from the closed vocabulary in the last day.
+             */
+            refused_last_day: number;
+            /** Format: int64 */
+            running: number;
+            /**
+             * Format: int64
+             * @description Refusals that said the sandbox could not be proven, which is the one worth reading first.
+             */
+            sandbox_refusals_last_day: number;
         };
         RevokeRequest: {
             /** Format: uuid */
@@ -1961,6 +2333,21 @@ export interface components {
             to: string;
             /** Format: int64 */
             total_seconds?: number | null;
+        };
+        Switch: {
+            /** @description The automatic hold in force, from `queue_delay`, `storage_watermark` or `health`, if any. */
+            automatic_hold?: string | null;
+            /** Format: int32 */
+            consecutive_health_failures: number;
+            /** Format: int64 */
+            observed_queue_delay_ms?: number | null;
+            /** Format: int32 */
+            observed_storage_used_pct?: number | null;
+            /** @description True because an operator said so. This one outranks the gauges. */
+            operator_hold: boolean;
+            /** @description Whether research is dispatching right now, which is either hold. */
+            paused: boolean;
+            updated_at: string;
         };
         TimeResult: {
             as_of: string;
@@ -3317,6 +3704,114 @@ export interface operations {
                 content: {
                     "application/json": Record<string, never>;
                 };
+            };
+        };
+    };
+    coverage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsCoverage"];
+                };
+            };
+            /** @description Not an operator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description Not an operator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    research: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Research"];
+                };
+            };
+            /** @description Not an operator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_hold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Hold"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Switch"];
+                };
+            };
+            /** @description Not an operator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
