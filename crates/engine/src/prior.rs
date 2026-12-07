@@ -32,7 +32,7 @@ pub const VERSION: &str = "prior-v1";
 pub const QUIET: [(i64, u32); 3] = [(300_000, 700_000), (600_000, 400_000), (900_000, 200_000)];
 /// Delegated execution you directed and judged.
 pub const DELEGATED_PPM: u32 = 500_000;
-/// The same, when you then edited or tested the project.
+/// The same, when you then edited or tested that task's own work.
 pub const DELEGATED_ACTED_PPM: u32 = 800_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

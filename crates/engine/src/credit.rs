@@ -367,11 +367,15 @@ pub(crate) fn owned_delegation(
         }
     }
     let involvement = Involvement::of(candidates, human, time);
-    // When you edited or tested each project.
-    let mut acts: BTreeMap<Uuid, Vec<i64>> = BTreeMap::new();
+    // When you edited or tested each task's own work. An edit elsewhere in the project says nothing about this run.
+    let mut acts: BTreeMap<TaskKey, Vec<i64>> = BTreeMap::new();
     for c in candidates {
-        if matches!(c.reason, Reason::HumanEdit | Reason::HumanTest) {
-            acts.entry(c.project).or_default().push(c.span.start);
+        if let Some(task) = &c.task
+            && matches!(c.reason, Reason::HumanEdit | Reason::HumanTest)
+        {
+            acts.entry((c.project, task.clone()))
+                .or_default()
+                .push(c.span.start);
         }
     }
     for times in acts.values_mut() {
@@ -383,7 +387,7 @@ pub(crate) fn owned_delegation(
             let key = (o.project, o.task.clone());
             let (directed, evaluated) = involvement.judge(&key, o.run_start, o.run_end, rules);
             let acted = any_within(
-                acts.get(&o.project),
+                acts.get(&key),
                 o.run_end,
                 o.run_end + rules.evaluation_horizon_ms,
             );

@@ -203,6 +203,29 @@ fn a_run_you_directed_and_judged_earns_its_weight_and_an_unjudged_one_waits() {
     assert!(waiting.pending_ms > 25 * M, "{waiting:?}");
 }
 
+/// The higher weight is for working on what that run produced, not on anything else in the project.
+#[test]
+fn only_work_on_the_runs_own_task_raises_its_weight() {
+    let base = delegated(true).read(A).delegated_ms;
+    for (ids, raised) in [
+        (vec![("root_task_id", json!("task-1"))], true),
+        (vec![("root_task_id", json!("task-2"))], false),
+        (vec![], false),
+    ] {
+        let mut t = delegated(true);
+        t.push(
+            40 * M,
+            "artifact.change",
+            "human",
+            A,
+            json!({"category": "source"}),
+            &ids,
+        );
+        let got = t.read(A).delegated_ms;
+        assert_eq!(got > base, raised, "{ids:?}: {got} against {base}");
+    }
+}
+
 proptest! {
     #[test]
     fn never_more_than_elapsed_and_ranges_add_up(
