@@ -985,6 +985,30 @@ fn delegated_work_behind_a_lock_counts_only_in_the_delegation_experiment() {
     assert_eq!(pending.shadow.ledger.totals(None, window).credit_ms, 0);
 }
 
+/// Stretching a segment over quiet execution must not hand the stretch to the person, whatever the model says.
+#[test]
+fn quiet_execution_adds_no_human_time_in_the_delegation_experiment() {
+    let user = Uuid::from_u128(1);
+    let cutoff = BASE + DAY;
+    // A model that calls everything the person's own work.
+    let model = Stub {
+        class: StateClass::EligibleHuman,
+        ..Stub::new(whole_release(7))
+    };
+    let (mut built, project) = delegated_day(true);
+    built.retain(|event| event["event_type"] != "presence.change");
+    let events = parse(&built);
+    let window = Span::new(BASE - DAY, cutoff);
+    let strict = shadow::compute(user, &events, cutoff, Some(&model)).unwrap();
+    let strict = strict.shadow.ledger.totals(Some(project), window);
+    let pass = shadow::compute_delegated(user, &events, cutoff, &model, &Policy::strict()).unwrap();
+    let delegated = pass.shadow.ledger.totals(Some(project), window);
+    assert!(
+        delegated.human_ms <= strict.human_ms,
+        "{delegated:?} against {strict:?}"
+    );
+}
+
 /// P04, P05: a lock speaks for its own computer. Another one reporting its user present means they had not left.
 #[test]
 fn a_lock_on_one_computer_does_not_make_the_person_absent_on_another() {

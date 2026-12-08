@@ -200,7 +200,7 @@
         <p>
           A model reads this range as <strong>{duration(learned.total_milliseconds / 1000)}</strong>:
           {duration(learned.human_milliseconds / 1000)} of your own work and {duration(learned.delegated_milliseconds / 1000)} of agent
-          work you directed and checked.
+          work you directed and checked. It reads records since {new Date(learned.covered_from).toLocaleDateString()}.
         </p>
         {#if learned.synthetic_model}<p>This model was trained on made-up data. The number shows that the system runs, not how long you worked.</p>{/if}
         <p class="rule">{experimental.data?.notice}</p>

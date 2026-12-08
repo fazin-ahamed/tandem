@@ -527,13 +527,23 @@ fn pass(
             if estimate.status != EstimateStatus::Supported {
                 limited = true;
             }
+            // A segment stretched over quiet execution holds no more of the person than was observed of it: the
+            // stretch can only be the agent's, or unknown.
+            let observed = segment.end_ms.min(cutoff) - estimate.start_ms;
+            let length = estimate.end_ms - estimate.start_ms;
+            let human = if observed < length {
+                (i128::from(estimate.eligible_human_ppm) * i128::from(observed.max(0))
+                    / i128::from(length)) as u32
+            } else {
+                estimate.eligible_human_ppm
+            };
             estimates.push(EstimateSegment {
                 start_ms: estimate.start_ms,
                 end_ms: estimate.end_ms,
                 project: estimate.project,
-                eligible_human_ppm: estimate.eligible_human_ppm,
+                eligible_human_ppm: human,
                 eligible_delegated_ppm: estimate.eligible_delegated_ppm,
-                unknown_ppm: estimate.unknown_ppm,
+                unknown_ppm: estimate.unknown_ppm + (estimate.eligible_human_ppm - human),
                 reason: reason_of(segment, input),
             });
         }
@@ -1266,13 +1276,18 @@ async fn stamp(state: &AppState, user: Uuid, rules: String) -> anyhow::Result<Op
     }))
 }
 
+/// The most recent events an on-request estimate reads. A model pass holds about 8 KB for each, so this bounds one
+/// request near 400 MB and a few seconds; the figure says how far back it reached.
+const EXPERIMENTAL_EVENTS: i64 = 50_000;
+
 async fn retained(state: &AppState, user: Uuid) -> anyhow::Result<Vec<serde_json::Value>> {
-    Ok(
-        sqlx::query_scalar("SELECT envelope FROM events WHERE user_id = $1")
-            .bind(user)
-            .fetch_all(&state.db)
-            .await?,
+    Ok(sqlx::query_scalar(
+        "SELECT envelope FROM events WHERE user_id = $1 ORDER BY occurred_at_ms DESC LIMIT $2",
     )
+    .bind(user)
+    .bind(EXPERIMENTAL_EVENTS)
+    .fetch_all(&state.db)
+    .await?)
 }
 
 fn parse(rows: &[serde_json::Value]) -> anyhow::Result<Vec<Event>> {
