@@ -28,7 +28,57 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum Model {
+    /// Write a made-up labelled dataset to try the pipeline with.
+    Synthetic {
+        out: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long, default_value_t = 40)]
+        builders: u32,
+        #[arg(long, default_value_t = 3)]
+        days: u32,
+    },
+    /// Make a signing key and the trust file that accepts it. The seed stays with you.
+    Keygen { out: PathBuf },
+    /// Calibrate a trained tree, score it on held-out builders and write a signed bundle.
+    Package {
+        #[arg(long)]
+        rows: PathBuf,
+        #[arg(long)]
+        tree: PathBuf,
+        /// The trainer's own predictions. Nothing is signed unless the runtime reproduces them.
+        #[arg(long)]
+        parity: PathBuf,
+        #[arg(long)]
+        key: PathBuf,
+        /// An empty or new folder for the bundle.
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        name: String,
+        /// Also allow the model to be used for the delegation experiment.
+        #[arg(long)]
+        delegation: bool,
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=365))]
+        expires_days: u32,
+        /// Where to write the evaluation report, outside the bundle.
+        #[arg(long)]
+        report: PathBuf,
+    },
+    /// Load a bundle exactly as a server would.
+    Verify {
+        bundle: PathBuf,
+        #[arg(long)]
+        trust: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
 enum Command {
+    /// Build, sign and check experimental model bundles.
+    #[command(subcommand)]
+    Model(Model),
     Run {
         #[arg(long)]
         seed: u64,
@@ -572,8 +622,110 @@ fn load(path: &Path) -> Result<Artifact> {
     Ok(artifact)
 }
 
+fn model(command: Model) -> Result<()> {
+    match command {
+        Model::Synthetic {
+            out,
+            seed,
+            builders,
+            days,
+        } => {
+            let dataset = tandem_research::synthetic::write(&out, seed, builders, days)?;
+            println!(
+                "{}: {} synthetic sessions in {}",
+                dataset.name,
+                dataset.sessions.len(),
+                out.display()
+            );
+        }
+        Model::Keygen { out } => {
+            use sha2::{Digest as _, Sha256};
+            std::fs::create_dir_all(&out)?;
+            let mut hash = Sha256::new();
+            hash.update(uuid::Uuid::new_v4().as_bytes());
+            hash.update(uuid::Uuid::new_v4().as_bytes());
+            let seed: [u8; 32] = hash.finalize().into();
+            let key = SigningKey::from_bytes(&seed);
+            let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            std::io::Write::write_all(
+                &mut options.open(out.join("signing.seed"))?,
+                hex.as_bytes(),
+            )?;
+            let trust = [tandem_manifest::sign::TrustedKey {
+                key_id: key.key_id(),
+                public_key: key.verifying_key().to_hex(),
+                label: "model signing".into(),
+                valid_from_ms: 0,
+                valid_until_ms: None,
+                revoked_at_ms: None,
+                replaced_by: None,
+            }];
+            std::fs::write(out.join("trust.json"), serde_json::to_vec_pretty(&trust)?)?;
+            println!("key id {}", key.key_id());
+        }
+        Model::Package {
+            rows,
+            tree,
+            parity,
+            key,
+            out,
+            name,
+            delegation,
+            expires_days,
+            report,
+        } => {
+            use tandem_research::bundle::Mode;
+            let (header, rows) = tandem_research::dataset::read_rows(&rows)?;
+            let now = Utc::now().timestamp_millis();
+            let mut modes = vec![Mode::Strict];
+            if delegation {
+                modes.push(Mode::DelegationInclusive);
+            }
+            let tree = std::fs::read(&tree)?;
+            let cases: Vec<tandem_research::release_model::Parity> =
+                serde_json::from_slice(&std::fs::read(&parity)?)?;
+            let agreed = tandem_research::release_model::check_parity(&header, &tree, &cases)?;
+            println!("runtime matches the trainer on {agreed} cases");
+            let scored = tandem_research::release_model::package(
+                &out,
+                &header,
+                &rows,
+                &tree,
+                &tandem_research::release_model::Release {
+                    name: &name,
+                    modes,
+                    expires_at_ms: now + i64::from(expires_days) * 86_400_000,
+                    created_at_ms: now,
+                },
+                &secret(&key)?,
+            )?;
+            save(&report, &scored)?;
+            println!("{}", serde_json::to_string_pretty(&scored)?);
+        }
+        Model::Verify { bundle, trust } => {
+            let loaded = tandem_research::bundle::load(
+                &bundle,
+                &trusted_store(Some(&trust), &[])?,
+                Utc::now().timestamp_millis(),
+            )?;
+            println!(
+                "{} {} synthetic={}",
+                loaded.name,
+                loaded.manifest_digest,
+                loaded.synthetic()
+            );
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::Model(command) => model(command)?,
         Command::Run {
             seed,
             pairs,

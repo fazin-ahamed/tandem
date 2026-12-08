@@ -6,9 +6,11 @@ pub mod access_log;
 pub mod accounts;
 pub mod auth;
 pub mod breakdown;
+pub mod cache;
 pub mod compat;
 pub mod error;
 pub mod evidence_requests;
+pub mod export;
 pub mod gcs;
 pub mod hackclub;
 pub mod ingest;
@@ -16,6 +18,7 @@ pub mod integrations;
 pub mod journal;
 pub mod leaderboard;
 pub mod limits;
+pub mod models;
 pub mod oauth;
 pub mod ops;
 pub mod overview;
@@ -121,6 +124,10 @@ pub struct AppState {
     pub journal: Option<journal::Journal>,
     /// Hack Club sign-in, with its cached discovery document and keys. None when it's off.
     pub hackclub: Option<Arc<hackclub::Provider>>,
+    /// The signed model release in service, if one is configured. See `models`.
+    pub models: models::Models,
+    /// Experimental figures computed on request. See `cache`.
+    pub experimental: Arc<shadow::ExperimentalCache>,
 }
 
 impl AppState {
@@ -139,6 +146,8 @@ impl AppState {
             limiter: Arc::new(limiter),
             journal: None,
             hackclub,
+            models: models::Models::default(),
+            experimental: Arc::default(),
         }
     }
 }

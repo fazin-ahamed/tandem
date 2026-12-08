@@ -14,8 +14,11 @@ use rand_core::{RngCore, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use crate::digest::{Digest, DigestBuilder};
-use crate::estimate::PPM_UNIT;
+use crate::estimate::{MassBreakdown, PPM_UNIT, StateClass};
 use crate::interval::{self, Interval};
+use crate::model::{InferenceError, InferenceModel};
+use crate::release::ReleaseId;
+use crate::segment::{Feature, SegmentInput};
 
 /// Longest segment an example may cover, so a float sum cannot drift with an unbounded window.
 pub const MAX_EXAMPLE_MS: i64 = 86_400_000;
@@ -142,6 +145,71 @@ impl Calibration {
     }
 }
 
+/// A tree ensemble with its calibration, which is what a release serves. The map moves the creditable mass;
+/// the other classes are rescaled into what is left, so one segment still totals one.
+#[derive(Clone, Debug)]
+pub struct Calibrated {
+    tree: crate::tree::TreeEnsemble,
+    calibration: Calibration,
+}
+
+impl Calibrated {
+    pub fn new(tree: crate::tree::TreeEnsemble, calibration: Calibration) -> Option<Self> {
+        calibration
+            .valid()
+            .then_some(Calibrated { tree, calibration })
+    }
+
+    pub fn tree(&self) -> &crate::tree::TreeEnsemble {
+        &self.tree
+    }
+
+    pub fn adjust(&self, raw: MassBreakdown) -> MassBreakdown {
+        use StateClass::{Absence, EligibleDelegated, EligibleHuman, Routine, Unknown, Unrelated};
+        if self.calibration.maps.is_empty() {
+            return raw;
+        }
+        let (human, delegated) = self
+            .calibration
+            .apply_masses(raw.get(EligibleHuman), raw.get(EligibleDelegated));
+        let rest = [Routine, Unrelated, Unknown, Absence];
+        let held: f64 = rest.iter().map(|class| raw.get(*class)).sum();
+        let left = (1.0 - human - delegated).max(0.0);
+        let mut out = raw;
+        out.set(EligibleHuman, human);
+        out.set(EligibleDelegated, delegated);
+        for class in rest {
+            let share = if held > 0.0 {
+                raw.get(class) / held
+            } else if class == Unknown {
+                1.0
+            } else {
+                0.0
+            };
+            out.set(class, left * share);
+        }
+        out
+    }
+}
+
+impl InferenceModel for Calibrated {
+    fn release(&self) -> &ReleaseId {
+        self.tree.release()
+    }
+
+    fn feature_schema_version(&self) -> u32 {
+        self.tree.feature_schema_version()
+    }
+
+    fn required_features(&self) -> &[Feature] {
+        self.tree.required_features()
+    }
+
+    fn predict(&self, input: &SegmentInput) -> Result<MassBreakdown, InferenceError> {
+        self.tree.predict(input).map(|raw| self.adjust(raw))
+    }
+}
+
 fn clamp01(value: f64) -> f64 {
     if !value.is_finite() {
         return 0.0;
@@ -153,7 +221,8 @@ fn apply_isotonic(thresholds: &[f64], values: &[f64], p: f64) -> f64 {
     if values.is_empty() {
         return p;
     }
-    for (threshold, value) in thresholds.iter().zip(values.iter().skip(1)) {
+    // `thresholds[i]` is the right edge of the block whose value is `values[i]`; the last block has none.
+    for (threshold, value) in thresholds.iter().zip(values) {
         if p <= *threshold {
             return *value;
         }
@@ -228,14 +297,28 @@ pub fn isotonic_fit(examples: &[Example]) -> Option<(Vec<f64>, Vec<f64>, f64)> {
     });
 
     let mut blocks: Vec<Block> = Vec::with_capacity(examples.len());
+    // A block's edge is rounded up, so every example inside it still falls at or below it.
+    let edge = |p: f64| (p * 1e6).ceil() / 1e6;
+    let mut previous = None;
     for &index in &order {
         let example = examples[index];
         let weight = example.weight_ms as f64;
-        blocks.push(Block {
-            positive_ms: if example.label { weight } else { 0.0 },
-            weight,
-            len: 1,
-        });
+        let positive_ms = if example.label { weight } else { 0.0 };
+        // Equal scores cannot be told apart by a map, so they share a block before any pooling.
+        let key = edge(example.predicted);
+        match blocks.last_mut() {
+            Some(last) if previous == Some(key) => {
+                last.positive_ms += positive_ms;
+                last.weight += weight;
+                last.len += 1;
+            }
+            _ => blocks.push(Block {
+                positive_ms,
+                weight,
+                len: 1,
+            }),
+        }
+        previous = Some(key);
         while blocks.len() > 1 && blocks[blocks.len() - 2].rate() > blocks[blocks.len() - 1].rate()
         {
             let last = blocks.pop()?;
@@ -259,7 +342,7 @@ pub fn isotonic_fit(examples: &[Example]) -> Option<(Vec<f64>, Vec<f64>, f64)> {
             *slot = rate;
         }
         cursor += block.len;
-        thresholds.push(round6(examples[order[cursor - 1]].predicted));
+        thresholds.push(edge(examples[order[cursor - 1]].predicted));
         values.push(rate);
     }
     thresholds.pop();
@@ -761,6 +844,21 @@ mod tests {
         assert_eq!(thresholds, other_thresholds);
         assert_eq!(values, other_values);
         assert_eq!(mse, other_mse);
+    }
+
+    /// Applying a fit to the examples it was fitted on gives each its own block's rate, not the next one's.
+    #[test]
+    fn a_fitted_map_returns_the_value_of_the_block_a_score_falls_in() {
+        let examples = [(0.1, false), (0.5, false), (0.5, true), (0.9, true)]
+            .map(|(p, label)| Example::new(p, label, 1000).expect("finite"));
+        let (thresholds, values, _) = isotonic_fit(&examples).expect("a fit");
+        let map = Calibration {
+            maps: vec![CalibrationMap::Isotonic { thresholds, values }],
+            ..Calibration::identity(CalibrationTarget::CreditedMass)
+        };
+        assert_eq!(map.apply(0.1), 0.0);
+        assert_eq!(map.apply(0.5), 0.5);
+        assert_eq!(map.apply(0.9), 1.0);
     }
 
     #[test]

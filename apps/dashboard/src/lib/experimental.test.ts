@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { experimentalCard } from './experimental.ts';
+import { delegatedFigure, experimentalCard } from './experimental.ts';
 import type { Schemas } from './api/client.ts';
 
 type Read = Schemas['Experimental'];
@@ -35,5 +35,16 @@ describe('the experimental card', () => {
     expect(experimentalCard(read({ official: true }))).toBeNull();
     expect(experimentalCard(read({ usable_for_programs: true }))).toBeNull();
     expect(experimentalCard(read({ label: 'counted' }))).toBeNull();
+  });
+});
+
+describe('the model figure', () => {
+  const figure = { learned_model: true, synthetic_model: true, total_milliseconds: 60_000 } as NonNullable<Read['delegated']>;
+
+  it('shows only what a model decided, under experimental labels', () => {
+    expect(delegatedFigure(read({ delegated: figure }))).toEqual(figure);
+    expect(delegatedFigure(read({ delegated: null }))).toBeNull();
+    expect(delegatedFigure(read({ delegated: { ...figure, learned_model: false } }))).toBeNull();
+    expect(delegatedFigure(read({ delegated: figure, official: true }))).toBeNull();
   });
 });

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+pub mod bundle;
 pub mod candidate;
+pub mod dataset;
 pub mod evaluation;
 pub mod holdout;
 pub mod privacy;
 pub mod registry;
+pub mod release_model;
 pub mod scenario;
 pub mod shadow;
+pub mod synthetic;
 pub mod temporal;
 
 use anyhow::{Result, ensure};

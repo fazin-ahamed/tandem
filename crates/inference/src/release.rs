@@ -124,6 +124,8 @@ pub enum ArtifactKind {
     Calibration,
     FeatureSchema,
     PolicySnapshot,
+    /// Inputs with the masses the exporter got, replayed at load to catch a runtime that disagrees.
+    GoldenVectors,
 }
 
 impl ArtifactKind {
@@ -134,6 +136,7 @@ impl ArtifactKind {
             ArtifactKind::Calibration => "calibration",
             ArtifactKind::FeatureSchema => "feature-schema",
             ArtifactKind::PolicySnapshot => "policy-snapshot",
+            ArtifactKind::GoldenVectors => "golden-vectors",
         }
     }
 }

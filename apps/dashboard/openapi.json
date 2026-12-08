@@ -3626,6 +3626,74 @@
           }
         ]
       },
+      "DelegatedFigure": {
+        "type": "object",
+        "description": "A model's reading that also counts observed agent work on tasks you directed and later looked at.",
+        "required": [
+          "policy_id",
+          "metric_definition",
+          "status",
+          "total_milliseconds",
+          "human_milliseconds",
+          "delegated_milliseconds",
+          "owned_milliseconds",
+          "release_digest",
+          "learned_model",
+          "synthetic_model",
+          "as_of",
+          "covered_from"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "description": "Everything up to this instant was read."
+          },
+          "covered_from": {
+            "type": "string",
+            "description": "The earliest retained event. Time before it is not in this figure."
+          },
+          "delegated_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "fallback_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "human_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "learned_model": {
+            "type": "boolean"
+          },
+          "metric_definition": {
+            "type": "string"
+          },
+          "owned_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "release_digest": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "synthetic_model": {
+            "type": "boolean"
+          },
+          "total_milliseconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "DeleteAccount": {
         "type": "object",
         "required": [
@@ -4264,6 +4332,17 @@
           "strict"
         ],
         "properties": {
+          "delegated": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DelegatedFigure",
+                "description": "The delegation experiment under the loaded model, computed when you ask and never stored. Null when no\nmodel that covers delegation is loaded, or no events are retained."
+              }
+            ]
+          },
           "estimate": {
             "oneOf": [
               {
@@ -5761,7 +5840,8 @@
           "model_digest",
           "calibration_digest",
           "policy_digest",
-          "learned_model"
+          "learned_model",
+          "synthetic_model"
         ],
         "properties": {
           "calibration_digest": {
@@ -5781,7 +5861,7 @@
           },
           "learned_model": {
             "type": "boolean",
-            "description": "True when a trained, approved model release decided. False for every revision written today: the only\nrelease that exists is the fallback, so this figure is the baseline's, not a learned one (M42)."
+            "description": "True when a signed model release decided. False means the figure is the fallback's, not a learned one (M42)."
           },
           "model_digest": {
             "type": "string"
@@ -5791,6 +5871,10 @@
           },
           "release_digest": {
             "type": "string"
+          },
+          "synthetic_model": {
+            "type": "boolean",
+            "description": "The model was trained on made-up data: the figure shows the pipeline works and nothing about real work."
           }
         }
       },

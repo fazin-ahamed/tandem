@@ -55,8 +55,8 @@ pub mod tree;
 
 pub use baseline::BaselineModel;
 pub use calibrate::{
-    AbstainReason, BootstrapInterval, Calibration, CalibrationMap, CalibrationTarget, Example,
-    FitReport, Metrics, ReliabilityBin, Select, SelectivePrediction,
+    AbstainReason, BootstrapInterval, Calibrated, Calibration, CalibrationMap, CalibrationTarget,
+    Example, FitReport, Metrics, ReliabilityBin, Select, SelectivePrediction,
 };
 pub use digest::Digest;
 pub use estimate::{

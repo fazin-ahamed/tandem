@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 tandem-events.workspace = true
 tandem-engine.workspace = true
+tandem-inference = { path = "../inference" }
 tandem-manifest.workspace = true
 anyhow.workspace = true
 chrono.workspace = true

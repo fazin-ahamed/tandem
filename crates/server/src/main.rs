@@ -8,9 +8,32 @@ use std::time::Duration;
 use tandem_engine::Policy;
 use tandem_server::journal::Journal;
 use tandem_server::limits::ClientAddress;
+use tandem_server::models::{Models, Source};
 use tandem_server::{
     AppState, Config, MIGRATOR, accounts, app, hackclub, reconcile, retention, webhooks,
 };
+
+const MODEL_REFRESH: Duration = Duration::from_secs(300);
+
+/// Refreshes the model and says so only when what is in service changes.
+async fn report_model(
+    models: &Models,
+    db: &sqlx::PgPool,
+    before: Option<String>,
+) -> Option<String> {
+    match models.refresh(db).await {
+        Ok(now) => {
+            if now != before {
+                tracing::info!(release = now.as_deref(), "model release in service");
+            }
+            now
+        }
+        Err(error) => {
+            tracing::warn!(%error, "no model in service; shadow figures use the fallback");
+            None
+        }
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -33,6 +56,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Turn a labelled dataset into feature rows for training, with the same projection serving uses. No database.
+    ExportFeatures {
+        /// Folder holding dataset.json.
+        dataset: std::path::PathBuf,
+        /// Where to write the rows (JSON lines).
+        #[arg(long)]
+        out: std::path::PathBuf,
+    },
     /// Serve the API. Runs a worker too unless --no-worker.
     Serve {
         #[arg(long, env = "TANDEM_ORIGIN", default_value = "http://127.0.0.1:8080")]
@@ -49,6 +80,15 @@ enum Command {
         /// or gs://BUCKET/FOLDER on Cloud Storage. Restoring an older backup then deletes those accounts again.
         #[arg(long, env = "TANDEM_DELETION_JOURNAL")]
         deletion_journal: Option<String>,
+        /// Folder holding a signed model bundle. Its figures are experimental and shown only to their owner.
+        #[arg(long, env = "TANDEM_MODEL_DIR", requires = "model_trust")]
+        model_dir: Option<std::path::PathBuf>,
+        /// JSON array of the public keys allowed to sign a model bundle.
+        #[arg(long, env = "TANDEM_MODEL_TRUST")]
+        model_trust: Option<std::path::PathBuf>,
+        /// Accept a model trained on made-up data, for trying the pipeline. Its figures say nothing about real work.
+        #[arg(long, env = "TANDEM_MODEL_ALLOW_SYNTHETIC")]
+        model_allow_synthetic: bool,
         /// Folder holding the built dashboard (apps/dashboard/build).
         #[arg(long, env = "TANDEM_DASHBOARD")]
         dashboard: Option<std::path::PathBuf>,
@@ -116,6 +156,11 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", tandem_server::api().1.to_pretty_json()?);
         return Ok(());
     }
+    if let Command::ExportFeatures { dataset, out } = &cli.command {
+        let rows = tandem_server::export::features(dataset, out)?;
+        println!("{rows} rows written to {}", out.display());
+        return Ok(());
+    }
     let url = cli
         .database_url
         .context("set DATABASE_URL or pass --database-url")?;
@@ -126,7 +171,9 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("could not connect to the database")?;
     match cli.command {
-        Command::Openapi => unreachable!("handled before connecting"),
+        Command::Openapi | Command::ExportFeatures { .. } => {
+            unreachable!("handled before connecting")
+        }
         Command::Migrate => MIGRATOR.run(&db).await.context("migration failed")?,
         Command::Invite { handle, existing } => {
             let taken = accounts::exists(&db, &handle).await?;
@@ -178,6 +225,9 @@ async fn main() -> anyhow::Result<()> {
             dashboard,
             deletion_journal,
             hackclub_client_id,
+            model_dir,
+            model_trust,
+            model_allow_synthetic,
             hackclub_client_secret,
             hackclub_issuer,
             slack_profiles,
@@ -252,6 +302,23 @@ async fn main() -> anyhow::Result<()> {
                 None => tracing::warn!(
                     "no deletion journal: restoring a backup would bring deleted accounts back"
                 ),
+            }
+            if let (Some(dir), Some(trust)) = (model_dir, model_trust) {
+                state.models = Models::from_source(Source {
+                    dir,
+                    trust,
+                    allow_synthetic: model_allow_synthetic,
+                });
+                // Loaded before the first pass, then again on a timer so revocation and rotation take effect.
+                let loaded = report_model(&state.models, &db, None).await;
+                let (models, pool) = (state.models.clone(), db.clone());
+                tokio::spawn(async move {
+                    let mut loaded = loaded;
+                    loop {
+                        tokio::time::sleep(MODEL_REFRESH).await;
+                        loaded = report_model(&models, &pool, loaded).await;
+                    }
+                });
             }
             if !no_worker {
                 tokio::spawn(reconcile::work(state.clone()));

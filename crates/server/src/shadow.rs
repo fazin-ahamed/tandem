@@ -25,6 +25,7 @@
 //! the events arrived (M34).
 
 use crate::AppState;
+use crate::cache::{Cache, Weigh};
 use crate::projection::Projection;
 use axum::Json;
 use axum::extract::{Query, State};
@@ -45,6 +46,7 @@ use tandem_inference::{
     BaselineModel, EstimateStatus, Estimator, EstimatorConfig, Feature, InferenceModel, PolicyMode,
     ReasonCode, ReleaseId, SegmentInput,
 };
+use tandem_research::bundle::{Mode, VerifiedBundle};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -92,11 +94,10 @@ impl FallbackReason {
 /// so a release id can never be recorded for numbers something else produced.
 pub type Model = Arc<dyn InferenceModel + Send + Sync>;
 
-/// Where a signed release will come from. It answers `None` because no model has been trained on real builder
-/// data, signed and approved, and no artifact store holds one yet. Every shadow pass therefore records the
-/// fallback.
-pub fn signed_release(_state: &AppState, _user: Uuid) -> Option<Model> {
-    None
+/// The loaded release that may decide the stored shadow figure, captured once for a whole pass. With none
+/// configured, or one that failed to verify, every pass records the fallback.
+fn serving(state: &AppState, mode: Mode) -> Option<Arc<VerifiedBundle>> {
+    state.models.current().filter(|bundle| bundle.allows(mode))
 }
 
 /// Which release decides one pass, and why the fallback decides when it does (7.4, M42). Each refusal is
@@ -188,6 +189,8 @@ pub struct Shadow {
     /// Instants two projects claimed at once, or that a gate contradicted. Kept because it is what makes the
     /// status `conflicting` rather than a silent shortfall.
     pub conflicts: usize,
+    /// The deciding model was trained on made-up data.
+    pub synthetic: bool,
 }
 
 impl Shadow {
@@ -399,7 +402,7 @@ impl ShadowPass {
 
 /// Computes the shadow weighted ledger for one member at one cutoff: features, graph, estimate, allocate.
 ///
-/// `model` is what [`signed_release`] found. The published ledger is not read here at all, which is what keeps a
+/// `model` is the loaded release, if one is serving. The published ledger is not read here at all, which is what keeps a
 /// shadow figure from inheriting the published one's numbers (7.1).
 pub fn compute(
     user: Uuid,
@@ -423,13 +426,23 @@ pub fn compute_delegated(
     pass(user, events, cutoff, Some(model), Some(rules))
 }
 
-fn pass(
-    user: Uuid,
+/// What a pass reads from the events: the one place they become model inputs. Training export and serving both
+/// go through here, so a model is asked exactly what it was trained on.
+pub struct Compiled {
+    trace: Trace,
+    segments: Vec<tandem_features::Segment>,
+    graph: Graph,
+    reconstructed: Option<tandem_engine::Ledger>,
+    /// One entry per segment; None where no single project owns it, or it is longer than a model accepts.
+    pub inputs: Vec<Option<SegmentInput>>,
+}
+
+/// `delegation` is given for the delegation experiment, whose rules say what counted as execution.
+pub fn compiled(
     events: &[Event],
     cutoff: i64,
-    model: Option<&dyn InferenceModel>,
     delegation: Option<&tandem_engine::Policy>,
-) -> anyhow::Result<ShadowPass> {
+) -> Compiled {
     let mut trace = Trace::new(events);
     // Nothing at or after the cutoff may shape a segment, an objective or a feature.
     trace.observations.retain(|o| o.occurred_at_ms < cutoff);
@@ -438,6 +451,38 @@ fn pass(
     let segments = tandem_features::segment_finalized(&trace, &SegmentOptions::default());
     let graph = tandem_features::build_graph(&trace, &GraphOptions::default(), None);
     let projection = Projection::new(events, &trace, &graph, cutoff, runs);
+    let inputs = segments
+        .iter()
+        .enumerate()
+        .map(|(index, segment)| {
+            let next = segments.get(index + 1).map_or(cutoff, |s| s.start_ms);
+            projection.input(segment, next, cutoff)
+        })
+        .collect();
+    drop(projection);
+    Compiled {
+        trace,
+        segments,
+        graph,
+        reconstructed,
+        inputs,
+    }
+}
+
+fn pass(
+    user: Uuid,
+    events: &[Event],
+    cutoff: i64,
+    model: Option<&dyn InferenceModel>,
+    delegation: Option<&tandem_engine::Policy>,
+) -> anyhow::Result<ShadowPass> {
+    let Compiled {
+        trace,
+        segments,
+        graph,
+        reconstructed,
+        inputs,
+    } = compiled(events, cutoff, delegation);
     let baseline = BaselineModel::strict();
     let (mut release, mut fallback_reason) =
         select_release(model, baseline.release(), baseline.schema());
@@ -461,17 +506,16 @@ fn pass(
         };
         let mut estimates: Vec<EstimateSegment> = Vec::new();
         let (mut limited, mut failed) = (false, false);
-        for (index, segment) in segments.iter().enumerate() {
-            let next = segments.get(index + 1).map_or(cutoff, |s| s.start_ms);
+        for (segment, input) in segments.iter().zip(&inputs) {
             // No one project means no owner, and 7.2 gives unowned time to nobody. A segment longer than the
             // crate's own limit is refused rather than shortened, because inventing a shorter stretch of
             // observed work is exactly the minting this pass must not do.
-            let Some(input) = projection.input(segment, next, cutoff) else {
+            let Some(input) = input else {
                 // A segment of no length claims nothing, so it limits nothing either.
                 limited |= segment.end_ms > segment.start_ms;
                 continue;
             };
-            let estimate = estimator.estimate(&input);
+            let estimate = estimator.estimate(input);
             failed |= estimate.reasons.iter().any(|reason| {
                 matches!(
                     reason,
@@ -490,7 +534,7 @@ fn pass(
                 eligible_human_ppm: estimate.eligible_human_ppm,
                 eligible_delegated_ppm: estimate.eligible_delegated_ppm,
                 unknown_ppm: estimate.unknown_ppm,
-                reason: reason_of(segment, &input),
+                reason: reason_of(segment, input),
             });
         }
         if model.is_some() && failed {
@@ -563,6 +607,7 @@ fn pass(
             release,
             fallback_used: fallback_reason.is_some(),
             fallback_reason,
+            synthetic: false,
         },
     })
 }
@@ -699,8 +744,8 @@ pub async fn write(
         "INSERT INTO shadow_ledger_releases (user_id, policy_id, revision, engine_digest, feature_digest,
             model_digest, calibration_digest, policy_digest, release_digest, input_digest, cutoff_ms,
             frozen_before_ms, total_ms, human_ms, delegated_ms, owned_ms, status, fallback_used,
-            fallback_reason, content_digest)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)",
+            fallback_reason, content_digest, synthetic_model)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)",
     )
     .bind(user)
     .bind(POLICY_ID)
@@ -722,6 +767,7 @@ pub async fn write(
     .bind(pass.shadow.fallback_used)
     .bind(pass.shadow.fallback_reason.map(FallbackReason::as_str))
     .bind(&content)
+    .bind(pass.shadow.synthetic)
     .execute(&mut **tx)
     .await?;
 
@@ -976,10 +1022,15 @@ pub async fn record(
     boundary: i64,
     inputs: &str,
 ) -> anyhow::Result<i64> {
-    let model = signed_release(state, user);
-    let pass = tokio::task::spawn_blocking(move || match model {
-        Some(model) => compute(user, &events, cutoff, Some(model.as_ref())),
-        None => compute(user, &events, cutoff, None),
+    let bundle = serving(state, Mode::Strict);
+    let pass = tokio::task::spawn_blocking(move || -> anyhow::Result<ShadowPass> {
+        let model = bundle
+            .as_ref()
+            .map(|b| b.model.as_ref() as &dyn InferenceModel);
+        let mut pass = compute(user, &events, cutoff, model)?;
+        pass.shadow.synthetic =
+            !pass.shadow.fallback_used && bundle.as_ref().is_some_and(|b| b.synthetic());
+        Ok(pass)
     })
     .await??;
     let keep_edges = state.config.keep_graph_edges;
@@ -995,6 +1046,7 @@ pub struct Revision {
     pub status: String,
     pub fallback_used: bool,
     pub fallback_reason: Option<String>,
+    pub synthetic_model: bool,
     pub engine_digest: String,
     pub feature_digest: String,
     pub model_digest: String,
@@ -1012,7 +1064,7 @@ pub async fn read(state: &AppState, user: Uuid) -> anyhow::Result<Option<Revisio
     let row = sqlx::query(
         "SELECT r.revision, r.cutoff_ms, r.frozen_before_ms, r.status, r.fallback_used, r.fallback_reason,
                 r.engine_digest, r.feature_digest, r.model_digest, r.calibration_digest, r.policy_digest,
-                r.release_digest, coalesce(c.as_of, r.created_at) AS as_of
+                r.release_digest, r.synthetic_model, coalesce(c.as_of, r.created_at) AS as_of
          FROM shadow_ledger_releases r
          LEFT JOIN shadow_ledger_current c
              ON (c.user_id, c.policy_id, c.revision) = (r.user_id, r.policy_id, r.revision)
@@ -1057,6 +1109,7 @@ pub async fn read(state: &AppState, user: Uuid) -> anyhow::Result<Option<Revisio
         status: row.get("status"),
         fallback_used: row.get("fallback_used"),
         fallback_reason: row.get("fallback_reason"),
+        synthetic_model: row.get("synthetic_model"),
         engine_digest: row.get("engine_digest"),
         feature_digest: row.get("feature_digest"),
         model_digest: row.get("model_digest"),
@@ -1078,9 +1131,10 @@ pub struct Release {
     pub model_digest: String,
     pub calibration_digest: String,
     pub policy_digest: String,
-    /// True when a trained, approved model release decided. False for every revision written today: the only
-    /// release that exists is the fallback, so this figure is the baseline's, not a learned one (M42).
+    /// True when a signed model release decided. False means the figure is the fallback's, not a learned one (M42).
     pub learned_model: bool,
+    /// The model was trained on made-up data: the figure shows the pipeline works and nothing about real work.
+    pub synthetic_model: bool,
     pub fallback_reason: Option<String>,
 }
 
@@ -1130,6 +1184,29 @@ pub struct Experimental {
     /// A hand-weighted estimate of quiet thinking and delegated work, computed when you ask. Null when no events
     /// are retained.
     pub estimate: Option<Estimate>,
+    /// The delegation experiment under the loaded model, computed when you ask and never stored. Null when no
+    /// model that covers delegation is loaded, or no events are retained.
+    pub delegated: Option<DelegatedFigure>,
+}
+
+/// A model's reading that also counts observed agent work on tasks you directed and later looked at.
+#[derive(Serialize, ToSchema)]
+pub struct DelegatedFigure {
+    pub policy_id: &'static str,
+    pub metric_definition: &'static str,
+    pub status: &'static str,
+    pub total_milliseconds: i64,
+    pub human_milliseconds: i64,
+    pub delegated_milliseconds: i64,
+    pub owned_milliseconds: i64,
+    pub release_digest: String,
+    pub learned_model: bool,
+    pub synthetic_model: bool,
+    pub fallback_reason: Option<&'static str>,
+    /// Everything up to this instant was read.
+    pub as_of: String,
+    /// The earliest retained event. Time before it is not in this figure.
+    pub covered_from: String,
 }
 
 /// `tandem_engine::prior`, for one window. Its weights have never been checked against labelled work.
@@ -1152,27 +1229,185 @@ pub struct Estimate {
     pub covered_from: String,
 }
 
+/// What decides whether a cached experimental figure is still the right one: the retained events (a new, removed
+/// or expired one moves the count or the newest arrival), the instant read up to, and the rules or model used.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Stamp {
+    events: i64,
+    newest_us: i64,
+    cutoff_ms: i64,
+    rules: String,
+}
+
+/// No open run, allowance or evaluation window reaches further than this past the last event, so after it the
+/// cutoff stops mattering and the figure stays cached until the events change.
+const SETTLED_MS: i64 = 2 * DAY_MS;
+const CUTOFF_STEP_MS: i64 = 60_000;
+
+/// One request's stamp, or None when the member has no events.
+async fn stamp(state: &AppState, user: Uuid, rules: String) -> anyhow::Result<Option<Stamp>> {
+    let (events, newest_us, last_ms): (i64, Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT count(*), (extract(epoch FROM max(received_at)) * 1000000)::bigint, max(occurred_at_ms)
+         FROM events WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_one(&state.db)
+    .await?;
+    let (Some(newest_us), Some(last_ms)) = (newest_us, last_ms) else {
+        return Ok(None);
+    };
+    let now = Utc::now().timestamp_millis();
+    let step = now.div_euclid(CUTOFF_STEP_MS).saturating_add(1) * CUTOFF_STEP_MS;
+    Ok(Some(Stamp {
+        events,
+        newest_us,
+        cutoff_ms: step.min(last_ms.saturating_add(SETTLED_MS)),
+        rules,
+    }))
+}
+
+async fn retained(state: &AppState, user: Uuid) -> anyhow::Result<Vec<serde_json::Value>> {
+    Ok(
+        sqlx::query_scalar("SELECT envelope FROM events WHERE user_id = $1")
+            .bind(user)
+            .fetch_all(&state.db)
+            .await?,
+    )
+}
+
+fn parse(rows: &[serde_json::Value]) -> anyhow::Result<Vec<Event>> {
+    Ok(rows.iter().map(Event::parse).collect::<Result<_, _>>()?)
+}
+
+impl Weigh for tandem_engine::prior::PriorEstimate {
+    fn weight(&self) -> usize {
+        self.span_count()
+    }
+}
+
+/// A delegation pass kept for later range reads.
+pub struct Delegated {
+    shadow: Shadow,
+    covered_from_ms: i64,
+}
+
+impl Weigh for Delegated {
+    fn weight(&self) -> usize {
+        self.shadow.ledger.spans.len()
+    }
+}
+
+/// Experimental figures, computed only for members who ask. Nothing in reconciliation touches this.
+pub struct ExperimentalCache {
+    pub estimates: Cache<Stamp, tandem_engine::prior::PriorEstimate>,
+    pub delegated: Cache<Stamp, Delegated>,
+}
+
+impl Default for ExperimentalCache {
+    fn default() -> Self {
+        // 256 members, a few hundred thousand spans each way, and two computations at a time.
+        ExperimentalCache {
+            estimates: Cache::new(256, 400_000, 2),
+            delegated: Cache::new(256, 400_000, 2),
+        }
+    }
+}
+
+pub const DELEGATED_POLICY_ID: &str = "learned-delegated-v1";
+pub const DELEGATED_METRIC: &str = "experimental_learned_delegated_time_estimate";
+
+async fn delegated(
+    state: &AppState,
+    user: Uuid,
+    project: Option<Uuid>,
+    window: Span,
+) -> anyhow::Result<Option<DelegatedFigure>> {
+    let Some(bundle) = serving(state, Mode::DelegationInclusive) else {
+        return Ok(None);
+    };
+    let published = state.config.policy.clone();
+    let rules = format!("{} {}", bundle.manifest_digest, published.id);
+    let Some(stamp) = stamp(state, user, rules).await? else {
+        return Ok(None);
+    };
+    let cutoff = stamp.cutoff_ms;
+    let synthetic = bundle.synthetic();
+    let found = state
+        .experimental
+        .delegated
+        .get(user, stamp, || async move {
+            let rows = retained(state, user).await?;
+            tokio::task::spawn_blocking(move || -> anyhow::Result<Delegated> {
+                let events = parse(&rows)?;
+                let covered_from_ms = events
+                    .iter()
+                    .map(|e| e.envelope.occurred_at_ms)
+                    .min()
+                    .unwrap_or(cutoff);
+                let mut shadow =
+                    compute_delegated(user, &events, cutoff, bundle.model.as_ref(), &published)?
+                        .shadow;
+                shadow.synthetic = !shadow.fallback_used && synthetic;
+                Ok(Delegated {
+                    shadow,
+                    covered_from_ms,
+                })
+            })
+            .await?
+        })
+        .await?;
+    let totals = found.shadow.ledger.totals(project, window);
+    let at = |ms: i64| {
+        DateTime::from_timestamp_millis(ms)
+            .unwrap_or_default()
+            .to_rfc3339_opts(SecondsFormat::Secs, true)
+    };
+    Ok(Some(DelegatedFigure {
+        policy_id: DELEGATED_POLICY_ID,
+        metric_definition: DELEGATED_METRIC,
+        status: found.shadow.status,
+        total_milliseconds: totals.credit_ms,
+        human_milliseconds: totals.human_ms,
+        delegated_milliseconds: totals.delegated_ms,
+        owned_milliseconds: totals.owned_ms,
+        release_digest: found.shadow.release_digest.clone(),
+        learned_model: !found.shadow.fallback_used,
+        synthetic_model: found.shadow.synthetic,
+        fallback_reason: found.shadow.fallback_reason.map(FallbackReason::as_str),
+        as_of: at(found.shadow.ledger.cutoff_ms),
+        covered_from: at(found.covered_from_ms),
+    }))
+}
+
 async fn estimate(
     state: &AppState,
     user: Uuid,
     project: Option<Uuid>,
     window: Span,
 ) -> anyhow::Result<Option<Estimate>> {
-    let rows: Vec<serde_json::Value> =
-        sqlx::query_scalar("SELECT envelope FROM events WHERE user_id = $1")
-            .bind(user)
-            .fetch_all(&state.db)
-            .await?;
     let published = state.config.policy.clone();
-    // A long history is real CPU work, so it stays off the threads that serve requests.
-    let found = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let events: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>()?;
-        let cutoff = Utc::now().timestamp_millis();
-        Ok(tandem_engine::prior::estimate(
-            user, &events, &published, cutoff,
-        )?)
-    })
-    .await??;
+    let rules = format!("{} {}", tandem_engine::prior::VERSION, published.id);
+    let Some(stamp) = stamp(state, user, rules).await? else {
+        return Ok(None);
+    };
+    let cutoff = stamp.cutoff_ms;
+    let found = state
+        .experimental
+        .estimates
+        .get(user, stamp, || async move {
+            let rows = retained(state, user).await?;
+            // A long history is real CPU work, so it stays off the threads that serve requests.
+            tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                Ok(tandem_engine::prior::estimate(
+                    user,
+                    &parse(&rows)?,
+                    &published,
+                    cutoff,
+                )?)
+            })
+            .await?
+        })
+        .await?;
     let Some(from) = found
         .covered_from_ms
         .and_then(DateTime::from_timestamp_millis)
@@ -1287,6 +1522,24 @@ pub async fn lane(db: &sqlx::PgPool) -> crate::error::Result<Option<Lane>> {
     }))
 }
 
+/// A stored figure from an earlier release is recomputed when its owner next looks, so loading a new model does
+/// not recompute anyone who never asks. A pass the model itself failed is left as it is rather than retried.
+async fn refresh_stale(state: &AppState, user: Uuid, revision: &Revision) -> sqlx::Result<()> {
+    let Some(bundle) = serving(state, Mode::Strict) else {
+        return Ok(());
+    };
+    let outdated = match revision.fallback_reason.as_deref() {
+        None => revision.release_digest != bundle.release.fingerprint().to_string(),
+        Some(reason) => reason == FallbackReason::NoRelease.as_str(),
+    };
+    if outdated {
+        let mut tx = state.db.begin().await?;
+        crate::reconcile::mark_dirty(state, &mut tx, user).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
 /// The owner-only comparison (7.1, M47). Session credentials only: an app token and a device key cannot reach
 /// it, so no program route can ask for a shadow figure at all.
 #[utoipa::path(get, path = "/api/v1/experimental/time", tag = "hours", params(ExperimentalWindow),
@@ -1305,7 +1558,11 @@ pub async fn experimental_time(
     let ledger = crate::time::current(&state, user, &state.config.policy.id, None).await?;
     let strict =
         crate::time::time_result(&state, user, query.project, &visible, window, &ledger).await?;
-    let learned = match read(&state, user).await.map_err(crate::time::internal)? {
+    let stored = read(&state, user).await.map_err(crate::time::internal)?;
+    if let Some(revision) = &stored {
+        refresh_stale(&state, user, revision).await?;
+    }
+    let learned = match stored {
         Some(revision) => {
             Some(figure(&revision, query.project, window).map_err(crate::time::internal)?)
         }
@@ -1314,8 +1571,12 @@ pub async fn experimental_time(
     let estimate = estimate(&state, user, query.project, window)
         .await
         .map_err(crate::time::internal)?;
+    let delegated = delegated(&state, user, query.project, window)
+        .await
+        .map_err(crate::time::internal)?;
     Ok(Json(Experimental {
         estimate,
+        delegated,
         label: LABEL,
         official: false,
         usable_for_programs: false,
@@ -1330,7 +1591,7 @@ pub async fn experimental_time(
 
 /// The plain words the figure travels with, so a screenshot of a number cannot lose its label.
 pub const LABEL: &str = "experimental";
-pub const NOTICE: &str = "The learned figure and the estimate are experiments on your own data. Each is \
+pub const NOTICE: &str = "The learned figures and the estimate are experiments on your own data. Each is \
      not Tandem's official metric, nobody reviews it, and no program may be paid from it. The counted figure \
      is unchanged and stays the one that counts.";
 
@@ -1367,6 +1628,7 @@ fn figure(
             calibration_digest: revision.calibration_digest.clone(),
             policy_digest: revision.policy_digest.clone(),
             learned_model: !revision.fallback_used,
+            synthetic_model: revision.synthetic_model,
             fallback_reason: revision.fallback_reason.clone(),
         },
     })

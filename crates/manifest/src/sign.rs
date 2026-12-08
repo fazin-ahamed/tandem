@@ -82,6 +82,9 @@ impl Domain {
     /// A research cycle record, so a cycle's evidence is bound and not editable after the fact.
     pub const RESEARCH_CYCLE: Self = Self("tandem-research-cycle-v1");
 
+    /// A model release manifest: which weights, calibration and policy a server may load for shadow use.
+    pub const MODEL: Self = Self("tandem-model-manifest-v1");
+
     pub fn new(tag: &'static str) -> Option<Self> {
         validate_domain(tag).then_some(Self(tag))
     }

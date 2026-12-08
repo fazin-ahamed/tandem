@@ -63,6 +63,11 @@ pub struct PriorEstimate {
 }
 
 impl PriorEstimate {
+    /// How much it holds, for a caller that keeps estimates.
+    pub fn span_count(&self) -> usize {
+        self.ledger.spans.len() + self.pending.len()
+    }
+
     pub fn breakdown(&self, project: Option<Uuid>, window: Span) -> Breakdown {
         let wanted = |p: Uuid| project.is_none_or(|q| q == p);
         let mut out = Breakdown::default();

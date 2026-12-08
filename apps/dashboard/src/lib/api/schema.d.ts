@@ -1388,6 +1388,28 @@ export interface components {
             /** @description The projects to share. Leave out to share every project, including later ones. */
             project_ids?: string[] | null;
         };
+        /** @description A model's reading that also counts observed agent work on tasks you directed and later looked at. */
+        DelegatedFigure: {
+            /** @description Everything up to this instant was read. */
+            as_of: string;
+            /** @description The earliest retained event. Time before it is not in this figure. */
+            covered_from: string;
+            /** Format: int64 */
+            delegated_milliseconds: number;
+            fallback_reason?: string | null;
+            /** Format: int64 */
+            human_milliseconds: number;
+            learned_model: boolean;
+            metric_definition: string;
+            /** Format: int64 */
+            owned_milliseconds: number;
+            policy_id: string;
+            release_digest: string;
+            status: string;
+            synthetic_model: boolean;
+            /** Format: int64 */
+            total_milliseconds: number;
+        };
         DeleteAccount: {
             /** @description Your handle, typed to confirm. */
             confirm: string;
@@ -1591,6 +1613,7 @@ export interface components {
         };
         /** @description The same window read under the published policy and under the owner-only shadow policy. */
         Experimental: {
+            delegated?: null | components["schemas"]["DelegatedFigure"];
             estimate?: null | components["schemas"]["Estimate"];
             from: string;
             /** @description Always `experimental`. The shadow figure is not the official metric, and no program pays from it (7.1). */
@@ -2115,14 +2138,13 @@ export interface components {
             engine_digest: string;
             fallback_reason?: string | null;
             feature_digest: string;
-            /**
-             * @description True when a trained, approved model release decided. False for every revision written today: the only
-             *     release that exists is the fallback, so this figure is the baseline's, not a learned one (M42).
-             */
+            /** @description True when a signed model release decided. False means the figure is the fallback's, not a learned one (M42). */
             learned_model: boolean;
             model_digest: string;
             policy_digest: string;
             release_digest: string;
+            /** @description The model was trained on made-up data: the figure shows the pipeline works and nothing about real work. */
+            synthetic_model: boolean;
         };
         ReleaseEvent: {
             /** @description `promote` or `rollback`. */

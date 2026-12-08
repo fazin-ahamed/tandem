@@ -4,7 +4,7 @@
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap, type Schemas } from '#lib/api/client.ts';
   import { duration, monthDay, sourceName, spokenDuration } from '#lib/format.ts';
-  import { experimentalCard } from '#lib/experimental.ts';
+  import { delegatedFigure, experimentalCard } from '#lib/experimental.ts';
   import { keys } from '#lib/queries.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
@@ -34,6 +34,7 @@
   // card instead of reporting a problem about a figure nobody asked for.
   const experimental = createQuery(() => ({ queryKey: ['experimental', id, window], retry: false, queryFn: () => unwrap(api.GET('/api/v1/experimental/time', { params: { query: { ...window, project: id } } })) }));
   const card = $derived(experimentalCard(experimental.data));
+  const learned = $derived(delegatedFigure(experimental.data));
 
   const client = useQueryClient();
   const update = createMutation(() => ({
@@ -190,6 +191,19 @@
         <p>Under a delegation policy still being studied, this range would count <strong>{duration(proposal.total_seconds)}</strong>, including <strong>{duration(proposal.delegated_seconds)}</strong> of agent work you directed and checked.</p>
         {#if proposal.pending_runs}<p>{proposal.pending_runs} directed {proposal.pending_runs === 1 ? 'run is' : 'runs are'} waiting for you to check the result.</p>{/if}
         <p>It isn’t published. Only you see it, and apps never receive it.</p>
+      </section>
+    {/if}
+
+    {#if learned}
+      <section class="card panel stat--solo" aria-labelledby="model-figure">
+        <h2 id="model-figure">Experimental model</h2>
+        <p>
+          A model reads this range as <strong>{duration(learned.total_milliseconds / 1000)}</strong>:
+          {duration(learned.human_milliseconds / 1000)} of your own work and {duration(learned.delegated_milliseconds / 1000)} of agent
+          work you directed and checked.
+        </p>
+        {#if learned.synthetic_model}<p>This model was trained on made-up data. The number shows that the system runs, not how long you worked.</p>{/if}
+        <p class="rule">{experimental.data?.notice}</p>
       </section>
     {/if}
 

@@ -10,6 +10,7 @@ rust-version.workspace = true
 tandem-events.workspace = true
 tandem-engine.workspace = true
 tandem-features.workspace = true
+tandem-manifest.workspace = true
 # The ops page reports research quotas and person-free-checks its answers with the research crate's own rules.
 tandem-research.workspace = true
 # Not in [workspace.dependencies] yet, so it is named by path to keep the shared file untouched.
@@ -42,6 +43,7 @@ utoipa-axum.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+tempfile = "3"
 base64.workspace = true
 chrono.workspace = true
 getrandom = { version = "0.4", features = ["sys_rng"] }

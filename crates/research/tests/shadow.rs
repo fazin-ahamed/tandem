@@ -182,7 +182,9 @@ fn surface_text(route: &Route, structs: &BTreeMap<&'static str, String>) -> Stri
         }
     }
     while let Some(name) = queue.pop() {
-        if !seen.insert(name) {
+        // The server state every handler extracts is not part of any response. Following it would reach the
+        // in-memory caches it holds and make every route look like it returns time.
+        if !seen.insert(name) || name == "AppState" {
             continue;
         }
         let Some(block) = structs.get(name) else {
