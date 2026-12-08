@@ -50,6 +50,13 @@ struct Cli {
     /// Store every link of the evidence graph, not only its counts and digest. For study; it multiplies storage.
     #[arg(long, env = "TANDEM_KEEP_GRAPH_EDGES")]
     keep_graph_edges: bool,
+    /// Seconds between replays of a member's whole history. In between, the published figure resumes from a
+    /// checkpoint and the owner-only experiments wait. 0 replays everything on every change.
+    #[arg(long, env = "TANDEM_FULL_REPLAY_SECONDS", default_value_t = 3600)]
+    full_replay_seconds: u64,
+    /// Members recounted at once. Each needs a database connection and a processor core.
+    #[arg(long, env = "TANDEM_WORKERS", default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..=64))]
+    workers: u32,
     #[command(subcommand)]
     command: Command,
 }
@@ -201,10 +208,11 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let mut config = Config::new(&origin, Policy::strict())?;
             config.keep_graph_edges = cli.keep_graph_edges;
+            config.full_replay_every = Duration::from_secs(cli.full_replay_seconds);
             let state = AppState::new(db, config);
             let run = async {
                 tokio::select! {
-                    _ = reconcile::work(state.clone()) => {}
+                    _ = reconcile::work_with(state.clone(), cli.workers) => {}
                     _ = webhooks::work(state) => {}
                     _ = tokio::signal::ctrl_c() => {}
                 }
@@ -236,6 +244,7 @@ async fn main() -> anyhow::Result<()> {
             MIGRATOR.run(&db).await.context("migration failed")?;
             let mut config = Config::new(&origin, Policy::strict())?;
             config.keep_graph_edges = cli.keep_graph_edges;
+            config.full_replay_every = Duration::from_secs(cli.full_replay_seconds);
             config.hackclub = hackclub::Settings::from_options(
                 &hackclub_issuer,
                 hackclub_client_id,
@@ -321,7 +330,7 @@ async fn main() -> anyhow::Result<()> {
                 });
             }
             if !no_worker {
-                tokio::spawn(reconcile::work(state.clone()));
+                tokio::spawn(reconcile::work_with(state.clone(), cli.workers));
                 tokio::spawn(webhooks::work(state.clone()));
             }
             tokio::spawn(state.revisions.clone().listen(db));

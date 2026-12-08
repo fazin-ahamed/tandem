@@ -2,6 +2,7 @@
 //! Recomputes ledgers with the one engine and publishes each change as a new revision, atomically.
 
 use crate::AppState;
+use crate::checkpoints;
 use crate::retention::{self, Row as SpanRow};
 use crate::webhooks;
 use sqlx::{Postgres, Row, Transaction};
@@ -13,6 +14,8 @@ use uuid::Uuid;
 
 /// How long after new input before recomputing, so a burst of batches costs one run.
 const DEBOUNCE: Duration = Duration::from_secs(3);
+/// How long a member whose count failed waits before another try.
+const RETRY: Duration = Duration::from_secs(60);
 
 /// The published policy, then shadow policies that only their owner may see.
 pub fn policies(state: &AppState) -> Vec<Policy> {
@@ -50,7 +53,32 @@ pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
     for user in due {
         let mut tx = state.db.begin().await?;
         if let Some(seq) = claim(&mut tx, user).await? {
-            finish(state, tx, user, seq).await?;
+            if let Err(error) = finish(state, tx, user, seq).await {
+                // Put back for later, so one history that cannot be counted does not hold up everyone else's.
+                sqlx::query(
+                    "UPDATE dirty_users SET due_at = now() + $2 * interval '1 millisecond' WHERE user_id = $1",
+                )
+                .bind(user)
+                .bind(RETRY.as_millis() as i64)
+                .execute(&state.db)
+                .await?;
+                return Err(error);
+            }
+            return Ok(true);
+        }
+    }
+    // Nothing is waiting, so bring one member's experiments up to date if they have fallen behind.
+    if let Some(user) = checkpoints::behind(state).await? {
+        let mut tx = state.db.begin().await?;
+        let free: bool =
+            sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(user.to_string())
+                .fetch_one(&mut *tx)
+                .await?;
+        if free {
+            recompute(state, &mut tx, user).await?;
+            notify_revision(&mut tx, user).await?;
+            tx.commit().await?;
             return Ok(true);
         }
     }
@@ -136,17 +164,24 @@ pub async fn recompute(
         .bind(user.to_string())
         .execute(&mut **tx)
         .await?;
+    let cutoff = chrono::Utc::now().timestamp_millis();
+    let boundary = retention::boundary(tx, user).await?;
+    if let Some(resumed) = checkpoints::resume(state, tx, user, cutoff).await? {
+        // Only the published figure. The experiments are brought up to date by the next full replay.
+        publish(tx, user, &resumed.ledger, boundary, true, &resumed.inputs).await?;
+        return Ok(());
+    }
     // Ordered in memory, not by the database: sorting a long history there spills to disk.
     let rows: Vec<serde_json::Value> =
         sqlx::query_scalar("SELECT envelope FROM events WHERE user_id = $1")
             .bind(user)
             .fetch_all(&mut **tx)
             .await?;
-    let cutoff = chrono::Utc::now().timestamp_millis();
-    let boundary = retention::boundary(tx, user).await?;
     let policies = policies(state);
+    let published = state.config.policy.clone();
+    let keep_checkpoint = !state.config.full_replay_every.is_zero();
     // The engine is CPU work over the whole history, so it must not hold up a thread that serves requests.
-    let (events, inputs, ledgers) = tokio::task::spawn_blocking(move || {
+    let (events, inputs, ledgers, point) = tokio::task::spawn_blocking(move || {
         let mut events: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>()?;
         events.sort_by_key(|e| {
             let env = &e.envelope;
@@ -157,12 +192,18 @@ pub async fn recompute(
             .iter()
             .map(|p| compute(&events, p, cutoff))
             .collect();
-        anyhow::Ok((events, inputs, ledgers))
+        let point = keep_checkpoint
+            .then(|| checkpoints::prepare(&events, &published, cutoff))
+            .flatten();
+        anyhow::Ok((events, inputs, ledgers, point))
     })
     .await??;
     for ledger in ledgers {
         let published = ledger.policy_id == state.config.policy.id;
         publish(tx, user, &ledger, boundary, published, &inputs).await?;
+    }
+    if keep_checkpoint {
+        checkpoints::save(tx, user, point).await?;
     }
     shadow_pass(state, tx, user, events, cutoff, boundary, &inputs).await;
     Ok(())
@@ -532,6 +573,32 @@ async fn prune_chunks(
 }
 
 /// The worker loop: recompute whatever is due, expire old data hourly, then sleep briefly.
+/// `workers` counting loops, the first of which also runs retention. A member is only ever claimed by one.
+pub async fn work_with(state: AppState, workers: u32) {
+    let mut others = tokio::task::JoinSet::new();
+    for _ in 1..workers {
+        let state = state.clone();
+        others.spawn(async move {
+            loop {
+                step(&state).await;
+            }
+        });
+    }
+    // Dropping this future stops the others with it.
+    work(state).await
+}
+
+async fn step(state: &AppState) {
+    match run_one(state).await {
+        Ok(true) => {}
+        Ok(false) => tokio::time::sleep(Duration::from_millis(500)).await,
+        Err(error) => {
+            tracing::error!(%error, "reconciliation failed");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+}
+
 pub async fn work(state: AppState) {
     let mut expired_at: Option<std::time::Instant> = None;
     loop {
@@ -542,14 +609,7 @@ pub async fn work(state: AppState) {
                 Err(error) => tracing::error!(%error, "retention failed"),
             }
         }
-        match run_one(&state).await {
-            Ok(true) => continue,
-            Ok(false) => tokio::time::sleep(Duration::from_millis(500)).await,
-            Err(error) => {
-                tracing::error!(%error, "reconciliation failed");
-                tokio::time::sleep(Duration::from_secs(5)).await;
-            }
-        }
+        step(&state).await;
     }
 }
 

@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod auth;
 pub mod breakdown;
 pub mod cache;
+pub mod checkpoints;
 pub mod compat;
 pub mod error;
 pub mod evidence_requests;
@@ -74,6 +75,10 @@ pub struct Config {
     /// are most of a database, no route reads them, and the same events build the same graph again
     /// (`TANDEM_KEEP_GRAPH_EDGES`).
     pub keep_graph_edges: bool,
+    /// How often a member's whole history is replayed. Between replays the published figure is resumed from a
+    /// checkpoint and the owner-only experiments wait. Zero replays everything every time
+    /// (`TANDEM_FULL_REPLAY_SECONDS`).
+    pub full_replay_every: std::time::Duration,
 }
 
 impl Config {
@@ -106,6 +111,7 @@ impl Config {
             hackclub: None,
             operators: Vec::new(),
             keep_graph_edges: false,
+            full_replay_every: std::time::Duration::ZERO,
         })
     }
 

@@ -2,6 +2,7 @@
 //! Tandem's one productive-time calculation. Same events, policy and cutoff give the same ledger, whatever order
 //! they arrived in. The server and the recorder both use this crate, so there is one implementation of the rules.
 
+pub mod checkpoint;
 pub mod credit;
 pub mod loops;
 pub mod policy;
@@ -147,11 +148,17 @@ impl Ledger {
 
 /// Identifies distinct observed inputs, including conflicts; it does not claim those observations are true.
 pub fn input_digest(events: &[Event], cutoff_ms: i64) -> String {
-    let inputs: BTreeSet<[u8; 32]> = events
-        .iter()
-        .filter(|event| event.envelope.occurred_at_ms <= cutoff_ms)
-        .map(Event::digest)
-        .collect();
+    input_digest_of(
+        events
+            .iter()
+            .filter(|event| event.envelope.occurred_at_ms <= cutoff_ms)
+            .map(Event::digest),
+    )
+}
+
+/// The same reference from the event digests alone, for a caller that did not load the events.
+pub fn input_digest_of(inputs: impl IntoIterator<Item = [u8; 32]>) -> String {
+    let inputs: BTreeSet<[u8; 32]> = inputs.into_iter().collect();
     let mut hash = Sha256::new();
     hash.update(b"tandem-input-v1\0");
     for input in inputs {
@@ -305,6 +312,8 @@ pub fn compute(events: &[Event], policy: &Policy, cutoff_ms: i64) -> Ledger {
         })
         .collect();
 
+    sort_findings(&mut findings);
+
     let mut ledger = Ledger {
         engine_version: ENGINE_VERSION.to_owned(),
         policy_id: policy.id.clone(),
@@ -319,8 +328,12 @@ pub fn compute(events: &[Event], policy: &Policy, cutoff_ms: i64) -> Ledger {
         projects,
         digest: String::new(),
     };
-    ledger.digest = digest(&ledger, &kept);
+    ledger.digest = ledger_digest(&ledger, kept.iter().map(|(_, d)| *d).collect());
     ledger
+}
+
+pub(crate) fn sort_findings(findings: &mut [Finding]) {
+    findings.sort_by(|a, b| checkpoint::finding_key(a).cmp(&checkpoint::finding_key(b)));
 }
 
 fn clock_conflicts(events: &[(&Event, [u8; 32])], tolerance: i64) -> Vec<Finding> {
@@ -403,14 +416,13 @@ fn evidence(
 }
 
 /// An integrity reference over the exact inputs, policy, engine and result. Not proof that anyone worked.
-fn digest(ledger: &Ledger, events: &[(&Event, [u8; 32])]) -> String {
+pub(crate) fn ledger_digest(ledger: &Ledger, mut inputs: Vec<[u8; 32]>) -> String {
     let mut hash = Sha256::new();
     for part in [&ledger.engine_version, &ledger.policy_digest] {
         hash.update(part.as_bytes());
         hash.update([0]);
     }
     hash.update(ledger.cutoff_ms.to_be_bytes());
-    let mut inputs: Vec<&[u8; 32]> = events.iter().map(|(_, d)| d).collect();
     inputs.sort_unstable();
     for input in inputs {
         hash.update(input);

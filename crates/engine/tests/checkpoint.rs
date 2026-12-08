@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A resumed count must equal a full replay, field for field, over many generated histories.
+
+use serde_json::{Value, json};
+use tandem_engine::checkpoint::{self, QUIET_MS};
+use tandem_engine::{Policy, compute};
+use tandem_events::{Envelope, Event};
+use uuid::Uuid;
+
+const S: i64 = 1_000;
+const M: i64 = 60 * S;
+const BASE: i64 = 1_800_000_000_000;
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: i64) -> i64 {
+        (self.next() % n as u64) as i64
+    }
+}
+
+struct History {
+    rng: Rng,
+    now: i64,
+    sequence: u64,
+    events: Vec<Value>,
+}
+
+impl History {
+    fn push(
+        &mut self,
+        device: u128,
+        at: i64,
+        kind: &str,
+        actor: &str,
+        payload: Value,
+    ) -> &mut Value {
+        self.sequence += 1;
+        let mut event = json!({
+            "schema_version": 1, "event_id": Uuid::from_u128(u128::from(self.sequence)),
+            "device_id": Uuid::from_u128(device), "boot_id": Uuid::from_u128(7), "source_id": "vscode",
+            "source_version": "1.0.0", "sequence": self.sequence, "event_type": kind, "actor": actor,
+            "actor_basis": "observed_interaction", "project_basis": "workspace", "occurred_at_ms": at,
+            "payload": payload,
+        });
+        if kind != "presence.change" {
+            event["project_id"] = json!(Uuid::from_u128(100 + u128::from(self.rng.next() % 3)));
+        }
+        // Some sources report a monotonic clock, and now and then one runs backwards.
+        if self.rng.below(4) == 0 {
+            let slip = if self.rng.below(60) == 0 { 10 * M } else { 0 };
+            event["monotonic_ms"] = json!(at - BASE + 3_600 * M - slip);
+        }
+        self.events.push(event);
+        self.events.last_mut().expect("just pushed")
+    }
+
+    /// One thing a person or an agent might do next.
+    fn step(&mut self) {
+        let device = 1 + self.rng.below(2) as u128;
+        let at = self.now;
+        match self.rng.below(10) {
+            0..=2 => {
+                let length = (1 + self.rng.below(200)) * S;
+                let event = self.push(
+                    device,
+                    at,
+                    "human.activity.span",
+                    "human",
+                    json!({"surface": "editor", "activity": "edit"}),
+                );
+                event["duration_ms"] = json!(length);
+            }
+            3 => {
+                self.push(
+                    device,
+                    at,
+                    "editor.heartbeat",
+                    "unknown",
+                    json!({"write": true, "editor": "vim"}),
+                );
+            }
+            4 => {
+                self.push(
+                    device,
+                    at,
+                    "test.result",
+                    "human",
+                    json!({"outcome": "pass"}),
+                );
+            }
+            5 => {
+                let focused = self.rng.below(2) == 0;
+                self.push(
+                    device,
+                    at,
+                    "focus.sample",
+                    "unknown",
+                    json!({"surface": "editor", "focused": focused}),
+                );
+            }
+            6 => {
+                // Sometimes the unlock never arrives.
+                self.push(
+                    device,
+                    at,
+                    "presence.change",
+                    "unknown",
+                    json!({"state": "lock"}),
+                );
+                if self.rng.below(5) > 0 {
+                    let back = at + (1 + self.rng.below(20)) * M;
+                    self.push(
+                        device,
+                        back,
+                        "presence.change",
+                        "unknown",
+                        json!({"state": "unlock"}),
+                    );
+                }
+            }
+            7 | 8 => {
+                // Session names repeat on purpose, so some cuts have to be refused.
+                let run = format!("run-{}", self.rng.below(40));
+                let live = self.rng.below(2) == 0;
+                let event = self.push(
+                    device,
+                    at,
+                    "agent.run.start",
+                    "agent",
+                    json!({"harness": "claude"}),
+                );
+                event["run_id"] = json!(run);
+                if live {
+                    event["coverage"] = json!(["agent_liveness"]);
+                }
+                if self.rng.below(5) > 0 {
+                    let end = at + (1 + self.rng.below(30)) * M;
+                    let words = self.rng.below(400);
+                    let event = self.push(
+                        device,
+                        end,
+                        "agent.run.end",
+                        "agent",
+                        json!({"status": "completed", "visible_words": words}),
+                    );
+                    event["run_id"] = json!(run);
+                }
+            }
+            _ => {
+                self.push(
+                    device,
+                    at,
+                    "human.prompt.submit",
+                    "human",
+                    json!({"turn_id": "t"}),
+                );
+            }
+        }
+        self.now += match self.rng.below(20) {
+            0 => QUIET_MS + self.rng.below(600) * M,
+            1 => 30 * M,
+            _ => self.rng.below(90) * S,
+        };
+    }
+}
+
+fn history(seed: u64) -> Vec<Event> {
+    let mut history = History {
+        rng: Rng(seed),
+        now: BASE,
+        sequence: 0,
+        events: Vec::new(),
+    };
+    for _ in 0..140 {
+        history.step();
+    }
+    let mut events: Vec<Event> = history
+        .events
+        .into_iter()
+        .map(|value| {
+            let envelope: Envelope = serde_json::from_value(value).expect("an envelope");
+            Event::check(envelope).expect("a valid event")
+        })
+        .collect();
+    events.sort_by_key(|e| (e.envelope.occurred_at_ms, e.envelope.event_id));
+    events
+}
+
+#[test]
+fn a_resumed_count_is_the_full_count() {
+    let policy = Policy::strict();
+    let (mut cuts, mut credited_both_sides) = (0, 0);
+    for seed in 0..400 {
+        let events = history(seed);
+        let last = events.last().expect("events").envelope.occurred_at_ms;
+        let cutoff = last + 24 * 60 * M;
+        let Some(point) = checkpoint::checkpoint(&events, &policy, last - M) else {
+            continue;
+        };
+        cuts += 1;
+        let later: Vec<Event> = events
+            .iter()
+            .filter(|e| e.envelope.occurred_at_ms >= point.cut_ms)
+            .cloned()
+            .collect();
+        assert!(point.accepts(&later), "seed {seed}");
+        let full = compute(&events, &policy, cutoff);
+        let inputs: Vec<[u8; 32]> = events.iter().map(Event::digest).collect();
+        // Stored and read back, as a server does it.
+        let stored: checkpoint::Checkpoint =
+            serde_json::from_str(&serde_json::to_string(&point).expect("serializes"))
+                .expect("reads back");
+        let resumed = stored.resume(&later, &policy, cutoff, &inputs);
+        assert_eq!(resumed, full, "seed {seed}, cut {}", point.cut_ms);
+        let after = full.spans.iter().any(|s| s.span.start >= point.cut_ms);
+        credited_both_sides += usize::from(after && !point.prefix.spans.is_empty());
+    }
+    // Or the test proves nothing.
+    assert!(cuts > 100, "{cuts} histories could be cut");
+    assert!(credited_both_sides > 50, "{credited_both_sides}");
+}
+
+#[test]
+fn a_checkpoint_refuses_what_reaches_back() {
+    let policy = Policy::strict();
+    let (events, point) = (0..400)
+        .find_map(|seed| {
+            let events = history(seed);
+            let point = checkpoint::checkpoint(&events, &policy, i64::MAX)?;
+            (!point.reach.runs.is_empty()).then_some((events, point))
+        })
+        .expect("some history has a run before its cut");
+    let earlier = events
+        .iter()
+        .find(|e| e.envelope.occurred_at_ms < point.cut_ms)
+        .expect("an earlier event");
+    assert!(
+        !point.accepts(std::slice::from_ref(earlier)),
+        "a late arrival"
+    );
+
+    let (device, run) = point.reach.runs.iter().next().expect("a run").clone();
+    let mut envelope = events.last().expect("events").envelope.clone();
+    envelope.device_id = device;
+    envelope.run_id = serde_json::from_value(json!(run)).expect("a run id");
+    envelope.occurred_at_ms = point.cut_ms + M;
+    let resumed = Event {
+        envelope,
+        payload: events.last().expect("events").payload.clone(),
+    };
+    assert!(!point.accepts(&[resumed]), "a run that carries on");
+
+    // A delegation allowance looks back further than any cut, so it is never split.
+    assert!(checkpoint::checkpoint(&events, &Policy::diminishing(), i64::MAX).is_none());
+}
