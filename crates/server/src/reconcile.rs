@@ -8,7 +8,7 @@ use crate::webhooks;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 use std::time::Duration;
-use tandem_engine::{DAY_MS, Kind, Ledger, Policy, compute};
+use tandem_engine::{Kind, Ledger, Policy, compute};
 use tandem_events::Event;
 use uuid::Uuid;
 
@@ -205,8 +205,29 @@ pub async fn recompute(
     if keep_checkpoint {
         checkpoints::save(tx, user, point).await?;
     }
-    shadow_pass(state, tx, user, events, cutoff, boundary, &inputs).await;
+    if experiments_wanted(state, tx, user).await? {
+        shadow_pass(state, tx, user, events, cutoff, boundary, &inputs).await;
+    }
     Ok(())
+}
+
+/// Whether anyone is looking at this member's stored experiment. It costs far more than the count itself, so it
+/// is not kept up to date for people who never open it.
+async fn experiments_wanted(
+    state: &AppState,
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+) -> sqlx::Result<bool> {
+    let Some(idle) = state.config.experiments_idle_after else {
+        return Ok(true);
+    };
+    sqlx::query_scalar(
+        "SELECT coalesce(experiments_seen_at > now() - $2 * interval '1 second', false) FROM users WHERE id = $1",
+    )
+    .bind(user)
+    .bind(idle.as_secs() as i64)
+    .fetch_one(&mut **tx)
+    .await
 }
 
 /// The owner-only weighted ledger, after the published ones and inside a savepoint.
@@ -447,6 +468,9 @@ fn first_overlap(spans: &[SpanRow]) -> Option<(i64, i64)> {
 }
 
 /// Stores a revision's credit as per-day chunks, writing rows only for the days that differ from what is live.
+/// How much time one stored chunk of credit covers (migration 0021).
+const CHUNK_MS: i64 = 3_600_000;
+
 async fn write_chunks(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
@@ -454,8 +478,8 @@ async fn write_chunks(
     revision: i64,
     spans: &[SpanRow],
 ) -> anyhow::Result<()> {
-    // A chunk holds the spans starting in its day, so its exclusion constraint only sees one day. Two spans on
-    // different days that overlap would slip past it, so the whole revision is checked here instead.
+    // A chunk holds the spans starting in its hour, so its exclusion constraint only sees one hour. Two spans in
+    // different chunks that overlap would slip past it, so the whole revision is checked here instead.
     if let Some(pair) = first_overlap(spans) {
         anyhow::bail!(
             "revision {revision} credits {} and {} twice over, which no ledger may hold",
@@ -465,7 +489,7 @@ async fn write_chunks(
     }
     let mut days: BTreeMap<i64, Vec<&SpanRow>> = BTreeMap::new();
     for span in spans {
-        days.entry(span.start.div_euclid(DAY_MS) * DAY_MS)
+        days.entry(span.start.div_euclid(CHUNK_MS) * CHUNK_MS)
             .or_default()
             .push(span);
     }
@@ -615,7 +639,8 @@ pub async fn work(state: AppState) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DAY_MS, SpanRow, chunk_digest, first_overlap};
+    use super::{SpanRow, chunk_digest, first_overlap};
+    use tandem_engine::DAY_MS;
     use uuid::Uuid;
 
     fn span(project: Uuid, start: i64, end: i64) -> SpanRow {

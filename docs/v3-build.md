@@ -392,7 +392,7 @@ These stay open until someone outside this repository acts or measures:
 
 - Hack Club's approval of the productive-time definition and any allowance, and the weighted-project counting rule.
 - Labelled data to calibrate any estimate. Sign in with Hack Club was confirmed working on the hosted app; the tests use a mock provider.
-- Real Windows, macOS and old low-spec hardware tests (A01-A03, A62). Signed and notarized installers.
+- macOS and old low-spec hardware tests (A02-A03, A62). The owner reported on 8 December that Windows works; no test record for A01 is in the repository. Signed and notarized installers.
 - Browser pairing in a real browser on a desktop (run so far with a fake opener and the page's API calls).
 - Reviewer-labelled accuracy data and paired reviewer studies (A63, A64, I46).
 - Real invoices against the $500 monthly limit (A61, I42). The load tests ran on one computer: about 1,000 builders active at once kept up, 10,000 did not ([capacity](capacity.md)).
@@ -424,7 +424,8 @@ Built:
 - **Delegation-inclusive experiment** (`learned-delegated-v1`): computed when its owner asks, cached until its inputs change, never counted. A lock stops human credit, not observed agent execution.
 - **Checkpointed counting and parallel workers**: the published count resumes from a quiet stretch and equals a full replay in the parity tests. A night with the screen locked can be such a stretch.
 - **Offline replay** of one person's events, including events read from local agent logs. It found a defect: quiet execution was credited as the person's own time in the delegation experiment. Fixed, with a test.
-- **Concurrency benchmark** ([results](capacity.md)): 1,000 active builders keep up with 8 workers; 10,000 do not; 50,000 collapsed on one machine.
+- **Concurrency benchmark** ([results](capacity.md)): 1,000 active builders keep up with the default 2 workers once credit is stored by the hour and unread experiments are skipped; 10,000 do not; 50,000 collapsed on one machine.
+- **A bound on the experiments**: no model may give the person time farther than ten minutes from something they did. Replaying the owner's agent logs showed a model otherwise claiming far more than the logs hold near any input.
 
 | Plan item | Evidence level | What is missing for the next one |
 |---|---|---|
@@ -437,5 +438,7 @@ Built:
 | Audit reclassification (F14) | E0 | |
 
 Waiting on someone or something outside the repository: labelled sessions from enough people to split by person,
-real Windows, macOS and low-spec tests, and the organizer's approval before delegated time counts.
+macOS and low-spec tests (the owner reported Windows working on 8 December), and the organizer's approval before
+delegated time counts. Until people can be labelled, `research/personal.py` trains a model on the owner's own
+sessions, marked personal and never counted ([model pipeline](model-pipeline.md)).
 

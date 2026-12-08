@@ -44,11 +44,13 @@ pub enum Mode {
     DelegationInclusive,
 }
 
-/// What the model learned from. A synthetic model proves the pipeline and says nothing about real work.
+/// What the model learned from. A synthetic model proves the pipeline and says nothing about real work. A personal
+/// one learned from one person's own labels, with made-up data around them, and says nothing about anyone else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Evidence {
     Synthetic,
+    Personal,
     Representative,
 }
 
@@ -108,6 +110,11 @@ impl VerifiedBundle {
 
     pub fn synthetic(&self) -> bool {
         self.policy.evidence == Evidence::Synthetic
+    }
+
+    /// Whether it may be used without the operator saying so.
+    pub fn representative(&self) -> bool {
+        self.policy.evidence == Evidence::Representative
     }
 
     pub fn expired(&self, now_ms: i64) -> bool {

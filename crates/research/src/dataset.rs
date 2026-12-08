@@ -4,8 +4,9 @@
 //!
 //! A dataset is a directory: `dataset.json` naming sessions, and for each session an event log and a list of
 //! labelled stretches. A builder belongs to exactly one split, so a model is never scored on someone it
-//! learned from. Real sessions need a consent reference; made-up ones are marked as such and stay marked all
-//! the way into the model bundle.
+//! learned from. A personal dataset is the exception: it holds one person, whose days are split instead. Real
+//! sessions need a consent reference; made-up and personal ones are marked as such and stay marked all the way
+//! into the model bundle.
 //!
 //! Turning events into features is not done here. The server's own projection does it, so a model is trained
 //! on exactly what it will later be asked about.
@@ -131,14 +132,15 @@ impl Dataset {
         for session in &self.sessions {
             let earlier = splits.insert(session.builder.as_str(), session.split);
             ensure!(
-                earlier.is_none_or(|split| split == session.split),
+                self.data == Evidence::Personal
+                    || earlier.is_none_or(|split| split == session.split),
                 "builder {} appears in two splits",
                 session.builder
             );
         }
         for split in [Split::Train, Split::Calibration, Split::Test] {
             ensure!(
-                splits.values().any(|s| *s == split),
+                self.sessions.iter().any(|s| s.split == split),
                 "no builder is in the {split:?} split"
             );
         }

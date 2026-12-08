@@ -918,6 +918,34 @@ only that this one machine cannot carry it, not where a real deployment would st
 Not measured: separate hosts, a larger connection pool or tuned PostgreSQL, runs longer than two minutes, read
 traffic during the load, and a learned model during counting.
 
+### After storing credit by the hour and skipping unread experiments
+
+Two changes, same day, same machine and harness:
+
+- Stored credit is versioned by the **hour** instead of the day, so a recount rewrites only the hours that changed.
+- The stored `learned-human-v1` experiment is computed only for members who opened an experimental figure in the
+  last 14 days (`TANDEM_EXPERIMENT_DAYS`).
+
+The load test's members never open one, so these rows include none of that work. A member who does look still costs
+what they did before, and the first look after an absence forces a full replay.
+
+| Builders | History each | Workers | Counts/s | Delay p95 | Upload p50 / p95 / p99 ms | Server cores / peak MB | Database cores |
+|---:|---:|---:|---:|---:|---|---|---:|
+| 1,000 | 540 | 2 (default) | 98 | 0.7 s | 3 / 7 / 314 | 0.36 / 63 | 0.50 |
+| 1,000 | 540 | 8, first run | 98 | 3 s | 3 / 1,691 / 3,213 | 0.47 / 104 | 0.65 |
+| 1,000 | 540 | 8, second run | 89 | 11 s | 3 / 3,750 / 8,509 | 0.27 / 129 | 0.59 |
+| 10,000 | 100 | 8, first run | 162 | 49 s | 11 / 10,002 / 11,739 | 0.47 / 453 | 2.21 |
+| 10,000 | 100 | 8, second run | 198 | 49 s | 9 / 988 / 1,549 | 0.91 / 173 | 2.56 |
+| 50 | 20,000 | 1 | 4.5 | 11 s | 3 / 10 / 495 | 0.32 / 699 | 0.21 |
+
+- **1,000 active builders now keep up with the default 2 workers.** About 100 counts a second is everything this load
+  asks for.
+- **10,000 are still not supported**, though counting is 2.7 times faster than before.
+- **The upload tail depends on the shared disk.** Both 8-worker runs at 1,000 and the first 10,000 run coincided with
+  other programs on the machine and commits stalling for seconds (the disk was 96% full). In the first 10,000 run
+  that filled the connection pool and 9,981 uploads got 503; the second run accepted all of them. Those latency
+  figures say little about the server either way, and the upload target stays unproven.
+
 ## Cost
 
 The cost model (`crates/loadtest/src/cost.rs`) is arithmetic on two inputs: what a run measured, and a price list

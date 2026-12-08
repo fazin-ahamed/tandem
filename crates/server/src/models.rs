@@ -20,7 +20,8 @@ pub struct Source {
     pub dir: PathBuf,
     /// A JSON array of trusted public keys.
     pub trust: PathBuf,
-    /// Without this a model trained on made-up data is refused, so it cannot reach a real deployment by accident.
+    /// Without this a model trained on made-up data or one person's labels is refused, so it cannot reach a real
+    /// deployment by accident.
     pub allow_synthetic: bool,
 }
 
@@ -93,10 +94,10 @@ async fn load(db: &PgPool, source: Arc<Source>) -> Result<VerifiedBundle> {
         bundle::load(&source.dir, &store, Utc::now().timestamp_millis())
     })
     .await??;
-    if bundle.synthetic() {
+    if !bundle.representative() {
         ensure!(
             allow_synthetic,
-            "the model was trained on synthetic data and synthetic models are not allowed here"
+            "the model was not trained on representative data and such models are not allowed here"
         );
     } else {
         let approved = tandem_research::registry::current_pointer(db)

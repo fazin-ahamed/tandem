@@ -1009,6 +1009,45 @@ fn quiet_execution_adds_no_human_time_in_the_delegation_experiment() {
     );
 }
 
+/// Whatever a model says, an agent busy long after the person's last act is not the person's time.
+#[test]
+fn a_person_is_credited_only_near_something_they_did() {
+    let user = Uuid::from_u128(1);
+    let project = Uuid::from_u128(2);
+    let cutoff = BASE + DAY;
+    let model = Stub {
+        class: StateClass::EligibleHuman,
+        ..Stub::new(whole_release(7))
+    };
+    let mut recorder = fixture();
+    let mut built = vec![recorder.event(
+        BASE,
+        "human.prompt.submit",
+        "human",
+        Some(project),
+        json!({"turn_id": "t"}),
+    )];
+    // An hour of tool calls, one every ten seconds.
+    for step in 1..360 {
+        built.push(recorder.event(
+            BASE + step * 10_000,
+            "agent.tool.start",
+            "agent",
+            Some(project),
+            json!({"tool": "shell", "operation_id": format!("op-{step}")}),
+        ));
+    }
+    let pass = shadow::compute(user, &parse(&built), cutoff, Some(&model)).unwrap();
+    let totals = pass
+        .shadow
+        .ledger
+        .totals(Some(project), Span::new(BASE - DAY, cutoff));
+    assert!(
+        totals.human_ms > 0 && totals.human_ms <= 10 * 60_000,
+        "{totals:?}"
+    );
+}
+
 /// P04, P05: a lock speaks for its own computer. Another one reporting its user present means they had not left.
 #[test]
 fn a_lock_on_one_computer_does_not_make_the_person_absent_on_another() {

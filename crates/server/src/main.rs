@@ -54,6 +54,10 @@ struct Cli {
     /// checkpoint and the owner-only experiments wait. 0 replays everything on every change.
     #[arg(long, env = "TANDEM_FULL_REPLAY_SECONDS", default_value_t = 3600)]
     full_replay_seconds: u64,
+    /// Keep the stored experiment up to date only for members who opened it in this many days. 0 keeps it for
+    /// everyone, which costs several times the count itself.
+    #[arg(long, env = "TANDEM_EXPERIMENT_DAYS", default_value_t = 14)]
+    experiment_days: u64,
     /// Members recounted at once. Each needs a database connection and a processor core.
     #[arg(long, env = "TANDEM_WORKERS", default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..=64))]
     workers: u32,
@@ -233,6 +237,8 @@ async fn main() -> anyhow::Result<()> {
             let mut config = Config::new(&origin, Policy::strict())?;
             config.keep_graph_edges = cli.keep_graph_edges;
             config.full_replay_every = Duration::from_secs(cli.full_replay_seconds);
+            config.experiments_idle_after = (cli.experiment_days > 0)
+                .then(|| Duration::from_secs(cli.experiment_days.saturating_mul(86_400)));
             let state = AppState::new(db, config);
             let run = async {
                 tokio::select! {
@@ -270,6 +276,8 @@ async fn main() -> anyhow::Result<()> {
             let mut config = Config::new(&origin, Policy::strict())?;
             config.keep_graph_edges = cli.keep_graph_edges;
             config.full_replay_every = Duration::from_secs(cli.full_replay_seconds);
+            config.experiments_idle_after = (cli.experiment_days > 0)
+                .then(|| Duration::from_secs(cli.experiment_days.saturating_mul(86_400)));
             config.hackclub = hackclub::Settings::from_options(
                 &hackclub_issuer,
                 hackclub_client_id,

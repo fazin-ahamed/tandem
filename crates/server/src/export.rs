@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::time::Instant;
-use tandem_engine::{Policy, Span};
+use tandem_engine::{Ledger, Policy, Span};
 use tandem_events::{Envelope, Event};
 use tandem_inference::Feature;
 use tandem_inference::segment::FEATURE_SCHEMA_VERSION;
@@ -81,6 +81,48 @@ fn hours(ms: i64) -> f64 {
     (ms as f64 / 36_000.0).round() / 100.0
 }
 
+/// Each UTC day from `first` up to `cutoff`.
+fn days(first: i64, cutoff: i64) -> impl Iterator<Item = Span> {
+    let day = tandem_engine::DAY_MS;
+    (first.div_euclid(day)..=cutoff.div_euclid(day)).map(move |n| Span::new(n * day, (n + 1) * day))
+}
+
+/// What must hold of any count, said of this one. Empty is the only good answer.
+fn broken(ledger: &Ledger, first: i64, cutoff: i64) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    let mut spans: Vec<Span> = ledger.spans.iter().map(|c| c.span).collect();
+    spans.sort_by_key(|s| s.start);
+    if spans.windows(2).any(|w| w[1].start < w[0].end) {
+        out.push("two credited spans share an instant");
+    }
+    if spans.iter().any(|s| s.end > cutoff || s.end <= s.start) {
+        out.push("a credited span is empty or ends after the cutoff");
+    }
+    let everything = Span::new(first.saturating_sub(tandem_engine::DAY_MS), cutoff);
+    let total = ledger.totals(None, everything);
+    let projects: i64 = ledger
+        .projects
+        .keys()
+        .map(|p| ledger.totals(Some(*p), everything).credit_ms)
+        .sum();
+    if projects != total.credit_ms {
+        out.push("the projects do not add up to the total");
+    }
+    if total.direct_ms + total.inferred_ms + total.allowance_ms != total.credit_ms {
+        out.push("the kinds of credit do not add up to the total");
+    }
+    let by_day: Vec<i64> = days(everything.start, cutoff)
+        .map(|d| ledger.totals(None, d).credit_ms)
+        .collect();
+    if by_day.iter().any(|ms| *ms > tandem_engine::DAY_MS) {
+        out.push("a day holds more than a day");
+    }
+    if by_day.iter().sum::<i64>() != total.credit_ms {
+        out.push("the days do not add up to the total");
+    }
+    out
+}
+
 /// Counts one person's event file every way the server would, and says how long each took. `model` is a bundle
 /// folder and its trust file.
 pub fn replay(events: &Path, model: Option<(&Path, &Path)>) -> Result<Value> {
@@ -106,14 +148,30 @@ pub fn replay(events: &Path, model: Option<(&Path, &Path)>) -> Result<Value> {
         "days": (cutoff - first) / tandem_engine::DAY_MS - 2,
         "read_seconds": seconds(started),
     });
+    let mut strict_ms = 0;
     for policy in [Policy::strict(), Policy::diminishing()] {
         let from = Instant::now();
         let ledger = tandem_engine::compute(&parsed, &policy, cutoff);
-        let totals = ledger.totals(None, Span::new(first, cutoff));
+        // Prompt composition reaches back before the first event, so the window starts a day early.
+        let window = Span::new(first.saturating_sub(tandem_engine::DAY_MS), cutoff);
+        let totals = ledger.totals(None, window);
+        let counted_seconds = seconds(from);
+        let mut wrong = broken(&ledger, first, cutoff);
+        if policy.id == Policy::strict().id {
+            strict_ms = totals.credit_ms;
+        } else if totals.credit_ms < strict_ms {
+            wrong.push("allowing delegation counted less than not allowing it");
+        }
+        let busiest = days(window.start, cutoff)
+            .map(|d| ledger.totals(None, d).credit_ms)
+            .max()
+            .unwrap_or(0);
         out[policy.id.as_str()] = json!({
             "counted_hours": hours(totals.credit_ms),
+            "busiest_utc_day_hours": hours(busiest),
             "agent_runs": ledger.runs.len(),
-            "seconds": seconds(from),
+            "seconds": counted_seconds,
+            "broken": wrong,
         });
     }
     let Some((dir, trust)) = model else {
@@ -124,7 +182,7 @@ pub fn replay(events: &Path, model: Option<(&Path, &Path)>) -> Result<Value> {
         &crate::models::trusted(trust)?,
         chrono::Utc::now().timestamp_millis(),
     )?;
-    out["model"] = json!({"name": bundle.name, "synthetic": bundle.synthetic()});
+    out["model"] = json!({"name": bundle.name, "synthetic": bundle.synthetic(), "representative": bundle.representative()});
     let rules = Policy::strict();
     for delegation in [false, true] {
         let from = Instant::now();
@@ -135,6 +193,21 @@ pub fn replay(events: &Path, model: Option<(&Path, &Path)>) -> Result<Value> {
             compute(uuid::Uuid::nil(), &parsed, cutoff, Some(model))?
         };
         let totals = pass.shadow.totals();
+        let mut wrong = Vec::new();
+        if totals.human_ms + totals.delegated_ms != totals.credit_ms {
+            wrong.push("human and delegated do not add up to the total");
+        }
+        if totals.credit_ms > totals.owned_ms {
+            wrong.push("more is credited than the time it covers");
+        }
+        if !delegation && totals.delegated_ms != 0 {
+            wrong.push("the human-only pass credits delegated work");
+        }
+        if days(first.saturating_sub(tandem_engine::DAY_MS), cutoff)
+            .any(|d| pass.shadow.ledger.totals(None, d).credit_ms > tandem_engine::DAY_MS)
+        {
+            wrong.push("a day holds more than a day");
+        }
         let name = if delegation {
             "learned_delegated"
         } else {
@@ -147,6 +220,7 @@ pub fn replay(events: &Path, model: Option<(&Path, &Path)>) -> Result<Value> {
             "human_hours": hours(totals.human_ms),
             "delegated_hours": hours(totals.delegated_ms),
             "seconds": seconds(from),
+            "broken": wrong,
         });
     }
     Ok(out)

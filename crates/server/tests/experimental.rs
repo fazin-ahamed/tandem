@@ -9,7 +9,7 @@ mod common;
 use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tandem_server::{MIGRATOR, shadow};
+use tandem_server::{AppState, Config, MIGRATOR, app, shadow};
 use uuid::Uuid;
 
 const HOUR: i64 = 3_600_000;
@@ -330,6 +330,49 @@ async fn a_member_without_a_shadow_revision_has_no_learned_figure(db: PgPool) {
     assert_eq!(reply.body["learned"], Value::Null, "{}", reply.body);
     assert_eq!(reply.body["strict"]["total_milliseconds"], 45 * M);
     assert_eq!(reply.body["label"], "experimental");
+}
+
+/// The stored experiment costs far more than the count, so it waits until its owner looks.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_stored_experiment_is_computed_once_its_owner_looks(db: PgPool) {
+    let mut config = Config::new(ORIGIN, tandem_engine::Policy::strict()).unwrap();
+    config.experiments_idle_after = Some(std::time::Duration::from_secs(86_400));
+    let state = AppState::new(db.clone(), config);
+    let h = Harness {
+        app: app(state.clone()),
+        state,
+    };
+    let member = h.sign_in("ada").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Orchard").await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let sent = h
+        .post(
+            "/api/v1/events/batch",
+            &device,
+            json!({"events": [events.typing(now - HOUR, 20 * M, project)]}),
+        )
+        .await;
+    assert!(sent.status.is_success(), "{}", sent.body);
+    h.drain().await;
+    let stored = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM shadow_ledger_releases")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(stored().await, 0, "nobody has looked");
+
+    let first = experimental(&h, &member, now, None).await;
+    assert_eq!(first.body["learned"], Value::Null, "{}", first.body);
+    h.drain().await;
+    assert_eq!(stored().await, 1);
+    let second = experimental(&h, &member, now, None).await;
+    assert_ne!(second.body["learned"], Value::Null, "{}", second.body);
 }
 
 /// A range that straddles an approved definition change refuses on this route too, because its counted side is

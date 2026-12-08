@@ -650,6 +650,21 @@ pub fn intervals(trace: &Trace, cutoff: i64) -> Presence {
 }
 
 /// What is left of one merged list after another is taken out of it.
+/// Where the person's own acts reach: each one widened by `by` on both sides, joined.
+pub(crate) fn reach(trace: &Trace, by: i64) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = trace
+        .observations
+        .iter()
+        .filter(|o| human_initiated(o.kind, o.actor))
+        .map(|o| {
+            let (from, to) = o.span();
+            (from.saturating_sub(by), to.saturating_add(by))
+        })
+        .collect();
+    merge(&mut out);
+    out
+}
+
 fn minus(list: &[(i64, i64)], take: &[(i64, i64)]) -> Vec<(i64, i64)> {
     let mut out = Vec::new();
     for &(start, end) in list {
@@ -684,7 +699,7 @@ fn merge(list: &mut Vec<(i64, i64)>) {
 }
 
 /// Milliseconds of `from..to` inside a merged list.
-fn overlap(list: &[(i64, i64)], from: i64, to: i64) -> u64 {
+pub(crate) fn overlap(list: &[(i64, i64)], from: i64, to: i64) -> u64 {
     list[list.partition_point(|(_, end)| *end <= from)..]
         .iter()
         .take_while(|(start, _)| *start < to)

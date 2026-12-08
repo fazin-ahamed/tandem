@@ -6,9 +6,10 @@ Reads T3 Code, Claude Code, Codex, Qoder and omp history. Only times, kinds of e
 kept: no prompt, answer, command, output or path is written. Names are replaced with salted hashes, and the salt
 is thrown away. The output is still a record of when you worked, so keep it out of repositories and don't share it.
 
-    python3 local_traces.py --out <folder outside any repository>
+    python3 local_traces.py --out <folder outside any repository> [--names]
 
-Writes events.jsonl (readable by `tandem-server replay`) and summary.json. Nothing here is a label: it shows what
+Writes events.jsonl (readable by `tandem-server replay`) and summary.json. `--names` also writes names.json, the
+folder name behind each hashed project, so you can recognise your own work when labelling it. Nothing here is a label: it shows what
 happened, not whether an unattended stretch deserved credit.
 """
 
@@ -404,6 +405,7 @@ def summarize(sessions, events):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--names", action="store_true", help="also write the folder name of each project")
     args = parser.parse_args()
     out = args.out.resolve()
     if any((parent / ".git").exists() for parent in [out, *out.parents]):
@@ -424,6 +426,11 @@ def main():
         for row in events:
             handle.write(json.dumps(row) + "\n")
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    if args.names:
+        names = {ident("project", s.project): Path(str(s.project)).name for s in sessions}
+        (out / "names.json").write_text(json.dumps(names, indent=2) + "\n")
+    else:
+        (out / "names.json").unlink(missing_ok=True)
     print(json.dumps(summary, indent=2))
 
 

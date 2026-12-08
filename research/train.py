@@ -51,13 +51,19 @@ def softmax(scores):
     return [e / total for e in exps]
 
 
-def group_weights(rows):
-    """Labelled time, scaled so one builder with a very long day does not outvote the others."""
+def group_weights(rows, shares=None):
+    """Labelled time, scaled so one builder with a very long day does not outvote the others. `shares` gives a named
+    builder that fraction of the whole; the rest split what is left equally."""
     totals = {}
     for row in rows:
         totals[row["builder"]] = totals.get(row["builder"], 0) + row["weight_ms"]
-    mean = sum(totals.values()) / len(totals)
-    return [row["weight_ms"] / totals[row["builder"]] * mean / 60000.0 for row in rows]
+    everything = sum(totals.values())
+    named = {b: s for b, s in (shares or {}).items() if b in totals}
+    others = len(totals) - len(named)
+    left = 1.0 - sum(named.values()) if others else 0.0
+    share = {b: named.get(b, left / others if others else 0.0) for b in totals}
+    scale = everything / sum(share.values())
+    return [row["weight_ms"] / totals[row["builder"]] * share[row["builder"]] * scale / 60000.0 for row in rows]
 
 
 def fit_tree(bins, cuts, grad, hess, depth, classes, l2):
@@ -123,7 +129,7 @@ def log_loss(scores, targets, weights):
     return total / max(sum(weights), 1e-12)
 
 
-def train(header, rows, rounds, depth, rate, l2):
+def train(header, rows, rounds, depth, rate, l2, shares=None):
     train_rows = [r for r in rows if r["split"] == "train"]
     check_rows = [r for r in rows if r["split"] == "calibration"]
     if not train_rows:
@@ -138,7 +144,7 @@ def train(header, rows, rounds, depth, rate, l2):
     cuts = [cuts[f] for f in used]
     bins = [[bisect.bisect_left(cuts[j], row[f]) for row in filled] for j, f in enumerate(used)]
     targets = [[r["y"][k] for k in present] for r in train_rows]
-    weights = group_weights(train_rows)
+    weights = group_weights(train_rows, shares)
 
     share = [sum(w * y[k] for y, w in zip(targets, weights)) for k in range(classes)]
     base = [math.log(max(s / sum(share), 1e-6)) for s in share]
@@ -211,11 +217,16 @@ def main():
     parser.add_argument("--depth", type=int, default=3)
     parser.add_argument("--rate", type=float, default=0.2)
     parser.add_argument("--l2", type=float, default=1.0)
+    parser.add_argument("--share", action="append", default=[], metavar="BUILDER=FRACTION",
+                        help="give one builder this fraction of the training weight")
     args = parser.parse_args()
     if not (1 <= args.rounds <= 512 and 1 <= args.depth <= 8):
         sys.exit("rounds must be 1 to 512 and depth 1 to 8")
+    shares = {name: float(value) for name, _, value in (s.rpartition("=") for s in args.share)}
+    if not (all(v > 0 for v in shares.values()) and sum(shares.values()) < 1):
+        sys.exit("shares must be positive and add to less than 1")
     header, rows = load(args.rows)
-    model, report = train(header, rows, args.rounds, args.depth, args.rate, args.l2)
+    model, report = train(header, rows, args.rounds, args.depth, args.rate, args.l2, shares)
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(model, handle, separators=(",", ":"))
     if args.parity:

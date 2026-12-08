@@ -102,7 +102,7 @@ pub struct Reconcile {
     /// When a ledger was last rewritten, or null on a server that has never reconciled.
     pub last_pass_at: Option<String>,
     pub ledgers: i64,
-    /// Days whose credit chunk is still open, which is what a pin may still move.
+    /// Hours (days, for credit stored before migration 0021) whose chunk is still open, which is what a pin may still move.
     pub open_chunks: i64,
     pub webhook_pending: i64,
     pub webhook_failed_last_day: i64,

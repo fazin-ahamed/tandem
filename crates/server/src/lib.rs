@@ -78,6 +78,9 @@ pub struct Config {
     /// How often a member's whole history is replayed. Between replays the published figure is resumed from a
     /// checkpoint and the owner-only experiments wait. Zero replays everything every time
     /// (`TANDEM_FULL_REPLAY_SECONDS`).
+    /// Keep the stored experiment up to date only for members who opened it this recently. None keeps it for
+    /// everyone.
+    pub experiments_idle_after: Option<std::time::Duration>,
     pub full_replay_every: std::time::Duration,
 }
 
@@ -111,6 +114,7 @@ impl Config {
             hackclub: None,
             operators: Vec::new(),
             keep_graph_edges: false,
+            experiments_idle_after: None,
             full_replay_every: std::time::Duration::ZERO,
         })
     }

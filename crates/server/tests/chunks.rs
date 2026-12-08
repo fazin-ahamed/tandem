@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Per-day credit chunks (PRD §15, migration 0011). A new revision writes rows only for the days its credit changed
+//! Credit chunks (PRD §15, migrations 0011 and 0021). A new revision writes rows only for the days its credit changed
 //! on, while every read, total, `frozen_before_ms` carry-forward, pin and older revision gets back the same spans it
 //! had when each revision copied the whole history.
 
@@ -182,11 +182,11 @@ async fn a_new_revision_writes_only_the_day_that_changed(db: PgPool) {
     assert_eq!(pinned.status, 201, "{}", pinned.body);
     assert_eq!(pinned.body["revision"], format!("rev_{first}"));
 
-    // One more stretch, on the sixth day alone.
+    // One more stretch, in the same hour of the sixth day.
     send_events(
         &h,
         &device,
-        vec![events.typing(today - 6 * DAY + 23 * HOUR, 10 * M, project)],
+        vec![events.typing(today - 6 * DAY + 22 * HOUR + 30 * M, 10 * M, project)],
     )
     .await;
     h.drain().await;
@@ -506,7 +506,7 @@ async fn frozen_days_keep_their_chunks(db: PgPool) {
              AND from_revision = $3 AND to_revision IS NULL",
         )
         .bind(user)
-        .bind(frozen_day)
+        .bind(frozen_day + 22 * HOUR)
         .bind(first)
         .fetch_one(&h.state.db)
         .await

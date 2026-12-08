@@ -469,6 +469,10 @@ pub fn compiled(
     }
 }
 
+/// A person's time needs the person. A model may read this far before and after something they did, as composing
+/// and reading leave no events, and no further: beyond it an agent's activity is the agent's, or unknown.
+const HUMAN_REACH_MS: i64 = 10 * 60_000;
+
 fn pass(
     user: Uuid,
     events: &[Event],
@@ -488,6 +492,7 @@ fn pass(
         select_release(model, baseline.release(), baseline.schema());
     let mut model = model.filter(|_| fallback_reason.is_none());
 
+    let reach = crate::projection::reach(&trace, HUMAN_REACH_MS);
     // The second round only happens when a model failed: one release decides a whole ledger.
     let (estimates, limited) = loop {
         // The stored shadow policy credits human time only, like strict-v1. Delegation is its own pass under its
@@ -527,12 +532,14 @@ fn pass(
             if estimate.status != EstimateStatus::Supported {
                 limited = true;
             }
-            // A segment stretched over quiet execution holds no more of the person than was observed of it: the
-            // stretch can only be the agent's, or unknown.
-            let observed = segment.end_ms.min(cutoff) - estimate.start_ms;
+            // A segment holds no more of the person than was observed of it near something they did. Neither a
+            // stretch over quiet execution nor an agent's own events add to that: the rest is unknown.
+            let observed =
+                crate::projection::overlap(&reach, estimate.start_ms, segment.end_ms.min(cutoff))
+                    as i64;
             let length = estimate.end_ms - estimate.start_ms;
             let human = if observed < length {
-                (i128::from(estimate.eligible_human_ppm) * i128::from(observed.max(0))
+                (i128::from(estimate.eligible_human_ppm) * i128::from(observed)
                     / i128::from(length)) as u32
             } else {
                 estimate.eligible_human_ppm
@@ -1039,7 +1046,7 @@ pub async fn record(
             .map(|b| b.model.as_ref() as &dyn InferenceModel);
         let mut pass = compute(user, &events, cutoff, model)?;
         pass.shadow.synthetic =
-            !pass.shadow.fallback_used && bundle.as_ref().is_some_and(|b| b.synthetic());
+            !pass.shadow.fallback_used && bundle.as_ref().is_some_and(|b| !b.representative());
         Ok(pass)
     })
     .await??;
@@ -1346,7 +1353,7 @@ async fn delegated(
         return Ok(None);
     };
     let cutoff = stamp.cutoff_ms;
-    let synthetic = bundle.synthetic();
+    let synthetic = !bundle.representative();
     let found = state
         .experimental
         .delegated
@@ -1539,6 +1546,35 @@ pub async fn lane(db: &sqlx::PgPool) -> crate::error::Result<Option<Lane>> {
 
 /// A stored figure from an earlier release is recomputed when its owner next looks, so loading a new model does
 /// not recompute anyone who never asks. A pass the model itself failed is left as it is rather than retried.
+/// Notes that the member opened their experiments. If they had not for a while, the stored one was left behind,
+/// so their history is queued to be replayed in full.
+async fn wake(state: &AppState, user: Uuid) -> sqlx::Result<()> {
+    let Some(idle) = state.config.experiments_idle_after else {
+        return Ok(());
+    };
+    let mut tx = state.db.begin().await?;
+    let away: bool = sqlx::query_scalar(
+        "SELECT coalesce(experiments_seen_at <= now() - $2 * interval '1 second', true)
+         FROM users WHERE id = $1 FOR UPDATE",
+    )
+    .bind(user)
+    .bind(idle.as_secs() as i64)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE users SET experiments_seen_at = now() WHERE id = $1")
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    if away {
+        sqlx::query("DELETE FROM reconcile_checkpoints WHERE user_id = $1")
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
+        crate::reconcile::mark_dirty(state, &mut tx, user).await?;
+    }
+    tx.commit().await
+}
+
 async fn refresh_stale(state: &AppState, user: Uuid, revision: &Revision) -> sqlx::Result<()> {
     let Some(bundle) = serving(state, Mode::Strict) else {
         return Ok(());
@@ -1573,6 +1609,7 @@ pub async fn experimental_time(
     let ledger = crate::time::current(&state, user, &state.config.policy.id, None).await?;
     let strict =
         crate::time::time_result(&state, user, query.project, &visible, window, &ledger).await?;
+    wake(&state, user).await?;
     let stored = read(&state, user).await.map_err(crate::time::internal)?;
     if let Some(revision) = &stored {
         refresh_stale(&state, user, revision).await?;

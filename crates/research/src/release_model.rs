@@ -226,6 +226,9 @@ pub fn package(
             crate::bundle::Evidence::Synthetic => {
                 "Synthetic data: this shows the pipeline works and measures nothing about real work."
             }
+            crate::bundle::Evidence::Personal => {
+                "One person's own labels, with made-up data around them. It says nothing about anyone else, and the scores may rest on made-up days."
+            }
             crate::bundle::Evidence::Representative => {
                 "Held-out builders from the named dataset. Not an approval to use the model."
             }
