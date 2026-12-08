@@ -406,7 +406,7 @@ The shadow pass built an evidence graph and extraction records, then handed the 
 
 - **Model inputs** (`crates/server/src/projection.rs`, feature schema 2, 34 features): person, agent and unknown checks are separate; person and agent time include the overlap; focus, gap and file-change durations are real durations or `Missing`; the graph's task link and the extraction labels reach the model. A pass reads absence only from a lock, suspend, pause or idle report; before, "no presence report" was read as absence.
 - **Release identity**: the model that decides a pass supplies the release id recorded for it. If it fails part way, the whole pass is decided again by the fallback and recorded as the fallback.
-- **Repeated prompts**: from the third identical prompt, one counts only with desktop input in the last minute, and is otherwise kept with an unknown actor. This changes the published figure only where it was discarding real repeats.
+- **Repeated prompts**: from the third identical prompt, one counts only with desktop input in the last minute, and is otherwise kept with an unknown actor. This changes official counting: real repeats that were discarded now count, and so would an unmarked automated loop's repeats while the desktop shows recent input.
 - **`prior-v1`**: the higher delegated weight needs an edit or test on that run's own task, not anywhere in the project.
 
 Still not built:
