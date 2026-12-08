@@ -2,7 +2,8 @@
 //! Splitting a history so only its recent part is counted again.
 //!
 //! A history can be cut at an instant that nothing reaches across: a long quiet stretch, with no run, lock,
-//! pause or clock disorder spanning it. Counting the two sides apart and joining them then gives exactly what
+//! pause or clock disorder spanning it. An absence that covers the quiet stretch, such as a night with the screen
+//! locked, belongs to the earlier side with the events that end it. Counting the two sides apart and joining them then gives exactly what
 //! counting everything gives. Only a policy that credits human time alone can be split this way. A delegation
 //! allowance looks back over a rolling day and over a task's whole life, so it is always replayed in full.
 //!
@@ -33,6 +34,8 @@ pub struct Reach {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Checkpoint {
     pub cut_ms: i64,
+    /// When the earlier side's last absence ended. Nothing later may claim time before it.
+    pub floor_ms: i64,
     pub prefix: Ledger,
     pub reach: Reach,
 }
@@ -61,9 +64,18 @@ fn focused(event: &Event) -> Option<Uuid> {
         .flatten()
 }
 
-/// The latest index, at or before `not_after_ms`, that splits `events` with nothing crossing. `events` must be
-/// sorted by when they happened.
-fn split(events: &[Event], not_after_ms: i64) -> Option<usize> {
+/// Where an event's own measurement starts: only prompt composition is measured backwards.
+fn claims_from(event: &Event) -> i64 {
+    let at = event.envelope.occurred_at_ms;
+    match &event.payload {
+        Payload::Prompt(prompt) => at - prompt.composition_ms.map_or(0, i64::from),
+        _ => at,
+    }
+}
+
+/// The latest index, at or before `not_after_ms`, that splits `events` with nothing crossing, and when the last
+/// absence before it ended. `events` must be sorted by when they happened.
+fn split(events: &[Event], not_after_ms: i64) -> Option<(usize, i64)> {
     // The last index each thing that ties events together appears at.
     let mut last: BTreeMap<String, usize> = BTreeMap::new();
     let mut clocks: BTreeMap<String, u64> = BTreeMap::new();
@@ -91,17 +103,16 @@ fn split(events: &[Event], not_after_ms: i64) -> Option<usize> {
     let mut best = None;
     let mut open: BTreeSet<(Uuid, u8)> = BTreeSet::new();
     let (mut reach, mut ended) = (0usize, i64::MIN);
+    // A quiet stretch stays usable while only the events that end an absence follow it.
+    let (mut quiet, mut floor) = (false, i64::MIN);
     for (index, event) in events.iter().enumerate() {
         let env = &event.envelope;
         if env.occurred_at_ms > not_after_ms {
             break;
         }
-        if index > 0
-            && reach < index
-            && open.is_empty()
-            && env.occurred_at_ms.saturating_sub(ended) >= QUIET_MS
-        {
-            best = Some(index);
+        quiet |= index > 0 && env.occurred_at_ms.saturating_sub(ended) >= QUIET_MS;
+        if quiet && reach < index && open.is_empty() {
+            best = Some((index, floor));
         }
         for key in keys(event) {
             // A boot's events only have to stay together when its clock went backwards somewhere.
@@ -125,10 +136,18 @@ fn split(events: &[Event], not_after_ms: i64) -> Option<usize> {
                 Idle | Active => None,
             };
             match change {
-                Some((kind, true)) => open.insert((env.device_id, kind)),
-                Some((kind, false)) => open.remove(&(env.device_id, kind)),
-                None => false,
-            };
+                Some((kind, true)) => {
+                    open.insert((env.device_id, kind));
+                }
+                Some((kind, false)) => {
+                    if open.remove(&(env.device_id, kind)) {
+                        floor = floor.max(env.occurred_at_ms);
+                    }
+                }
+                None => {}
+            }
+        } else {
+            quiet = false;
         }
         ended = ended.max(
             env.occurred_at_ms
@@ -155,7 +174,7 @@ pub fn checkpoint(events: &[Event], policy: &Policy, not_after_ms: i64) -> Optio
     if !separable(policy) {
         return None;
     }
-    let index = split(events, not_after_ms)?;
+    let (index, floor_ms) = split(events, not_after_ms)?;
     let (earlier, later) = events.split_at(index);
     let cut_ms = later[0].envelope.occurred_at_ms;
     let prefix = compute(earlier, policy, cut_ms);
@@ -173,11 +192,13 @@ pub fn checkpoint(events: &[Event], policy: &Policy, not_after_ms: i64) -> Optio
             *furthest = (*furthest).max(mono);
         }
     }
-    Some(Checkpoint {
+    let point = Checkpoint {
         cut_ms,
+        floor_ms,
         prefix,
         reach,
-    })
+    };
+    point.accepts(later).then_some(point)
 }
 
 impl Checkpoint {
@@ -186,6 +207,7 @@ impl Checkpoint {
     pub fn accepts(&self, later: &[Event]) -> bool {
         later.iter().all(|event| {
             event.envelope.occurred_at_ms >= self.cut_ms
+                && claims_from(event) >= self.floor_ms
                 && run_key(event).is_none_or(|run| !self.reach.runs.contains(&run))
                 && clock_key(event).is_none_or(|(boot, mono)| {
                     self.reach

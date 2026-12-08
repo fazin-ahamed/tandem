@@ -63,6 +63,28 @@ impl History {
         self.events.last_mut().expect("just pushed")
     }
 
+    fn night(&mut self, device: u128) {
+        let asleep = self.rng.below(2) == 0;
+        let from = self.now + self.rng.below(5) * M;
+        let back = from + QUIET_MS + self.rng.below(600) * M;
+        let change = |history: &mut Self, at: i64, state: &str| {
+            history.push(
+                device,
+                at,
+                "presence.change",
+                "unknown",
+                json!({ "state": state }),
+            );
+        };
+        change(self, from, "lock");
+        if asleep {
+            change(self, from + M, "suspend");
+            change(self, back, "resume");
+        }
+        change(self, back + 5 * S, "unlock");
+        self.now = back + 5 * S + self.rng.below(120) * S;
+    }
+
     /// One thing a person or an agent might do next.
     fn step(&mut self) {
         let device = 1 + self.rng.below(2) as u128;
@@ -156,14 +178,16 @@ impl History {
                 }
             }
             _ => {
-                self.push(
-                    device,
-                    at,
-                    "human.prompt.submit",
-                    "human",
-                    json!({"turn_id": "t"}),
-                );
+                let mut payload = json!({"turn_id": "t"});
+                if self.rng.below(2) == 0 {
+                    payload["composition_ms"] = json!(self.rng.below(15) * M);
+                }
+                self.push(device, at, "human.prompt.submit", "human", payload);
             }
+        }
+        // A night away: locked, sometimes asleep too, and back hours later.
+        if self.rng.below(25) == 0 {
+            self.night(device);
         }
         self.now += match self.rng.below(20) {
             0 => QUIET_MS + self.rng.below(600) * M,
@@ -198,7 +222,7 @@ fn history(seed: u64) -> Vec<Event> {
 #[test]
 fn a_resumed_count_is_the_full_count() {
     let policy = Policy::strict();
-    let (mut cuts, mut credited_both_sides) = (0, 0);
+    let (mut cuts, mut credited_both_sides, mut after_absence) = (0, 0, 0);
     for seed in 0..400 {
         let events = history(seed);
         let last = events.last().expect("events").envelope.occurred_at_ms;
@@ -221,12 +245,63 @@ fn a_resumed_count_is_the_full_count() {
                 .expect("reads back");
         let resumed = stored.resume(&later, &policy, cutoff, &inputs);
         assert_eq!(resumed, full, "seed {seed}, cut {}", point.cut_ms);
+        after_absence += usize::from(point.floor_ms > point.cut_ms - 5 * M);
         let after = full.spans.iter().any(|s| s.span.start >= point.cut_ms);
         credited_both_sides += usize::from(after && !point.prefix.spans.is_empty());
     }
     // Or the test proves nothing.
     assert!(cuts > 100, "{cuts} histories could be cut");
     assert!(credited_both_sides > 50, "{credited_both_sides}");
+    assert!(
+        after_absence > 20,
+        "{after_absence} cuts right after an absence"
+    );
+}
+
+#[test]
+fn a_locked_night_can_be_cut() {
+    let mut history = History {
+        rng: Rng(1),
+        now: BASE,
+        sequence: 0,
+        events: Vec::new(),
+    };
+    let work = |history: &mut History| {
+        let at = history.now;
+        let event = history.push(
+            1,
+            at,
+            "human.activity.span",
+            "human",
+            json!({"surface": "editor", "activity": "edit"}),
+        );
+        event["duration_ms"] = json!(5 * M);
+        event
+            .as_object_mut()
+            .expect("object")
+            .remove("monotonic_ms");
+        history.now += 6 * M;
+    };
+    work(&mut history);
+    history.night(1);
+    let morning = history.now;
+    work(&mut history);
+    let mut events: Vec<Event> = history
+        .events
+        .into_iter()
+        .map(|mut value| {
+            value
+                .as_object_mut()
+                .expect("object")
+                .remove("monotonic_ms");
+            Event::check(serde_json::from_value(value).expect("an envelope")).expect("valid")
+        })
+        .collect();
+    events.sort_by_key(|e| (e.envelope.occurred_at_ms, e.envelope.event_id));
+    let policy = Policy::strict();
+    let point = checkpoint::checkpoint(&events, &policy, i64::MAX).expect("a cut");
+    assert_eq!(point.cut_ms, morning);
+    assert!(point.floor_ms > BASE && point.floor_ms <= morning);
 }
 
 #[test]
