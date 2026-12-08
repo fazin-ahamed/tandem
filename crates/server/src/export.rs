@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Feature export for training. It calls [`crate::shadow::compiled`], the same code a serving pass runs, so
-//! there is no second reading of what an event means.
+//! Offline work on event files, with no database: feature export for training and replay of a history. Both call
+//! the code a serving pass runs, so there is no second reading of what an event means.
 
-use crate::shadow::compiled;
-use anyhow::Result;
-use std::io::Write;
+use crate::shadow::{compiled, compute, compute_delegated};
+use anyhow::{Context, Result};
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
 use std::path::Path;
-use tandem_engine::Policy;
+use std::time::Instant;
+use tandem_engine::{Policy, Span};
+use tandem_events::{Envelope, Event};
 use tandem_inference::Feature;
 use tandem_inference::segment::FEATURE_SCHEMA_VERSION;
 use tandem_research::bundle::Mode;
@@ -72,4 +75,79 @@ pub fn features(root: &Path, out: &Path) -> Result<usize> {
     }
     file.flush()?;
     Ok(written)
+}
+
+fn hours(ms: i64) -> f64 {
+    (ms as f64 / 36_000.0).round() / 100.0
+}
+
+/// Counts one person's event file every way the server would, and says how long each took. `model` is a bundle
+/// folder and its trust file.
+pub fn replay(events: &Path, model: Option<(&Path, &Path)>) -> Result<Value> {
+    let started = Instant::now();
+    let file =
+        std::fs::File::open(events).with_context(|| format!("cannot read {}", events.display()))?;
+    let mut parsed = Vec::new();
+    for line in std::io::BufReader::new(file).lines() {
+        let line = line?;
+        if !line.trim().is_empty() {
+            parsed.push(Event::check(serde_json::from_str::<Envelope>(&line)?)?);
+        }
+    }
+    parsed.sort_by_key(|e| (e.envelope.occurred_at_ms, e.envelope.event_id));
+    let first = parsed.first().context("no events")?.envelope.occurred_at_ms;
+    let cutoff = parsed
+        .last()
+        .map_or(first, |e| e.envelope.occurred_at_ms)
+        .saturating_add(2 * tandem_engine::DAY_MS);
+    let seconds = |from: Instant| (from.elapsed().as_secs_f64() * 100.0).round() / 100.0;
+    let mut out = json!({
+        "events": parsed.len(),
+        "days": (cutoff - first) / tandem_engine::DAY_MS - 2,
+        "read_seconds": seconds(started),
+    });
+    for policy in [Policy::strict(), Policy::diminishing()] {
+        let from = Instant::now();
+        let ledger = tandem_engine::compute(&parsed, &policy, cutoff);
+        let totals = ledger.totals(None, Span::new(first, cutoff));
+        out[policy.id.as_str()] = json!({
+            "counted_hours": hours(totals.credit_ms),
+            "agent_runs": ledger.runs.len(),
+            "seconds": seconds(from),
+        });
+    }
+    let Some((dir, trust)) = model else {
+        return Ok(out);
+    };
+    let bundle = tandem_research::bundle::load(
+        dir,
+        &crate::models::trusted(trust)?,
+        chrono::Utc::now().timestamp_millis(),
+    )?;
+    out["model"] = json!({"name": bundle.name, "synthetic": bundle.synthetic()});
+    let rules = Policy::strict();
+    for delegation in [false, true] {
+        let from = Instant::now();
+        let model = bundle.model.as_ref();
+        let pass = if delegation {
+            compute_delegated(uuid::Uuid::nil(), &parsed, cutoff, model, &rules)?
+        } else {
+            compute(uuid::Uuid::nil(), &parsed, cutoff, Some(model))?
+        };
+        let totals = pass.shadow.totals();
+        let name = if delegation {
+            "learned_delegated"
+        } else {
+            "learned_human"
+        };
+        out[name] = json!({
+            "status": pass.shadow.status,
+            "fallback": pass.shadow.fallback_reason.map(|r| r.as_str()),
+            "credit_hours": hours(totals.credit_ms),
+            "human_hours": hours(totals.human_ms),
+            "delegated_hours": hours(totals.delegated_ms),
+            "seconds": seconds(from),
+        });
+    }
+    Ok(out)
 }

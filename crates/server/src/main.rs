@@ -71,6 +71,16 @@ enum Command {
         #[arg(long)]
         out: std::path::PathBuf,
     },
+    /// Count one person's event file offline, as the server would, and print the figures. No database.
+    Replay {
+        /// Events as JSON lines, such as `crates/research/local_traces.py` writes.
+        events: std::path::PathBuf,
+        /// A signed model bundle to run as well. Its figures are experimental.
+        #[arg(long, requires = "model_trust")]
+        model_dir: Option<std::path::PathBuf>,
+        #[arg(long)]
+        model_trust: Option<std::path::PathBuf>,
+    },
     /// Serve the API. Runs a worker too unless --no-worker.
     Serve {
         #[arg(long, env = "TANDEM_ORIGIN", default_value = "http://127.0.0.1:8080")]
@@ -83,6 +93,9 @@ enum Command {
         /// Run or another proxy that appends it.
         #[arg(long, env = "TANDEM_CLIENT_ADDRESS", default_value = "peer", value_parser = ["peer", "forwarded"])]
         client_address: String,
+        /// Requests one process answers each second, across everyone. A recorder at work uploads every 10 seconds.
+        #[arg(long, env = "TANDEM_MAX_REQUESTS_PER_SECOND", default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..))]
+        max_requests_per_second: u32,
         /// Where the account deletion journal lives, on separate storage from the database and its backups: a folder,
         /// or gs://BUCKET/FOLDER on Cloud Storage. Restoring an older backup then deletes those accounts again.
         #[arg(long, env = "TANDEM_DELETION_JOURNAL")]
@@ -163,6 +176,17 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", tandem_server::api().1.to_pretty_json()?);
         return Ok(());
     }
+    if let Command::Replay {
+        events,
+        model_dir,
+        model_trust,
+    } = &cli.command
+    {
+        let model = model_dir.as_deref().zip(model_trust.as_deref());
+        let found = tandem_server::export::replay(events, model)?;
+        println!("{}", serde_json::to_string_pretty(&found)?);
+        return Ok(());
+    }
     if let Command::ExportFeatures { dataset, out } = &cli.command {
         let rows = tandem_server::export::features(dataset, out)?;
         println!("{rows} rows written to {}", out.display());
@@ -178,7 +202,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("could not connect to the database")?;
     match cli.command {
-        Command::Openapi | Command::ExportFeatures { .. } => {
+        Command::Openapi | Command::ExportFeatures { .. } | Command::Replay { .. } => {
             unreachable!("handled before connecting")
         }
         Command::Migrate => MIGRATOR.run(&db).await.context("migration failed")?,
@@ -230,6 +254,7 @@ async fn main() -> anyhow::Result<()> {
             listen,
             no_worker,
             client_address,
+            max_requests_per_second,
             dashboard,
             deletion_journal,
             hackclub_client_id,
@@ -292,6 +317,8 @@ async fn main() -> anyhow::Result<()> {
                     );
                 }
             }
+            config.limits.total.per_second = f64::from(max_requests_per_second);
+            config.limits.total.burst = (f64::from(max_requests_per_second) / 5.0).max(200.0);
             config.recompute_on_read = no_worker;
             if client_address == "forwarded" {
                 config.client_address = ClientAddress::Forwarded;

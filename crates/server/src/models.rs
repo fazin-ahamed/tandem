@@ -78,14 +78,18 @@ impl Models {
     }
 }
 
+/// The keys listed in a trust file.
+pub fn trusted(path: &std::path::Path) -> Result<TrustStore> {
+    let listed: Vec<TrustedKey> =
+        serde_json::from_slice(&std::fs::read(path).context("cannot read the model trust file")?)
+            .context("the model trust file is not a list of keys")?;
+    Ok(TrustStore::from_keys(listed)?)
+}
+
 async fn load(db: &PgPool, source: Arc<Source>) -> Result<VerifiedBundle> {
     let allow_synthetic = source.allow_synthetic;
     let bundle = tokio::task::spawn_blocking(move || -> Result<VerifiedBundle> {
-        let listed: Vec<TrustedKey> = serde_json::from_slice(
-            &std::fs::read(&source.trust).context("cannot read the model trust file")?,
-        )
-        .context("the model trust file is not a list of keys")?;
-        let store = TrustStore::from_keys(listed)?;
+        let store = trusted(&source.trust)?;
         bundle::load(&source.dir, &store, Utc::now().timestamp_millis())
     })
     .await??;
