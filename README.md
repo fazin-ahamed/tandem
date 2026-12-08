@@ -92,6 +92,7 @@ Tandem records when and where you worked, never what you typed. No prompt, comma
 
 - [Build record and status](docs/v3-build.md)
 - [Capacity and cost](docs/capacity.md)
+- [Training, serving and replaying a model](docs/model-pipeline.md)
 - [Development](docs/development.md)
 - [Hosting](deploy/README.md)
 - [Launch plan](docs/launch-plan.md)

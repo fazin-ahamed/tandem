@@ -409,10 +409,33 @@ The shadow pass built an evidence graph and extraction records, then handed the 
 - **Repeated prompts**: from the third identical prompt, one counts only with desktop input in the last minute, and is otherwise kept with an unknown actor. This changes official counting: real repeats that were discarded now count, and so would an unmarked automated loop's repeats while the desktop shows recent input.
 - **`prior-v1`**: the higher delegated weight needs an edit or test on that run's own task, not anywhere in the project.
 
-Still not built:
+Still not built on that date (see the next section for what has changed since):
 
 - No trained model, so no signed-artifact loader, calibration or learned delegation. `signed_release` returns nothing.
 - No dataset registry, training job or artifact intake caller: they need consented labelled sessions.
 - Recalculation still reads a member's whole history, one member at a time. No checkpoints, incremental graph or parallel workers.
 - `prior-v1` is still computed when its owner asks. Storing it would add work to every recalculation to save it on a rarely read page.
+
+## Model pipeline, delegated shadow and incremental counting (2026-12-08)
+
+Built:
+
+- **Signed model bundles**: loader, golden replay, synthetic training pipeline and `export-features` ([how](model-pipeline.md)). A synthetic model has run end to end; nothing is known about real accuracy.
+- **Delegation-inclusive experiment** (`learned-delegated-v1`): computed when its owner asks, cached until its inputs change, never counted. A lock stops human credit, not observed agent execution.
+- **Checkpointed counting and parallel workers**: the published count resumes from a quiet stretch and equals a full replay in the parity tests. A night with the screen locked can be such a stretch.
+- **Offline replay** of one person's events, including events read from local agent logs. It found a defect: quiet execution was credited as the person's own time in the delegation experiment. Fixed, with a test.
+- **Concurrency benchmark** ([results](capacity.md)).
+
+| Plan item | Evidence level | What is missing for the next one |
+|---|---|---|
+| Signed loader and release gating (F01) | E3, integrated test with a made-up model | E5: a model trained on consented, labelled sessions |
+| Delegated inference path (F02-F07) | E3 | E5 for accuracy, E6 for any counted use |
+| Checkpoints, workers, lazy cache (F12) | E3, plus the local benchmark | A hosted run on separate machines |
+| Incremental features and graph, dependency tracking (F08, F09) | E0-E2: only the strict count resumes | Experiments still replay the whole history |
+| Recorder authorship signals (F10), remote sessions (F11) | E0 | Design and real devices |
+| Artifact intake from research jobs (F13), autonomous candidate training | E2: intake code has no caller | Wiring, then labelled data |
+| Audit reclassification (F14) | E0 | |
+
+Waiting on someone or something outside the repository: labelled sessions from enough people to split by person,
+real Windows, macOS and low-spec tests, and the organizer's approval before delegated time counts.
 

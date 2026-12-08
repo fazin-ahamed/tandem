@@ -208,3 +208,21 @@ maps (`isotonic` with `thresholds` and `values`, or `temperature` with `scale`),
 `weight_total_ms`. It has at most four maps. An isotonic block count above 4096 or a temperature outside
 `[0.05, 20.0]` is refused by `Calibration::valid()`, because either one can turn a probability into a step
 function.
+
+Isotonic thresholds are the upper edge of each block, rounded up to six decimal places, and equal scores always
+share a block. Both were fixed in December 2026: lookup had read one block too high, and fitting had split ties.
+
+## Model bundle
+
+A bundle is the folder a server loads: `manifest.json` (a manifest signed with Ed25519 under the
+`tandem-model-manifest-v1` domain) and the four files it names, `model.json`, `calibration.json`, `policy.json`
+and `golden.json`. `crates/research/src/bundle.rs` writes and loads it, and nothing else is read from the folder.
+
+Loading refuses an unknown or revoked key, a changed or missing file, an extra file or a symlink, an oversized
+file, another engine or feature schema, an expired policy, and a model that does not reproduce its golden
+vectors. `golden.json` holds up to 512 inputs, each naming its features (null is a recorded missing value) with
+the calibrated masses in parts per million.
+
+`policy.json` (`tandem.model-policy.v1`) says which modes the model may be used for (`strict`,
+`delegation_inclusive`), whether its training data was `synthetic` or `representative`, and when it expires.
+How to make one: [training, serving and replaying a model](../../docs/model-pipeline.md).
