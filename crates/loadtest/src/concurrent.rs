@@ -75,6 +75,8 @@ struct Report {
     /// Members waiting past their debounce, sampled every two seconds.
     backlog_peak: i64,
     backlog_at_end: i64,
+    /// Samples the database was too busy to answer. Backlog figures are from the ones it did.
+    samples_missed: u64,
     /// How long the longest-waiting member had been due, sampled every two seconds.
     oldest_due: Latency,
     counts_completed: i64,
@@ -416,6 +418,8 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
     }
     let backfill_seconds = backfill_from.elapsed().as_secs_f64();
     eprintln!("counted the history in {backfill_seconds:.0} s");
+    // Flush what seeding wrote, so the measured minutes don't pay for it.
+    sqlx::query("CHECKPOINT").execute(&db).await?;
 
     let url: Arc<str> = format!("{}/api/v1/events/batch", server.origin).into();
     let client = reqwest::Client::builder()
@@ -441,15 +445,20 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
             sent.clone(),
         ));
     }
-    let (mut ages, mut backlog_peak) = (Vec::new(), 0);
+    let (mut ages, mut backlog_peak, mut samples_missed) = (Vec::new(), 0, 0);
     while Instant::now() < until {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        let (backlog, age) = waiting(&db).await?;
-        backlog_peak = backlog_peak.max(backlog);
-        ages.push(age * 1000.0);
+        // A saturated database is a result, not a reason to lose the run.
+        match waiting(&db).await {
+            Ok((backlog, age)) => {
+                backlog_peak = backlog_peak.max(backlog);
+                ages.push(age * 1000.0);
+            }
+            Err(_) => samples_missed += 1,
+        }
         sampler.tick(None);
     }
-    let backlog_at_end = waiting(&db).await?.0;
+    let backlog_at_end = waiting(&db).await.map_or(-1, |w| w.0);
     while tasks.join_next().await.is_some() {}
     let load_seconds = load_from.elapsed().as_secs_f64();
     let resources = sampler.finish();
@@ -495,6 +504,7 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         ingest: Latency::of(sent.latencies),
         backlog_peak,
         backlog_at_end,
+        samples_missed,
         oldest_due: Latency::of(ages),
         counts_completed: counted_during,
         counts_per_second: counted_during as f64 / load_seconds,

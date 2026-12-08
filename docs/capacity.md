@@ -866,6 +866,58 @@ the first thing to change before any claim about reference-scale ingest.
   spilled: 483 temporary files and 2.32 GB of temp traffic, against 141 files and 709 MB at 2x and 19 files and 82 MB
   at 1x, which is the same finding as item 1.
 
+## Many builders at once (8 December)
+
+`tandem-loadtest concurrent` writes builders straight into a throwaway database, gives each some history, then has
+all of them upload every 10 seconds (the recorder's interval) at 0.15 events a second each (540 an hour) for 120
+seconds. The release server counts them as it goes.
+
+```sh
+tandem-loadtest concurrent --builders 1000 --history-events 540 --seconds 120 \
+  --db-cpu-stat /sys/fs/cgroup/system.slice/docker-<id>.scope/cpu.stat --out run.json
+```
+
+Server settings such as `TANDEM_WORKERS` are read from the environment. All figures below are measured on one
+12-core i5-12400F with 31 GB, with the generator, server and a stock PostgreSQL 17 container sharing it and other
+programs running. Each row is one 120-second run, so treat small differences as noise.
+
+"Delay" is how long the longest-waiting member had been due for counting (95th percentile of two-second samples).
+The target is a visible figure within 30 seconds and a 95th percentile upload within 250 ms.
+
+| Builders | History each | Workers | Counting | Counts/s | Delay p95 | Upload p50 / p95 / p99 ms | Server cores / peak MB | Database cores |
+|---:|---:|---:|---|---:|---:|---|---|---:|
+| 1,000 | 540 | 1 | full replay | 15 | 60 s | 3 / 30 / 642 | 0.31 / 57 | 0.75 |
+| 1,000 | 540 | 1 | resume | 25 | 54 s | 3 / 22 / 489 | 0.27 / 56 | 0.78 |
+| 1,000 | 540 | 2 (default) | resume | 45 | 30 s | 3 / 275 / 2,112 | 0.35 / 74 | 1.27 |
+| 1,000 | 540 | 8 | resume | 98 | 4 s | 4 / 522 / 1,502 | 0.59 / 102 | 2.59 |
+| 10,000 | 100 | 2 | resume | 46 | 106 s | 5 / 979 / 1,334 | 0.64 / 153 | 2.09 |
+| 10,000 | 100 | 8 | resume | 72 | 103 s | 18 / 1,456 / 3,252 | 0.92 / 232 | 2.73 |
+| 50 | 20,000 | 1 | full replay | 0.65 | 71 s | 3 / 7 / 21 | 0.93 / 929 | 0.08 |
+| 50 | 20,000 | 1 | resume | 2.2 | 62 s | 3 / 8 / 15 | 0.68 / 896 | 0.13 |
+
+The history is shorter at 10,000 to keep the database small, which flatters those rows. In every 1,000 and 10,000
+run all uploads were accepted.
+
+What this shows:
+
+- **About 1,000 active builders with 8 workers** keep counts current. The default 2 workers do not.
+- **10,000 active builders are not supported** on this setup. Uploads are taken at 1,500 events a second, but about
+  1,000 counts a second would be needed and 72 were done. The process also needs
+  `TANDEM_MAX_REQUESTS_PER_SECOND` above its default 1,000, which is exactly what 10,000 recorders send.
+- **The upload target is missed under load**: p95 ran from 22 ms to 1.5 s. The server log shows commits stalling
+  together, which points at the disk the database shares, not at processor time. That cause is not proven.
+- **Long histories are the expensive case.** One full replay of 20,000 events takes about 1.4 CPU-seconds, one
+  resumed pass about 0.3. A resumed pass still reads every event's identity, so its cost still grows with history.
+- **Memory follows history size**, to about 900 MB for 20,000-event members, and is not given back (see bottleneck 5).
+
+**50,000 builders** (8 workers, 20 events of history, request cap 10,000) collapsed: 27% of uploads were accepted,
+the rest ended in transport errors, timeouts, 429 or 503, and the server logged the 20-connection pool timing out.
+The generator itself used 2.7 cores and its latency figures run past its own 30-second timeout, so the run shows
+only that this one machine cannot carry it, not where a real deployment would stop.
+
+Not measured: separate hosts, a larger connection pool or tuned PostgreSQL, runs longer than two minutes, read
+traffic during the load, and a learned model during counting.
+
 ## Cost
 
 The cost model (`crates/loadtest/src/cost.rs`) is arithmetic on two inputs: what a run measured, and a price list

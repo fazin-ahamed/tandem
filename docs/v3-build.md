@@ -395,7 +395,7 @@ These stay open until someone outside this repository acts or measures:
 - Real Windows, macOS and old low-spec hardware tests (A01-A03, A62). Signed and notarized installers.
 - Browser pairing in a real browser on a desktop (run so far with a fake opener and the page's API calls).
 - Reviewer-labelled accuracy data and paired reviewer studies (A63, A64, I46).
-- Real invoices against the $500 monthly limit (A61, I42). The load tests exist but ran at 1/100 scale on one computer.
+- Real invoices against the $500 monthly limit (A61, I42). The load tests ran on one computer: about 1,000 builders active at once kept up, 10,000 did not ([capacity](capacity.md)).
 - 1,000 organizer-confirmed weighted projects (A66).
 - The browser extension ([apps/browser-extension](../apps/browser-extension/README.md)) isn't in any browser store. Granting a docs or AI chat site, Firefox and Edge haven't been run.
 - Windows browser hosts (registry keys), and screen lock detection on macOS and Windows.
@@ -424,7 +424,7 @@ Built:
 - **Delegation-inclusive experiment** (`learned-delegated-v1`): computed when its owner asks, cached until its inputs change, never counted. A lock stops human credit, not observed agent execution.
 - **Checkpointed counting and parallel workers**: the published count resumes from a quiet stretch and equals a full replay in the parity tests. A night with the screen locked can be such a stretch.
 - **Offline replay** of one person's events, including events read from local agent logs. It found a defect: quiet execution was credited as the person's own time in the delegation experiment. Fixed, with a test.
-- **Concurrency benchmark** ([results](capacity.md)).
+- **Concurrency benchmark** ([results](capacity.md)): 1,000 active builders keep up with 8 workers; 10,000 do not; 50,000 collapsed on one machine.
 
 | Plan item | Evidence level | What is missing for the next one |
 |---|---|---|
