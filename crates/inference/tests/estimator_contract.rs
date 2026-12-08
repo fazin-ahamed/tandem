@@ -264,7 +264,7 @@ fn a_model_with_the_wrong_feature_schema_is_never_consulted() {
 /// A model that needs a feature the release's schema does not ship is refused before it runs.
 #[test]
 fn a_model_asking_for_a_feature_the_release_does_not_have_is_refused() {
-    let narrow = FeatureSchema::new(2, vec![Feature::HumanEditCount, Feature::HumanActiveMs])
+    let narrow = FeatureSchema::new(3, vec![Feature::HumanEditCount, Feature::HumanActiveMs])
         .expect("a two-feature schema");
     let narrow_release = ReleaseId::from_parts(
         engine_digest(),
@@ -304,7 +304,7 @@ fn a_model_asking_for_a_feature_the_release_does_not_have_is_refused() {
     assert_eq!(second.eligible_human_ppm, 900_000, "{}", describe(&second));
 
     let fallback_model = BaselineModel::strict();
-    assert_eq!(InferenceModel::feature_schema_version(&fallback_model), 2);
+    assert_eq!(InferenceModel::feature_schema_version(&fallback_model), 3);
     assert!(InferenceModel::required_features(&fallback_model).is_empty());
 }
 
@@ -312,7 +312,7 @@ fn a_model_asking_for_a_feature_the_release_does_not_have_is_refused() {
 #[test]
 fn a_segment_outside_the_release_schema_is_rejected_not_guessed() {
     let narrow =
-        FeatureSchema::new(2, vec![Feature::HumanEditCount]).expect("a one-feature schema");
+        FeatureSchema::new(3, vec![Feature::HumanEditCount]).expect("a one-feature schema");
     let h = Harness::new();
     let est = h.without_model(config()).with_schema(narrow);
 
@@ -719,7 +719,9 @@ fn an_unlinked_agent_run_earns_no_delegated_credit() {
     let mut loose_config = always_use_delegating();
     loose_config.delegation_requires_task_link = false;
     let loose = Estimator::new(&model, h.fallback(), Some(h.release()), loose_config);
-    let unlinked_loose = loose.estimate(&agent_only_segment(60_000));
+    let mut observed_but_unlinked = agent_linked_segment(60_000);
+    observed_but_unlinked.task_link = None;
+    let unlinked_loose = loose.estimate(&observed_but_unlinked);
     assert_eq!(
         unlinked_loose.eligible_delegated_ppm,
         800_000,
@@ -953,4 +955,58 @@ fn gates_decide_for_an_evidence_free_segment() {
     );
     assert!(estimate.has_reason(ReasonCode::KnownAbsent));
     assert_eq!(estimate.unknown_ppm, 0, "an absence is booked as absence");
+}
+
+/// A lock says the person left, not that their agent stopped. Strict still credits nothing (D01, D02).
+#[test]
+fn a_known_absence_keeps_delegated_work_and_drops_human_time() {
+    let h = Harness::new();
+    let mut masses = MassBreakdown::ZERO;
+    masses.set(StateClass::EligibleHuman, 0.1);
+    masses.set(StateClass::EligibleDelegated, 0.8);
+    masses.set(StateClass::Unknown, 0.1);
+    let model = Scripted::returning(*h.release(), masses);
+    let mut input = agent_linked_segment(60_000);
+    input.gates.known_absent = true;
+
+    let delegated = h
+        .estimator_with(&model, always_use_delegating())
+        .estimate(&input);
+    assert_eq!(delegated.eligible_human_ppm, 0, "{}", describe(&delegated));
+    assert_eq!(delegated.eligible_delegated_ppm, 800_000);
+    assert!(delegated.has_reason(ReasonCode::KnownAbsent));
+
+    let strict = h
+        .estimator_with(&model, always_use_strict())
+        .estimate(&input);
+    assert_eq!(strict.eligible_human_ppm + strict.eligible_delegated_ppm, 0);
+}
+
+/// Delegated credit needs observed execution, direction before it and an assessment after it (D04, D05).
+#[test]
+fn delegated_work_waits_for_evaluation_and_never_exceeds_execution() {
+    let h = Harness::new();
+    let mut masses = MassBreakdown::ZERO;
+    masses.set(StateClass::EligibleDelegated, 0.8);
+    masses.set(StateClass::Unknown, 0.2);
+    let model = Scripted::returning(*h.release(), masses);
+    let estimator = h.estimator_with(&model, always_use_delegating());
+
+    let unreviewed = agent_linked_segment(60_000).with_feature(Feature::TaskEvaluated, 0.0);
+    let pending = estimator.estimate(&unreviewed);
+    assert_eq!(pending.eligible_delegated_ppm, 0);
+    assert!(
+        pending.has_reason(ReasonCode::EvaluationPending),
+        "{}",
+        describe(&pending)
+    );
+
+    let undirected = agent_linked_segment(60_000).with_feature(Feature::TaskHumanActionCount, 0.0);
+    assert_eq!(estimator.estimate(&undirected).eligible_delegated_ppm, 0);
+
+    let quarter = agent_linked_segment(60_000).with_execution_ms(15_000);
+    assert_eq!(estimator.estimate(&quarter).eligible_delegated_ppm, 250_000);
+
+    let silent = agent_linked_segment(60_000).with_execution_ms(0);
+    assert_eq!(estimator.estimate(&silent).eligible_delegated_ppm, 0);
 }

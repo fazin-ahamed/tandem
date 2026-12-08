@@ -34,12 +34,12 @@ use sqlx::{Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use tandem_engine::weighted::{
-    Allocation, EstimateSegment, HardGate, LaneMass, LanePolicy, WeightedLedger, WeightedSpan,
-    WeightedTotals,
+    Allocation, EstimateSegment, GateKind, HardGate, LaneMass, LanePolicy, WeightedLedger,
+    WeightedSpan, WeightedTotals,
 };
 use tandem_engine::{DAY_MS, Reason, Span, allocate};
 use tandem_events::Event;
-use tandem_features::{Boundary, Graph, GraphOptions, ObsKind, SegmentOptions, Trace};
+use tandem_features::{Graph, GraphOptions, SegmentOptions, Trace};
 use tandem_inference::segment::{FeatureSchema, FeatureValue};
 use tandem_inference::{
     BaselineModel, EstimateStatus, Estimator, EstimatorConfig, Feature, InferenceModel, PolicyMode,
@@ -61,7 +61,7 @@ pub const METRIC_DEFINITION: &str = "experimental_learned_human_time_estimate";
 /// constant rather than recomputed so that a change to the baseline's decision table or feature schema lands as
 /// a different release id instead of shifting every shadow figure quietly.
 pub const BASELINE_RELEASE: &str =
-    "691c8164a07571453a9e60f0df76ba1532b5f2814ae58f24db6fc3e49b420297";
+    "db95906150d1874e9b7bb7444af36024dd15e0950ff8d7d329c223bac46c7e95";
 
 /// Why the fallback decided instead of a model, from a closed vocabulary. This becomes the `fallback_reason`
 /// column, and it is the only place a shadow reader learns that no model ran (M42).
@@ -407,10 +407,37 @@ pub fn compute(
     cutoff: i64,
     model: Option<&dyn InferenceModel>,
 ) -> anyhow::Result<ShadowPass> {
-    let trace = Trace::new(events);
+    pass(user, events, cutoff, model, None)
+}
+
+/// The same pass under the delegation-inclusive experiment: an agent's observed execution on a linked, directed
+/// and later-assessed task may count while the person is away. `rules` supplies what counted as execution and as
+/// the person being busy elsewhere. Never stored over, or served as, a published figure.
+pub fn compute_delegated(
+    user: Uuid,
+    events: &[Event],
+    cutoff: i64,
+    model: &dyn InferenceModel,
+    rules: &tandem_engine::Policy,
+) -> anyhow::Result<ShadowPass> {
+    pass(user, events, cutoff, Some(model), Some(rules))
+}
+
+fn pass(
+    user: Uuid,
+    events: &[Event],
+    cutoff: i64,
+    model: Option<&dyn InferenceModel>,
+    delegation: Option<&tandem_engine::Policy>,
+) -> anyhow::Result<ShadowPass> {
+    let mut trace = Trace::new(events);
+    // Nothing at or after the cutoff may shape a segment, an objective or a feature.
+    trace.observations.retain(|o| o.occurred_at_ms < cutoff);
+    let reconstructed = delegation.map(|rules| tandem_engine::compute(events, rules, cutoff));
+    let runs = reconstructed.as_ref().map_or(&[][..], |l| &l.runs);
     let segments = tandem_features::segment_finalized(&trace, &SegmentOptions::default());
     let graph = tandem_features::build_graph(&trace, &GraphOptions::default(), None);
-    let projection = Projection::new(events, &trace, &graph, cutoff);
+    let projection = Projection::new(events, &trace, &graph, cutoff, runs);
     let baseline = BaselineModel::strict();
     let (mut release, mut fallback_reason) =
         select_release(model, baseline.release(), baseline.schema());
@@ -418,10 +445,14 @@ pub fn compute(
 
     // The second round only happens when a model failed: one release decides a whole ledger.
     let (estimates, limited) = loop {
-        // The shadow policy credits human time only, like strict-v1. A delegation-inclusive shadow figure
-        // is a different policy id, approved separately (7.1).
+        // The stored shadow policy credits human time only, like strict-v1. Delegation is its own pass under its
+        // own policy id (7.1).
         let config = EstimatorConfig {
-            policy: PolicyMode::Strict,
+            policy: if delegation.is_some() {
+                PolicyMode::DelegationInclusive
+            } else {
+                PolicyMode::Strict
+            },
             ..EstimatorConfig::default()
         };
         let estimator = match model {
@@ -430,12 +461,14 @@ pub fn compute(
         };
         let mut estimates: Vec<EstimateSegment> = Vec::new();
         let (mut limited, mut failed) = (false, false);
-        for segment in &segments {
+        for (index, segment) in segments.iter().enumerate() {
+            let next = segments.get(index + 1).map_or(cutoff, |s| s.start_ms);
             // No one project means no owner, and 7.2 gives unowned time to nobody. A segment longer than the
             // crate's own limit is refused rather than shortened, because inventing a shorter stretch of
             // observed work is exactly the minting this pass must not do.
-            let Some(input) = projection.input(segment, cutoff) else {
-                limited = true;
+            let Some(input) = projection.input(segment, next, cutoff) else {
+                // A segment of no length claims nothing, so it limits nothing either.
+                limited |= segment.end_ms > segment.start_ms;
                 continue;
             };
             let estimate = estimator.estimate(&input);
@@ -470,7 +503,25 @@ pub fn compute(
     };
     let release_hex = release.fingerprint().to_string();
 
-    let gates = absence_gates(&trace, cutoff);
+    // A lock or sleep takes human mass; the allocator leaves delegated mass alone.
+    let mut gates: Vec<HardGate> = crate::projection::intervals(&trace, cutoff)
+        .away
+        .into_iter()
+        .filter_map(|(from, to)| HardGate::absence(from, to).ok())
+        .collect();
+    // While the person was demonstrably working on one project, no other may take the same time, whether or not
+    // that work was creditable.
+    if let Some(ledger) = &reconstructed {
+        gates.extend(ledger.spans.iter().filter_map(|s| {
+            HardGate::new(
+                s.span.start,
+                s.span.end,
+                GateKind::OccupiedElsewhere,
+                Some(s.project),
+            )
+            .ok()
+        }));
+    }
     // One release for the whole ledger, attached before allocation so 6.5's "two releases in one ledger" is
     // impossible by construction rather than by convention.
     let Allocation {
@@ -478,7 +529,11 @@ pub fn compute(
     } = allocate(
         user,
         cutoff,
-        LanePolicy::Strict,
+        if delegation.is_some() {
+            LanePolicy::DelegationInclusive
+        } else {
+            LanePolicy::Strict
+        },
         Some(release_hex.as_str()),
         &estimates,
         &gates,
@@ -531,47 +586,6 @@ fn reason_of(segment: &tandem_features::Segment, input: &SegmentInput) -> Reason
     } else {
         Reason::UnknownActor
     }
-}
-
-/// Lock, suspend and pause intervals as known absences, clipped at the cutoff (7.4 rule 1). A pause stops
-/// collection and a lock is not evidence a cloud agent stopped, which is why these gate human mass only.
-fn absence_gates(trace: &Trace, cutoff: i64) -> Vec<HardGate> {
-    let mut gates = Vec::new();
-    let mut open: Option<i64> = None;
-    for observation in &trace.observations {
-        if observation.occurred_at_ms >= cutoff {
-            break;
-        }
-        let began = observation.kind == ObsKind::Presence
-            && matches!(
-                observation.boundary,
-                Boundary::Lock | Boundary::Suspend | Boundary::Pause
-            );
-        let ended = matches!(
-            observation.boundary,
-            Boundary::Unlock | Boundary::Resume | Boundary::Unpause
-        );
-        if began {
-            if open.is_none() {
-                open = Some(observation.occurred_at_ms);
-            }
-        } else if ended {
-            if let Some(start) = open.take() {
-                if let Some(gate) =
-                    HardGate::absence(start, observation.occurred_at_ms.min(cutoff)).ok()
-                {
-                    gates.push(gate);
-                }
-            }
-        }
-    }
-    // A device still locked or asleep at the cutoff has no end to invent.
-    if let Some(start) = open.take() {
-        if let Some(gate) = HardGate::absence(start, cutoff).ok() {
-            gates.push(gate);
-        }
-    }
-    gates
 }
 
 /// The graph as bounded counts. Edges are ordered by their stored key and folded to one row per pair and basis,

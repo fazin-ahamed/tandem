@@ -4,16 +4,22 @@
 //! Every number here has one actor, one unit and one source, listed beside the feature in
 //! [`tandem_inference::segment::Feature`]. Two rules hold throughout. A person's count never includes what an
 //! agent or an unknown actor did. A question the records cannot answer is `Missing`, never zero, and silence is
-//! never read as absence: only a lock, suspend, pause or idle report says a person was away.
+//! never read as absence: only a lock, suspend or pause report says a person was away, a report speaks for its own
+//! device, and an idle keyboard is not an empty chair.
 
-use std::collections::{BTreeSet, HashMap};
-use tandem_events::feature::{FeatureRecord, Intent, SimilarityBucket};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use tandem_engine::{Run, Span, union};
+use tandem_events::feature::{FeatureRecord, Intent, MissingField, SimilarityBucket};
 use tandem_events::payload::Activity;
-use tandem_events::{Actor, Event, Payload};
+use tandem_events::{Actor, Event, Opaque, Payload};
 use tandem_features::{Boundary, Graph, ObsKind, Observation, Segment, Trace, human_initiated};
 use tandem_inference::segment::{FeatureValue, MAX_SEGMENT_MS, MissingReason, SourceCoverage};
 use tandem_inference::{Coverage, Feature, HardGates, SegmentInput, SourceKind};
 use uuid::Uuid;
+
+/// A person's assessment counts for work it follows by at most this long. Later review of an older result is a
+/// research question (the plan's linking horizon), not something to assume.
+const EVALUATION_HORIZON_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// What one pass knows beyond a single segment, indexed once so a long history is not rescanned per segment.
 pub struct Projection<'a> {
@@ -22,84 +28,164 @@ pub struct Projection<'a> {
     /// Event id to the objective that holds it.
     objective_of: HashMap<Uuid, usize>,
     objectives: Vec<Objective>,
-    /// Merged, sorted intervals in which a sensor said the person was away.
+    /// What the person did on each native task, from events that name it themselves.
+    tasks: HashMap<Opaque, Objective>,
+    /// Merged intervals in which a device said its user left and no other device said they were there.
     away: Vec<(i64, i64)>,
     /// Merged, sorted window focus per project. Empty when no source reports focus.
     focus: HashMap<Uuid, Vec<(i64, i64)>>,
     focus_reported: bool,
+    /// Merged intervals an agent was observed executing, per project. Empty unless the pass asked for them.
+    executing: HashMap<Uuid, Vec<(i64, i64)>>,
 }
 
 /// What the evidence graph says about one reconstructed objective.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Objective {
-    /// A harness or provider named a task for it. Soft links alone are not a task.
-    task: bool,
-    /// A person checked, previewed, decided on or commented on it.
-    evaluated: bool,
-    human_actions: u32,
+    /// The native task ids a harness or provider named. Soft links alone are not a task.
+    tasks: Vec<Opaque>,
+    /// When the person directed it, sorted.
+    directed: Vec<i64>,
+    /// When the person assessed something in it, sorted.
+    assessed: Vec<i64>,
 }
 
 impl<'a> Projection<'a> {
-    pub fn new(events: &'a [Event], trace: &'a Trace, graph: &Graph, cutoff: i64) -> Self {
+    pub fn new(
+        events: &'a [Event],
+        trace: &'a Trace,
+        graph: &Graph,
+        cutoff: i64,
+        runs: &[Run],
+    ) -> Self {
         let observations: HashMap<Uuid, &Observation> =
             trace.observations.iter().map(|o| (o.event_id, o)).collect();
+        // A record is admitted only with the observation that carried it, for the project it was sent under.
         let records: HashMap<Uuid, &FeatureRecord> = events
             .iter()
             .filter_map(|event| match &event.payload {
-                Payload::FeatureRecord(record) => Some((event.envelope.event_id, record)),
+                Payload::FeatureRecord(record)
+                    if observations.contains_key(&event.envelope.event_id)
+                        && event.envelope.project_id == Some(record.project_id) =>
+                {
+                    Some((event.envelope.event_id, record))
+                }
                 _ => None,
             })
             .collect();
+        // A person's act directs work. Some acts also look at its result.
+        let note = |summary: &mut Objective, o: &Observation| {
+            if o.actor != Actor::Human {
+                return;
+            }
+            if human_initiated(o.kind, o.actor) {
+                summary.directed.push(o.occurred_at_ms);
+            }
+            let assessed = matches!(
+                o.kind,
+                ObsKind::Check
+                    | ObsKind::Surface
+                    | ObsKind::Intervention
+                    | ObsKind::GitRef
+                    | ObsKind::HumanSpan
+            ) || records.get(&o.event_id).is_some_and(|r| {
+                r.features.references_feedback || !r.features.evaluation.is_empty()
+            });
+            if assessed {
+                summary.assessed.push(o.occurred_at_ms);
+            }
+        };
         let mut objective_of = HashMap::new();
-        let objectives = graph
+        let mut objectives: Vec<Objective> = graph
             .objectives
             .iter()
             .enumerate()
             .map(|(index, objective)| {
                 let mut summary = Objective {
-                    task: !objective.tasks.is_empty(),
+                    tasks: objective.tasks.clone(),
                     ..Objective::default()
                 };
                 for id in &objective.events {
                     objective_of.insert(*id, index);
-                    let Some(o) = observations.get(id) else {
-                        continue;
-                    };
-                    if o.occurred_at_ms > cutoff || o.actor != Actor::Human {
-                        continue;
+                    // An event that names its own task is indexed under it, so a soft link cannot lend one
+                    // task's review to another.
+                    if let Some(o) = observations.get(id).filter(|o| o.root_task_id.is_none()) {
+                        note(&mut summary, o);
                     }
-                    if human_initiated(o.kind, o.actor) {
-                        summary.human_actions += 1;
-                    }
-                    summary.evaluated |= matches!(
-                        o.kind,
-                        ObsKind::Check | ObsKind::Surface | ObsKind::Intervention
-                    ) || records.get(id).is_some_and(|r| {
-                        r.features.references_feedback || !r.features.evaluation.is_empty()
-                    });
                 }
                 summary
             })
             .collect();
-        let (away, focus, focus_reported) = intervals(trace, cutoff);
+        let mut tasks: HashMap<Opaque, Objective> = HashMap::new();
+        for o in &trace.observations {
+            if let Some(task) = &o.root_task_id {
+                note(tasks.entry(task.clone()).or_default(), o);
+            }
+        }
+        for summary in objectives.iter_mut().chain(tasks.values_mut()) {
+            summary.directed.sort_unstable();
+            summary.assessed.sort_unstable();
+        }
+        let presence = intervals(trace, cutoff);
+        let mut executing: HashMap<Uuid, Vec<(i64, i64)>> = HashMap::new();
+        for run in runs {
+            // A pause is the person saying not to collect, so nothing that device ran during it counts. Neither
+            // does time spent repeating an operation with nothing changed.
+            let excluded: Vec<Span> = run
+                .repeated
+                .iter()
+                .copied()
+                .chain(
+                    presence
+                        .paused
+                        .get(&run.device)
+                        .into_iter()
+                        .flatten()
+                        .map(|&(from, to)| Span::new(from, to)),
+                )
+                .collect();
+            let active: Vec<(i64, i64)> = run.active.iter().map(|s| (s.start, s.end)).collect();
+            let excluded: Vec<(i64, i64)> =
+                union(excluded).iter().map(|s| (s.start, s.end)).collect();
+            executing
+                .entry(run.project)
+                .or_default()
+                .extend(minus(&active, &excluded));
+        }
+        executing.values_mut().for_each(merge);
         Projection {
             observations,
             records,
             objective_of,
             objectives,
-            away,
-            focus,
-            focus_reported,
+            tasks,
+            away: presence.away,
+            focus: presence.focus,
+            focus_reported: presence.focus_reported,
+            executing,
         }
     }
 
     /// `None` is a reason the pass records, never a guess it makes: the segment must name exactly one project
-    /// and fit one estimate.
-    pub fn input(&self, segment: &Segment, cutoff: i64) -> Option<SegmentInput> {
+    /// and fit one estimate. `next` is where the following segment starts.
+    pub fn input(&self, segment: &Segment, next: i64, cutoff: i64) -> Option<SegmentInput> {
         let [project] = segment.projects.as_slice() else {
             return None;
         };
-        let (start, end) = (segment.start_ms, segment.end_ms.min(cutoff));
+        let (start, mut end) = (segment.start_ms, segment.end_ms.min(cutoff));
+        // Segments are cut around events, and a quiet agent sends few. When the pass reconstructed execution, a
+        // segment reaches on for as long as that execution continues, up to the next segment.
+        if let Some(list) = self.executing.get(project) {
+            if let Some(&(from, to)) = list.get(list.partition_point(|&(_, to)| to <= end)) {
+                if from <= end {
+                    end = to
+                        .min(next)
+                        .min(cutoff)
+                        .min(start.saturating_add(MAX_SEGMENT_MS))
+                        .max(end);
+                }
+            }
+        }
         if end <= start || end - start > MAX_SEGMENT_MS {
             return None;
         }
@@ -141,15 +227,20 @@ impl<'a> Projection<'a> {
             .iter()
             .filter_map(|c| source_kind(c.source.as_str()))
             .collect();
+        let executing = self
+            .executing
+            .get(project)
+            .map_or(0, |list| overlap(list, start, end));
+        // An agent observed executing is observation too.
         let coverage = Coverage::from_milliseconds(
-            i64::try_from(features.active_ms).unwrap_or(i64::MAX),
+            i64::try_from(features.active_ms.max(executing)).unwrap_or(i64::MAX),
             span,
             SourceCoverage::from_kinds(sources),
             u16::try_from(features.gaps.len()).unwrap_or(u16::MAX),
         );
         let gates = HardGates {
-            // Only a sensor's own report, and only when the person did nothing here. The lock and suspend
-            // intervals are also global gates on allocation.
+            // Only a sensor's own report, and only when the person did nothing here. It takes human time; what an
+            // agent did is judged on its own evidence.
             known_absent: away > 0 && acts.is_empty() && human_ms == 0,
             remote_activity_linked: false,
             // The allocator resolves two projects claiming one instant, and reports it when it cannot. Zeroing
@@ -222,7 +313,11 @@ impl<'a> Projection<'a> {
         set(
             &mut input,
             Feature::AgentRunActive,
-            if agent_ms > 0 { 1.0 } else { 0.0 },
+            if agent_ms > 0 || executing > 0 {
+                1.0
+            } else {
+                0.0
+            },
         );
         let operations: BTreeSet<&str> = members
             .iter()
@@ -257,39 +352,61 @@ impl<'a> Projection<'a> {
             );
         }
 
-        // The objective the graph put this segment in.
+        // The task this segment belongs to: the one its own events name, else the only one its objective has.
+        // Two candidates are left unresolved rather than settled by whichever would credit more.
         let linked: BTreeSet<usize> = segment
             .events
             .iter()
             .filter_map(|id| self.objective_of.get(id).copied())
-            .filter(|&i| self.objectives[i].task)
+            .filter(|&i| !self.objectives[i].tasks.is_empty())
             .collect();
-        set(
-            &mut input,
-            Feature::TaskLinked,
-            if linked.is_empty() { 0.0 } else { 1.0 },
-        );
-        if linked.is_empty() {
+        let named: BTreeSet<&Opaque> = members
+            .iter()
+            .filter_map(|o| o.root_task_id.as_ref())
+            .collect();
+        let possible: BTreeSet<&Opaque> = if named.is_empty() {
+            linked
+                .iter()
+                .flat_map(|&i| &self.objectives[i].tasks)
+                .collect()
+        } else {
+            named
+        };
+        input.task_link = match possible.len() {
+            1 => possible.into_iter().next().cloned(),
+            _ => None,
+        };
+        let has_link = f64::from(u8::from(input.task_link.is_some()));
+        set(&mut input, Feature::TaskLinked, has_link);
+        if input.task_link.is_none() {
             for feature in [Feature::TaskEvaluated, Feature::TaskHumanActionCount] {
                 missing(&mut input, feature, MissingReason::OutOfWindow);
             }
         } else {
-            let evaluated = linked.iter().any(|&i| self.objectives[i].evaluated);
+            // Direction is what the person had done by the end of this segment. Assessment is what they did
+            // after it: a check made before the work cannot be a check of it.
+            let own: Vec<&Objective> = linked
+                .iter()
+                .map(|&i| &self.objectives[i])
+                .chain(input.task_link.as_ref().and_then(|t| self.tasks.get(t)))
+                .collect();
+            let directed: usize = own
+                .iter()
+                .map(|o| o.directed.partition_point(|&at| at < end))
+                .sum();
+            let assessed = own.iter().any(|o| {
+                o.assessed
+                    .get(o.assessed.partition_point(|&at| at < end))
+                    .is_some_and(|&at| at <= end.saturating_add(EVALUATION_HORIZON_MS))
+            });
             set(
                 &mut input,
                 Feature::TaskEvaluated,
-                f64::from(u8::from(evaluated)),
+                f64::from(u8::from(assessed)),
             );
-            let actions: u32 = linked
-                .iter()
-                .map(|&i| self.objectives[i].human_actions)
-                .sum();
-            set(
-                &mut input,
-                Feature::TaskHumanActionCount,
-                f64::from(actions),
-            );
+            set(&mut input, Feature::TaskHumanActionCount, directed as f64);
         }
+        input = input.with_execution_ms(executing as i64);
 
         self.semantic(&mut input, segment);
 
@@ -355,13 +472,24 @@ impl<'a> Projection<'a> {
             .filter(|(_, actor)| *actor == Actor::Human)
             .map(|(record, _)| *record)
             .collect();
-        let flags: [(Feature, fn(&FeatureRecord) -> bool); 6] = [
-            (Feature::SemanticReferencesFeedback, |r| {
-                r.features.references_feedback
-            }),
-            (Feature::SemanticHypothesis, |r| r.features.has_hypothesis),
-            (Feature::SemanticReasoning, |r| r.features.has_reasoning),
-            (Feature::SemanticDesignIntent, |r| {
+        type Flag = (Feature, MissingField, fn(&FeatureRecord) -> bool);
+        let flags: [Flag; 6] = [
+            (
+                Feature::SemanticReferencesFeedback,
+                MissingField::Evaluation,
+                |r| r.features.references_feedback,
+            ),
+            (
+                Feature::SemanticHypothesis,
+                MissingField::Investigation,
+                |r| r.features.has_hypothesis,
+            ),
+            (
+                Feature::SemanticReasoning,
+                MissingField::Investigation,
+                |r| r.features.has_reasoning,
+            ),
+            (Feature::SemanticDesignIntent, MissingField::Intent, |r| {
                 r.features.intent.iter().any(|i| {
                     matches!(
                         i,
@@ -369,40 +497,50 @@ impl<'a> Projection<'a> {
                     )
                 })
             }),
-            (Feature::SemanticDebugIntent, |r| {
+            (Feature::SemanticDebugIntent, MissingField::Intent, |r| {
                 r.features
                     .intent
                     .iter()
                     .any(|i| matches!(i, Intent::Debug | Intent::Test | Intent::Revise))
             }),
-            (Feature::SemanticRepeatedRequest, |r| {
-                r.features.similarity_bucket == SimilarityBucket::Repeat
-            }),
+            (
+                Feature::SemanticRepeatedRequest,
+                MissingField::Similarity,
+                |r| r.features.similarity_bucket == SimilarityBucket::Repeat,
+            ),
         ];
-        for (feature, holds) in flags {
-            if said.is_empty() {
+        // One positive settles a flag. "No" needs every record to have been able to tell.
+        for (feature, field, holds) in flags {
+            let unknown = said.iter().any(|r| r.missing.contains(&field));
+            if said.iter().any(|r| holds(r)) {
+                set(input, feature, 1.0);
+            } else if said.is_empty() || unknown {
                 missing(input, feature, MissingReason::NotInstrumented);
             } else {
-                set(
-                    input,
-                    feature,
-                    f64::from(u8::from(said.iter().any(|r| holds(r)))),
-                );
+                set(input, feature, 0.0);
             }
         }
-        if said.is_empty() {
+        let counted: Vec<&&FeatureRecord> = said
+            .iter()
+            .filter(|r| !r.missing.contains(&MissingField::ConstraintCount))
+            .collect();
+        if counted.is_empty() {
             missing(
                 input,
                 Feature::SemanticConstraintCount,
                 MissingReason::NotInstrumented,
             );
         } else {
-            let count: u32 = said
+            let count: u32 = counted
                 .iter()
                 .map(|r| u32::from(r.features.constraint_count))
                 .sum();
             set(input, Feature::SemanticConstraintCount, f64::from(count));
         }
+        let records: Vec<_> = records
+            .into_iter()
+            .filter(|(r, _)| !r.missing.contains(&MissingField::StructuralChange))
+            .collect();
         if records.is_empty() {
             missing(
                 input,
@@ -419,14 +557,30 @@ impl<'a> Projection<'a> {
     }
 }
 
-type Intervals = (Vec<(i64, i64)>, HashMap<Uuid, Vec<(i64, i64)>>, bool);
+/// What presence and focus reports say about the whole trace. An interval still open at the cutoff ends there.
+pub struct Presence {
+    /// Lock, suspend or pause on some device while no other device reported its user there.
+    pub away: Vec<(i64, i64)>,
+    /// Collection was paused, per device.
+    paused: HashMap<Uuid, Vec<(i64, i64)>>,
+    focus: HashMap<Uuid, Vec<(i64, i64)>>,
+    focus_reported: bool,
+}
 
-/// Away and focus intervals for the whole trace. An interval still open at the cutoff ends there.
-fn intervals(trace: &Trace, cutoff: i64) -> Intervals {
-    let mut away = Vec::new();
+/// One device's open state: since when it has been away, paused, or reporting its user present.
+#[derive(Default)]
+struct Device {
+    left: Option<i64>,
+    here: Option<i64>,
+    paused: Option<i64>,
+    focused: Option<(Uuid, i64)>,
+}
+
+pub fn intervals(trace: &Trace, cutoff: i64) -> Presence {
+    let mut devices: BTreeMap<Uuid, Device> = BTreeMap::new();
+    let (mut away, mut here) = (Vec::new(), Vec::new());
+    let mut paused: HashMap<Uuid, Vec<(i64, i64)>> = HashMap::new();
     let mut focus: HashMap<Uuid, Vec<(i64, i64)>> = HashMap::new();
-    let mut left: Option<i64> = None;
-    let mut focused: Option<(Uuid, i64)> = None;
     let mut focus_reported = false;
     for o in trace
         .observations
@@ -434,42 +588,86 @@ fn intervals(trace: &Trace, cutoff: i64) -> Intervals {
         .take_while(|o| o.occurred_at_ms < cutoff)
     {
         let at = o.occurred_at_ms;
+        let device = devices.entry(o.device_id).or_default();
         match (o.kind, o.boundary) {
-            (
-                ObsKind::Presence,
-                Boundary::Lock | Boundary::Suspend | Boundary::Pause | Boundary::Idle,
-            ) => {
-                left.get_or_insert(at);
+            (ObsKind::Presence, Boundary::Lock | Boundary::Suspend | Boundary::Pause) => {
+                device.left.get_or_insert(at);
+                if let Some(from) = device.here.take() {
+                    here.push((from, at));
+                }
+                if o.boundary == Boundary::Pause {
+                    device.paused.get_or_insert(at);
+                }
             }
             (
                 ObsKind::Presence,
                 Boundary::Unlock | Boundary::Resume | Boundary::Unpause | Boundary::Active,
             ) => {
-                if let Some(from) = left.take() {
+                if let Some(from) = device.left.take() {
                     away.push((from, at));
+                }
+                device.here.get_or_insert(at);
+                if let Some(from) = device.paused.take() {
+                    paused.entry(o.device_id).or_default().push((from, at));
                 }
             }
             (ObsKind::Focus, boundary) => {
                 focus_reported = true;
-                if let Some((project, from)) = focused.take() {
+                if let Some((project, from)) = device.focused.take() {
                     focus.entry(project).or_default().push((from, at));
                 }
                 if boundary == Boundary::FocusGained {
-                    focused = o.project_id.map(|project| (project, at));
+                    device.focused = o.project_id.map(|project| (project, at));
                 }
             }
             _ => {}
         }
     }
-    if let Some(from) = left {
-        away.push((from, cutoff));
-    }
-    if let Some((project, from)) = focused {
-        focus.entry(project).or_default().push((from, cutoff));
+    for (id, device) in devices {
+        if let Some(from) = device.left {
+            away.push((from, cutoff));
+        }
+        if let Some(from) = device.here {
+            here.push((from, cutoff));
+        }
+        if let Some(from) = device.paused {
+            paused.entry(id).or_default().push((from, cutoff));
+        }
+        if let Some((project, from)) = device.focused {
+            focus.entry(project).or_default().push((from, cutoff));
+        }
     }
     merge(&mut away);
+    merge(&mut here);
+    paused.values_mut().for_each(merge);
     focus.values_mut().for_each(merge);
-    (away, focus, focus_reported)
+    Presence {
+        away: minus(&away, &here),
+        paused,
+        focus,
+        focus_reported,
+    }
+}
+
+/// What is left of one merged list after another is taken out of it.
+fn minus(list: &[(i64, i64)], take: &[(i64, i64)]) -> Vec<(i64, i64)> {
+    let mut out = Vec::new();
+    for &(start, end) in list {
+        let mut from = start;
+        for &(a, b) in &take[take.partition_point(|(_, b)| *b <= start)..] {
+            if a >= end {
+                break;
+            }
+            if a > from {
+                out.push((from, a));
+            }
+            from = from.max(b);
+        }
+        if from < end {
+            out.push((from, end));
+        }
+    }
+    out
 }
 
 /// Sorts and fuses, so no two pieces overlap.

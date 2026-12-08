@@ -335,7 +335,7 @@ fn bytes_the_manifest_named_load_and_keep_their_digest() {
     assert_eq!(artifact.as_bytes(), bytes.as_slice());
     assert_eq!(
         artifact.digest().to_hex(),
-        "51d3291f91286b941f4cd64e6ba7354a4e57514947797b9792810e7316f01572"
+        "b9abb9784610ff61608caa092b628862d2737c636e91779912bf129ad71072da"
     );
     let reference = m
         .artifact(ArtifactKind::TreeEnsemble)
@@ -458,7 +458,7 @@ fn a_verified_artifact_parses_into_the_declared_shape() {
         .expect("verified bytes");
     let raw: serde_json::Value = artifact.parse().expect("a json object");
     assert_eq!(raw["schema"].as_str(), Some(TREE_SCHEMA));
-    assert_eq!(raw["feature_schema_version"].as_u64(), Some(2));
+    assert_eq!(raw["feature_schema_version"].as_u64(), Some(3));
     assert_eq!(raw["trees"].as_array().map(|t| t.len()), Some(2));
     assert_eq!(raw["classes"].as_array().map(|c| c.len()), Some(2));
 
@@ -679,15 +679,15 @@ fn digests_are_hex_and_refuse_anything_else() {
 /// which is exactly what a release must not do silently.
 #[test]
 fn the_engine_digest_is_frozen() {
-    assert_eq!(IMPLEMENTATION_VERSION, "1.0.0");
+    assert_eq!(IMPLEMENTATION_VERSION, "1.1.0");
     assert_eq!(
         tandem_inference::estimate::QUANTIZER_VERSION,
         "ppm-half-to-even-v1"
     );
-    assert_eq!(tandem_inference::estimate::REASON_CODES_VERSION, 1);
+    assert_eq!(tandem_inference::estimate::REASON_CODES_VERSION, 2);
     assert_eq!(
         engine_digest().to_hex(),
-        "d3e541b2a69198841d30a099a99b4a4351252bed605649c54946c233cb9b2602"
+        "190cd7dd0a2d9820b25ddae58812644f6b80a24e34150f0ac3254c81186e4c5c"
     );
     assert_eq!(engine_digest(), engine_digest());
     assert_eq!(
@@ -711,11 +711,11 @@ fn the_engine_digest_is_frozen() {
 #[test]
 fn the_feature_schema_digest_is_frozen() {
     let schema = FeatureSchema::current();
-    assert_eq!(schema.version, 2);
+    assert_eq!(schema.version, 3);
     assert_eq!(schema.features().len(), 34);
     assert_eq!(
         schema.digest().to_hex(),
-        "f1510a4544ae95f16e75a19664a3f2ea11f6688006bd45f7ae2b54d0ba1b181b"
+        "a8d5d1e1623edd8e3ac7c29a3f7f12490091cbc9156f774e2ec1e59fd2a74f15"
     );
     // a narrower schema is a different digest, and so a different release
     let narrow = FeatureSchema::new(1, vec![FeatureSchema::current().features()[0]])

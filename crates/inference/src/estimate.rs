@@ -17,7 +17,7 @@ pub const PPM_UNIT: u32 = 1_000_000;
 /// The quantizer is part of a frozen release (6.5): changing it changes every ledger.
 pub const QUANTIZER_VERSION: &str = "ppm-half-to-even-v1";
 /// Bump when a reason code is added, renamed or re-meant. Codes travel in evidence records.
-pub const REASON_CODES_VERSION: u32 = 1;
+pub const REASON_CODES_VERSION: u32 = 2;
 
 /// The mutually exclusive state classes of the contract in 7.2. Exactly one of these describes a
 /// moment, and only the first two can ever be credited.
@@ -369,6 +369,10 @@ reasons!(
     UnobservedGap = (
         "UNOBSERVED_GAP",
         "Part of the segment was never observed, so it stays unknown."
+    ),
+    EvaluationPending = (
+        "EVALUATION_PENDING",
+        "Nobody has checked this agent work yet, so it is not credited for now."
     ),
     CoverageCap = (
         "COVERAGE_CAP",

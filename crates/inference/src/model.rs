@@ -79,6 +79,10 @@ pub struct EstimatorConfig {
     pub selective: SelectivePrediction,
     /// Delegation needs a task link, whatever the model says (7.5).
     pub delegation_requires_task_link: bool,
+    /// Delegation needs a person to have acted on that task before the work.
+    pub delegation_requires_direction: bool,
+    /// Delegation stays pending until a person assessed the task after the work.
+    pub delegation_requires_evaluation: bool,
 }
 
 impl Default for EstimatorConfig {
@@ -87,6 +91,8 @@ impl Default for EstimatorConfig {
             policy: PolicyMode::Strict,
             selective: SelectivePrediction::default(),
             delegation_requires_task_link: true,
+            delegation_requires_direction: true,
+            delegation_requires_evaluation: true,
         }
     }
 }
@@ -196,7 +202,12 @@ impl<'m> Estimator<'m> {
         if input.gates.other_project_active {
             return Some(ReasonCode::OtherProjectActive);
         }
-        if input.gates.known_absent && !input.gates.remote_activity_linked {
+        // An absent person ends the question for human time. It does not end it for an agent that was observed
+        // working on a linked task under a policy that counts delegation.
+        let delegable = self.config.policy == PolicyMode::DelegationInclusive
+            && input.execution_ppm > 0
+            && input.task_link.is_some();
+        if input.gates.known_absent && !input.gates.remote_activity_linked && !delegable {
             return Some(ReasonCode::KnownAbsent);
         }
         None
@@ -311,24 +322,46 @@ impl<'m> Estimator<'m> {
             masses.set(StateClass::Routine, masses.get(StateClass::Routine) + moved);
             reasons.push(ReasonCode::StrictPolicyHumanOnly);
         }
-        if self.config.delegation_requires_task_link
-            && input.task_link.is_none()
-            && masses.get(StateClass::EligibleDelegated) > 0.0
-        {
-            masses.set(
-                StateClass::Routine,
-                masses.get(StateClass::Routine) + masses.get(StateClass::EligibleDelegated),
-            );
-            masses.set(StateClass::EligibleDelegated, 0.0);
-            reasons.push(ReasonCode::NoAdmissibleEvidence);
+        let delegated = masses.get(StateClass::EligibleDelegated);
+        if delegated > 0.0 {
+            let observed_feature = |feature| input.features.value(feature).unwrap_or(0.0) >= 1.0;
+            let inadmissible = (self.config.delegation_requires_task_link
+                && input.task_link.is_none())
+                || input.execution_ppm == 0
+                || (self.config.delegation_requires_direction
+                    && !observed_feature(Feature::TaskHumanActionCount));
+            let pending = self.config.delegation_requires_evaluation
+                && !observed_feature(Feature::TaskEvaluated);
+            if inadmissible || pending {
+                let (class, reason) = if inadmissible {
+                    (StateClass::Routine, ReasonCode::NoAdmissibleEvidence)
+                } else {
+                    (StateClass::Unknown, ReasonCode::EvaluationPending)
+                };
+                masses.set(class, masses.get(class) + delegated);
+                masses.set(StateClass::EligibleDelegated, 0.0);
+                reasons.push(reason);
+            } else {
+                let executing = f64::from(input.execution_ppm) / f64::from(PPM_UNIT);
+                if delegated > executing + f64::EPSILON {
+                    masses.set(StateClass::EligibleDelegated, executing);
+                    masses.set(
+                        StateClass::Unknown,
+                        masses.get(StateClass::Unknown) + delegated - executing,
+                    );
+                    reasons.push(ReasonCode::CoverageCap);
+                }
+            }
         }
 
-        // Hard gates, again, so no path can skip them (7.4). A known absence with no linked remote
-        // activity settles as absence: neither lane may hold time, and agent runtime stays the server's
-        // separate analytics figure.
+        // Hard gates, again, so no path can skip them (7.4). A known absence with no linked remote activity
+        // takes every human claim. Delegated mass that survived the checks above is about the agent, not the
+        // person, so it stays.
         if input.gates.known_absent && !input.gates.remote_activity_linked {
+            let delegated = masses.get(StateClass::EligibleDelegated);
             masses = MassBreakdown::ZERO;
-            masses.set(StateClass::Absence, 1.0);
+            masses.set(StateClass::EligibleDelegated, delegated);
+            masses.set(StateClass::Absence, 1.0 - delegated);
             if !reasons.contains(&ReasonCode::KnownAbsent) {
                 reasons.insert(0, ReasonCode::KnownAbsent);
             }
@@ -357,6 +390,9 @@ impl<'m> Estimator<'m> {
             }
             reasons.push(ReasonCode::CoverageCap);
         }
+        let unobserved = unobserved.min(
+            1.0 - masses.get(StateClass::EligibleHuman) - masses.get(StateClass::EligibleDelegated),
+        );
         if masses.get(StateClass::Unknown) < unobserved {
             masses.set(StateClass::Unknown, unobserved);
             if unobserved > 0.0 {

@@ -89,6 +89,9 @@ pub struct Observation {
     pub duration_ms: Option<u64>,
     pub project_id: Option<Uuid>,
     pub project_basis: Option<ProjectBasis>,
+    /// Which computer reported it. Presence and pause are facts about one device.
+    #[serde(default)]
+    pub device_id: Uuid,
     pub actor: Actor,
     pub kind: ObsKind,
     pub boundary: Boundary,
@@ -122,6 +125,7 @@ impl Default for Observation {
             duration_ms: None,
             project_id: None,
             project_basis: None,
+            device_id: Uuid::nil(),
             actor: Actor::Unknown,
             kind: ObsKind::Other,
             boundary: Boundary::None,
@@ -157,6 +161,7 @@ impl Observation {
             duration_ms: env.duration_ms,
             project_id: env.project_id,
             project_basis: Some(env.project_basis),
+            device_id: env.device_id,
             actor: env.actor,
             source_id: env.source_id.clone(),
             source_group: source_group_of(&env.source_id),

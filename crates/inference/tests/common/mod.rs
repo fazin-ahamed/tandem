@@ -69,7 +69,10 @@ pub fn agent_only_segment(duration_ms: i64) -> SegmentInput {
 pub fn agent_linked_segment(duration_ms: i64) -> SegmentInput {
     agent_only_segment(duration_ms)
         .with_feature(Feature::TaskLinked, 1.0)
+        .with_feature(Feature::TaskHumanActionCount, 2.0)
+        .with_feature(Feature::TaskEvaluated, 1.0)
         .with_task_link("task-0001")
+        .with_execution_ms(duration_ms)
 }
 
 /// A segment where only one source reported, and it saw a tenth of the interval.

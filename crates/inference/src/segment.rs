@@ -13,7 +13,7 @@ use tandem_events::Opaque;
 use uuid::Uuid;
 
 /// Bump when the feature vocabulary changes. A model trained against another version is incompatible.
-pub const FEATURE_SCHEMA_VERSION: u32 = 2;
+pub const FEATURE_SCHEMA_VERSION: u32 = 3;
 /// The longest segment we will estimate. A day is the accounting unit; longer is a caller error.
 pub const MAX_SEGMENT_MS: i64 = 86_400_000;
 /// Bounds on a feature value. Anything larger is a broken extractor, not a measurement.
@@ -48,9 +48,11 @@ pub enum Feature {
     AgentRunRepeatedOpCount,
     /// Milliseconds of agent file changes that reported a duration.
     AgentFileChangeMs,
-    /// 1 when the evidence graph puts the segment in an objective a harness named a task for.
+    /// 1 when exactly one native task can be named for the segment: its own events', or its objective's.
     TaskLinked,
-    /// 1 when a person checked, previewed, decided on or commented on that objective. Agent checks do not count.
+    /// 1 when a person checked, previewed, edited, committed, decided on or commented on that objective after
+    /// this segment ended, within 24 hours and before the pass's cutoff. Agent checks do not count. A figure
+    /// read before the assessment exists is provisional.
     TaskEvaluated,
     /// Milliseconds the linked task has been awaiting evaluation.
     TaskPendingMs,
@@ -70,7 +72,7 @@ pub enum Feature {
     UnknownCheckCount,
     /// Milliseconds with the person acting while an agent ran.
     SharedActiveMs,
-    /// The person's acts across the linked objective. Count.
+    /// The person's acts in the linked objective before this segment ended. Count.
     TaskHumanActionCount,
     /// Constraints named in the person's prompts, from extraction records. Count.
     SemanticConstraintCount,
@@ -640,6 +642,9 @@ pub struct SegmentInput {
     pub gates: HardGates,
     /// A task or run link, as it arrived in an event envelope. None means no link, not a bad link.
     pub task_link: Option<Opaque>,
+    /// How much of the segment an agent was observed executing (waits, stalls and repeats excluded), in ppm.
+    /// Delegated credit can never exceed it, and a known absence does not erase it.
+    pub execution_ppm: u32,
 }
 
 impl SegmentInput {
@@ -652,6 +657,7 @@ impl SegmentInput {
             coverage: Coverage::none(),
             gates: HardGates::none(),
             task_link: None,
+            execution_ppm: 0,
         }
     }
 
@@ -716,6 +722,14 @@ impl SegmentInput {
 
     pub fn with_gates(mut self, gates: HardGates) -> Self {
         self.gates = gates;
+        self
+    }
+
+    pub fn with_execution_ms(mut self, executing_ms: i64) -> Self {
+        let span = self.duration_ms();
+        self.execution_ppm =
+            Coverage::from_milliseconds(executing_ms, span, SourceCoverage::default(), 0)
+                .observed_ppm;
         self
     }
 
@@ -816,8 +830,8 @@ mod tests {
         assert_eq!(
             wrong_schema.validate(&schema),
             Err(SegmentError::SchemaVersion {
-                expected: 2,
-                found: 3
+                expected: 3,
+                found: 4
             })
         );
     }

@@ -698,6 +698,7 @@ struct Stub {
     release: ReleaseId,
     schema: u32,
     fails: bool,
+    class: StateClass,
     seen: Mutex<Vec<SegmentInput>>,
 }
 
@@ -707,6 +708,7 @@ impl Stub {
             release,
             schema: tandem_inference::segment::FeatureSchema::current().version,
             fails: false,
+            class: StateClass::EligibleHuman,
             seen: Mutex::default(),
         }
     }
@@ -728,7 +730,7 @@ impl InferenceModel for Stub {
             return Err(InferenceError::Unavailable);
         }
         let mut masses = MassBreakdown::ZERO;
-        masses.set(StateClass::EligibleHuman, 1.0);
+        masses.set(self.class, 1.0);
         Ok(masses)
     }
 }
@@ -888,6 +890,130 @@ fn only_a_sensor_report_says_a_person_was_away() {
     )];
     locked.extend(events.run(BASE, BASE + 10_000, project, "run-a", "claude", None));
     assert!(inputs(&locked).is_empty());
+}
+
+/// A prompt, an hour of agent work behind a locked screen, then a test run by hand: what the two experiments say
+/// about it. `assessed` leaves the last step out, `locked_other` locks a second computer instead.
+fn delegated_day(assessed: bool) -> (Vec<Value>, Uuid) {
+    let project = Uuid::from_u128(2);
+    let mut events = fixture();
+    let tagged = |mut event: Value| {
+        event["root_task_id"] = json!("task-a");
+        event
+    };
+    let mut built = vec![tagged(events.event(
+        BASE,
+        "human.prompt.submit",
+        "human",
+        Some(project),
+        json!({"turn_id": "t1"}),
+    ))];
+    built.push(events.event(
+        BASE + M,
+        "presence.change",
+        "unknown",
+        None,
+        json!({"state": "lock"}),
+    ));
+    let run = events.run(
+        BASE + 2 * M,
+        BASE + 32 * M,
+        project,
+        "run-a",
+        "claude",
+        None,
+    );
+    built.extend(run.into_iter().map(tagged));
+    // The harness keeps saying it is alive, as a real one does.
+    for minute in 3..32 {
+        let mut alive = events.event(
+            BASE + minute * M,
+            "agent.run.liveness",
+            "agent",
+            Some(project),
+            json!({}),
+        );
+        alive["run_id"] = json!("run-a");
+        built.push(tagged(alive));
+    }
+    built.push(events.event(
+        BASE + 40 * M,
+        "presence.change",
+        "unknown",
+        None,
+        json!({"state": "unlock"}),
+    ));
+    if assessed {
+        built.push(tagged(events.event(
+            BASE + 41 * M,
+            "test.result",
+            "human",
+            Some(project),
+            json!({"outcome": "fail"}),
+        )));
+    }
+    (built, project)
+}
+
+/// D01, D02, D05: the delegation experiment counts directed, assessed agent work done behind a lock; the stored
+/// human experiment counts none of it; without the assessment it stays pending.
+#[test]
+fn delegated_work_behind_a_lock_counts_only_in_the_delegation_experiment() {
+    let user = Uuid::from_u128(1);
+    let cutoff = BASE + DAY;
+    let model = Stub {
+        class: StateClass::EligibleDelegated,
+        ..Stub::new(whole_release(7))
+    };
+    let window = Span::new(BASE + 2 * M, BASE + 32 * M);
+
+    let (built, project) = delegated_day(true);
+    let events = parse(&built);
+    let rules = Policy::strict();
+    let pass = shadow::compute_delegated(user, &events, cutoff, &model, &rules).unwrap();
+    let totals = pass.shadow.ledger.totals(Some(project), window);
+    assert!(totals.delegated_ms > 20 * M, "{totals:?}");
+    assert!(totals.delegated_ms <= 30 * M);
+    assert_eq!(totals.human_ms, 0);
+
+    let strict = shadow::compute(user, &events, cutoff, Some(&model)).unwrap();
+    assert_eq!(strict.shadow.ledger.totals(None, window).credit_ms, 0);
+
+    let (unreviewed, _) = delegated_day(false);
+    let pending =
+        shadow::compute_delegated(user, &parse(&unreviewed), cutoff, &model, &rules).unwrap();
+    assert_eq!(pending.shadow.ledger.totals(None, window).credit_ms, 0);
+}
+
+/// P04, P05: a lock speaks for its own computer. Another one reporting its user present means they had not left.
+#[test]
+fn a_lock_on_one_computer_does_not_make_the_person_absent_on_another() {
+    let project = Uuid::from_u128(2);
+    let mut laptop = fixture();
+    let mut desk = Events {
+        device: Uuid::from_u128(10),
+        sequence: 0,
+    };
+    let mut built = vec![
+        desk.event(
+            BASE - 2_000,
+            "presence.change",
+            "unknown",
+            None,
+            json!({"state": "unlock"}),
+        ),
+        laptop.event(
+            BASE - 1_000,
+            "presence.change",
+            "unknown",
+            None,
+            json!({"state": "lock"}),
+        ),
+    ];
+    built.extend(desk.run(BASE, BASE + 10_000, project, "run-a", "claude", None));
+    let seen = inputs(&built);
+    assert!(!seen.is_empty());
+    assert!(seen.iter().all(|i| !i.gates.known_absent));
 }
 
 /// Unanswerable questions are missing, not zero; extraction labels reach the model when a record exists.

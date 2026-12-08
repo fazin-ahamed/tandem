@@ -13,7 +13,7 @@ use std::fmt;
 use tandem_events::{Label, Slug};
 
 /// Bump when a change can alter an estimate. It is part of every engine digest.
-pub const IMPLEMENTATION_VERSION: &str = "1.0.0";
+pub const IMPLEMENTATION_VERSION: &str = "1.1.0";
 /// The largest manifest we read. One megabyte is generous for five digests and a dozen artifacts.
 pub const MAX_MANIFEST_BYTES: usize = 1 << 20;
 /// The largest artifact we read. A trained ensemble of a few thousand small trees fits well inside it.

@@ -21,7 +21,7 @@ A boosted-tree additive model over the closed feature vocabulary of `segment.rs`
 ```json
 {
   "schema": "tandem.tree-ensemble.v1",
-  "feature_schema_version": 2,
+  "feature_schema_version": 3,
   "features": ["human_edit_count", "human_active_ms", "agent_run_active", "focus_project_ms"],
   "classes": ["eligible_human", "routine"],
   "missing_default": [0.0, 0.0, 0.0, 0.0],
@@ -118,7 +118,7 @@ def export(booster, feature_names, class_names, missing_defaults, base_scores):
             trees.append({"kind": "binary", "nodes": nodes})
     return {
         "schema": "tandem.tree-ensemble.v1",
-        "feature_schema_version": 2,
+        "feature_schema_version": 3,
         "features": feature_names,                   # the closed vocabulary, no new names
         "classes": class_names,
         "missing_default": missing_defaults,
@@ -170,7 +170,7 @@ most 1 MiB of JSON with these fields:
   "model_digest": "<64 hex>",
   "calibration_digest": "<64 hex>",
   "policy_digest": "<64 hex>",
-  "feature_schema_version": 2,
+  "feature_schema_version": 3,
   "exporter": "python-exporter-1",
   "trained_on": "dataset-manifest-name",
   "created_at_ms": 1764000000000,
