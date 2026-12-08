@@ -11,7 +11,7 @@
 
   const path = $derived(page.url.pathname);
   const bare = $derived(path === '/login' || path.startsWith('/u/') || path.startsWith('/oauth/'));
-  // The way-in pages bring their own frame, so the account app's header stays out of their way.
+  // The way-in pages bring their own frame, so the account app's navigation stays out of their way.
   const framed = $derived(!['/login', '/pair', '/setup'].includes(path));
   const member = createQuery(() => ({ ...me(), enabled: !bare }));
   const client = useQueryClient();
@@ -24,31 +24,59 @@
     return () => stream.close();
   });
 
-  const tabs = $derived([
-    { href: '/', label: 'My week', active: (p: string) => p === '/' || p.startsWith('/projects') },
-    { href: '/leaderboard', label: 'Leaderboard', active: (p: string) => p === '/leaderboard' },
-    { href: '/settings', label: 'Settings', active: (p: string) => p === '/settings' },
-    { href: '/developers', label: 'Developers', active: (p: string) => p === '/developers' },
-    { href: '/docs', label: 'API', active: (p: string) => p === '/docs' },
-    // Named by the server at start-up, and never by a member. The page checks again when it reads.
-    ...(member.data?.operator ? [{ href: '/ops', label: 'Operations', active: (p: string) => p === '/ops' }] : []),
+  type Item = { href: string; label: string; active?: boolean };
+  const groups = $derived<{ title: string; items: Item[] }[]>([
+    {
+      title: 'Your time',
+      items: [
+        { href: '/', label: 'Overview', active: path === '/' },
+        { href: '/projects', label: 'Projects', active: path.startsWith('/projects') },
+        { href: '/activity', label: 'Activity', active: path === '/activity' },
+        { href: '/leaderboard', label: 'Leaderboard', active: path === '/leaderboard' },
+      ],
+    },
+    {
+      title: 'Connect',
+      items: [
+        { href: '/setup', label: 'Add a computer' },
+        { href: '/settings#editors', label: 'Integrations' },
+        { href: '/developers', label: 'Developer apps', active: path === '/developers' },
+        { href: '/docs', label: 'API', active: path === '/docs' },
+      ],
+    },
+    {
+      title: 'Account',
+      items: [
+        { href: '/settings', label: 'Settings', active: path === '/settings' },
+        // Named by the server at start-up, and never by a member. The page checks again when it reads.
+        ...(member.data?.operator ? [{ href: '/ops', label: 'Operations', active: path === '/ops' }] : []),
+      ],
+    },
   ]);
 </script>
 
 <a class="skip-link" href="#main">Skip to main content</a>
 {#if framed}
-  <div class="shell">
-    <header class="top">
+  <div class="app" class:app--bare={bare}>
+    <header class="rail">
       <Brand />
       {#if !bare}
-        <nav class="tabs" aria-label="Main">
-          {#each tabs as tab (tab.href)}
-            <a class="tab" href={tab.href} aria-current={tab.active(path) ? 'page' : undefined}>{tab.label}</a>
+        <nav aria-label="Main">
+          {#each groups as group (group.title)}
+            <div class="rail-group">
+              <p class="rail-title">{group.title}</p>
+              <ul>
+                {#each group.items as item (item.href)}
+                  <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}>{item.label}</a></li>
+                {/each}
+              </ul>
+            </div>
           {/each}
         </nav>
+        {#if member.data}<p class="rail-who">{member.data.display_name}</p>{/if}
       {/if}
     </header>
-    {@render children()}
+    <div class="app-main">{@render children()}</div>
   </div>
 {:else}
   {@render children()}

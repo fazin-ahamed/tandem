@@ -72,16 +72,18 @@
   }
   .ranking {
     display: grid;
-    gap: 0.35rem;
+    /* One value column for every row, so each track is as long as the next and bars compare honestly. */
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.35rem 0.6rem;
     margin: 0;
     padding: 0;
     list-style: none;
   }
   .row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     align-items: center;
-    gap: 0.6rem;
   }
   .track {
     position: relative;
@@ -114,6 +116,7 @@
     font-weight: 600;
   }
   .value {
+    text-align: end;
     color: var(--ink);
     font-size: 0.86rem;
     font-weight: 700;

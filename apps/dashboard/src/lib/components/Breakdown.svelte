@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     The breakdown of counted time and agent runtime. A secondary section under the week: it loads only when opened, and
-     it never adds agent time to counted time. -->
+     The breakdown of counted time and agent runtime. It loads only when opened, and it never adds agent time to
+     counted time. -->
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';

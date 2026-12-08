@@ -1,60 +1,28 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     My week: the recorder dashboard's layout, filled from your account. -->
+     Overview: the week's counted time, its trend, and where it went. -->
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
-  import Breakdown from '#lib/components/Breakdown.svelte';
+  import CountedBy from '#lib/components/CountedBy.svelte';
   import DayTimeline from '#lib/components/DayTimeline.svelte';
-  import ProblemLoops from '#lib/components/ProblemLoops.svelte';
-  import ProjectGrid from '#lib/components/ProjectGrid.svelte';
-  import RecentWeeks from '#lib/components/RecentWeeks.svelte';
   import TandemBike from '#lib/components/TandemBike.svelte';
+  import TopProjects from '#lib/components/TopProjects.svelte';
   import WeekChart from '#lib/components/WeekChart.svelte';
-  import { dayLong, duration, fullDay, greeting, monthDay, sourceName, when } from '#lib/format.ts';
-  import { summarise } from '#lib/overview.ts';
-  import { me, projects as projectsQuery } from '#lib/queries.ts';
+  import WeekHead from '#lib/components/WeekHead.svelte';
+  import { dayLong, duration, sourceName, when } from '#lib/format.ts';
   import Problem from '#lib/ui/Problem.svelte';
-  import Skeleton from '#lib/ui/Skeleton.svelte';
-  import Icon from '#lib/ui/icons/Icon.svelte';
-  import { edgeParam, weekEdges } from '#lib/week.ts';
+  import { weekData } from '#lib/week-data.svelte.ts';
+  import { chosen } from '#lib/week-state.svelte.ts';
+  import { edgeParam } from '#lib/week.ts';
 
-  let week = $state(0);
-  let selected = $state(-1);
-  const dates = $derived(weekEdges(week));
-  const edges = $derived(edgeParam(dates));
+  const data = weekData();
+  const { overview, projects } = data;
 
-  const projects = createQuery(projectsQuery);
-  const member = createQuery(me);
-  const overview = createQuery(() => ({
-    queryKey: ['overview', edges],
-    queryFn: () => unwrap(api.GET('/api/v1/overview', { params: { query: { edges } } })),
-    refetchInterval: 60_000,
-  }));
-
-  const problems = createQuery(() => ({
-    queryKey: ['overview', 'problems', edges],
-    queryFn: () => unwrap(api.GET('/api/v1/problem-loops', { params: { query: { edges } } })),
-    refetchInterval: 60_000,
-  }));
-  // The week's loops, or only those that ran on the chosen day.
-  const loops = $derived.by(() => {
-    const found = problems.data?.loops ?? [];
-    if (selected < 0) return found;
-    const [from, to] = [dates[selected].getTime(), dates[selected + 1].getTime()];
-    return found.filter((loop) => loop.end_ms >= from && loop.start_ms < to);
-  });
-
-  const view = $derived.by(() => {
-    // Read both before testing either: the query library only reports changes to fields it saw being read.
-    const week = overview.data;
-    const list = projects.data;
-    return week && list ? summarise(week.days, list) : null;
-  });
-  const loading = $derived(!view);
+  const loading = $derived(!data.view);
   const empty = { counted: 0, withAgent: 0, alone: 0, direct: 0, inferred: 0 };
   const shown = $derived.by(() => {
-    const days = view?.days ?? Array(7).fill(empty);
-    const picked = selected < 0 ? days : [days[selected]];
+    const days = data.view?.days ?? Array(7).fill(empty);
+    const picked = chosen.day < 0 ? days : [days[chosen.day]];
     return picked.reduce(
       (sum, d) => ({
         counted: sum.counted + d.counted,
@@ -66,174 +34,83 @@
       { ...empty },
     );
   });
-  const rows = $derived((view?.projects ?? []).filter((p) => p.counted.some(Boolean) || p.alone.some(Boolean)));
-  const split = $derived(
-    rows
-      .map((p) => ({ ...p, seconds: selected < 0 ? p.counted.reduce((a, b) => a + b, 0) : p.counted[selected] }))
-      .filter((p) => p.seconds > 0),
-  );
-  const splitTotal = $derived(split.reduce((a, p) => a + p.seconds, 0));
   const live = $derived(
-    overview.data?.last_activity_at
-      ? Date.now() - new Date(overview.data.last_activity_at).getTime() < 10 * 60_000
-      : false,
+    overview.data?.last_activity_at ? Date.now() - new Date(overview.data.last_activity_at).getTime() < 10 * 60_000 : false,
   );
   const never = $derived(Boolean(overview.data && !overview.data.last_activity_at));
 
-  // The day the timeline draws: the chosen one, else today, else the last busy day of an earlier week.
-  const timelineDay = $derived.by(() => {
-    if (selected >= 0) return selected;
-    if (week === 0) return (new Date().getDay() + 6) % 7;
-    const last = view?.days.findLastIndex((d) => d.counted || d.alone) ?? -1;
-    return last < 0 ? 6 : last;
+  // What was worked on last today, from the same read the timeline draws.
+  const today = $derived(chosen.week === 0 ? edgeParam([data.dates[data.timelineDay], data.dates[data.timelineDay + 1]]) : '');
+  const timeline = createQuery(() => ({
+    queryKey: ['overview', 'timeline', today],
+    queryFn: () => unwrap(api.GET('/api/v1/timeline', { params: { query: { edges: today } } })),
+    enabled: chosen.week === 0 && chosen.day < 0,
+  }));
+  const latest = $derived.by(() => {
+    const segments = chosen.week === 0 && chosen.day < 0 ? (timeline.data?.segments ?? []) : [];
+    const last = segments.reduce<(typeof segments)[number] | null>((a, b) => (!a || b.end_ms > a.end_ms ? b : a), null);
+    return last ? data.names.get(last.project_id) : undefined;
   });
-  const names = $derived(new Map((projects.data ?? []).map((p) => [p.id, p.name])));
-
-  function move(by: number) {
-    week = Math.max(0, week + by);
-    selected = -1;
-  }
+  const range = $derived(chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : chosen.week === 0 ? 'This week' : 'Week total');
 </script>
 
-<svelte:head><title>My week · Tandem</title></svelte:head>
+<svelte:head><title>Overview · Tandem</title></svelte:head>
 
-<main class="layout week" id="main" tabindex="-1">
-  <div class="col-main">
-    <div class="title-row">
+<main class="view" id="main" tabindex="-1">
+  <WeekHead title="Overview" dates={data.dates} nav={!never}>
+    <p class="status" data-state={live ? 'on' : 'off'} aria-live="polite">
+      {#if !overview.data}Loading{:else if live}Receiving activity{:else if never}No activity yet{:else}Last activity {when(overview.data.last_activity_at)}{/if}
+    </p>
+    {#if latest}<p>Latest project: <strong>{latest}</strong></p>{/if}
+    {#if overview.data?.sources.length}<p>{overview.data.sources.map((s) => sourceName(s.source_id)).join(', ')}</p>{/if}
+  </WeekHead>
+
+  <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
+
+  {#if never}
+    <section class="card welcome" aria-labelledby="welcome-title">
       <div>
-        <p class="today">{fullDay.format(new Date())}</p>
-        <h1>{week === 0 ? `${greeting()}${member.data ? `, ${member.data.display_name}` : ''}` : 'An earlier week'}</h1>
+        <h2 id="welcome-title">Nothing counted yet</h2>
+        <p>Add this computer and your hours show up here a few minutes after you start working. Your agent has already taken the back seat.</p>
+        <div class="actions">
+          <a class="pill pill--primary" href="/setup">Add this computer</a>
+          <a class="pill" href="/settings#editors">Just use a WakaTime plugin</a>
+        </div>
       </div>
-      {#if !never}
-        <div class="week-nav" role="group" aria-label="Week navigation">
-          <button type="button" class="pill arrow" onclick={() => move(1)} aria-label="Previous week">‹</button>
-          <span class="date" aria-live="polite">{monthDay.format(dates[0])} – {monthDay.format(dates[6])}</span>
-          <button type="button" class="pill arrow" onclick={() => move(-1)} disabled={week === 0} aria-label="Next week">›</button>
-        </div>
-      {/if}
-    </div>
-
-    <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
-
-    {#if never}
-      <section class="card welcome" aria-labelledby="welcome-title">
-        <div>
-          <h2 id="welcome-title">Nothing counted yet</h2>
-          <p>Add this computer and your hours show up here a few minutes after you start working. Your agent has already taken the back seat.</p>
-          <div class="actions">
-            <a class="pill pill--primary" href="/setup">Add this computer</a>
-            <a class="pill" href="/settings#editors">Just use a WakaTime plugin</a>
-          </div>
-        </div>
-        <TandemBike riders="agent" />
+      <TandemBike riders="agent" />
+    </section>
+  {:else}
+    <div class="card summary">
+      <section class="totals" aria-label="Totals">
+        <p class="totals-label">Counted time</p>
+        <p class="totals-big">{loading ? '–' : duration(shown.counted)}</p>
+        <p class="rule">{range}</p>
+        <dl class="figures">
+          <div><dt><i class="swatch swatch--tandem"></i>With your agent</dt><dd>{loading ? '–' : duration(shown.withAgent)}</dd></div>
+          <div><dt><i class="swatch swatch--solo"></i>Agent alone, not counted</dt><dd>{loading ? '–' : duration(shown.alone)}</dd></div>
+          <div><dt><i class="swatch"></i>From your input</dt><dd>{loading || !shown.counted ? '–' : `${Math.round((shown.direct / shown.counted) * 100)}%`}</dd></div>
+          <div><dt><i class="swatch swatch--inferred"></i>Estimated</dt><dd>{loading ? '–' : duration(shown.inferred)}</dd></div>
+        </dl>
       </section>
-    {:else}
-    <div class="stats">
-      <div class="card stat stat--lead">
-        <span class="stat-label">Counted time</span>
-        <strong class="stat-value">{loading ? '–' : duration(shown.counted)}</strong>
-        <span class="stat-note">{selected >= 0 ? dayLong.format(dates[selected]) : week === 0 ? 'This week' : 'Week total'}</span>
-      </div>
-      <div class="card stat stat--tandem">
-        <span class="stat-label">With your agent</span>
-        <strong class="stat-value">{loading ? '–' : duration(shown.withAgent)}</strong>
-        <span class="stat-note">{!loading && !shown.withAgent && !shown.alone ? 'No agent runs recorded yet' : 'Counted, part of your total'}</span>
-      </div>
-      <div class="card stat stat--solo">
-        <span class="stat-label">Agent alone</span>
-        <strong class="stat-value">{loading ? '–' : duration(shown.alone)}</strong>
-        <span class="stat-note">Not counted</span>
-      </div>
-      <div class="card stat">
-        <span class="stat-label">From your input</span>
-        {#if !loading && shown.counted}<span class="chip">{Math.round((shown.direct / shown.counted) * 100)}%</span>{/if}
-        <strong class="stat-value">{loading ? '–' : duration(shown.direct)}</strong>
-        <span class="stat-note">{!loading && shown.inferred ? `${duration(shown.inferred)} estimated` : 'Backed by direct activity'}</span>
-      </div>
+      <WeekChart days={data.view?.days ?? Array(7).fill(empty)} dates={data.dates} {loading} bind:selected={chosen.day} />
     </div>
-
-    <DayTimeline from={dates[timelineDay]} to={dates[timelineDay + 1]} {names} />
-
-    <WeekChart days={view?.days ?? Array(7).fill(empty)} {dates} {loading} bind:selected />
 
     {#if overview.data?.provisional}<p class="message" role="status">New activity is being counted.</p>{/if}
 
-    <section class="card projects" aria-labelledby="project-title">
-      <div class="card-head">
-        <h2 id="project-title">Projects</h2>
-        <div class="card-actions">
-          {#if selected >= 0}<button type="button" class="pill" onclick={() => (selected = -1)}>Show week</button>{/if}
+    <div class="pair">
+      <section class="card panel" aria-labelledby="top-projects">
+        <div class="card-head">
+          <h2 id="top-projects">Projects</h2>
+          <div class="card-actions">
+            {#if chosen.day >= 0}<button type="button" class="pill pill--small" onclick={() => (chosen.day = -1)}>Show week</button>{/if}
+            <a class="pill pill--small" href="/projects">All projects</a>
+          </div>
         </div>
-      </div>
-      {#if loading && !projects.error}
-        <div class="mt-3 grid gap-2">{#each [0, 1, 2] as i (i)}<Skeleton height="3.1rem" index={i} />{/each}</div>
-      {:else if rows.length}
-        <ProjectGrid {rows} {dates} {selected} />
-      {:else}
-        <p class="empty">No recorded time for this week.</p>
-      {/if}
-    </section>
-
-    {#if problems.data}
-      <ProblemLoops
-        {loops}
-        seconds={selected < 0 ? problems.data.your_seconds : null}
-        {names}
-      />
-    {:else if problems.error}
-      <Problem error={problems.error} retry={() => problems.refetch()} />
-    {/if}
-
-    <Breakdown {dates} {selected} />
-    <RecentWeeks />
-    {/if}
-  </div>
-
-  <aside class="col-side">
-    <section class="card recorder" aria-label="Activity">
-      <p class="status" data-state={live ? 'on' : 'off'} aria-live="polite">
-        {#if !overview.data}Loading{:else if live}Receiving activity{:else if never}No activity yet{:else}Last activity {when(overview.data.last_activity_at)}{/if}
-      </p>
-    </section>
-
-    {#if overview.data?.sources.length}
-      <section class="card tools" aria-labelledby="tools-title">
-        <h2 id="tools-title">{week === 0 ? 'Reporting this week' : 'Reported that week'}</h2>
-        <ul>
-          {#each overview.data.sources as source (source.source_id)}
-            <li><span>{sourceName(source.source_id)}</span><time datetime={source.last_at}>{when(source.last_at)}</time></li>
-          {/each}
-        </ul>
+        <TopProjects rows={data.rows} selected={chosen.day} />
       </section>
-    {/if}
+      <CountedBy from={data.dates[chosen.day < 0 ? 0 : chosen.day]} to={data.dates[chosen.day < 0 ? 7 : chosen.day + 1]} />
+    </div>
 
-    {#if split.length}
-      <section class="card split" aria-labelledby="split-title">
-        <h2 id="split-title">Where the time went</h2>
-        <div class="split-bar" aria-hidden="true">
-          {#each split as part (part.id)}<span class="tone-{part.tone}" style:flex-grow={part.seconds / splitTotal}></span>{/each}
-        </div>
-        <ul class="split-list">
-          {#each split as part (part.id)}
-            {@const share = (part.seconds / splitTotal) * 100}
-            <li class="tone-{part.tone}"><i></i><span>{part.name}</span><b>{share < 1 ? '<1%' : `${Math.round(share)}%`}</b></li>
-          {/each}
-        </ul>
-      </section>
-    {/if}
-
-    <nav class="card setup-list" aria-label="Setup">
-      <a class="setup-link tone-3" href="/setup" data-icon-hover><span class="icon"><Icon name="download" size={18} /></span><span><strong>Add this computer</strong><small>Install the Tandem recorder</small></span><Icon name="chevron-right" size={16} /></a>
-      <a class="setup-link tone-0" href="/settings#editors" data-icon-hover><span class="icon"><Icon name="code" size={18} /></span><span><strong>Connect your editors</strong><small>One key for any WakaTime plugin</small></span><Icon name="chevron-right" size={16} /></a>
-      <a class="setup-link tone-1" href="/settings#devices" data-icon-hover><span class="icon"><Icon name="key-round" size={18} /></span><span><strong>Devices and keys</strong><small>What can send activity</small></span><Icon name="chevron-right" size={16} /></a>
-      <a class="setup-link tone-2" href="/settings#apps" data-icon-hover><span class="icon"><Icon name="shield-check" size={18} /></span><span><strong>Apps with access</strong><small>See and revoke what reads your hours</small></span><Icon name="chevron-right" size={16} /></a>
-    </nav>
-
-    <details class="card privacy">
-      <summary>Privacy &amp; tracking</summary>
-      <p>Tandem stores activity as times, types and project names. File contents, paths, prompts and keystrokes are never sent.</p>
-      <p>Counted time comes from your own activity and short, bounded estimates. Your agent working alone is shown but not counted.</p>
-      <p>Detailed events are deleted after about a month. Your totals stay.</p>
-    </details>
-  </aside>
+    <DayTimeline from={data.dates[data.timelineDay]} to={data.dates[data.timelineDay + 1]} names={data.names} />
+  {/if}
 </main>
