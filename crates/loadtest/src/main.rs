@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Three commands. `plan` is arithmetic on the load model and starts nothing. `run` provisions members through the
+//! Four commands. `concurrent` seeds many builders and measures them uploading at once. `plan` is arithmetic on the load model and starts nothing. `run` provisions members through the
 //! real routes, sends the model's load at a stated scale, and writes what it measured. `cost` prices a run
 //! against a price list the operator supplied, and refuses a total it cannot cite.
 
+mod concurrent;
 mod cost;
 mod load;
 mod measure;
@@ -31,6 +32,8 @@ enum Command {
     Plan(PlanArgs),
     /// Start the real server binary on a throwaway database, drive it, and write the run's files.
     Run(RunArgs),
+    /// Many builders at once: seed them into a throwaway database and upload at the recorder's cadence.
+    Concurrent(concurrent::ConcurrentArgs),
     /// Price one month from a run's usage file and a price list.
     Cost(CostArgs),
 }
@@ -137,6 +140,12 @@ fn main() -> Result<()> {
         // These two start nothing, so a plan and a price check work on a machine with no PostgreSQL.
         Command::Plan(args) => plan(args),
         Command::Cost(args) => cost(args),
+        Command::Concurrent(args) => tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .context("cannot build the driver's runtime")?
+            .block_on(concurrent::run(args)),
         Command::Run(args) => {
             let workers = args.workers.clamp(1, 32);
             tokio::runtime::Builder::new_multi_thread()

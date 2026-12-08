@@ -167,9 +167,16 @@ impl FromRequestParts<AppState> for Caller {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
         if let Some(token) = bearer(&parts.headers) {
             if token.starts_with(Prefix::Device.text()) {
+                // `last_seen_at` is written at most once a minute: a write on every upload costs a commit.
                 let row = sqlx::query(
-                    "UPDATE devices SET last_seen_at = now() WHERE token_digest = $1 AND revoked_at IS NULL
-                     RETURNING id, user_id",
+                    "WITH device AS (
+                         SELECT id, user_id, last_seen_at FROM devices WHERE token_digest = $1 AND revoked_at IS NULL
+                     ), seen AS (
+                         UPDATE devices SET last_seen_at = now() WHERE id IN (
+                             SELECT id FROM device
+                             WHERE last_seen_at IS NULL OR last_seen_at < now() - interval '1 minute')
+                     )
+                     SELECT id, user_id FROM device",
                 )
                 .bind(digest(token))
                 .fetch_optional(&state.db)
