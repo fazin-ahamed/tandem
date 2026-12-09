@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-This tracks what's built from the [PRD/TRD v3](../Tandem_PRD_TRD.md), the [integrity addendum](../Tandem_Autonomous_Integrity_Addendum.md) and the final technology stack (Rust core, Axum server, SvelteKit dashboard that keeps the current look, PostgreSQL, SQLite). The decisions made on 30 November 2026:
+This tracks what's built against the v3 requirements, the integrity addendum and the final technology stack (Rust core, Axum server, SvelteKit dashboard that keeps the current look, PostgreSQL, SQLite). The decisions made on 30 November 2026:
 
 - Remove Tandem's own submissions, reviewers and credit approval. Programs read hours through an API.
 - Proposed canonical policy: evaluated delegated execution with diminishing credit (`delegated-v2`, PRD 3.1 section 9.7). It runs in shadow until ZRL approves it, and `strict-v1` is published until then.
@@ -371,7 +371,7 @@ Not verified:
 
 ## Adaptive measurement groundwork (v4 spec, built in shadow)
 
-The [v4 specification](../Tandem_Adaptive_PRD_TRD.md) asks for a learned, calibrated measurement of productive work. What exists now is the machinery around such a model. No trained model exists, no real label exists, and the official figure is still `strict-v1`.
+The v4 specification asks for a learned, calibrated measurement of productive work. What exists now is the machinery around such a model. No trained model exists, no real label exists, and the official figure is still `strict-v1`.
 
 | Piece | Where | State |
 |---|---|---|

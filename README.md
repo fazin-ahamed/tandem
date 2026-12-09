@@ -96,7 +96,6 @@ Tandem records when and where you worked, never what you typed. No prompt, comma
 - [Development](docs/development.md)
 - [Hosting](deploy/README.md)
 - [Launch plan](docs/launch-plan.md)
-- [Product and technical requirements](Tandem_PRD_TRD.md) and the [integrity addendum](Tandem_Autonomous_Integrity_Addendum.md)
 - [Productive struggle](docs/productive-struggle.md)
 
 ## Contributing
