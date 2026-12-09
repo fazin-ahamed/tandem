@@ -946,6 +946,33 @@ what they did before, and the first look after an absence forces a full replay.
   that filled the connection pool and 9,981 uploads got 503; the second run accepted all of them. Those latency
   figures say little about the server either way, and the upload target stays unproven.
 
+### After weighted credit and the model gate (9 December)
+
+Weighted spans were stored and read in proportion that day, so the harness was run again to see whether counting
+slowed. Same machine and harness, 1,000 builders with 540 events of history, the default 2 workers, 120 seconds, two
+runs (other programs were running):
+
+| Run | Counts/s | Delay p95 | Backlog peak / at end | Server cores / peak MB |
+|---|---:|---:|---|---|
+| First | 88 | 9.0 s | 812 / 246 | 0.37 / 73 |
+| Second | 98 | 2.4 s | 283 / 46 | not recorded |
+
+Counting throughput is at the earlier 98 a second in one run and 10% under it in the other, and the delay stays inside the
+30 second target in both. The earlier table showed 0.7 s, and these runs spread from 2.4 s to 9 s, which is
+the size of the spread this machine already showed between identical runs. So there is no evidence of a slowdown, and
+no evidence of an improvement either. 10,000 builders were not re-run, and the conclusion above stands: not supported.
+
+The size and speed targets for a model, measured on the tree `research/cycle.py` trained (106 trees, 23 features):
+
+| Target | Measured |
+|---|---|
+| Model artifact under 256 KiB | 55 KiB for the tree, 145 KiB for the whole signed bundle (which includes 73 KiB of test vectors) |
+| One update under 20 us | 0.54 us (`crates/inference/tests/speed.rs`, run with `TANDEM_TREE`, release build, 200,000 repeats on one core) |
+| Per-member model state under 4 KiB, hot state under 32 KiB | Not measured. The tree holds no per-member state. What a member's checkpoint takes is a separate question this page has not answered |
+
+A microbenchmark of one tree says the model is not the bottleneck. It says nothing about 10,000 builders, which depend
+on counts a second, the shared disk and the connection pool, as above.
+
 ## Cost
 
 The cost model (`crates/loadtest/src/cost.rs`) is arithmetic on two inputs: what a run measured, and a price list
