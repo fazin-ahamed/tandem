@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use std::collections::BTreeMap;
 use tandem_engine::span::{measure, subtract};
-use tandem_engine::{Span, union};
+use tandem_engine::{Span, share_ms, union};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -90,7 +90,7 @@ pub struct Overview {
 
 fn rows_for(
     ledger: &Current,
-    credit: &BTreeMap<Uuid, Vec<(Span, String)>>,
+    credit: &BTreeMap<Uuid, Vec<(Span, u32, String)>>,
     days: &[Span],
 ) -> Vec<ProjectDay> {
     let wall = agent_wall(ledger);
@@ -100,11 +100,12 @@ fn rows_for(
     let mut out = Vec::new();
     for (day, window) in days.iter().enumerate() {
         for project in &projects {
-            let counted: Vec<(Span, &str)> = credit
+            // The part of each credited span inside the day, with the span and weight it takes its share from.
+            let counted: Vec<(Span, Span, u32, &str)> = credit
                 .get(project)
                 .unwrap_or(&empty)
                 .iter()
-                .filter_map(|(s, k)| Some((s.clip(*window)?, k.as_str())))
+                .filter_map(|(s, w, k)| Some((s.clip(*window)?, *s, *w, k.as_str())))
                 .collect();
             let agent: Vec<Span> = union(
                 wall.get(project)
@@ -118,17 +119,25 @@ fn rows_for(
             let sum = |kind: &str| -> i64 {
                 counted
                     .iter()
-                    .filter(|(_, k)| *k == kind)
-                    .map(|(s, _)| s.len())
+                    .filter(|(_, _, _, k)| *k == kind)
+                    .map(|(part, whole, weight, _)| share_ms(*whole, *weight, *part))
                     .sum()
             };
-            let covered = union(counted.iter().map(|(s, _)| *s));
+            let covered = union(counted.iter().map(|(part, ..)| *part));
             let alone: i64 = agent.iter().map(|a| measure(&subtract(*a, &covered))).sum();
             let with_agent: i64 = counted
                 .iter()
-                .map(|(s, _)| s.len() - measure(&subtract(*s, &agent)))
+                .flat_map(|(part, whole, weight, _)| {
+                    agent
+                        .iter()
+                        .filter_map(|a| part.clip(*a))
+                        .map(|shared| share_ms(*whole, *weight, shared))
+                })
                 .sum();
-            let total: i64 = counted.iter().map(|(s, _)| s.len()).sum();
+            let total: i64 = counted
+                .iter()
+                .map(|(part, whole, weight, _)| share_ms(*whole, *weight, *part))
+                .sum();
             out.push(ProjectDay {
                 day,
                 project_id: *project,
@@ -160,6 +169,9 @@ pub struct Segment {
     pub kind: SegmentKind,
     pub start_ms: i64,
     pub end_ms: i64,
+    /// Milliseconds of the segment that count: all of it unless only part of an interval does. For agent-alone
+    /// segments it is the runtime, none of which counts.
+    pub counted_ms: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -190,7 +202,7 @@ fn split(counted: &[Span], agent: &[Span]) -> [(SegmentKind, Vec<Span>); 3] {
 
 fn segments_for(
     ledger: &Current,
-    credit: &BTreeMap<Uuid, Vec<(Span, String)>>,
+    credit: &BTreeMap<Uuid, Vec<(Span, u32, String)>>,
     window: Span,
 ) -> Vec<Segment> {
     let wall = agent_wall(ledger);
@@ -202,8 +214,9 @@ fn segments_for(
             .get(&project)
             .into_iter()
             .flatten()
-            .filter_map(|(s, _)| s.clip(window))
+            .filter_map(|(s, ..)| s.clip(window))
             .collect();
+        let spans_of = credit.get(&project).map_or(&[][..], Vec::as_slice);
         let agent = union(
             wall.get(&project)
                 .into_iter()
@@ -211,11 +224,20 @@ fn segments_for(
                 .filter_map(|s| s.clip(window)),
         );
         for (kind, spans) in split(&counted, &agent) {
-            out.extend(spans.into_iter().map(|s| Segment {
-                project_id: project,
-                kind,
-                start_ms: s.start,
-                end_ms: s.end,
+            out.extend(spans.into_iter().map(|s| {
+                Segment {
+                    project_id: project,
+                    kind,
+                    start_ms: s.start,
+                    end_ms: s.end,
+                    counted_ms: match kind {
+                        SegmentKind::AgentAlone => s.len(),
+                        _ => spans_of
+                            .iter()
+                            .map(|(span, weight, _)| share_ms(*span, *weight, s))
+                            .sum(),
+                    },
+                }
             }));
         }
     }
@@ -232,9 +254,9 @@ async fn credit_in(
     user: Uuid,
     ledger: &Current,
     window: Span,
-) -> Result<BTreeMap<Uuid, Vec<(Span, String)>>> {
+) -> Result<BTreeMap<Uuid, Vec<(Span, u32, String)>>> {
     let rows = sqlx::query(
-        "SELECT project_id, lower(span) AS a, upper(span) AS b, kind FROM credit_spans
+        "SELECT project_id, lower(span) AS a, upper(span) AS b, weight_ppm, kind FROM credit_spans
          WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND span && int8range($4, $5)",
     )
     .bind(user)
@@ -244,12 +266,13 @@ async fn credit_in(
     .bind(window.end)
     .fetch_all(&state.db)
     .await?;
-    let mut credit: BTreeMap<Uuid, Vec<(Span, String)>> = BTreeMap::new();
+    let mut credit: BTreeMap<Uuid, Vec<(Span, u32, String)>> = BTreeMap::new();
     for row in &rows {
-        credit
-            .entry(row.get("project_id"))
-            .or_default()
-            .push((Span::new(row.get("a"), row.get("b")), row.get("kind")));
+        credit.entry(row.get("project_id")).or_default().push((
+            Span::new(row.get("a"), row.get("b")),
+            row.get::<i32, _>("weight_ppm") as u32,
+            row.get("kind"),
+        ));
     }
     Ok(credit)
 }

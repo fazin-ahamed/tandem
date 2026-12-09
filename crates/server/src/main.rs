@@ -78,10 +78,15 @@ struct Cli {
     /// person; without it any other model serves everyone.
     #[arg(long, env = "TANDEM_MODEL_MEMBERS", value_delimiter = ',')]
     model_members: Vec<uuid::Uuid>,
-    /// Publish the model's estimate as the official figure (policy model-v1). The strict figure is still kept, and
-    /// turning this off returns to it. Give it to the server, the worker and retention alike.
+    /// Publish the model's estimate as the official figure (policy model-v1). Needs a model the release registry
+    /// approved. The strict figure is still kept, and turning this off returns to it. Give it to the server, the
+    /// worker and retention alike.
     #[arg(long, env = "TANDEM_OFFICIAL_MODEL", action = clap::ArgAction::Set, default_value_t = false)]
     official_model: bool,
+    /// With --official-model, let a model trained on made-up data or one person's labels set the figure too. For
+    /// trying the mechanism on this computer: ignored unless the origin is http://127.0.0.1.
+    #[arg(long, env = "TANDEM_OFFICIAL_MODEL_UNAPPROVED", action = clap::ArgAction::Set, default_value_t = false)]
+    official_model_unapproved: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -174,6 +179,8 @@ enum Command {
     },
     /// Print the OpenAPI document. Needs no database.
     Openapi,
+    /// Print how the made-up research examples have been answered, as counts. Small groups are left out.
+    ResearchTallies,
     /// Create or update the database tables.
     Migrate,
     /// Print a one-time sign-in code that creates a new member.
@@ -230,10 +237,6 @@ async fn main() -> anyhow::Result<()> {
         .connect(&url)
         .await
         .context("could not connect to the database")?;
-    let published = match cli.official_model {
-        true => Policy::model(),
-        false => Policy::strict(),
-    };
     let models = cli
         .model_dir
         .clone()
@@ -252,11 +255,35 @@ async fn main() -> anyhow::Result<()> {
         true => report_model(&models, &db, None).await,
         false => None,
     };
+    let origin = match &cli.command {
+        Command::Serve { origin, .. }
+        | Command::Worker { origin, .. }
+        | Command::Retention { origin } => Some(origin.as_str()),
+        _ => None,
+    };
+    let unapproved = cli.official_model_unapproved
+        && origin.is_some_and(|origin| origin.starts_with("http://127.0.0.1"));
+    // A model that did not load keeps the policy, so a passing failure does not change what is measured. One that
+    // did load and may not publish does change it, back to the rules.
+    let refused = models
+        .current()
+        .is_some_and(|bundle| !bundle.representative() && !unapproved);
+    if cli.official_model && refused {
+        tracing::warn!("this model is not approved to set official figures; the rules count them");
+    }
+    let published = match cli.official_model && !refused {
+        true => Policy::model(),
+        false => Policy::strict(),
+    };
     match cli.command {
         Command::Openapi | Command::ExportFeatures { .. } | Command::Replay { .. } => {
             unreachable!("handled before connecting")
         }
         Command::Migrate => MIGRATOR.run(&db).await.context("migration failed")?,
+        Command::ResearchTallies => println!(
+            "{}",
+            serde_json::to_string_pretty(&tandem_server::research::tallies(&db).await?)?
+        ),
         Command::Invite { handle, existing } => {
             let taken = accounts::exists(&db, &handle).await?;
             anyhow::ensure!(
@@ -269,6 +296,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Retention { origin } => {
             let mut config = Config::new(&origin, published.clone())?;
+            config.unapproved_official = unapproved;
             config.keep_graph_edges = cli.keep_graph_edges;
             let mut state = AppState::new(db, config);
             state.models = models;
@@ -283,6 +311,7 @@ async fn main() -> anyhow::Result<()> {
             for_seconds,
         } => {
             let mut config = Config::new(&origin, published.clone())?;
+            config.unapproved_official = unapproved;
             config.keep_graph_edges = cli.keep_graph_edges;
             config.full_replay_every = Duration::from_secs(cli.full_replay_seconds);
             config.recount_after = Duration::from_secs(cli.recount_seconds);
@@ -322,6 +351,7 @@ async fn main() -> anyhow::Result<()> {
         } => {
             MIGRATOR.run(&db).await.context("migration failed")?;
             let mut config = Config::new(&origin, published.clone())?;
+            config.unapproved_official = unapproved;
             config.keep_graph_edges = cli.keep_graph_edges;
             config.full_replay_every = Duration::from_secs(cli.full_replay_seconds);
             config.recount_after = Duration::from_secs(cli.recount_seconds);

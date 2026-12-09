@@ -213,6 +213,18 @@ Tests: `crates/server/tests/hackclub.rs` runs 26 cases against a mock provider o
 
 The totals come from each member's own computer and can't be fully verified. The page says so, and nothing on it decides a reward.
 
+## Research help with made-up examples
+
+Optional, off for everyone until they agree, and unable to change anyone's counted time.
+
+- **Routes:** `GET /api/v1/research/scenarios` and `GET /api/v1/research/contribution-schema` (public, the same for everyone), `GET`/`PUT /api/v1/me/research-preferences` (session only) and `POST /api/v1/research/contributions` (session only, and only for a member who agreed to the current consent version).
+- **Payload:** `scenario_id`, `scenario_version`, `response` (`human`, `delegated`, `both`, `insufficient`, `neither`, `not_sure`) and `schema_version`. Unknown fields are refused. There is no free text. A skipped example sends nothing.
+- **Storage:** `research_preferences` (consent version, participating, dismissed, which examples were answered) is tied to the account and cascades on deletion. `research_contributions` has no account, device or clock time, only the day it arrived, and is deleted after 365 days. Marking an example answered and storing the answer are separate statements, so one account cannot answer an example twice and no row holds both.
+- **Invitation:** `invite` is true only for a member who has counted time and has never answered either way. The dashboard shows it as one dismissible card on Overview and never during setup, and Settings, Privacy & data, always has the same choice.
+- **Reading it:** `tandem-server research-tallies` prints counts per example and answer, leaving out any example with fewer than 10 answers.
+- **Not built:** statistics worked out from a member's real activity. There is no route for them and the doc says so ([privacy](../PRIVACY.md#research-help-optional-off-by-default)).
+- **Tests:** `crates/server/tests/research.rs` (nothing before agreement, only four fields, no account beside an answer and no recount, a refusal that sticks, small groups hidden) and `apps/dashboard/tests/browser/research.pw.ts` (what is sent, keyboard use, no activity read).
+
 ## Browser pairing and tools that connect themselves
 
 - **Server:** `POST /api/v1/devices/browser-codes` (a session, same origin, in the sensitive rate-limit class with registration) makes a one-time code valid for 2 minutes, bound to a 43-character S256 challenge. `POST /api/v1/devices/register` accepts `code_verifier`. A browser code needs the matching verifier, and a wrong or missing one uses the code up. A typed code takes no verifier, and one sent with it is refused without using the code. Migration `0004_pairing.sql` adds the nullable `challenge` column. Device and app tokens can't make codes.
@@ -427,9 +439,10 @@ Built:
 - **Concurrency benchmark** ([results](capacity.md)): 1,000 active builders keep up with the default 2 workers once credit is stored by the hour and unread experiments are skipped; 10,000 do not; 50,000 collapsed on one machine.
 - **A bound on the experiments**: no model may give the person time farther than ten minutes from something they did. Replaying the owner's agent logs showed a model otherwise claiming far more than the logs hold near any input.
 - **Measurement fixes after an engineering audit**: observation is kept apart from permission to infer; credit is cut at the exact bounds; delegated time rests on the linked task's own execution; typing later no longer counts as evaluating; device lock, sleep and pause no longer end each other; a one-person model serves only named members; cached experiments are checked by an evidence revision; day scoring judges only labelled time. Each has a regression test. Not addressed: prompt authorship, a task-level bound on slow agents, separate calibration per lane, incremental features, and priority scheduling beyond a configurable recount wait.
-- **A model may set the official hours** (`TANDEM_OFFICIAL_MODEL`, policy `model-v1`), at the operator's choice and
-  against the specification's release gate, which needs representative data. The model in use was trained on made-up
-  days only ([details](model-pipeline.md#letting-a-model-set-the-official-hours)).
+- **A model may set the official hours** (`TANDEM_OFFICIAL_MODEL`, policy `model-v1`) only when the release registry
+  approved it. A synthetic or one-person model cannot, except on a server bound to `127.0.0.1` that asks for it.
+  Partial credit is stored as weighted intervals and every reader takes its share
+  ([details](model-pipeline.md#letting-a-model-set-the-official-hours)).
 
 | Plan item | Evidence level | What is missing for the next one |
 |---|---|---|
@@ -438,7 +451,8 @@ Built:
 | Checkpoints, workers, lazy cache (F12) | E3, plus the local benchmark | A hosted run on separate machines |
 | Incremental features and graph, dependency tracking (F08, F09) | E0-E2: only the strict count resumes | Experiments still replay the whole history |
 | Recorder authorship signals (F10), remote sessions (F11) | E0 | Design and real devices |
-| Artifact intake from research jobs (F13), autonomous candidate training | E2: intake code has no caller | Wiring, then labelled data |
+| Artifact intake from research jobs (F13) | E2: intake code has no caller | Wiring, then labelled data |
+| Autonomous generate, train, score and shadow-serve cycle on made-up days (`research/cycle.py`) | E2: it runs end to end and keeps its lineage | It does not use the research job scheduler or registry, and says nothing about real work |
 | Audit reclassification (F14) | E0 | |
 
 Waiting on someone or something outside the repository: labelled sessions from enough people to split by person,

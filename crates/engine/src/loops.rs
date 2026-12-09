@@ -8,6 +8,7 @@
 //!
 //! Loops add no time and change no credit. They say what happened during time a ledger already counted.
 
+use crate::credit::share_ms;
 use crate::span::{Span, measure, subtract, union};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,7 +104,7 @@ fn close(mut open: Open, solved: bool, until: i64, out: &mut Vec<Loop>) {
 /// ledger, with no two spans overlapping; `agent_wall` is each project's agent runtime.
 pub fn problem_loops(
     events: &[Event],
-    credit: &[(Uuid, Span)],
+    credit: &[(Uuid, Span, u32)],
     agent_wall: &BTreeMap<Uuid, Vec<Span>>,
     until: i64,
 ) -> Vec<Loop> {
@@ -264,8 +265,7 @@ pub fn problem_loops(
         found.your_ms = credit
             .iter()
             .filter(|c| c.0 == found.project)
-            .filter_map(|c| c.1.clip(inside))
-            .map(|s| s.len())
+            .map(|c| share_ms(c.1, c.2, inside))
             .sum();
         found.agent_alone_ms = union(
             agent_wall
@@ -284,7 +284,11 @@ pub fn problem_loops(
 
 /// Your counted time inside loops where at least one attempt was yours, per project, within `window`. Loops that
 /// overlap share it, so no second counts twice.
-pub fn struggle_ms(loops: &[Loop], credit: &[(Uuid, Span)], window: Span) -> BTreeMap<Uuid, i64> {
+pub fn struggle_ms(
+    loops: &[Loop],
+    credit: &[(Uuid, Span, u32)],
+    window: Span,
+) -> BTreeMap<Uuid, i64> {
     let mut worked: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
     for found in loops.iter().filter(|l| l.your_attempts > 0) {
         if let Some(inside) = Span::new(found.start_ms, found.end_ms).clip(window) {
@@ -298,8 +302,7 @@ pub fn struggle_ms(loops: &[Loop], credit: &[(Uuid, Span)], window: Span) -> BTr
             let ms = credit
                 .iter()
                 .filter(|c| c.0 == project)
-                .flat_map(|c| spans.iter().filter_map(|s| c.1.clip(*s)))
-                .map(|s| s.len())
+                .flat_map(|c| spans.iter().map(|s| share_ms(c.1, c.2, *s)))
                 .sum();
             (project, ms)
         })

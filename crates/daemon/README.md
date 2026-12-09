@@ -73,7 +73,7 @@ Setup and `tandem login` remember the server once paired. `tandem login` and `ta
 | `tandem status` | Today's time on this computer, what's waiting and how old the oldest is, the last successful send and problem, and what the server rejected or the recorder had to drop |
 | `tandem sync` | Sends everything waiting now, and says what is still waiting and why |
 | `tandem login [--server URL]` | Pairs this computer through your browser. Without `--server`, uses the server it was last paired with, or Tandem's hosted service |
-| `tandem pair CODE [--server URL]` | Pairs with a code from Settings, for a computer with no browser, such as one you reach over SSH. The server is chosen as above |
+| `tandem pair CODE [--server URL]` | Pairs with a code from Connections, for a computer with no browser, such as one you reach over SSH. The server is chosen as above |
 | `tandem auto-connect on`, `tandem auto-connect off` | Connects tools installed later by themselves, about once an hour, or stops doing so. See [tools installed later](#tools-installed-later) |
 | `tandem disconnect TOOL` | Removes one tool's connection, and keeps Tandem from connecting it by itself again |
 | `tandem repo-links on`, `tandem repo-links off` | Sends or stops sending each project's repository link |

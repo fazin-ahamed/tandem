@@ -26,6 +26,7 @@ pub mod overview;
 pub mod problems;
 mod projection;
 pub mod reconcile;
+pub mod research;
 pub mod retention;
 pub mod shadow;
 pub mod stream;
@@ -84,6 +85,16 @@ pub struct Config {
     pub full_replay_every: std::time::Duration,
     /// How long new input waits before its member is recounted, unless someone reads their figures first.
     pub recount_after: std::time::Duration,
+    /// Lets a model nobody approved set the published figure, for trying the mechanism out. Only ever true on a
+    /// server reachable from its own machine alone.
+    pub unapproved_official: bool,
+}
+
+impl Config {
+    /// Whether a release may set the figure programs read.
+    pub fn may_publish(&self, bundle: &tandem_research::bundle::VerifiedBundle) -> bool {
+        bundle.representative() || self.unapproved_official
+    }
 }
 
 impl Config {
@@ -119,6 +130,7 @@ impl Config {
             experiments_idle_after: None,
             full_replay_every: std::time::Duration::ZERO,
             recount_after: reconcile::DEBOUNCE,
+            unapproved_official: false,
         })
     }
 
@@ -197,6 +209,10 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(accounts::delete_account))
         .routes(routes!(leaderboard::board))
         .routes(routes!(leaderboard::join))
+        .routes(routes!(research::scenarios))
+        .routes(routes!(research::contribution_schema))
+        .routes(routes!(research::preferences, research::choose))
+        .routes(routes!(research::contribute))
         .routes(routes!(ingest::batch))
         .routes(routes!(time::all_time))
         .routes(routes!(time::all_days))

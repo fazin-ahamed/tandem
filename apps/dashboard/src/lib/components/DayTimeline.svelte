@@ -30,14 +30,14 @@
     { label: 'You', kinds: ['you', 'with_agent'] },
     { label: 'Agent', kinds: ['with_agent', 'agent_alone'] },
   ];
-  const words = { you: 'You', with_agent: 'With your agent', agent_alone: 'Agent alone, not counted' };
+  const words = { you: 'You', with_agent: 'With your agent', agent_alone: 'Agent running without you, not counted' };
   const seconds = (s: Segment) => (s.end_ms - s.start_ms) / 1000;
   const detail = (s: Segment) =>
-    `${words[s.kind]} · ${names.get(s.project_id) ?? 'Project'} · ${clockTime.format(s.start_ms)} to ${clockTime.format(s.end_ms)} · ${duration(seconds(s))}`;
+    `${words[s.kind]} · ${names.get(s.project_id) ?? 'Project'} · ${clockTime.format(s.start_ms)} to ${clockTime.format(s.end_ms)} · ${duration(seconds(s))}${s.kind !== 'agent_alone' && s.counted_ms < s.end_ms - s.start_ms ? `, ${duration(s.counted_ms / 1000)} of it counted` : ''}`;
   const spoken = (label: string) =>
     label === 'You'
       ? `You: ${spokenDuration(sums.counted)} counted, ${spokenDuration(sums.withAgent)} of it with your agent`
-      : `Agent: ${spokenDuration(sums.withAgent)} with you, ${spokenDuration(sums.alone)} alone, not counted`;
+      : `Agent: ${spokenDuration(sums.withAgent)} with you, ${spokenDuration(sums.alone)} without you, not counted`;
 </script>
 
 <section class="card timeline" aria-labelledby="timeline-title">
@@ -70,7 +70,7 @@
     <div class="legend">
       <span class="key">Your time</span>
       <span class="key key--tandem">With your agent</span>
-      <span class="key key--hatch">Agent alone</span>
+      <span class="key key--hatch">Agent without you</span>
       {#if !segments.length}<span>Nothing on this day.</span>{/if}
     </div>
   {:else if !timeline.error}

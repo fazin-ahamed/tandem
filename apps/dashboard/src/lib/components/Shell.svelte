@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { createQuery, useQueryClient } from '@tanstack/svelte-query';
+  import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import type { Snippet } from 'svelte';
   import { api, unwrap } from '#lib/api/client.ts';
-  import { me } from '#lib/queries.ts';
+  import { me, methods, refreshCounted } from '#lib/queries.ts';
   import { toasts } from '#lib/ui/toast.svelte.ts';
+  import { chosen } from '#lib/week-state.svelte.ts';
   import Brand from './Brand.svelte';
 
   let { children }: { children: Snippet } = $props();
@@ -17,46 +19,51 @@
   const member = createQuery(() => ({ ...me(), enabled: !bare }));
   const client = useQueryClient();
   // Whether the hours on every page are a model's estimate, which a reader has to know before trusting them.
-  const server = createQuery(() => ({ queryKey: ['auth-methods'], queryFn: () => unwrap(api.GET('/api/v1/auth/methods')), staleTime: 300_000 }));
+  const server = createQuery(() => ({ ...methods(), staleTime: 300_000 }));
 
-  // The server says when a new revision is ready; the page then reads again. It sends no data itself.
+  // The server says when a new count is ready; only what was counted is read again. It sends no data itself.
   $effect(() => {
     if (!member.data) return;
     const stream = new EventSource('/api/v1/stream');
-    stream.addEventListener('revision.changed', () => client.invalidateQueries());
+    stream.addEventListener('revision.changed', () => refreshCounted(client));
     return () => stream.close();
   });
 
-  type Item = { href: string; label: string; active?: boolean };
-  const groups = $derived<{ title: string; items: Item[] }[]>([
-    {
-      title: 'Your time',
-      items: [
-        { href: '/', label: 'Overview', active: path === '/' },
-        { href: '/projects', label: 'Projects', active: path.startsWith('/projects') },
-        { href: '/activity', label: 'Activity', active: path === '/activity' },
-        { href: '/leaderboard', label: 'Leaderboard', active: path === '/leaderboard' },
-      ],
+  const signOut = createMutation(() => ({
+    mutationFn: () => unwrap(api.POST('/api/v1/auth/logout')),
+    onSuccess: () => {
+      client.clear();
+      goto('/login', { replaceState: true });
     },
-    {
-      title: 'Connect',
-      items: [
-        { href: '/setup', label: 'Add a computer' },
-        { href: '/settings#editors', label: 'Integrations' },
-        { href: '/developers', label: 'Developer apps', active: path === '/developers' },
-        { href: '/docs', label: 'API', active: path === '/docs' },
-      ],
-    },
-    {
-      title: 'Account',
-      items: [
-        { href: '/settings', label: 'Settings', active: path === '/settings' },
-        // Named by the server at start-up, and never by a member. The page checks again when it reads.
-        ...(member.data?.operator ? [{ href: '/ops', label: 'Operations', active: path === '/ops' }] : []),
-      ],
-    },
+  }));
+
+  type Item = { href: string; label: string; active: boolean };
+  // The chosen week travels between the three pages that show it.
+  const time = $derived<Item[]>([
+    { href: `/${chosen.query}`, label: 'Overview', active: path === '/' },
+    { href: `/projects${chosen.query}`, label: 'Projects', active: path.startsWith('/projects') },
+    { href: `/activity${chosen.query}`, label: 'Activity', active: path === '/activity' },
+  ]);
+  const account = $derived<Item[]>([
+    { href: '/connections', label: 'Connections', active: path === '/connections' },
+    { href: '/settings', label: 'Settings', active: path === '/settings' },
+  ]);
+  const more = $derived<Item[]>([
+    { href: '/leaderboard', label: 'Leaderboard', active: path === '/leaderboard' },
+    { href: '/developers', label: 'Developer apps', active: path === '/developers' },
+    { href: '/docs', label: 'API', active: path === '/docs' },
+    // Named by the server at start-up, and never by a member. The page checks again when it reads.
+    ...(member.data?.operator ? [{ href: '/ops', label: 'Operations', active: path === '/ops' }] : []),
   ]);
 </script>
+
+{#snippet links(items: Item[])}
+  <ul>
+    {#each items as item (item.label)}
+      <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}>{item.label}</a></li>
+    {/each}
+  </ul>
+{/snippet}
 
 <a class="skip-link" href="#main">Skip to main content</a>
 {#if framed}
@@ -64,19 +71,17 @@
     <header class="rail">
       <Brand />
       {#if !bare}
-        <nav aria-label="Main">
-          {#each groups as group (group.title)}
-            <div class="rail-group">
-              <p class="rail-title">{group.title}</p>
-              <ul>
-                {#each group.items as item (item.href)}
-                  <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}>{item.label}</a></li>
-                {/each}
-              </ul>
-            </div>
-          {/each}
+        <nav class="tabs" aria-label="Main">
+          {@render links(time)}
+          {@render links(account)}
         </nav>
-        {#if member.data}<p class="rail-who">{member.data.display_name}</p>{/if}
+        <nav class="rail-more" aria-label="More">{@render links(more)}</nav>
+        {#if member.data}
+          <div class="rail-who">
+            <a href="/settings">{member.data.display_name}</a>
+            <button type="button" onclick={() => signOut.mutate()} disabled={signOut.isPending}>Sign out</button>
+          </div>
+        {/if}
       {/if}
     </header>
     <div class="app-main">

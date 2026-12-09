@@ -1190,6 +1190,11 @@ pub struct Options {
     pub auto_connect: Option<bool>,
 }
 
+/// Every tool setup knows how to connect.
+pub fn tool_names() -> Vec<String> {
+    TOOLS.iter().map(|t| t.name.to_owned()).collect()
+}
+
 fn selected(ctx: &Context, options: &Options) -> Result<Vec<&'static Tool>> {
     let known: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
     if let Some(unknown) = options

@@ -417,16 +417,22 @@ fn from_double_click() -> Result<bool> {
     let state = std::env::var_os("TANDEM_STATE").map_or_else(|| data.join("state"), PathBuf::from);
     let mut context = setup::Context::new(home.clone(), data.clone(), state.clone());
     if !set_up(&context) {
-        // There may be no terminal to read an answer from, so questions aren't asked. `yes` never turns
-        // auto-connect on: it keeps an earlier answer, or leaves it off.
+        // There may be no terminal to read an answer from, so the questions setup would print aren't asked.
+        // Changing other programs' settings still needs a yes, so that one is asked in a window, and without
+        // an answer no tool is touched. `yes` never turns auto-connect on: it keeps an earlier answer.
         let asked = std::io::stdin().is_terminal();
+        let skip = if asked || allowed_in_a_window() {
+            Vec::new()
+        } else {
+            setup::tool_names()
+        };
         return runtime()?.block_on(setup::setup(
             &mut context,
             setup::Options {
                 yes: !asked,
                 dry_run: false,
                 only: Vec::new(),
-                skip: Vec::new(),
+                skip,
                 auto_projects: true,
                 repo_links: true,
                 idle_check: true,
@@ -444,6 +450,26 @@ fn from_double_click() -> Result<bool> {
         );
     }
     Ok(true)
+}
+
+/// Asks in a macOS dialog whether editors and coding agents may be connected. Anything but "Connect" is a no.
+#[cfg(target_os = "macos")]
+fn allowed_in_a_window() -> bool {
+    const QUESTION: &str = r#"display dialog "Connect Tandem to the editors and coding agents on this Mac?
+
+This adds Tandem to their settings and keeps a backup of each file. Running tandem uninstall removes it." with title "Tandem" buttons {"Not now", "Connect"} default button "Not now""#;
+    std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", QUESTION])
+        .output()
+        .is_ok_and(|answer| {
+            answer.status.success()
+                && String::from_utf8_lossy(&answer.stdout).contains("button returned:Connect")
+        })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn allowed_in_a_window() -> bool {
+    false
 }
 
 /// A double click on Windows opens a console window that closes the moment the program ends. In that case only,

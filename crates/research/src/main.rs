@@ -38,6 +38,12 @@ enum Model {
         builders: u32,
         #[arg(long, default_value_t = 3)]
         days: u32,
+        /// Put more of one kind of stretch in every day: conversation, hands-on, reading, away, unrelated,
+        /// unattended or retry.
+        #[arg(long)]
+        focus: Option<tandem_research::synthetic::Family>,
+        #[arg(long, default_value_t = 60)]
+        focus_percent: u8,
     },
     /// Make a signing key and the trust file that accepts it. The seed stays with you.
     Keygen { out: PathBuf },
@@ -629,8 +635,15 @@ fn model(command: Model) -> Result<()> {
             seed,
             builders,
             days,
+            focus,
+            focus_percent,
         } => {
-            let dataset = tandem_research::synthetic::write(&out, seed, builders, days)?;
+            let focus = focus.map(|family| tandem_research::synthetic::Focus {
+                family,
+                percent: focus_percent,
+            });
+            let dataset =
+                tandem_research::synthetic::write_focused(&out, seed, builders, days, focus)?;
             println!(
                 "{}: {} synthetic sessions in {}",
                 dataset.name,

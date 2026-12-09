@@ -29,6 +29,14 @@ pub struct Row {
     pub end: i64,
     pub kind: String,
     pub reason: String,
+    #[serde(skip_serializing_if = "is_full")]
+    pub weight_ppm: i32,
+}
+
+pub(crate) const FULL: i32 = tandem_engine::PPM_SCALE as i32;
+
+pub(crate) fn is_full(weight_ppm: &i32) -> bool {
+    *weight_ppm == FULL
 }
 
 #[derive(Debug, Default)]
@@ -90,6 +98,10 @@ pub async fn expire(state: &AppState, now_ms: i64) -> anyhow::Result<Summary> {
     ] {
         sqlx::query(sql).execute(&state.db).await?;
     }
+    sqlx::query("DELETE FROM research_contributions WHERE received_on < current_date - $1")
+        .bind(crate::research::KEPT_DAYS)
+        .execute(&state.db)
+        .await?;
     sqlx::query("DELETE FROM access_log WHERE at < now() - $1 * interval '1 day'")
         .bind(ACCESS_LOG_DAYS)
         .execute(&state.db)
@@ -118,40 +130,66 @@ pub(crate) async fn carry_forward(
 ) -> anyhow::Result<()> {
     // The frozen rows come from `credit_spans`, which is a view over the per-day chunks of migration 0011. Days that
     // already hold this credit are unchanged, so `write_chunks` leaves them alone instead of rewriting history.
-    // A policy with no revision yet (the published one was just switched) starts from the strict history.
-    let from: String = sqlx::query_scalar(
-        "SELECT CASE WHEN EXISTS (SELECT 1 FROM current_ledgers WHERE user_id = $1 AND policy_id = $2)
-             THEN $2 ELSE 'strict-v1' END",
+    //
+    // A policy that has not been published for a while (just switched on, or switched back on) never counted the
+    // time since its last revision, and its events may be gone. The strict rules were counting then, so their
+    // history fills that stretch, and every other moment is the policy's own.
+    let own_until: i64 = sqlx::query_scalar(
+        "SELECT coalesce((SELECT c.input_cutoff_ms FROM current_ledgers c WHERE c.user_id = $1 AND c.policy_id = $2), 0)",
     )
     .bind(user)
     .bind(policy)
     .fetch_one(&mut **tx)
     .await?;
-    let policy = from.as_str();
-    let frozen = sqlx::query(
-        "SELECT s.project_id, lower(s.span) AS a, least(upper(s.span), $3) AS b, s.kind, s.reason
-         FROM credit_spans s JOIN current_ledgers c USING (user_id, policy_id, revision)
-         WHERE s.user_id = $1 AND s.policy_id = $2 AND lower(s.span) < $3 ORDER BY a",
-    )
-    .bind(user)
-    .bind(policy)
-    .bind(boundary)
-    .fetch_all(&mut **tx)
-    .await?;
-    spans.retain_mut(|s| {
-        s.start = s.start.max(boundary);
-        s.start < s.end
-    });
-    let mut merged: Vec<Row> = frozen
-        .iter()
-        .map(|r| Row {
+    let own_until = own_until.min(boundary);
+    let strict = tandem_engine::Policy::strict().id;
+    let filled = own_until < boundary && policy != strict;
+    let mut merged: Vec<Row> = Vec::new();
+    for (source, from, to) in [
+        (policy, i64::MIN, if filled { own_until } else { boundary }),
+        (
+            strict.as_str(),
+            own_until,
+            if filled { boundary } else { own_until },
+        ),
+    ] {
+        if from >= to {
+            continue;
+        }
+        let frozen = sqlx::query(
+            "SELECT s.project_id, greatest(lower(s.span), $3) AS a, least(upper(s.span), $4) AS b, s.kind, s.reason, s.weight_ppm
+             FROM credit_spans s JOIN current_ledgers c USING (user_id, policy_id, revision)
+             WHERE s.user_id = $1 AND s.policy_id = $2 AND lower(s.span) < $4 AND upper(s.span) > $3 ORDER BY a",
+        )
+        .bind(user)
+        .bind(source)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&mut **tx)
+        .await?;
+        merged.extend(frozen.iter().map(|r| Row {
             project: r.get("project_id"),
             start: r.get("a"),
             end: r.get("b"),
             kind: r.get("kind"),
             reason: r.get("reason"),
-        })
-        .collect();
+            weight_ppm: r.get("weight_ppm"),
+        }));
+    }
+    // Which stretches the rules counted, so a reader can tell them from the policy's own.
+    if filled {
+        detail["rules_counted_ms"] = json!([own_until, boundary]);
+    }
+    // The wall time and runs below come from the policy's own detail, or the rules' when it has none.
+    let policy = if own_until > 0 {
+        policy
+    } else {
+        strict.as_str()
+    };
+    spans.retain_mut(|s| {
+        s.start = s.start.max(boundary);
+        s.start < s.end
+    });
     merged.append(spans);
     *spans = merged;
 
@@ -167,6 +205,9 @@ pub(crate) async fn carry_forward(
     let Some(previous) = previous else {
         return Ok(());
     };
+    if !filled && previous["rules_counted_ms"].is_array() {
+        detail["rules_counted_ms"] = previous["rules_counted_ms"].clone();
+    }
     let before = Span::new(i64::MIN, boundary);
     let after = Span::new(boundary, i64::MAX);
     let clip = |spans: &[Span], to: Span| -> Vec<Span> {

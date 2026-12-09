@@ -9,8 +9,11 @@ import { edgeParam, weekEdges } from './week.ts';
 
 export function weekData() {
   const dates = $derived(weekEdges(chosen.week));
-  const edges = $derived(edgeParam(dates));
-  const projects = createQuery(projectsQuery);
+  // The week before comes in the same read, so a comparison costs no second request.
+  const edges = $derived(edgeParam([...weekEdges(chosen.week + 1).slice(0, 7), ...dates]));
+  // Said out loud: the library otherwise reports only fields already read, and the names are often first read after
+  // the list has arrived, which left them empty.
+  const projects = createQuery(() => ({ ...projectsQuery(), notifyOnChangeProps: ['data', 'error'] as const }));
   const overview = createQuery(() => ({
     queryKey: ['overview', edges],
     queryFn: () => unwrap(api.GET('/api/v1/overview', { params: { query: { edges } } })),
@@ -20,7 +23,10 @@ export function weekData() {
     // Read both before testing either: the query library only reports changes to fields it saw being read.
     const week = overview.data;
     const list = projects.data;
-    return week && list ? summarise(week.days, list) : null;
+    if (!week || !list) return null;
+    const shifted = week.days.map((row) => ({ ...row, day: row.day - 7 }));
+    const previous = Array.from({ length: 7 }, (_, day) => week.days.filter((r) => r.day === day).reduce((a, r) => a + r.seconds, 0));
+    return { ...summarise(shifted, list), previous };
   });
   const rows = $derived((view?.projects ?? []).filter((p) => p.counted.some(Boolean) || p.alone.some(Boolean)));
   const names = $derived(new Map((projects.data ?? []).map((p) => [p.id, p.name])));

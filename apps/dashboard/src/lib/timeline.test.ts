@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { frame, place, ticks, totals, type Segment } from './timeline.ts';
+import { frame, place, sessions, ticks, totals, type Segment } from './timeline.ts';
 
 const H = 3_600_000;
 const day = 24 * H;
-const seg = (kind: Segment['kind'], from: number, to: number): Segment => ({ kind, start_ms: from * H, end_ms: to * H, project_id: 'p' });
+const seg = (kind: Segment['kind'], from: number, to: number, project = 'p', share = 1): Segment => ({
+  kind, start_ms: from * H, end_ms: to * H, project_id: project, counted_ms: (to - from) * H * share,
+});
 
 describe('timeline', () => {
   it('frames the activity in whole hours, at least six of them', () => {
@@ -29,5 +31,18 @@ describe('timeline', () => {
       withAgent: 3600,
       alone: 10800,
     });
+  });
+
+  it('counts only the counted share of a segment', () => {
+    expect(totals([seg('you', 0, 1, 'p', 0.25)])).toMatchObject({ counted: 900 });
+  });
+
+  it('joins close pieces of one project into a sitting, newest first, without mixing projects', () => {
+    const found = sessions([seg('you', 9, 10), seg('with_agent', 10.1, 10.5), seg('you', 10.2, 10.3, 'q'), seg('agent_alone', 12, 13)]);
+    expect(found.map((s) => [s.project, s.start / H, s.end / H, s.counted, s.withAgent, s.alone])).toEqual([
+      ['p', 12, 13, 0, 0, 3600],
+      ['q', 10.2, 10.3, expect.closeTo(360), 0, 0],
+      ['p', 9, 10.5, expect.closeTo(5040), expect.closeTo(1440), 0],
+    ]);
   });
 });

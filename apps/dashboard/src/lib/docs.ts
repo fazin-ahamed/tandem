@@ -152,6 +152,7 @@ const TAGS: Record<string, { title: string; blurb: string }> = {
     blurb: 'The counted figure per project or in total, daily totals, and the breakdown by editor and language.',
   },
   leaderboard: { title: 'Leaderboard', blurb: 'Opt-in ranking among members who joined it.' },
+  research: { title: 'Research help', blurb: 'Optional answers about made-up examples. Nothing here reads anyone’s activity.' },
   measurements: {
     title: 'Measurements',
     blurb: 'Pinned figures: a program keeps the number it read, and later data cannot change it.',

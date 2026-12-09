@@ -25,6 +25,61 @@ const HOUR: i64 = 60 * MINUTE;
 /// 2027-01-04T09:00:00Z, a fixed instant so a seed gives one dataset.
 const START: i64 = 1_799_053_200_000;
 
+/// A kind of stretch a day is made of, which a training round can ask for more of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    Conversation,
+    HandsOn,
+    Reading,
+    Away,
+    Unrelated,
+    Unattended,
+    /// Asking an agent the same thing again and again without looking at what came back. Only in focused sets.
+    Retry,
+}
+
+impl Family {
+    pub const ALL: [Family; 7] = [
+        Family::Conversation,
+        Family::HandsOn,
+        Family::Reading,
+        Family::Away,
+        Family::Unrelated,
+        Family::Unattended,
+        Family::Retry,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Family::Conversation => "conversation",
+            Family::HandsOn => "hands-on",
+            Family::Reading => "reading",
+            Family::Away => "away",
+            Family::Unrelated => "unrelated",
+            Family::Unattended => "unattended",
+            Family::Retry => "retry",
+        }
+    }
+}
+
+impl std::str::FromStr for Family {
+    type Err = String;
+
+    fn from_str(text: &str) -> std::result::Result<Self, String> {
+        Family::ALL
+            .into_iter()
+            .find(|f| f.name() == text)
+            .ok_or_else(|| format!("choose from {}", Family::ALL.map(Family::name).join(", ")))
+    }
+}
+
+/// How much of each day goes to one family, on top of the usual mix.
+#[derive(Clone, Copy, Debug)]
+pub struct Focus {
+    pub family: Family,
+    pub percent: u8,
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -606,6 +661,52 @@ impl Day {
         self.label(from, self.now, "absence");
     }
 
+    /// One request, then the same one again and again with nothing read in between. Only the first was thought about.
+    fn retry(&mut self) {
+        self.task += 1;
+        let task = self.task;
+        let asked = Link {
+            task: Some(task),
+            run: None,
+        };
+        let composing = self.now;
+        self.now += self.paced(20, 90) * SECOND;
+        self.label(composing, self.now, "eligible_human");
+        for turn in 0..self.rng.between(4, 10) {
+            let sent = self.now;
+            let payload = json!({"turn_id": format!("t{task}-{turn}")});
+            self.emit(
+                sent,
+                "claude",
+                "human.prompt.submit",
+                "human",
+                asked,
+                payload,
+            );
+            self.run += 1;
+            let link = Link {
+                task: Some(task),
+                run: Some(self.run),
+            };
+            let to = sent + SECOND * self.rng.between(30, 180);
+            self.run(link, sent + SECOND, to);
+            self.now = to + SECOND * self.rng.between(2, 20);
+            self.label(sent, self.now, "routine");
+        }
+    }
+
+    fn family(&mut self, family: Family) {
+        match family {
+            Family::Conversation => self.conversation(),
+            Family::HandsOn => self.hands_on(),
+            Family::Reading => self.reading(),
+            Family::Away => self.away(),
+            Family::Unrelated => self.unrelated(),
+            Family::Unattended => self.unattended(),
+            Family::Retry => self.retry(),
+        }
+    }
+
     /// At the machine, on something else.
     fn unrelated(&mut self) {
         let from = self.now;
@@ -625,7 +726,7 @@ impl Day {
     }
 }
 
-fn day(seed: u64, builder: u32, index: u32) -> (Vec<Value>, Vec<Label>, i64) {
+fn day(seed: u64, builder: u32, index: u32, focus: Option<Focus>) -> (Vec<Value>, Vec<Label>, i64) {
     let mut day = Day {
         rng: Rng(seed ^ (u64::from(builder) << 32) ^ u64::from(index).wrapping_mul(0x2545_f491)),
         persona: Persona::new(seed, builder),
@@ -643,6 +744,13 @@ fn day(seed: u64, builder: u32, index: u32) -> (Vec<Value>, Vec<Label>, i64) {
     day.now += day.rng.between(0, 90) * MINUTE;
     let end = day.now + day.rng.between(3, 8) * HOUR;
     while day.now < end {
+        // Without a focus no number is drawn here, so a seed still gives the days it always did.
+        if let Some(focus) = focus
+            && day.rng.chance(i64::from(focus.percent))
+        {
+            day.family(focus.family);
+            continue;
+        }
         let delegates = day.persona.delegates;
         match day.rng.between(1, 135) {
             n if n <= delegates => day.conversation(),
@@ -668,6 +776,21 @@ fn day(seed: u64, builder: u32, index: u32) -> (Vec<Value>, Vec<Label>, i64) {
 
 /// Writes a synthetic dataset. The same arguments give the same bytes.
 pub fn write(root: &Path, seed: u64, builders: u32, days: u32) -> Result<Dataset> {
+    write_focused(root, seed, builders, days, None)
+}
+
+/// The same, with more of one family in every day.
+pub fn write_focused(
+    root: &Path,
+    seed: u64,
+    builders: u32,
+    days: u32,
+    focus: Option<Focus>,
+) -> Result<Dataset> {
+    ensure!(
+        focus.is_none_or(|f| (1..=90).contains(&f.percent)),
+        "focus 1 to 90 percent"
+    );
     ensure!(
         (5..=500).contains(&builders) && (1..=30).contains(&days),
         "use 5 to 500 builders and 1 to 30 days each"
@@ -681,7 +804,7 @@ pub fn write(root: &Path, seed: u64, builders: u32, days: u32) -> Result<Dataset
             _ => Split::Test,
         };
         for index in 0..days {
-            let (events, labels, cutoff_ms) = day(seed, builder, index);
+            let (events, labels, cutoff_ms) = day(seed, builder, index, focus);
             let stem = format!("b{builder:03}-d{index:02}");
             let session = Session {
                 builder: format!(
@@ -701,7 +824,14 @@ pub fn write(root: &Path, seed: u64, builders: u32, days: u32) -> Result<Dataset
     }
     let dataset = Dataset {
         schema: DATASET_SCHEMA.into(),
-        name: format!("synthetic-{seed}-{builders}x{days}"),
+        name: match focus {
+            Some(f) => format!(
+                "synthetic-{seed}-{builders}x{days}-{}{}",
+                f.family.name(),
+                f.percent
+            ),
+            None => format!("synthetic-{seed}-{builders}x{days}"),
+        },
         data: Evidence::Synthetic,
         consent_reference: None,
         sessions,

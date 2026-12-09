@@ -21,3 +21,27 @@ export function recentEdges(weeks: number, now = new Date()): Date[] {
 }
 
 export const edgeParam = (edges: Date[]) => edges.map((d) => d.getTime()).join(',');
+
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export type Selection = { week: number; day: number };
+
+/** The week and day an address names: `?week=YYYY-MM-DD` or `?day=YYYY-MM-DD`, in the reader's time zone. Anything
+ *  else, and anything ahead of this week, is this week. */
+export function selection(params: Pick<URLSearchParams, 'get' | 'has'>, now = new Date()): Selection {
+  const raw = params.get('day') ?? params.get('week');
+  const match = raw?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return { week: 0, day: -1 };
+  const at = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (ymd(at) !== raw) return { week: 0, day: -1 };
+  // Rounded, because a week with a clock change is an hour longer or shorter.
+  const week = Math.round((weekEdges(0, now)[0].getTime() - weekEdges(0, at)[0].getTime()) / (7 * 86_400_000));
+  if (week < 0) return { week: 0, day: -1 };
+  return { week, day: params.has('day') ? (at.getDay() + 6) % 7 : -1 };
+}
+
+/** The query string that names a week and day, empty for this week. */
+export function selectionQuery({ week, day }: Selection, now = new Date()): string {
+  const dates = weekEdges(week, now);
+  if (day >= 0) return `?day=${ymd(dates[day])}`;
+  return week > 0 ? `?week=${ymd(dates[0])}` : '';
+}

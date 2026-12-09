@@ -34,7 +34,7 @@ test('a sign-in attempt shows its error alert', async ({ page }) => {
 
 test('no horizontal scrolling at 360px on the main pages', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
-  for (const path of ['/login', '/', '/setup', '/settings', '/leaderboard', '/developers']) {
+  for (const path of ['/login', '/', '/projects', '/activity', '/connections', '/setup', '/settings', '/leaderboard', '/developers']) {
     await page.goto(path);
     await expect(page.locator('#main')).toBeVisible();
     const overflow = await page.evaluate(

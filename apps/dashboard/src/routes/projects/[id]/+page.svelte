@@ -15,6 +15,16 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
 
   const id = $derived(page.params.id ?? '');
+  // Four views, one at a time, each reading only what it shows.
+  const TABS = [
+    ['overview', 'Overview'],
+    ['activity', 'Activity'],
+    ['measurement', 'Measurement'],
+    ['manage', 'Manage'],
+  ] as const;
+  const tab = $derived(TABS.find(([key]) => key === page.url.searchParams.get('tab'))?.[0] ?? 'overview');
+  // Experiments replay a whole history, so they run only when asked for.
+  let wanted = $state(false);
   let range = $state<'7' | '30' | '90' | '365'>('30');
   // The window ends now; its start is fixed per range so refetches ask about the same thing.
   const window = $derived.by(() => {
@@ -26,13 +36,13 @@
   const params = $derived({ path: { id }, query: window });
 
   const project = createQuery(() => ({ queryKey: [...keys.projects, id], queryFn: () => unwrap(api.GET('/api/v1/projects/{id}', { params: { path: { id } } })) }));
-  const time = createQuery(() => ({ queryKey: ['time', id, window], queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/time', { params })) }));
-  const days = createQuery(() => ({ queryKey: ['days', id, window], queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/days', { params })) }));
-  const evidence = createQuery(() => ({ queryKey: ['evidence', id, window], queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/evidence', { params })) }));
-  const analytics = createQuery(() => ({ queryKey: ['analytics', id, window], queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/analytics', { params })) }));
+  const time = createQuery(() => ({ queryKey: ['time', id, window], enabled: tab === 'overview' || tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/time', { params })) }));
+  const days = createQuery(() => ({ queryKey: ['days', id, window], enabled: tab === 'overview' || tab === 'activity', queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/days', { params })) }));
+  const evidence = createQuery(() => ({ queryKey: ['evidence', id, window], enabled: tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/evidence', { params })) }));
+  const analytics = createQuery(() => ({ queryKey: ['analytics', id, window], enabled: tab === 'overview' || tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/analytics', { params })) }));
   // Session-only, and a refusal is the normal answer for a member with no shadow pass yet, so a failure hides the
   // card instead of reporting a problem about a figure nobody asked for.
-  const experimental = createQuery(() => ({ queryKey: ['experimental', id, window], retry: false, queryFn: () => unwrap(api.GET('/api/v1/experimental/time', { params: { query: { ...window, project: id } } })) }));
+  const experimental = createQuery(() => ({ queryKey: ['experimental', id, window], retry: false, enabled: wanted && tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/experimental/time', { params: { query: { ...window, project: id } } })) }));
   const card = $derived(experimentalCard(experimental.data));
   const learned = $derived(delegatedFigure(experimental.data));
 
@@ -91,14 +101,21 @@
 
 <svelte:head><title>{project.data?.name ?? 'Project'} · Tandem</title></svelte:head>
 
-<main class="layout" id="main" tabindex="-1">
-  <div class="col-main">
-    <div class="title-row">
-      <h1>{project.data?.name ?? 'Project'}</h1>
+<main class="view" id="main" tabindex="-1">
+  <div class="title-row">
+    <h1>{project.data?.name ?? 'Project'}</h1>
+    {#if tab !== 'manage'}
       <Segmented bind:value={range} label="Date range" options={[{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }, { value: '365', label: 'Year' }]} />
-    </div>
-    <Problem error={project.error ?? time.error} retry={() => time.refetch()} />
+    {/if}
+  </div>
+  <nav class="tab-row" aria-label="Project views">
+    {#each TABS as [key, name] (key)}
+      <a href={key === 'overview' ? `/projects/${id}` : `/projects/${id}?tab=${key}`} aria-current={tab === key ? 'page' : undefined} data-sveltekit-reset="false">{name}</a>
+    {/each}
+  </nav>
+  <Problem error={project.error ?? time.error} retry={() => time.refetch()} />
 
+  {#if tab === 'overview'}
     <section class="card panel" aria-label="Counted time">
       <div class="card-head">
         <div>
@@ -109,18 +126,8 @@
             <Skeleton height="3rem" width="12rem" />
           {/if}
         </div>
-        <div class="actions">
-          {#if time.data}<span class="badge {status[1]}" title={status[2]}>{status[0]}</span>{/if}
-          <button type="button" class="pill" disabled={!time.data || pin.isPending || time.data.total_seconds === null} onclick={() => pin.mutate()}>Save this figure</button>
-        </div>
+        {#if time.data}<span class="badge {status[1]}" title={status[2]}>{status[0]}</span>{/if}
       </div>
-      <Problem error={pin.error} />
-      {#if saved}
-        <div class="stack-form">
-          <p>Saved {duration(saved.total_seconds ?? 0)} at {saved.revision}. Later activity won’t change this record. It lasts until {label(saved.expires_at)}.</p>
-          <Copy label="measurement ID" text={saved.id} />
-        </div>
-      {/if}
       {#if days.data}
         <figure aria-label="Counted time per day">
           <div class="bars" aria-hidden="true" style:--count={bars.length}>
@@ -140,6 +147,44 @@
       {/if}
     </section>
 
+    <section class="card panel" aria-labelledby="agents">
+      <h2 id="agents">Agent execution observed</h2>
+      {#if analytics.data}
+        {#if analytics.data.agent_wall_seconds}
+          <p><strong>{duration(analytics.data.agent_wall_seconds)}</strong> of agent runtime, <strong>{duration(analytics.data.alongside_agent_seconds)}</strong> of your counted time alongside it. They overlap, so they don’t add up. Time your agent ran without you isn’t part of your counted time.</p>
+          <ul class="rows">
+            {#each analytics.data.harnesses as harness (`${harness.harness}:${harness.model}`)}
+              <li><span><b>{sourceName(harness.harness)}</b><small>{harness.model ?? 'model not reported'} · {harness.runs} {harness.runs === 1 ? 'run' : 'runs'}</small></span><span>{duration(harness.seconds)}</span></li>
+            {/each}
+          </ul>
+        {:else}
+          <p>No agent runs in this range.</p>
+        {/if}
+      {:else}
+        <Skeleton height="4rem" />
+      {/if}
+    </section>
+  {:else if tab === 'activity'}
+    <section class="card panel" aria-labelledby="by-day">
+      <h2 id="by-day">Day by day</h2>
+      <Problem error={days.error} retry={() => days.refetch()} />
+      {#if !days.data}
+        {#if !days.error}<Skeleton height="6rem" />{/if}
+      {:else if bars.some((bar) => bar.total)}
+        <ul class="rows">
+          {#each bars.filter((bar) => bar.total).reverse() as bar (bar.date)}
+            <li>
+              <span><b>{label(bar.date)}</b><small>{duration(bar.direct)} from your input, {duration(bar.total - bar.direct)} estimated</small></span>
+              <span class="sessions-time">{duration(bar.total)}</span>
+            </li>
+          {/each}
+        </ul>
+        <p class="rule">Days are UTC. <a href="/activity">See each day on your own clock</a></p>
+      {:else}
+        <p>Nothing counted in this range.</p>
+      {/if}
+    </section>
+  {:else if tab === 'measurement'}
     <section class="card panel" aria-labelledby="why">
       <h2 id="why">Why it counts</h2>
       {#if evidence.data}
@@ -163,24 +208,17 @@
         <Skeleton height="4rem" />
       {/if}
     </section>
-  </div>
 
-  <aside class="col-side">
-    <section class="card panel" aria-labelledby="agents">
-      <h2 id="agents">Your agent</h2>
-      {#if analytics.data}
-        {#if analytics.data.agent_wall_seconds}
-          <p><strong>{duration(analytics.data.agent_wall_seconds)}</strong> of agent runtime, <strong>{duration(analytics.data.alongside_agent_seconds)}</strong> of your counted time alongside it. They overlap, so they don’t add up.</p>
-          <ul class="rows">
-            {#each analytics.data.harnesses as harness (`${harness.harness}:${harness.model}`)}
-              <li><span><b>{sourceName(harness.harness)}</b><small>{harness.model ?? 'model not reported'} · {harness.runs} {harness.runs === 1 ? 'run' : 'runs'}</small></span><span>{duration(harness.seconds)}</span></li>
-            {/each}
-          </ul>
-        {:else}
-          <p>No agent runs in this range.</p>
-        {/if}
-      {:else}
-        <Skeleton height="4rem" />
+    <section class="card panel" aria-labelledby="save">
+      <h2 id="save">Pin this figure</h2>
+      <p>Saving keeps today’s figure for this range exactly as it is, even if later activity changes the count.</p>
+      <button type="button" class="pill" disabled={!time.data || pin.isPending || time.data.total_seconds === null} onclick={() => pin.mutate()}>Save this figure</button>
+      <Problem error={pin.error} />
+      {#if saved}
+        <div class="stack-form">
+          <p>Saved {duration(saved.total_seconds ?? 0)} at {saved.revision}. Later activity won’t change this record. It lasts until {label(saved.expires_at)}.</p>
+          <Copy label="measurement ID" text={saved.id} />
+        </div>
       {/if}
     </section>
 
@@ -222,7 +260,18 @@
         <p class="rule">{experimental.data?.notice}</p>
       </section>
     {/if}
-
+    {#if !wanted}
+      <section class="card panel" aria-labelledby="experiments">
+        <h2 id="experiments">Experimental estimates</h2>
+        <p>Other ways of reading the same records, still being tested. They never change your counted time, and no app receives them. Working them out reads your retained history, so it runs only when you ask.</p>
+        <button type="button" class="pill" onclick={() => (wanted = true)}>Work them out</button>
+      </section>
+    {:else if experimental.isFetching && !experimental.data}
+      <Skeleton height="6rem" />
+    {:else if !card && !learned}
+      <section class="card panel"><p role="status">There is no experimental estimate for this range.</p></section>
+    {/if}
+  {:else}
     <section class="card panel" aria-labelledby="settings">
       <h2 id="settings">Project settings</h2>
       {#if project.data}
@@ -234,7 +283,7 @@
       {/if}
       {#if !editing}<Problem error={update.error} />{/if}
     </section>
-  </aside>
+  {/if}
 </main>
 
 <Dialog bind:open={editing} title="Rename or link a repository">

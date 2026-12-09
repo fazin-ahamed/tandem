@@ -20,7 +20,7 @@
     const day = days[i];
     const parts = [dayLong.format(dates[i]), `${spokenDuration(day.counted)} counted`];
     if (day.withAgent) parts.push(`${spokenDuration(day.withAgent)} of it with your agent`);
-    if (day.alone) parts.push(`${spokenDuration(day.alone)} agent alone, not counted`);
+    if (day.alone) parts.push(`${spokenDuration(day.alone)} agent without you, not counted`);
     return parts.join(', ');
   }
 </script>
@@ -34,7 +34,7 @@
     <div class="legend">
       <span class="key">Your time</span>
       <span class="key key--tandem">With your agent</span>
-      <span class="key key--solo">Agent alone</span>
+      <span class="key key--solo">Agent without you</span>
       {#if longest}<span>1 dot = {unit} min</span>{/if}
     </div>
   </div>
@@ -47,7 +47,7 @@
         disabled={loading}
         aria-pressed={selected === i}
         aria-label={loading ? name : spoken(i)}
-        title={loading ? undefined : `${dayLong.format(dates[i])}: ${duration(days[i].counted)} counted${days[i].alone ? `, ${duration(days[i].alone)} agent alone` : ''}`}
+        title={loading ? undefined : `${dayLong.format(dates[i])}: ${duration(days[i].counted)} counted${days[i].alone ? `, ${duration(days[i].alone)} agent without you` : ''}`}
         onclick={() => (selected = selected === i ? -1 : i)}
       >
         <span class="stack" aria-hidden="true">

@@ -12,7 +12,7 @@ pub mod reconstruct;
 pub mod span;
 pub mod weighted;
 
-pub use credit::{Conflict, CreditSpan, Kind, Tier};
+pub use credit::{Conflict, CreditSpan, Kind, Tier, share_ms};
 pub use policy::{Approval, Policy};
 pub use reason::Reason;
 pub use reconstruct::Run;
@@ -25,7 +25,6 @@ pub use weighted::{
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use span::{measure, subtract};
 use std::collections::{BTreeMap, BTreeSet};
 use tandem_events::Event;
 use uuid::Uuid;
@@ -95,6 +94,24 @@ impl Totals {
 }
 
 impl Ledger {
+    /// Puts another estimator's credit in place of the rules', and restates everything derived from the credit: the
+    /// estimator's name, the integrity digest, and the one evidence reason that is read off credited spans.
+    pub fn replace_credit(&mut self, spans: Vec<CreditSpan>, estimator: &str) {
+        self.spans = spans;
+        self.engine_version = format!("{} {estimator}", self.engine_version);
+        let mut hash = Sha256::new();
+        hash.update(self.digest.as_bytes());
+        hash.update(self.engine_version.as_bytes());
+        hash.update(serde_json::to_vec(&self.spans).expect("spans serialize"));
+        self.digest = format!("sha256:{:x}", hash.finalize());
+        for evidence in self.projects.values_mut() {
+            evidence.reasons.retain(|r| *r != Reason::LegacyHeartbeat);
+            if evidence.status == Status::Limited && evidence.reasons.is_empty() {
+                evidence.status = Status::Supported;
+            }
+        }
+    }
+
     pub fn totals(&self, project: Option<Uuid>, window: Span) -> Totals {
         let mut totals = Totals::default();
         let mine = |p: Uuid| project.is_none_or(|want| want == p);
@@ -103,7 +120,7 @@ impl Ledger {
             let Some(part) = credit.span.clip(window) else {
                 continue;
             };
-            let ms = part.len();
+            let ms = credit.credit_ms(window);
             totals.credit_ms += ms;
             match credit.kind {
                 Kind::Direct => totals.direct_ms += ms,
@@ -111,7 +128,7 @@ impl Ledger {
                 Kind::WaitingAllowance | Kind::DelegationAllowance => totals.allowance_ms += ms,
             }
             if credit.kind.is_human() {
-                human.push((credit.project, part));
+                human.push((credit, part));
             }
         }
         for (_, wall) in self.agent_wall.iter().filter(|(p, _)| mine(**p)) {
@@ -121,9 +138,11 @@ impl Ledger {
                 .map(|s| s.len())
                 .sum::<i64>();
         }
-        for (project, part) in human {
-            if let Some(wall) = self.agent_wall.get(&project) {
-                totals.agent_alongside_ms += part.len() - measure(&subtract(part, wall));
+        for (credit, part) in human {
+            if let Some(wall) = self.agent_wall.get(&credit.project) {
+                let alongside = wall.iter().filter_map(|w| part.clip(*w));
+                totals.agent_alongside_ms +=
+                    alongside.map(|part| credit.credit_ms(part)).sum::<i64>();
             }
         }
         totals
@@ -385,11 +404,12 @@ fn evidence(
         };
     }
     let mine: Vec<&CreditSpan> = spans.iter().filter(|s| s.project == project).collect();
-    let credit: i64 = mine.iter().map(|s| s.span.len()).sum();
+    let whole = |s: &&CreditSpan| s.credit_ms(s.span);
+    let credit: i64 = mine.iter().map(whole).sum();
     let legacy: i64 = mine
         .iter()
         .filter(|s| s.tier == Some(Tier::Legacy))
-        .map(|s| s.span.len())
+        .map(whole)
         .sum();
     let mut reasons = Vec::new();
     if credit > 0 && legacy * 2 > credit {

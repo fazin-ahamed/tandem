@@ -63,12 +63,17 @@ a { color: var(--brand); text-underline-offset: .2em; }
 .brand { display: flex; align-items: center; gap: .5rem; min-height: 44px; padding-inline: .6rem; color: var(--ink); font-size: 1.35rem; font-weight: 700; letter-spacing: -.045em; text-decoration: none; }
 .brand svg { width: 1.75rem; height: 1.75rem; color: var(--brand); }
 .beta { align-self: center; padding: .05rem .45rem; border-radius: .3rem; background: var(--sun); color: var(--sun-ink); font-size: .66rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
-.rail nav { display: grid; gap: 1.25rem; }
-.rail-title { padding: 0 .6rem .35rem; color: var(--muted); font-size: .78rem; }
+.tabs { display: grid; gap: 1.1rem; }
+.tabs ul + ul, .rail-more { padding-block-start: 1.1rem; border-block-start: 1px solid var(--line); }
 .rail-link { display: flex; align-items: center; min-height: 36px; padding-inline: .6rem; border-radius: .5rem; color: var(--ink); font-weight: 500; text-decoration: none; transition: background-color 150ms var(--ease); }
 .rail-link:hover { background: var(--shell); }
 .rail-link[aria-current="page"] { background: var(--card); box-shadow: inset 0 0 0 1px var(--line); color: var(--brand); font-weight: 700; }
-.rail-who { margin-block-start: auto; padding-inline: .6rem; color: var(--muted); font-size: .86rem; overflow-wrap: anywhere; }
+.rail-more .rail-link { min-height: 32px; color: var(--muted); font-size: .86rem; }
+.rail-who { display: grid; justify-items: start; gap: .15rem; margin-block-start: auto; padding-inline: .6rem; font-size: .86rem; overflow-wrap: anywhere; }
+.rail-who a { color: var(--ink); font-weight: 600; text-decoration: none; }
+.rail-who a:hover { text-decoration: underline; }
+.rail-who button { min-height: 28px; color: var(--muted); }
+.rail-who button:hover { color: var(--ink); text-decoration: underline; }
 .app-main { width: min(100%, 76rem); min-width: 0; margin-inline: auto; padding: 1.5rem clamp(1rem, 2.5vw, 2rem) 3rem; }
 .app--bare { display: block; }
 .app--bare .rail { position: static; height: auto; border: 0; }
@@ -120,6 +125,13 @@ a { color: var(--brand); text-underline-offset: .2em; }
 .stat--solo { background: transparent; border: 2px dashed var(--brand-pale); }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 .rule { color: var(--muted); font-size: .84rem; }
+.tab-row { display: flex; gap: 1.25rem; border-block-end: 1px solid var(--line); overflow-x: auto; }
+.tab-row a { display: flex; align-items: center; min-height: 44px; border-block-end: 2px solid transparent; color: var(--muted); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.tab-row a:hover { color: var(--ink); }
+.tab-row a[aria-current="page"] { border-color: var(--brand); color: var(--ink); }
+.sessions-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.finder { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.finder .field { flex: 1 1 12rem; }
 .estimate-note { margin: .75rem 1rem 0; padding: .55rem .8rem; border: 1px solid var(--line-strong); border-radius: .45rem; background: var(--card); font-size: .86rem; }
 .card-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 
@@ -285,13 +297,14 @@ a { color: var(--brand); text-underline-offset: .2em; }
 }
 @media (max-width: 63.99rem) {
   .app { display: block; }
-  .rail { position: static; height: auto; gap: .5rem; padding: .6rem .75rem; border-inline-end: 0; border-block-end: 1px solid var(--line); }
-  .rail nav { display: flex; flex-wrap: wrap; gap: .25rem; }
-  .rail-group, .rail-group ul { display: contents; }
-  .rail-title, .rail-who { display: none; }
-  .rail-link { min-height: 44px; white-space: nowrap; }
-  .rail li { display: block; }
-  .app-main { width: 100%; padding-block-start: 1rem; }
+  .rail { position: static; height: auto; padding: .5rem .75rem; border-inline-end: 0; border-block-end: 1px solid var(--line); }
+  .rail-more, .rail-who { display: none; }
+  /* The five destinations sit under the thumb, out of the way of the hours. */
+  .tabs { position: fixed; z-index: 30; inset: auto 0 0; display: flex; gap: 0; padding: .25rem .25rem max(.25rem, env(safe-area-inset-bottom)); background: var(--card); border-block-start: 1px solid var(--line); }
+  .tabs ul, .tabs li { display: contents; }
+  .tabs .rail-link { flex: 1 1 0; justify-content: center; min-width: 0; min-height: 48px; padding-inline: .1rem; font-size: .75rem; }
+  .app-main { width: 100%; padding-block: 1rem 5rem; }
+  .toast { bottom: 4.75rem; }
   .summary { grid-template-columns: minmax(0, 1fr); }
   .totals { border-inline-end: 0; border-block-end: 1px solid var(--line); }
 }

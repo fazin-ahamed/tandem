@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Projects: the week day by day, then every project by name. -->
+     Projects: the week day by day, then the ones with nothing this week. -->
 <script lang="ts">
   import ProjectGrid from '#lib/components/ProjectGrid.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
@@ -10,7 +10,20 @@
 
   const data = weekData();
   const { projects, overview } = data;
-  const all = $derived([...(projects.data ?? [])].sort((a, b) => a.name.localeCompare(b.name)));
+  let find = $state('');
+  let order = $state<'time' | 'name'>('time');
+  const matches = (name: string, repo = '') => `${name} ${repo}`.toLowerCase().includes(find.trim().toLowerCase());
+  const repos = $derived(new Map((projects.data ?? []).map((p) => [p.id, p.repo_url])));
+  // Rows arrive with the most counted first.
+  const rows = $derived.by(() => {
+    const found = data.rows.filter((row) => matches(row.name, repos.get(row.id)));
+    return order === 'name' ? found.sort((a, b) => a.name.localeCompare(b.name)) : found;
+  });
+  const quiet = $derived(
+    [...(projects.data ?? [])]
+      .filter((p) => !data.rows.some((row) => row.id === p.id) && matches(p.name, p.repo_url))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  );
 </script>
 
 <svelte:head><title>Projects · Tandem</title></svelte:head>
@@ -19,22 +32,27 @@
   <WeekHead title="Projects" dates={data.dates} />
   <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
 
+  <div class="finder">
+    <label class="field">Find a project<input class="input" type="search" bind:value={find} placeholder="Name or repository" /></label>
+    <label class="field">Order<select class="input" bind:value={order}><option value="time">Most time first</option><option value="name">By name</option></select></label>
+  </div>
+
   <section class="card projects" aria-labelledby="week-projects">
     <h2 id="week-projects">Day by day</h2>
     {#if !data.view && !projects.error}
       <div class="mt-3 grid gap-2">{#each [0, 1, 2] as i (i)}<Skeleton height="3.1rem" index={i} />{/each}</div>
-    {:else if data.rows.length}
-      <ProjectGrid rows={data.rows} dates={data.dates} selected={chosen.day} />
+    {:else if rows.length}
+      <ProjectGrid {rows} dates={data.dates} selected={chosen.day} />
     {:else}
-      <p class="empty">No recorded time for this week.</p>
+      <p class="empty">{find ? 'No project with time this week matches.' : 'No recorded time for this week.'}</p>
     {/if}
   </section>
 
-  <section class="card panel" aria-labelledby="all-projects">
-    <h2 id="all-projects">All projects</h2>
-    {#if all.length}
+  {#if quiet.length}
+    <section class="card panel" aria-labelledby="quiet-projects">
+      <h2 id="quiet-projects">Nothing this week</h2>
       <ul class="rows">
-        {#each all as project (project.id)}
+        {#each quiet as project (project.id)}
           <li>
             <span><b><a href="/projects/{project.id}">{project.name}</a></b><small>{project.repo_url.replace('https://', '') || 'No repository linked'}</small></span>
             <span class="actions">
@@ -44,8 +62,11 @@
           </li>
         {/each}
       </ul>
-    {:else if projects.data}
-      <p class="empty">No projects yet.</p>
-    {/if}
-  </section>
+    </section>
+  {:else if projects.data && !projects.data.length}
+    <section class="card panel">
+      <p>No projects yet. One appears when a connected computer reports work in it.</p>
+      <p><a href="/connections">Check your connections</a></p>
+    </section>
+  {/if}
 </main>

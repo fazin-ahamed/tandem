@@ -123,41 +123,28 @@ pub(crate) fn official(
         None => None,
     };
     let Some(pass) = found.filter(|pass| !pass.shadow.fallback_used) else {
+        // The rules counted this revision, so it carries the rules' name for what it measures.
         ledger.metric_definition = tandem_engine::Policy::strict().metric_definition;
         return Ok(());
     };
-    let mut spans: Vec<tandem_engine::CreditSpan> = Vec::new();
-    for weighted in &pass.shadow.ledger.spans {
-        let share =
-            i128::from(weighted.end_ms - weighted.start_ms) * i128::from(weighted.weight_ppm);
-        let credit = (share / 1_000_000) as i64;
-        if credit <= 0 {
-            continue;
-        }
-        let (start, end) = (weighted.start_ms, weighted.start_ms + credit);
-        match spans.last_mut() {
-            Some(last)
-                if last.span.end == start
-                    && last.project == weighted.project
-                    && last.reason == weighted.reason =>
-            {
-                last.span.end = end;
-            }
-            _ => spans.push(tandem_engine::CreditSpan {
-                span: Span::new(start, end),
-                project: weighted.project,
-                kind: tandem_engine::Kind::Inferred,
-                reason: weighted.reason,
-                tier: None,
-                task: None,
-            }),
-        }
-    }
-    ledger.spans = spans;
-    ledger.engine_version = format!(
-        "{} model {:.16}",
-        ledger.engine_version, pass.shadow.release_digest
-    );
+    // Stored as the weighted ledger holds them, never reshaped: a range inside an interval reads its own share.
+    let spans = pass
+        .shadow
+        .ledger
+        .spans
+        .iter()
+        .filter(|weighted| weighted.weight_ppm > 0)
+        .map(|weighted| tandem_engine::CreditSpan {
+            span: Span::new(weighted.start_ms, weighted.end_ms),
+            project: weighted.project,
+            kind: tandem_engine::Kind::Inferred,
+            reason: weighted.reason,
+            tier: None,
+            task: None,
+            weight_ppm: weighted.weight_ppm,
+        })
+        .collect();
+    ledger.replace_credit(spans, &format!("model {}", pass.shadow.release_digest));
     Ok(())
 }
 

@@ -42,6 +42,33 @@ chosen on the calibration days. Only labelled time is judged; unlabelled time an
 neither right nor wrong, and the report says what share of the observed span was labelled. It stops if any count
 breaks its own invariants. Settle settings with `--split calibration` and look at `--split test` once.
 
+## An unattended cycle on made-up days
+
+`research/cycle.py` runs the steps above in a loop, without anyone choosing what to train on next:
+
+```sh
+cargo build --release -p tandem-server -p tandem-research
+python3 research/cycle.py run cycle/ --rounds 3
+DATABASE_URL=postgres://... python3 research/cycle.py run cycle2/ --rounds 3 --shadow   # also serve the winner
+```
+
+| Step | What happens |
+|---|---|
+| Round 0 | Trains on a base set. It becomes the champion: the baseline every later candidate must beat. |
+| Weakness | The champion is scored on one small made-up set per kind of stretch (conversation, hands-on, reading, away, unrelated, unattended, and retry, which asks an agent the same thing again and again without reading the result). The kind with the most error is chosen, at most twice. |
+| Generation | `tandem-research model synthetic --focus <kind>` makes more days of that kind under a new seed. With no `--focus` the output is byte for byte what it always was. |
+| Gate | A candidate replaces the champion only if it is at least 0.005 better in F1 on a selection set that no training or weakness set shares, is not worse by more than a minute a day, breaks none of its own counting rules, and fails no more "same evidence, must not count more" checks. Those checks add agent chatter, remove the person's last third of the day, or remove the person altogether, and require that no model lane counts more. |
+| Final | A reserved set that played no part in any choice is read once, for the champion and the round 0 baseline. |
+| Shadow | `--shadow` loads the champion as a server would, feeds it one held-out day through the real ingest route and reads `/api/v1/experimental/time`. It checks that the figure is labelled experimental and that the official figure is the same, to the millisecond, as a server with no model. |
+
+Limits on a run: `--rounds`, `--minutes` of wall time and `--builders`; create a file called `STOP` in the folder to end it
+after the step in progress. Each round writes an immutable `manifest.json` with its seeds, the reason it was chosen, and
+digests of the data, rows, model, bundle and the code that made them. A folder that already holds rounds is refused.
+
+Everything here is made up. A better score says a model recovers the generator's own assumptions a little better. It is
+not evidence about how anyone works, and a candidate that wins stays experimental. A round that does not win is
+recorded all the same: when the extra days of the weakest kind do not help, the gate says so.
+
 ## A model from your own sessions
 
 With nobody else's labels, you can still train on your own and keep improving it:
@@ -86,9 +113,19 @@ model trained on real data is served only while the release registry points at i
 its own policy, `model-v1` (`metric_definition: model_estimated_human_time`), so a program can tell it from the
 strict count. Give the setting to the server, the worker and retention alike.
 
+**Only an approved model may do this**: one trained on representative data that the release registry points at. A
+model trained on made-up data or on one person's labels leaves the official figure to the strict rules, whatever
+the setting says. To try the mechanism on your own computer, add `TANDEM_OFFICIAL_MODEL_UNAPPROVED=true`; it is
+ignored unless the origin is `http://127.0.0.1`. Signing a bundle is not approval, and approval is not a measure of
+accuracy.
+
+Partial credit is stored as it was estimated: each interval carries the share of it that counts
+(`weight_ppm`), and any range reads its own share, so half of an hour is fifteen minutes of each half hour.
+
 - The dashboard says the hours are estimates, and that the model was trained on made-up data when it was.
-- `strict-v1` is still computed and kept, and history frozen by retention is carried over, so turning the setting
-  off returns to the strict figure.
+- `strict-v1` is still computed and kept, so turning the setting off returns to the strict figure. History frozen by
+  retention is carried over. A stretch the model policy never counted (before it was switched on, or while it was
+  off) is taken from `strict-v1`, and the revision records which (`rules_counted_ms`).
 - Where no model answers (none loaded, expired, it failed, or the history passes 200,000 events) the strict rules
   count, and the figure's `metric_definition` says so.
 - Every recount reads the whole retained history; there are no checkpoints in this mode.

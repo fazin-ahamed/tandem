@@ -58,7 +58,7 @@ The extension is for VS Code (and VS Code Insiders), VSCodium, Cursor's editor, 
 There are two ways to connect a WakaTime plugin, and they behave differently:
 
 1. **Through `tandem setup` (the default path).** The plugin reports to your own computer, at 127.0.0.1. File paths stay there.
-2. **Through the dashboard** (Settings, "Connect your editors", "Create key"). The plugin reports straight to the server. Each heartbeat carries the file path. The server reads the request, throws the path away, and never stores it. Until then the path does travel to the server over the connection. What is kept: the last part of the project folder name, the language, the time, whether it was a write, the editor name and the category.
+2. **Through the dashboard** (Connections, "Use a WakaTime editor plugin", "Create key"). The plugin reports straight to the server. Each heartbeat carries the file path. The server reads the request, throws the path away, and never stores it. Until then the path does travel to the server over the connection. What is kept: the last part of the project folder name, the language, the time, whether it was a write, the editor name and the category.
 
 ### Browser extension
 
@@ -104,11 +104,11 @@ Tandem keeps only:
 
 The name Tandem shows for you is your Slack display name, or your first name if there is no Slack name, with its spacing and capitals, and without anything after a bracket or bar (so pronouns are left out). It is read again each time you sign in with Hack Club, so a change of name in Slack shows up at your next sign-in; if Slack has nothing, the name already shown stays. Your handle, the short lowercase name used in links, is made from the same name when you first sign up. To read the Slack name, the server sends your Slack ID to [Cachet](https://cachet.dunkirk.sh), a Slack profile cache run by a Hack Club member. A handle that looks like `builder-1a2b3c4d` is replaced the same way at your next sign-in. Change your handle in **Settings** at any time; it is only shown to others if you make your profile or leaderboard entry public.
 
-Hack Club also sends your full name with the `profile` permission. Tandem keeps the name it shows for you and your handle, but not your full name, email address, Slack ID or any token. The sign-in token is checked and then thrown away. Disconnect in **Settings, Hack Club, Disconnect Hack Club**.
+Hack Club also sends your full name with the `profile` permission. Tandem keeps the name it shows for you and your handle, but not your full name, email address, Slack ID or any token. The sign-in token is checked and then thrown away. Disconnect in **Settings, Profile, Disconnect Hack Club**.
 
 ### Dashboard
 
-The dashboard does not write anything to your browser's local or session storage. Your login is an HTTP-only cookie that the page cannot read.
+The dashboard writes one thing to your browser's storage: while **Add this computer** is open, the IDs of the computers you already had, kept in that tab only so a reload doesn't lose track of the new one. It is removed once the new computer reports. Your login is an HTTP-only cookie that the page cannot read.
 
 ## What leaves your computer
 
@@ -121,6 +121,24 @@ Only event records. Each record holds:
 - a small payload made of category names, pass or fail, counts, and hashes.
 
 The recorder also sends your project names and repo links, the device name you gave it, its platform (for example `linux-x86_64`), and the device key that proves the computer is yours.
+
+## Research help (optional, off by default)
+
+You can say what you would count in made-up development situations. Nothing from your own work is read for this. It is never turned on for you, and it never changes your hours or any reward.
+
+For each example you answer, four fields are sent: `scenario_id`, `scenario_version`, `response` (one of six fixed choices) and `schema_version`. Any other field refuses the request. There is no free text.
+
+What the server keeps:
+
+- your choice, and which examples you have answered (so you are not asked twice, and one account cannot answer the same one repeatedly), linked to your account and removed with it,
+- the answers, with the date they arrived and **no** account, device, clock time or ordered ID, for 365 days.
+
+Limits worth knowing before you agree:
+
+- Because an answer carries no account, it cannot be found again, so stopping or deleting your account does not remove answers already sent.
+- Not linked is not the same as anonymous. Whoever can read the whole database could guess who sent an answer, from the order rows were written, when few people are taking part.
+- Counts are only read out for an example once at least 10 answers exist for it.
+- Tandem does **not** collect statistics worked out from your real activity. There is no route that would accept them. If that is ever proposed, it needs its own agreement and its own privacy review first.
 
 ## What never leaves your computer
 
@@ -169,6 +187,7 @@ These are the periods the code applies today. The periods are enforced by the se
 | Counted time per project and day | While your account exists | Older versions of the ledger are removed unless a saved measurement points to them. |
 | Saved measurements (figures an app saved) | 90 days | Then removed. |
 | Access log (which app read what) | 90 days | Included in your data export. |
+| Research answers about made-up examples | 365 days | Carry no account. Only if you chose to take part. |
 | Browser sign-in session | 30 days | Sign out removes it at once. |
 | Access tokens for apps | 30 minutes | |
 | Refresh tokens for apps | 30 days | Refresh tokens are used once and rotated. |
@@ -202,7 +221,7 @@ The data export is made when you ask for it and is not stored by the server.
 |---|---|
 | Pause all recording on this computer | `tandem pause`. Resume with `tandem resume`. The pause itself is recorded as a presence change, and that record is sent. |
 | Pause only the browser | Click the Tandem icon, then **Pause in this browser**. |
-| Keep recording here, but stop sending | `tandem unpair`. Then remove the key in the dashboard: **Settings, Devices and keys, Remove**. |
+| Keep recording here, but stop sending | `tandem unpair`. Then remove the key in the dashboard: **Connections, Remove**. |
 | Stop sending repo links | `tandem repo-links off`. Turn back on with `tandem repo-links on`. |
 | Forget one folder | `tandem ignore <folder>`. It deletes what was recorded there on this computer. Events already sent stay on the server. |
 | Record only folders I add | `tandem setup --no-auto-projects`, then add folders with `tandem add <folder>`. |
@@ -211,23 +230,24 @@ The data export is made when you ask for it and is not stored by the server.
 | Turn off editor results or reading time | In VS Code settings, change **Tandem: Check Results** or **Tandem: Project Signals**. |
 | Disconnect the editor extension | Command palette, **Tandem: Disconnect Recorder**. |
 | Turn a browser site on or off | Click the Tandem icon, then the switch next to the site under **What Tandem may count**. |
-| Hide your public profile | **Settings, Profile, Public profile** (off). |
-| Hide your total hours | **Settings, Profile, Show total hours** (off). |
+| Hide your public profile | **Settings, Privacy & data, Public profile** (off). |
+| Hide your total hours | **Settings, Privacy & data, Show total hours** (off). |
 | Hide a project from your public profile | Open the project, then turn off **Show on your public profile**. |
-| Leave the leaderboard | **Leaderboard, Leave the leaderboard**, or **Settings, Leaderboard** (off). |
-| Remove a computer | **Settings, Devices and keys, Remove**. Its key stops working at once. |
-| Remove an app's access | **Settings, Apps with access, Revoke**. |
-| See which apps read my data | **Settings, Access log**. |
-| Disconnect Hack Club | **Settings, Hack Club, Disconnect Hack Club**. |
-| Download my data | **Settings, Your data, Download my data**. The file is `tandem-export.json`. |
+| Leave the leaderboard | **Leaderboard, Leave the leaderboard**, or **Settings, Privacy & data, Leaderboard** (off). |
+| Remove a computer | **Connections, Remove**. Its key stops working at once. |
+| Remove an app's access | **Settings, Connected apps, Revoke**. |
+| See which apps read my data | **Settings, Privacy & data, Access log**. |
+| Start or stop research help | **Settings, Privacy & data, Help improve Tandem**. |
+| Disconnect Hack Club | **Settings, Profile, Disconnect Hack Club**. |
+| Download my data | **Settings, Privacy & data, Download my data**. The file is `tandem-export.json`. |
 | Look at the local journal | `tandem status` shows today's time and what is waiting. The journal is a plain SQLite file at the path above. There is no export command for it. |
-| Delete my account and everything on the server | **Settings, Your data, Delete account**. Type your handle, then **Delete everything**. |
+| Delete my account and everything on the server | **Settings, Privacy & data, Delete account**. Type your handle, then **Delete everything**. |
+| Remove Tandem from this computer | `tandem uninstall`. It removes the hooks, the editor extension and the sign-in entry, stops the recorder, and removes this computer's key. Add `--purge-data` to delete the journal and backups as well. |
 
 When Hack Club sign-in is enabled and you have linked your account, disconnecting it, downloading your data or deleting your account requires a sign-in within the last 10 minutes.
-| Remove Tandem from this computer | `tandem uninstall`. It removes the hooks, the editor extension and the sign-in entry, stops the recorder, and removes this computer's key. Add `--purge-data` to delete the journal and backups as well. |
-| Sign out | **Sign out**, at the top of the Settings page. |
+| Sign out | **Sign out**, at the bottom of the side menu, or under **Settings, Developer** on a phone. |
 
-`tandem uninstall` and `tandem unpair` do not remove the device on the server. Remove it yourself in **Settings, Devices and keys**.
+`tandem uninstall` and `tandem unpair` do not remove the device on the server. Remove it yourself under **Connections**.
 
 Deleting one project from the server is not possible in v3. Deleting your account removes everything. **Archived** on a project hides it from quiet weeks, but its time still counts.
 

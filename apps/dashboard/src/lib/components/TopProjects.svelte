@@ -23,7 +23,7 @@
         <a href="/projects/{row.id}">{row.name}</a>
         <span class="ranked-time">{duration(row.counted)}</span>
         <span class="ranked-bar" aria-hidden="true"><i style:width="{(row.counted / longest) * 100}%"></i></span>
-        <small>{row.alone ? `${duration(row.alone)} agent alone` : ''}</small>
+        <small>{row.alone ? `${duration(row.alone)} agent without you` : ''}</small>
       </li>
     {/each}
   </ul>

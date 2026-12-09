@@ -1,9 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The week and day being looked at, kept while moving between Overview, Projects and Activity.
-export const chosen = $state({ week: 0, day: -1 });
+// The week and day being looked at. The address holds them, so back and forward work and a view can be linked.
+import { goto } from '$app/navigation';
+import { page } from '$app/state';
+import { selection, selectionQuery, type Selection } from './week.ts';
+
+const current = () => selection(page.url.searchParams);
+
+function show(next: Selection) {
+  goto(page.url.pathname + selectionQuery(next), { reset: false });
+}
+
+export const chosen = {
+  get week() {
+    return current().week;
+  },
+  get day() {
+    return current().day;
+  },
+  set day(day: number) {
+    show({ week: current().week, day });
+  },
+  /** For links to the other pages that share the selection. */
+  get query() {
+    return selectionQuery(current());
+  },
+};
 
 /** `by` weeks further back; the day filter belongs to the week, so it clears. */
 export function moveWeek(by: number) {
-  chosen.week = Math.max(0, chosen.week + by);
-  chosen.day = -1;
+  show({ week: Math.max(0, current().week + by), day: -1 });
 }

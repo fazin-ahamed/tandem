@@ -399,22 +399,52 @@ async fn a_model_can_set_the_published_figure_and_is_named_when_it_does(db: PgPo
     let bundle = trained(Evidence::Synthetic);
     let models = Models::from_source(bundle.source(true));
     models.refresh(&db).await.unwrap();
+    // A model nobody approved sets nothing, whatever policy the server was told to publish.
     let mut state = AppState::new(
         db.clone(),
         Config::new(ORIGIN, tandem_engine::Policy::model()).unwrap(),
     );
+    state.models = models.clone();
+    let refused = Harness {
+        app: app(state.clone()),
+        state,
+    };
+    assert_eq!(
+        tandem_server::reconcile::queue_unpublished(&refused.state)
+            .await
+            .unwrap(),
+        1
+    );
+    refused.drain().await;
+    let unapproved = refused.get(&path, &member).await.body;
+    assert_eq!(
+        unapproved["metric_definition"],
+        "human_productive_time_estimate"
+    );
+    assert_eq!(
+        unapproved["total_milliseconds"],
+        before["total_milliseconds"]
+    );
+    let methods = refused.get("/api/v1/auth/methods", &member).await.body;
+    assert_eq!(methods["model_estimated"], false);
+
+    let mut config = Config::new(ORIGIN, tandem_engine::Policy::model()).unwrap();
+    config.unapproved_official = true;
+    let mut state = AppState::new(db.clone(), config);
     state.models = models;
     let h = Harness {
         app: app(state.clone()),
         state,
     };
-    assert_eq!(
-        tandem_server::reconcile::queue_unpublished(&h.state)
-            .await
-            .unwrap(),
-        1
-    );
-    h.drain().await;
+    let user: Uuid = sqlx::query_scalar("SELECT id FROM users")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let mut tx = db.begin().await.unwrap();
+    tandem_server::reconcile::recompute(&h.state, &mut tx, user)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     let after = h.get(&path, &member).await.body;
     assert_eq!(after["policy_id"], "model-v1", "{after}");
     assert_eq!(after["metric_definition"], "model_estimated_human_time");
@@ -429,6 +459,25 @@ async fn a_model_can_set_the_published_figure_and_is_named_when_it_does(db: PgPo
         after["total_milliseconds"], before["total_milliseconds"],
         "the model decided it"
     );
+    // Partial credit stays spread over its interval, so any cut of the range adds back to the whole exactly.
+    let partial: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM credit_spans WHERE policy_id = 'model-v1' AND weight_ppm < 1000000",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(partial > 0, "the model counted part of some interval");
+    let whole = after["total_milliseconds"].as_i64().unwrap();
+    for cut in [start + 90_000, start + 17 * M + 1_000, start + 30 * M] {
+        let mut parts = 0;
+        for (from, to) in [(recent(240), cut), (cut, recent(-5))] {
+            let path = format!("/api/v1/time?from={}&to={}", iso(from), iso(to));
+            parts += h.get(&path, &member).await.body["total_milliseconds"]
+                .as_i64()
+                .unwrap();
+        }
+        assert_eq!(parts, whole, "cut at {cut}");
+    }
     let methods = h.get("/api/v1/auth/methods", &member).await.body;
     assert_eq!(methods["model_estimated"], true);
     assert_eq!(methods["model_synthetic"], true);
@@ -446,10 +495,6 @@ async fn a_model_can_set_the_published_figure_and_is_named_when_it_does(db: PgPo
     state.config =
         std::sync::Arc::new(Config::new(ORIGIN, tandem_engine::Policy::model()).unwrap());
     let mut tx = db.begin().await.unwrap();
-    let user: Uuid = sqlx::query_scalar("SELECT id FROM users")
-        .fetch_one(&db)
-        .await
-        .unwrap();
     tandem_server::reconcile::recompute(&state, &mut tx, user)
         .await
         .unwrap();
@@ -505,4 +550,216 @@ async fn history_frozen_under_the_strict_rules_survives_the_switch(db: PgPool) {
     let after = h.get(&path, &member).await.body;
     assert_eq!(after["policy_id"], "model-v1", "{after}");
     assert_eq!(after["total_seconds"], 60, "{after}");
+}
+
+/// Half of an hour is half of each half hour, never all of the first one.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn partial_credit_is_read_in_proportion_to_the_part_asked_for(db: PgPool) {
+    let h = harness(db.clone(), Models::default());
+    let member = h.sign_in("weighted").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "app").await;
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    send(&h, &device, vec![events.typing(recent(180), M, project)]).await;
+    // Whole seconds, which is all a request can name.
+    let start = recent(120) / 1000 * 1000;
+    let path = |from, to| format!("/api/v1/time?from={}&to={}", iso(from), iso(to));
+    // Seeds one hour at half weight into the current revision, in place of what was counted.
+    h.get(&path(start, start + HOUR), &member).await;
+    sqlx::query("UPDATE credit_chunk_spans SET span = int8range($1, $2), weight_ppm = 500000")
+        .bind(start)
+        .bind(start + HOUR)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM dirty_users")
+        .execute(&db)
+        .await
+        .unwrap();
+    for half in [start, start + HOUR / 2] {
+        let body = h.get(&path(half, half + HOUR / 2), &member).await.body;
+        assert_eq!(body["total_seconds"], 900, "{body}");
+    }
+    for (a, b, c) in [(start, start + HOUR, 999_999), (start + 1, start + 7, 3)] {
+        let ms: i64 =
+            sqlx::query_scalar("SELECT credit_ms(int8range($1, $2), $3, int8range($4, $5))")
+                .bind(start)
+                .bind(start + HOUR)
+                .bind(c as i32)
+                .bind(a)
+                .bind(b)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        let whole = tandem_engine::Span::new(start, start + HOUR);
+        assert_eq!(
+            ms,
+            tandem_engine::share_ms(whole, c, tandem_engine::Span::new(a, b)),
+            "the database and the engine share by one rule"
+        );
+    }
+}
+
+/// A policy that was off for a while takes the rules' history for that stretch, and its own for the rest.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_policy_switched_back_on_keeps_what_the_rules_counted_meanwhile(db: PgPool) {
+    let strict = harness(db.clone(), Models::default());
+    let member = strict.sign_in("returning").await;
+    let (device, device_id) = strict.pair(&member).await;
+    let project = strict.project(&device, "app").await;
+    let user: Uuid = sqlx::query_scalar("SELECT id FROM users")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let model = AppState::new(
+        db.clone(),
+        Config::new(ORIGIN, tandem_engine::Policy::model()).unwrap(),
+    );
+    let recount = async |state: &AppState| {
+        let mut tx = db.begin().await.unwrap();
+        tandem_server::reconcile::recompute(state, &mut tx, user)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    // The policy was published once, long ago, then switched off.
+    recount(&model).await;
+    sqlx::query("UPDATE current_ledgers SET input_cutoff_ms = $1 WHERE policy_id = 'model-v1'")
+        .bind(recent(200))
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    send(
+        &strict,
+        &device,
+        vec![events.typing(recent(180), M, project)],
+    )
+    .await;
+    recount(&strict.state).await;
+    // Retention freezes that stretch and removes its events.
+    sqlx::query("INSERT INTO retention (user_id, frozen_before_ms) VALUES ($1, $2)")
+        .bind(user)
+        .bind(recent(60))
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM events")
+        .execute(&db)
+        .await
+        .unwrap();
+    recount(&model).await;
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(credit_ms(s.span, s.weight_ppm, s.span)), 0)::bigint FROM credit_spans s
+         JOIN current_ledgers c USING (user_id, policy_id, revision) WHERE s.policy_id = 'model-v1'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(kept, M);
+}
+
+/// What the training cycle's last step runs: a candidate it made, loaded as a server would, reading one held-out
+/// day of made-up events in shadow. Skipped unless the cycle names its files.
+///
+/// `TANDEM_CANDIDATE_BUNDLE`, `_TRUST` and `_EVENTS`, all set together. It prints the release digest it served.
+#[sqlx::test(migrator = "MIGRATOR")]
+#[ignore = "run by research/cycle.py"]
+async fn a_cycle_candidate_is_served_in_shadow_and_changes_nothing_official(db: PgPool) {
+    let Ok(dir) = std::env::var("TANDEM_CANDIDATE_BUNDLE") else {
+        return;
+    };
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let models = Models::from_source(Source {
+        dir: dir.into(),
+        trust: var("TANDEM_CANDIDATE_TRUST").into(),
+        allow_synthetic: true,
+        members: Vec::new(),
+    });
+    models.refresh(&db).await.unwrap();
+    let h = harness(db.clone(), models);
+    let member = h.sign_in("ada").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Orchard").await;
+
+    // The day's own events, moved to end an hour ago and pointed at this device and project.
+    let mut events: Vec<Value> = std::fs::read_to_string(var("TANDEM_CANDIDATE_EVENTS"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let now = chrono::Utc::now().timestamp_millis();
+    let last = events
+        .iter()
+        .map(|e| e["occurred_at_ms"].as_i64().unwrap())
+        .max()
+        .unwrap();
+    let shift = now - HOUR - last;
+    for (n, event) in events.iter_mut().enumerate() {
+        event["occurred_at_ms"] = json!(event["occurred_at_ms"].as_i64().unwrap() + shift);
+        event["device_id"] = json!(device_id);
+        event["sequence"] = json!(n as u64 + 1);
+        event["event_id"] = json!(Uuid::from_u128(0xc0de_0000 + n as u128));
+        if event.get("project_id").is_some() {
+            event["project_id"] = json!(project);
+        }
+    }
+    let first = events[0]["occurred_at_ms"].as_i64().unwrap();
+    for chunk in events.chunks(200) {
+        send(&h, &device, chunk.to_vec()).await;
+    }
+
+    let body = read_between(&h, &member, first - HOUR, now + HOUR).await;
+    assert_eq!(body["official"], json!(false), "{body}");
+    assert_eq!(body["learned"]["release"]["learned_model"], json!(true));
+    let release = body["learned"]["release"]["release_digest"]
+        .as_str()
+        .unwrap();
+    assert_eq!(release.len(), 64, "{body}");
+    assert_eq!(body["delegated"]["release_digest"], json!(release));
+    assert_eq!(
+        body["delegated"]["policy_id"],
+        json!("learned-delegated-v1")
+    );
+
+    // A server with no model counts the same official time, to the millisecond.
+    let plain = harness(db.clone(), Models::default());
+    let without = read_between(
+        &plain,
+        &plain.sign_in("ada").await,
+        first - HOUR,
+        now + HOUR,
+    )
+    .await;
+    assert_eq!(
+        without["strict"]["total_milliseconds"],
+        body["strict"]["total_milliseconds"]
+    );
+    println!(
+        "shadow: release {release} strict {} ms, model human {} ms, model delegated {} ms",
+        body["strict"]["total_milliseconds"],
+        body["learned"]["human_milliseconds"],
+        body["delegated"]["delegated_milliseconds"]
+    );
+}
+
+async fn read_between(h: &Harness, member: &Auth, from: i64, to: i64) -> Value {
+    let reply = h
+        .get(
+            &format!(
+                "/api/v1/experimental/time?from={}&to={}",
+                iso(from),
+                iso(to)
+            ),
+            member,
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    reply.body
 }

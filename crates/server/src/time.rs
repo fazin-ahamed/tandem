@@ -157,7 +157,7 @@ pub async fn credit(
     window: Span,
 ) -> Result<BTreeMap<String, i64>> {
     let rows = sqlx::query(
-        "SELECT kind, sum(upper(span * int8range($5, $6)) - lower(span * int8range($5, $6)))::bigint AS ms
+        "SELECT kind, sum(credit_ms(span, weight_ppm, int8range($5, $6)))::bigint AS ms
          FROM credit_spans WHERE user_id = $1 AND policy_id = $2 AND revision = $3
            AND ($4::uuid[] IS NULL OR project_id = ANY($4)) AND span && int8range($5, $6)
          GROUP BY kind",
@@ -184,7 +184,10 @@ pub struct Interval {
     /// direct or inferred.
     pub kind: String,
     pub reason: String,
+    /// Seconds counted, which is less than the interval is long when only part of it counts.
     pub seconds: i64,
+    /// The share of the interval that counts, in parts per million. The rules always count all of it.
+    pub weight_ppm: i32,
 }
 
 /// The credited intervals of `ledger` inside `window`, in an order that only depends on the ledger: earliest first,
@@ -197,7 +200,8 @@ pub async fn intervals(
     window: Span,
 ) -> Result<Vec<Interval>> {
     let rows = sqlx::query(
-        "SELECT project_id, lower(span * int8range($5, $6)) AS a, upper(span * int8range($5, $6)) AS b, kind, reason
+        "SELECT project_id, lower(span * int8range($5, $6)) AS a, upper(span * int8range($5, $6)) AS b, kind, reason,
+           weight_ppm, credit_ms(span, weight_ppm, int8range($5, $6)) AS ms
          FROM credit_spans WHERE user_id = $1 AND policy_id = $2 AND revision = $3
            AND ($4::uuid IS NULL OR project_id = $4) AND span && int8range($5, $6)
          ORDER BY a, project_id, kind, reason",
@@ -218,7 +222,8 @@ pub async fn intervals(
             end: rfc3339(r.get::<i64, _>("b")),
             kind: r.get("kind"),
             reason: r.get("reason"),
-            seconds: (r.get::<i64, _>("b") - r.get::<i64, _>("a")) / 1000,
+            seconds: r.get::<i64, _>("ms") / 1000,
+            weight_ppm: r.get("weight_ppm"),
         })
         .collect())
 }
@@ -415,13 +420,13 @@ pub async fn daily(
         "WITH days AS (SELECT d AS day FROM generate_series($5 / 86400000, ($6 - 1) / 86400000) AS d),
          parts AS (
            SELECT days.day, s.project_id, s.kind,
-             s.span * int8range(greatest(days.day * 86400000, $5), least((days.day + 1) * 86400000, $6)) AS part
+             credit_ms(s.span, s.weight_ppm, int8range(greatest(days.day * 86400000, $5), least((days.day + 1) * 86400000, $6))) AS ms
            FROM days JOIN credit_spans s ON s.span && int8range(greatest(days.day * 86400000, $5), least((days.day + 1) * 86400000, $6))
            WHERE s.user_id = $1 AND s.policy_id = $2 AND s.revision = $3 AND s.project_id = ANY($4))
          SELECT day, project_id,
-           sum(upper(part) - lower(part))::bigint AS total,
-           coalesce(sum(upper(part) - lower(part)) FILTER (WHERE kind = 'direct'), 0)::bigint AS direct,
-           coalesce(sum(upper(part) - lower(part)) FILTER (WHERE kind = 'inferred'), 0)::bigint AS inferred
+           sum(ms)::bigint AS total,
+           coalesce(sum(ms) FILTER (WHERE kind = 'direct'), 0)::bigint AS direct,
+           coalesce(sum(ms) FILTER (WHERE kind = 'inferred'), 0)::bigint AS inferred
          FROM parts GROUP BY day, project_id ORDER BY day, project_id",
     )
     .bind(user)
@@ -594,7 +599,7 @@ pub(crate) async fn evidence_for(
     check_metric_boundary(state, &ledger.policy_id, window).await?;
     let (status, reasons) = ledger.evidence(project);
     let rows = sqlx::query(
-        "SELECT reason, sum(upper(span * int8range($5, $6)) - lower(span * int8range($5, $6)))::bigint AS ms
+        "SELECT reason, sum(credit_ms(span, weight_ppm, int8range($5, $6)))::bigint AS ms
          FROM credit_spans WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND project_id = $4 AND span && int8range($5, $6)
          GROUP BY reason ORDER BY ms DESC",
     )
@@ -739,7 +744,7 @@ pub async fn project_analytics(
         .map(|s| s.len())
         .sum();
     let alongside: i64 = sqlx::query_scalar(
-        "SELECT coalesce(sum(upper(s.span * w.span) - lower(s.span * w.span)), 0)::bigint
+        "SELECT coalesce(sum(credit_ms(s.span, s.weight_ppm, w.span)), 0)::bigint
          FROM credit_spans s JOIN (SELECT int8range(a, b) * int8range($5, $6) AS span FROM unnest($7::bigint[], $8::bigint[]) AS t(a, b)) w
            ON s.span && w.span
          WHERE s.user_id = $1 AND s.policy_id = $2 AND s.revision = $3 AND s.project_id = $4 AND s.kind IN ('direct', 'inferred')",

@@ -7,6 +7,7 @@
   import DayTimeline from '#lib/components/DayTimeline.svelte';
   import ProblemLoops from '#lib/components/ProblemLoops.svelte';
   import RecentWeeks from '#lib/components/RecentWeeks.svelte';
+  import Sessions from '#lib/components/Sessions.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
   import { dayLong, weekdayShort } from '#lib/format.ts';
   import Problem from '#lib/ui/Problem.svelte';
@@ -46,6 +47,7 @@
 
   <Problem error={data.overview.error ?? data.projects.error} retry={() => data.overview.refetch()} />
   <DayTimeline from={data.dates[data.timelineDay]} to={data.dates[data.timelineDay + 1]} names={data.names} />
+  <Sessions from={data.dates[data.timelineDay]} to={data.dates[data.timelineDay + 1]} names={data.names} />
 
   {#if problems.data}
     <ProblemLoops {loops} seconds={chosen.day < 0 ? problems.data.your_seconds : null} names={data.names} />
@@ -59,7 +61,7 @@
   <details class="card privacy">
     <summary>Privacy &amp; tracking</summary>
     <p>Tandem stores activity as times, types and project names. File contents, paths, prompts and keystrokes are never sent.</p>
-    <p>Counted time comes from your own activity and short, bounded estimates. Your agent working alone is shown but not counted.</p>
+    <p>Counted time comes from your own activity and short, bounded estimates. Your agent working without you is shown but not counted.</p>
     <p>Detailed events are deleted after about a month. Your totals stay.</p>
   </details>
 </main>

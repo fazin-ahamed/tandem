@@ -92,11 +92,17 @@ async function serve(page: Page, estimate: unknown): Promise<string[]> {
   return asked;
 }
 
-test('the card shows beside the counted figure, labelled as an experiment', async ({ page }) => {
-  const asked = await serve(page, ESTIMATE);
-  await page.goto(`/projects/${PROJECT}`);
+/** The measurement view, with the experiments asked for: they are never read until someone does. */
+async function ask(page: Page) {
+  await page.goto(`/projects/${PROJECT}?tab=measurement`);
+  await page.getByRole('button', { name: 'Work them out' }).click();
+}
 
-  const card = page.getByRole('region', { name: 'Experimental' });
+test('an experiment shows apart from the counted figure, labelled as one', async ({ page }) => {
+  const asked = await serve(page, ESTIMATE);
+  await ask(page);
+
+  const card = page.getByRole('region', { name: 'Experimental', exact: true });
   await expect(card).toBeVisible();
   await expect(card.getByText('1h 15m')).toBeVisible();
   await expect(card.getByText('45m counted', { exact: false })).toBeVisible();
@@ -112,9 +118,9 @@ test('the card shows beside the counted figure, labelled as an experiment', asyn
 
 test('the card is absent when there is no estimate', async ({ page }) => {
   await serve(page, null);
-  await page.goto(`/projects/${PROJECT}`);
-  await expect(page.getByRole('region', { name: 'Counted time' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Experimental' })).toHaveCount(0);
+  await ask(page);
+  await expect(page.getByRole('region', { name: 'Why it counts' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Experimental', exact: true })).toHaveCount(0);
 });
 
 test('a member the route refuses gets no card and no error', async ({ page }) => {
@@ -128,17 +134,26 @@ test('a member the route refuses gets no card and no error', async ({ page }) =>
     if (body === undefined) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"code":"not_found"}' });
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   });
-  await page.goto(`/projects/${PROJECT}`);
-  await expect(page.getByRole('region', { name: 'Counted time' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Experimental' })).toHaveCount(0);
+  await ask(page);
+  await expect(page.getByRole('region', { name: 'Why it counts' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Experimental', exact: true })).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('the card does not widen the page at 360px', async ({ page }) => {
   await serve(page, ESTIMATE);
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto(`/projects/${PROJECT}`);
-  await expect(page.getByRole('region', { name: 'Experimental' })).toBeVisible();
+  await ask(page);
+  await expect(page.getByRole('region', { name: 'Experimental', exact: true })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, 'horizontal overflow with the card open').toBeLessThanOrEqual(1);
+});
+
+test('opening a project reads no experiment until one is asked for', async ({ page }) => {
+  const asked = await serve(page, ESTIMATE);
+  await page.goto(`/projects/${PROJECT}`);
+  await expect(page.getByRole('region', { name: 'Counted time' })).toBeVisible();
+  await page.getByRole('link', { name: 'Measurement' }).click();
+  await expect(page.getByRole('button', { name: 'Work them out' })).toBeVisible();
+  expect(asked.filter((path) => path.startsWith('/api/v1/experimental'))).toEqual([]);
 });

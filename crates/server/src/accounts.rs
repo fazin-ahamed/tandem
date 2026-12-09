@@ -185,7 +185,8 @@ pub struct Methods {
 pub async fn methods(State(state): State<AppState>) -> Json<Methods> {
     let model = (state.config.policy.id == tandem_engine::Policy::model().id)
         .then(|| state.models.current())
-        .flatten();
+        .flatten()
+        .filter(|bundle| state.config.may_publish(bundle));
     Json(Methods {
         invite_code: true,
         hackclub: state.hackclub.is_some(),
@@ -842,6 +843,8 @@ pub async fn export(
         "measurements": one("SELECT jsonb_agg(to_jsonb(m)) FROM (SELECT id, response, created_at, expires_at FROM measurements WHERE user_id = $1) m").await?,
         "grants": one("SELECT jsonb_agg(to_jsonb(g)) FROM (SELECT g.id, a.name AS app, g.scopes, g.project_ids, g.created_at, g.revoked_at FROM grants g JOIN oauth_apps a ON a.id = g.app_id WHERE g.user_id = $1) g").await?,
         "access_log": one("SELECT jsonb_agg(to_jsonb(l)) FROM (SELECT grant_id, action, project_id, at FROM access_log WHERE user_id = $1) l").await?,
+        // The choice and which examples were answered. The answers themselves carry no account.
+        "research_preferences": one("SELECT jsonb_agg(to_jsonb(r)) FROM (SELECT consent_version, participating, dismissed, answered FROM research_preferences WHERE user_id = $1) r").await?,
         "identities": one("SELECT jsonb_agg(to_jsonb(i)) FROM (SELECT issuer, subject, verification_status, ysws_eligible, linked_at, checked_at FROM identities WHERE user_id = $1) i").await?,
         // The owner-only shadow ledger is Tandem holding data about this person too, so a subject access request
         // has to hand it over. Nothing else in the API serves it (7.1, M47).

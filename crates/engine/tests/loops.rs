@@ -110,8 +110,12 @@ impl Trace {
         for (project, span) in wall {
             runtime.entry(*project).or_default().push(*span);
         }
-        problem_loops(&self.0, credit, &runtime, 600 * M)
+        problem_loops(&self.0, &whole(credit), &runtime, 600 * M)
     }
+}
+
+fn whole(credit: &[(Uuid, Span)]) -> Vec<(Uuid, Span, u32)> {
+    credit.iter().map(|(p, s)| (*p, *s, 1_000_000)).collect()
 }
 
 fn span(from: i64, to: i64) -> Span {
@@ -161,7 +165,7 @@ fn fail_change_rerun_pass_is_one_solved_loop_with_your_attempts() {
         (2, 2, 6 * M, 2 * M)
     );
     assert_eq!(
-        struggle_ms(&loops, &credit, span(0, 600)),
+        struggle_ms(&loops, &whole(&credit), span(0, 600)),
         BTreeMap::from([(A, 6 * M)])
     );
 }
@@ -296,9 +300,15 @@ fn overlapping_loops_never_count_a_second_twice_and_repeats_change_nothing() {
         .tool(8, "pass", "tsc", "all", true);
     let credit = [(A, span(0, 10))];
     let loops = trace.loops(&credit, &[]);
-    assert_eq!(struggle_ms(&loops, &credit, span(0, 600))[&A], 8 * M);
+    assert_eq!(
+        struggle_ms(&loops, &whole(&credit), span(0, 600))[&A],
+        8 * M
+    );
     // Only the part inside the window.
-    assert_eq!(struggle_ms(&loops, &credit, span(4, 600))[&A], 4 * M);
+    assert_eq!(
+        struggle_ms(&loops, &whole(&credit), span(4, 600))[&A],
+        4 * M
+    );
     let mut twice = Trace(trace.0.clone());
     twice.0.extend(trace.0.clone());
     twice.0.reverse();

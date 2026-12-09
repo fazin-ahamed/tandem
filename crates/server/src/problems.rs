@@ -156,8 +156,8 @@ pub async fn problem_loops(
         .collect();
 
     // Only your own time: an allowance is never time you spent on a problem.
-    let credit: Vec<(Uuid, Span)> = sqlx::query(
-        "SELECT project_id, lower(span) AS a, upper(span) AS b FROM credit_spans
+    let credit: Vec<(Uuid, Span, u32)> = sqlx::query(
+        "SELECT project_id, lower(span) AS a, upper(span) AS b, weight_ppm FROM credit_spans
          WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND span && int8range($4, $5)
            AND kind IN ('direct', 'inferred')",
     )
@@ -169,7 +169,13 @@ pub async fn problem_loops(
     .fetch_all(&state.db)
     .await?
     .iter()
-    .map(|row| (row.get("project_id"), Span::new(row.get("a"), row.get("b"))))
+    .map(|row| {
+        (
+            row.get("project_id"),
+            Span::new(row.get("a"), row.get("b")),
+            row.get::<i32, _>("weight_ppm") as u32,
+        )
+    })
     .collect();
     let wall: BTreeMap<Uuid, Vec<Span>> =
         serde_json::from_value(ledger.detail["agent_wall"].clone()).unwrap_or_default();

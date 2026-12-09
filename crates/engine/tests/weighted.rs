@@ -1433,6 +1433,7 @@ fn credit(from: i64, to: i64, p: Uuid, kind: Kind, reason: Reason) -> tandem_eng
         reason,
         tier: None,
         task: None,
+        weight_ppm: PPM_SCALE,
     }
 }
 

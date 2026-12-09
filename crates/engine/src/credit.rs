@@ -5,6 +5,7 @@
 use crate::policy::{Allowance, Diminishing, Policy, TaskLinked};
 use crate::reason::Reason;
 use crate::span::{DAY_MS, Span, segments, subtract, union};
+use crate::weighted::PPM_SCALE;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
@@ -88,6 +89,36 @@ pub struct CreditSpan {
     pub reason: Reason,
     pub tier: Option<Tier>,
     pub task: Option<String>,
+    /// The share of every instant that counts. The rules always count all of it; only a model's estimate is less.
+    #[serde(default = "full", skip_serializing_if = "is_full")]
+    pub weight_ppm: u32,
+}
+
+fn full() -> u32 {
+    PPM_SCALE
+}
+
+fn is_full(weight_ppm: &u32) -> bool {
+    *weight_ppm == PPM_SCALE
+}
+
+impl CreditSpan {
+    /// Milliseconds counted inside `window`.
+    pub fn credit_ms(&self, window: Span) -> i64 {
+        share_ms(self.span, self.weight_ppm, window)
+    }
+}
+
+/// The floored running total of `span` at the end of its overlap with `window`, less the one at the start of the
+/// overlap, so the parts of a span add back to the whole exactly. `credit_ms` in SQL is the same rule.
+pub fn share_ms(span: Span, weight_ppm: u32, window: Span) -> i64 {
+    let Some(part) = span.clip(window) else {
+        return 0;
+    };
+    let upto = |at: i64| {
+        (i128::from(at - span.start) * i128::from(weight_ppm) / i128::from(PPM_SCALE)) as i64
+    };
+    upto(part.end) - upto(part.start)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +218,7 @@ pub fn resolve(
                         reason: lead.reason,
                         tier: Some(best),
                         task: lead.task.clone(),
+                        weight_ppm: PPM_SCALE,
                     },
                 );
             }
@@ -498,6 +530,7 @@ fn diminishing(
                         reason: Reason::PolicyDelegation,
                         tier: None,
                         task: Some(key.1.clone()),
+                        weight_ppm: PPM_SCALE,
                     },
                 );
             }
@@ -628,6 +661,7 @@ fn allowance(
                         reason,
                         tier: None,
                         task: Some(task.clone()),
+                        weight_ppm: PPM_SCALE,
                     },
                 );
             }

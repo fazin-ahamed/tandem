@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Overview: the week's counted time, its trend, and where it went. -->
 <script lang="ts">
+  import ResearchInvite from '#lib/components/ResearchInvite.svelte';
   import { createQuery } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
   import CountedBy from '#lib/components/CountedBy.svelte';
@@ -34,9 +35,13 @@
       { ...empty },
     );
   });
-  const live = $derived(
-    overview.data?.last_activity_at ? Date.now() - new Date(overview.data.last_activity_at).getTime() < 10 * 60_000 : false,
-  );
+  // The clock is its own input: nothing else changes when a computer simply goes quiet.
+  let now = $state(Date.now());
+  $effect(() => {
+    const tick = setInterval(() => (now = Date.now()), 30_000);
+    return () => clearInterval(tick);
+  });
+  const live = $derived(overview.data?.last_activity_at ? now - Date.parse(overview.data.last_activity_at) < 10 * 60_000 : false);
   const never = $derived(Boolean(overview.data && !overview.data.last_activity_at));
 
   // What was worked on last today, from the same read the timeline draws.
@@ -51,6 +56,16 @@
     const last = segments.reduce<(typeof segments)[number] | null>((a, b) => (!a || b.end_ms > a.end_ms ? b : a), null);
     return last ? data.names.get(last.project_id) : undefined;
   });
+  // Like for like: this week is compared with last week up to the same day.
+  const compared = $derived.by(() => {
+    if (!data.view) return null;
+    const through = chosen.week === 0 ? (new Date(now).getDay() + 6) % 7 : 6;
+    const before = chosen.day >= 0 ? data.view.previous[chosen.day] : data.view.previous.slice(0, through + 1).reduce((a, b) => a + b, 0);
+    if (!before && !shown.counted) return null;
+    const label = chosen.day >= 0 ? 'the same day a week before' : chosen.week === 0 && through < 6 ? 'last week by this day' : 'the week before';
+    const change = shown.counted - before;
+    return Math.abs(change) < 60 ? `Same as ${label}` : `${duration(Math.abs(change))} ${change > 0 ? 'more' : 'less'} than ${label}`;
+  });
   const range = $derived(chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : chosen.week === 0 ? 'This week' : 'Week total');
 </script>
 
@@ -59,9 +74,10 @@
 <main class="view" id="main" tabindex="-1">
   <WeekHead title="Overview" dates={data.dates} nav={!never}>
     <p class="status" data-state={live ? 'on' : 'off'} aria-live="polite">
-      {#if !overview.data}Loading{:else if live}Receiving activity{:else if never}No activity yet{:else}Last activity {when(overview.data.last_activity_at)}{/if}
+      {#if !overview.data}Loading{:else if live}Activity in the last few minutes{:else if never}No activity yet{:else}Last activity {when(overview.data.last_activity_at)}{/if}
     </p>
     {#if latest}<p>Latest project: <strong>{latest}</strong></p>{/if}
+    {#if overview.data && !never}<p>{overview.data.provisional ? 'Updating your time' : `Counted as of ${when(overview.data.as_of)}`}</p>{/if}
     {#if overview.data?.sources.length}<p>{overview.data.sources.map((s) => sourceName(s.source_id)).join(', ')}</p>{/if}
   </WeekHead>
 
@@ -74,7 +90,7 @@
         <p>Add this computer and your hours show up here a few minutes after you start working. Your agent has already taken the back seat.</p>
         <div class="actions">
           <a class="pill pill--primary" href="/setup">Add this computer</a>
-          <a class="pill" href="/settings#editors">Just use a WakaTime plugin</a>
+          <a class="pill" href="/connections">Just use a WakaTime plugin</a>
         </div>
       </div>
       <TandemBike riders="agent" />
@@ -85,17 +101,16 @@
         <p class="totals-label">Counted time</p>
         <p class="totals-big">{loading ? '–' : duration(shown.counted)}</p>
         <p class="rule">{range}</p>
+        {#if compared}<p class="rule">{compared}</p>{/if}
         <dl class="figures">
           <div><dt><i class="swatch swatch--tandem"></i>With your agent</dt><dd>{loading ? '–' : duration(shown.withAgent)}</dd></div>
-          <div><dt><i class="swatch swatch--solo"></i>Agent alone, not counted</dt><dd>{loading ? '–' : duration(shown.alone)}</dd></div>
-          <div><dt><i class="swatch"></i>From your input</dt><dd>{loading || !shown.counted ? '–' : `${Math.round((shown.direct / shown.counted) * 100)}%`}</dd></div>
-          <div><dt><i class="swatch swatch--inferred"></i>Estimated</dt><dd>{loading ? '–' : duration(shown.inferred)}</dd></div>
+          <div><dt><i class="swatch swatch--inferred"></i>Estimated, not typed</dt><dd>{loading ? '–' : duration(shown.inferred)}</dd></div>
+          <div><dt><i class="swatch swatch--solo"></i>Agent without you</dt><dd>{loading ? '–' : duration(shown.alone)}</dd></div>
         </dl>
+        {#if shown.alone}<p class="rule">Agent time without you is recorded, but it isn’t part of your counted time.</p>{/if}
       </section>
       <WeekChart days={data.view?.days ?? Array(7).fill(empty)} dates={data.dates} {loading} bind:selected={chosen.day} />
     </div>
-
-    {#if overview.data?.provisional}<p class="message" role="status">New activity is being counted.</p>{/if}
 
     <div class="pair">
       <section class="card panel" aria-labelledby="top-projects">
@@ -103,7 +118,7 @@
           <h2 id="top-projects">Projects</h2>
           <div class="card-actions">
             {#if chosen.day >= 0}<button type="button" class="pill pill--small" onclick={() => (chosen.day = -1)}>Show week</button>{/if}
-            <a class="pill pill--small" href="/projects">All projects</a>
+            <a class="pill pill--small" href="/projects{chosen.query}">All projects</a>
           </div>
         </div>
         <TopProjects rows={data.rows} selected={chosen.day} />
@@ -112,5 +127,6 @@
     </div>
 
     <DayTimeline from={data.dates[data.timelineDay]} to={data.dates[data.timelineDay + 1]} names={data.names} />
+    <ResearchInvite />
   {/if}
 </main>

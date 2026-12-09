@@ -8,7 +8,7 @@ use crate::webhooks;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 use std::time::Duration;
-use tandem_engine::{Kind, Ledger, Policy, compute};
+use tandem_engine::{Kind, Ledger, Policy, Span, compute, share_ms};
 use tandem_events::Event;
 use tandem_research::bundle::Mode;
 use uuid::Uuid;
@@ -227,7 +227,9 @@ pub async fn recompute(
     }
     let model = (by_model && rows.len() <= OFFICIAL_MODEL_EVENTS)
         .then(|| crate::shadow::serving(state, user, Mode::Strict))
-        .flatten();
+        .flatten()
+        // A figure programs read needs a release the registry approved. A signature alone is not approval.
+        .filter(|bundle| state.config.may_publish(bundle));
     // The engine is CPU work over the whole history, so it must not hold up a thread that serves requests.
     let (events, inputs, ledgers, point) = tokio::task::spawn_blocking(move || {
         let mut events: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>()?;
@@ -346,6 +348,7 @@ async fn publish(
             end: s.span.end,
             kind: kind(s.kind),
             reason: s.reason.code().to_owned(),
+            weight_ppm: s.weight_ppm as i32,
         })
         .collect();
     let mut detail = serde_json::json!({
@@ -398,7 +401,7 @@ async fn publish(
     // Which projects' credit differs from the revision being replaced.
     let changed: Vec<Uuid> = if announce {
         let before: Vec<(Uuid, i64, i64)> = sqlx::query_as(
-            "SELECT s.project_id, count(*), sum(upper(s.span) - lower(s.span))::bigint FROM credit_spans s
+            "SELECT s.project_id, count(*), sum(credit_ms(s.span, s.weight_ppm, s.span))::bigint FROM credit_spans s
              JOIN current_ledgers c USING (user_id, policy_id, revision) WHERE s.user_id = $1 AND s.policy_id = $2 GROUP BY 1",
         )
         .bind(user)
@@ -411,7 +414,8 @@ async fn publish(
         for span in &spans {
             let entry = after.entry(span.project).or_default();
             entry.0 += 1;
-            entry.1 += span.end - span.start;
+            let whole = Span::new(span.start, span.end);
+            entry.1 += share_ms(whole, span.weight_ppm as u32, whole);
         }
         let mut changed = Vec::new();
         for (project, sum) in after {
@@ -494,14 +498,18 @@ fn chunk_digest(rows: &[&SpanRow]) -> Vec<u8> {
     let text: Vec<String> = sorted
         .iter()
         .map(|s| {
-            format!(
+            let line = format!(
                 "{}|{}|{}|{}|{}",
                 s.project,
                 s.start,
                 s.end,
                 s.kind.as_str(),
                 s.reason.as_str()
-            )
+            );
+            match crate::retention::is_full(&s.weight_ppm) {
+                true => line,
+                false => format!("{line}|{}", s.weight_ppm),
+            }
         })
         .collect();
     Sha256::digest(text.join("\n").as_bytes()).to_vec()
@@ -595,7 +603,7 @@ async fn write_chunks(
     )
     .execute(&mut **tx)
     .await?;
-    let rows: Vec<(i64, Uuid, i64, i64, &str, &str)> = fresh
+    let rows: Vec<(i64, Uuid, i64, i64, &str, &str, i32)> = fresh
         .iter()
         .flat_map(|(day, _)| {
             days[day].iter().map(move |s| {
@@ -606,14 +614,15 @@ async fn write_chunks(
                     s.end,
                     s.kind.as_str(),
                     s.reason.as_str(),
+                    s.weight_ppm,
                 )
             })
         })
         .collect();
     sqlx::query(
-        "INSERT INTO credit_chunk_spans (user_id, policy_id, day, from_revision, project_id, span, kind, reason)
-         SELECT $1, $2, d, $3, p, int8range(a, b), k, r
-         FROM unnest($4::bigint[], $5::uuid[], $6::bigint[], $7::bigint[], $8::text[], $9::text[]) AS t(d, p, a, b, k, r)",
+        "INSERT INTO credit_chunk_spans (user_id, policy_id, day, from_revision, project_id, span, kind, reason, weight_ppm)
+         SELECT $1, $2, d, $3, p, int8range(a, b), k, r, w
+         FROM unnest($4::bigint[], $5::uuid[], $6::bigint[], $7::bigint[], $8::text[], $9::text[], $10::int[]) AS t(d, p, a, b, k, r, w)",
     )
     .bind(user)
     .bind(policy)
@@ -624,6 +633,7 @@ async fn write_chunks(
     .bind(rows.iter().map(|r| r.3).collect::<Vec<_>>())
     .bind(rows.iter().map(|r| r.4).collect::<Vec<_>>())
     .bind(rows.iter().map(|r| r.5).collect::<Vec<_>>())
+    .bind(rows.iter().map(|r| r.6).collect::<Vec<_>>())
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -701,6 +711,7 @@ mod tests {
             end,
             kind: "direct".to_owned(),
             reason: "HUMAN_EDIT".to_owned(),
+            weight_ppm: crate::retention::FULL,
         }
     }
 

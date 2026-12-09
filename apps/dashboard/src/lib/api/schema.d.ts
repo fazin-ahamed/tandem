@@ -714,6 +714,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/research-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The member's choice about helping with research. */
+        get: operations["preferences"];
+        /**
+         * Turns participation on or off, or dismisses the invitation. Off stops anything further being accepted; answers
+         *     already sent carry no account and can't be picked out.
+         */
+        put: operations["choose"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/measurements": {
         parameters: {
             query?: never;
@@ -1061,6 +1082,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/research/contribution-schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Exactly what a contribution sends and how long it is kept. */
+        get: operations["contribution_schema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/contributions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One answer about one made-up example. The account is used to check agreement and to stop repeats, and is not
+         *     stored with the answer. A second answer to the same example is accepted and discarded.
+         */
+        post: operations["contribute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/scenarios": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The made-up examples, the same for everyone. */
+        get: operations["scenarios"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream": {
         parameters: {
             query?: never;
@@ -1208,6 +1283,8 @@ export interface components {
             harnesses: components["schemas"]["HarnessRuntime"][];
             proposal?: null | components["schemas"]["Proposal"];
         };
+        /** @enum {string} */
+        Answer: "human" | "delegated" | "both" | "insufficient" | "neither" | "not_sure";
         App: {
             /** Format: uuid */
             client_id: string;
@@ -1307,10 +1384,40 @@ export interface components {
         };
         /** @enum {string} */
         CheckOutcome: "pass" | "fail" | "ran";
+        Choice: {
+            /**
+             * Format: int32
+             * @description Required to turn participation on, and must be the current one.
+             */
+            consent_version?: number | null;
+            /** @description "No thanks": the invitation is not shown again. */
+            dismissed?: boolean | null;
+            participating?: boolean | null;
+        };
         Consent: {
             app_name: string;
             redirect_host: string;
             scopes: components["schemas"]["ScopeInfo"][];
+        };
+        /** @description Everything a contribution holds. An unknown field refuses the whole request. */
+        Contribution: {
+            response: components["schemas"]["Answer"];
+            scenario_id: string;
+            /** Format: int32 */
+            scenario_version: number;
+            /** Format: int32 */
+            schema_version: number;
+        };
+        ContributionSchema: {
+            /** Format: int32 */
+            consent_version: number;
+            /** @description The only fields ever sent. */
+            fields: string[];
+            /** Format: int32 */
+            kept_days: number;
+            responses: components["schemas"]["Answer"][];
+            /** Format: int32 */
+            schema_version: number;
         };
         Counterexample: {
             expires_at: string;
@@ -1742,10 +1849,18 @@ export interface components {
             /** Format: uuid */
             project_id: string;
             reason: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Seconds counted, which is less than the interval is long when only part of it counts.
+             */
             seconds: number;
             /** @description RFC 3339, included. */
             start: string;
+            /**
+             * Format: int32
+             * @description The share of the interval that counts, in parts per million. The rules always count all of it.
+             */
+            weight_ppm: number;
         };
         Join: {
             joined: boolean;
@@ -1922,6 +2037,19 @@ export interface components {
             promoted_at: string;
             /** Format: int64 */
             revision: number;
+        };
+        Preferences: {
+            /** @description Examples already answered, as `id@version`. */
+            answered: string[];
+            /**
+             * Format: int32
+             * @description The version a member agrees to when they turn participation on.
+             */
+            consent_version: number;
+            dismissed: boolean;
+            /** @description True only for a member with counted time who has never answered the question either way. */
+            invite: boolean;
+            participating: boolean;
         };
         ProblemLoop: {
             /** @description Unsolved and recent. */
@@ -2239,6 +2367,14 @@ export interface components {
             /** @description `random`, drawn by the seed, or `risk`, picked for what it looks like. */
             selection: string;
         };
+        Scenario: {
+            id: string;
+            /** @description What happens, in order. Entirely made up. */
+            steps: string[];
+            title: string;
+            /** Format: int32 */
+            version: number;
+        };
         ScopeInfo: {
             description: string;
             scope: string;
@@ -2257,6 +2393,12 @@ export interface components {
             state: string;
         };
         Segment: {
+            /**
+             * Format: int64
+             * @description Milliseconds of the segment that count: all of it unless only part of an interval does. For agent-alone
+             *     segments it is the runtime, none of which counts.
+             */
+            counted_ms: number;
             /** Format: int64 */
             end_ms: number;
             kind: components["schemas"]["SegmentKind"];
@@ -3508,6 +3650,53 @@ export interface operations {
             };
         };
     };
+    preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+        };
+    };
+    choose: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Choice"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description consent_outdated: read the current terms and agree again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_measurements: {
         parameters: {
             query?: {
@@ -4136,6 +4325,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicProfile"];
+                };
+            };
+        };
+    };
+    contribution_schema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributionSchema"];
+                };
+            };
+        };
+    };
+    contribute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Contribution"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The member has not agreed to take part. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    scenarios: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenario"][];
                 };
             };
         };

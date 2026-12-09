@@ -101,7 +101,7 @@ pub async fn ranked(
     let rows = sqlx::query(
         "WITH totals AS (
              SELECT u.id, u.handle, COALESCE(u.display_name, u.handle) AS display_name, u.public,
-                    sum(upper(s.span * w.span) - lower(s.span * w.span))::bigint / 1000 AS seconds
+                    sum(credit_ms(s.span, s.weight_ppm, w.span))::bigint / 1000 AS seconds
              FROM users u
              JOIN current_ledgers c ON c.user_id = u.id AND c.policy_id = $1
              JOIN credit_spans s ON s.user_id = c.user_id AND s.policy_id = c.policy_id AND s.revision = c.revision

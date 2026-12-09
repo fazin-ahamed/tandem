@@ -26,7 +26,7 @@ use serde::Serialize;
 use sqlx::Row;
 use std::collections::{BTreeMap, HashMap};
 use tandem_engine::span::subtract;
-use tandem_engine::{Run, Span};
+use tandem_engine::{Run, Span, share_ms};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -185,23 +185,29 @@ fn key(value: &Option<String>) -> Key {
     }
 }
 
-/// The part of `from..to` inside `window`, in milliseconds.
-fn inside(from: i64, to: i64, window: Span) -> i64 {
-    Span::new(from, to)
-        .clip(window)
-        .map_or(0, |part| part.len())
-}
-
 /// Attributes a credited span's live part, from the editor heartbeats of its project inside that span. The whole span is
 /// walked, so a moment gets the same value whatever range it's asked for; only the part inside `window` is counted.
-fn attribute(beats: &[Beat], span: Span, window: Span, sums: &mut [Sums; 3]) {
+/// `(whole, weight)` is the credited span the live part belongs to, so partial credit is shared out by the same
+/// running total every other figure uses.
+fn attribute(
+    beats: &[Beat],
+    span: Span,
+    (whole, weight): (Span, u32),
+    window: Span,
+    sums: &mut [Sums; 3],
+) {
     let from = beats.partition_point(|b| b.at < span.start);
     let to = beats.partition_point(|b| b.at < span.end);
     let mut at = span.start;
     let mut held: [Option<String>; 3] = [None, None, None];
     for instant in beats[from..to].chunk_by(|a, b| a.at == b.at) {
         for (d, sum) in sums.iter_mut().enumerate() {
-            add(sum, key(&held[d]), inside(at, instant[0].at, window));
+            let part = Span::new(at, instant[0].at).clip(window);
+            add(
+                sum,
+                key(&held[d]),
+                part.map_or(0, |part| share_ms(whole, weight, part)),
+            );
             // Heartbeats at one instant that disagree cancel out for that dimension.
             held[d] = if instant.iter().all(|b| b.values[d] == instant[0].values[d]) {
                 instant[0].values[d].clone()
@@ -212,7 +218,12 @@ fn attribute(beats: &[Beat], span: Span, window: Span, sums: &mut [Sums; 3]) {
         at = instant[0].at;
     }
     for (d, sum) in sums.iter_mut().enumerate() {
-        add(sum, key(&held[d]), inside(at, span.end, window));
+        let part = Span::new(at, span.end).clip(window);
+        add(
+            sum,
+            key(&held[d]),
+            part.map_or(0, |part| share_ms(whole, weight, part)),
+        );
     }
 }
 
@@ -328,8 +339,8 @@ pub async fn breakdown(
     let mut counted: Vec<Dimension> = Vec::new();
     if total.total_seconds.is_some() {
         // Whole credited spans that overlap the range, so a span is attributed the same way for any range around it.
-        let credits: Vec<(Uuid, Span)> = sqlx::query(
-            "SELECT project_id, lower(span) AS a, upper(span) AS b FROM credit_spans
+        let credits: Vec<(Uuid, Span, u32)> = sqlx::query(
+            "SELECT project_id, lower(span) AS a, upper(span) AS b, weight_ppm FROM credit_spans
              WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND project_id = ANY($4) AND span && int8range($5, $6)",
         )
         .bind(user)
@@ -341,7 +352,13 @@ pub async fn breakdown(
         .fetch_all(&state.db)
         .await?
         .iter()
-        .map(|row| (row.get("project_id"), Span::new(row.get("a"), row.get("b"))))
+        .map(|row| {
+            (
+                row.get("project_id"),
+                Span::new(row.get("a"), row.get("b")),
+                row.get::<i32, _>("weight_ppm") as u32,
+            )
+        })
         .collect();
         let mut beats: BTreeMap<Uuid, Vec<Beat>> = BTreeMap::new();
         // Only heartbeats inside the requested range can change a counted moment, plus the last one before the
@@ -370,7 +387,7 @@ pub async fn breakdown(
         // since the span began. Credited spans never overlap, so at most one span per project straddles the
         // range start.
         let mut straddling: Vec<(Uuid, i64)> = Vec::new();
-        for (project, credited) in &credits {
+        for (project, credited, _) in &credits {
             if credited.start < span.start
                 && credited.end > span.start
                 && !straddling.iter().any(|(p, _)| p == project)
@@ -406,19 +423,21 @@ pub async fn breakdown(
             }
         }
         let mut sums: [Sums; 3] = Default::default();
-        for (project, credited) in credits {
+        for (project, credited, weight) in credits {
             let project_beats = beats.get(&project).map_or(&[][..], Vec::as_slice);
             // Moments before the frozen boundary lost their raw events, so they're never attributed.
             for sum in &mut sums {
                 add(
                     sum,
                     Key::DetailExpired,
-                    inside(credited.start, credited.end.min(frozen), span),
+                    Span::new(credited.start, credited.end.min(frozen))
+                        .clip(span)
+                        .map_or(0, |part| share_ms(credited, weight, part)),
                 );
             }
             let live = Span::new(credited.start.max(frozen), credited.end);
             if !live.is_empty() {
-                attribute(project_beats, live, span, &mut sums);
+                attribute(project_beats, live, (credited, weight), span, &mut sums);
             }
         }
         counted = COUNTED
@@ -525,7 +544,8 @@ mod tests {
             beat(30, "code"),
         ];
         let mut sums: [Sums; 3] = Default::default();
-        attribute(&beats, Span::new(0, 40), Span::new(0, 40), &mut sums);
+        let all = Span::new(0, 40);
+        attribute(&beats, all, (all, 1_000_000), all, &mut sums);
         let editor = &sums[0];
         // 0-10 before the first heartbeat and 20-30, where the two editors disagree.
         assert_eq!(editor.get(&Key::NotReported), Some(&20));

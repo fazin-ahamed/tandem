@@ -30,15 +30,15 @@
             class:is-solo={!counted && alone > 0}
             class:is-rest={!counted && !alone && i > 4}
             class:is-marked={i === selected}
-            title="{dayLong.format(dates[i])}: {duration(counted)} counted{alone ? `, ${duration(alone)} agent alone` : ''}"
+            title="{dayLong.format(dates[i])}: {duration(counted)} counted{alone ? `, ${duration(alone)} agent without you` : ''}"
           >{shortDuration(counted || alone)}</span>
         {/each}
       </span>
       <span class="sr-only">
         {#if selected < 0}
-          {row.counted.map((c, i) => [c ? `${names[i]} ${spokenDuration(c)}` : '', row.alone[i] ? `${names[i]} ${spokenDuration(row.alone[i])} agent alone, not counted` : ''].filter(Boolean).join(', ')).filter(Boolean).join(', ')}
+          {row.counted.map((c, i) => [c ? `${names[i]} ${spokenDuration(c)}` : '', row.alone[i] ? `${names[i]} ${spokenDuration(row.alone[i])} agent without you, not counted` : ''].filter(Boolean).join(', ')).filter(Boolean).join(', ')}
         {:else if row.counted[selected] || row.alone[selected]}
-          {row.counted[selected] ? `${names[selected]} ${spokenDuration(row.counted[selected])} counted` : ''}{row.counted[selected] && row.alone[selected] ? ', ' : ''}{row.alone[selected] ? `${names[selected]} ${spokenDuration(row.alone[selected])} agent alone, not counted` : ''}
+          {row.counted[selected] ? `${names[selected]} ${spokenDuration(row.counted[selected])} counted` : ''}{row.counted[selected] && row.alone[selected] ? ', ' : ''}{row.alone[selected] ? `${names[selected]} ${spokenDuration(row.alone[selected])} agent without you, not counted` : ''}
         {:else}
           {names[selected]} no counted time
         {/if}

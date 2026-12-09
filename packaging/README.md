@@ -50,7 +50,7 @@ What the installer does:
 - Does not edit shell profiles or PATH. If the install folder isn't on PATH, it prints the line to add.
 - Does not run `tandem setup`. It prints the next command: `tandem setup --dry-run`, then `tandem setup`.
 
-On macOS there is a second way: open `tandem-recorder-<target>.dmg` and start `Tandem.app`. It needs no terminal. The recorder has no window, so the first start sets the machine up and later starts print how it is going. The disk image is unsigned, so the first start is refused; choose **System Settings, Privacy & Security, Open Anyway**. Setup copies the program to a stable folder first, so running it from the mounted, read-only image works.
+On macOS there is a second way: open `tandem-recorder-<target>.dmg` and start `Tandem.app`. It needs no terminal. The recorder has no window, so the first start sets the machine up and later starts print how it is going. Before it changes any editor's or agent's settings it asks in a macOS dialog, and connects nothing without a yes (from the release after `v3.0.0-beta.2`; that one connects without asking). The disk image is unsigned, so the first start is refused; choose **System Settings, Privacy & Security, Open Anyway**. Setup copies the program to a stable folder first, so running it from the mounted, read-only image works.
 
 Environment variables:
 

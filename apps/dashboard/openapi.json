@@ -1641,6 +1641,62 @@
         ]
       }
     },
+    "/api/v1/me/research-preferences": {
+      "get": {
+        "tags": [
+          "research"
+        ],
+        "summary": "The member's choice about helping with research.",
+        "operationId": "preferences",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "research"
+        ],
+        "summary": "Turns participation on or off, or dismisses the invitation. Off stops anything further being accepted; answers\nalready sent carry no account and can't be picked out.",
+        "operationId": "choose",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Choice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "409": {
+            "description": "consent_outdated: read the current terms and agree again."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/measurements": {
       "get": {
         "tags": [
@@ -2717,6 +2773,83 @@
         }
       }
     },
+    "/api/v1/research/contribution-schema": {
+      "get": {
+        "tags": [
+          "research"
+        ],
+        "summary": "Exactly what a contribution sends and how long it is kept.",
+        "operationId": "contribution_schema",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionSchema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/contributions": {
+      "post": {
+        "tags": [
+          "research"
+        ],
+        "summary": "One answer about one made-up example. The account is used to check agreement and to stop repeats, and is not\nstored with the answer. A second answer to the same example is accepted and discarded.",
+        "operationId": "contribute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Contribution"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "The member has not agreed to take part."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/research/scenarios": {
+      "get": {
+        "tags": [
+          "research"
+        ],
+        "summary": "The made-up examples, the same for everyone.",
+        "operationId": "scenarios",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Scenario"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream": {
       "get": {
         "tags": [
@@ -3043,6 +3176,17 @@
             ]
           }
         }
+      },
+      "Answer": {
+        "type": "string",
+        "enum": [
+          "human",
+          "delegated",
+          "both",
+          "insufficient",
+          "neither",
+          "not_sure"
+        ]
       },
       "App": {
         "type": "object",
@@ -3371,6 +3515,34 @@
           "ran"
         ]
       },
+      "Choice": {
+        "type": "object",
+        "properties": {
+          "consent_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Required to turn participation on, and must be the current one.",
+            "minimum": 0
+          },
+          "dismissed": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "\"No thanks\": the invitation is not shown again."
+          },
+          "participating": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "Consent": {
         "type": "object",
         "required": [
@@ -3390,6 +3562,74 @@
             "items": {
               "$ref": "#/components/schemas/ScopeInfo"
             }
+          }
+        }
+      },
+      "Contribution": {
+        "type": "object",
+        "description": "Everything a contribution holds. An unknown field refuses the whole request.",
+        "required": [
+          "scenario_id",
+          "scenario_version",
+          "response",
+          "schema_version"
+        ],
+        "properties": {
+          "response": {
+            "$ref": "#/components/schemas/Answer"
+          },
+          "scenario_id": {
+            "type": "string"
+          },
+          "scenario_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "schema_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "ContributionSchema": {
+        "type": "object",
+        "required": [
+          "schema_version",
+          "consent_version",
+          "fields",
+          "responses",
+          "kept_days"
+        ],
+        "properties": {
+          "consent_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The only fields ever sent."
+          },
+          "kept_days": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "responses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Answer"
+            }
+          },
+          "schema_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -4706,7 +4946,8 @@
           "end",
           "kind",
           "reason",
-          "seconds"
+          "seconds",
+          "weight_ppm"
         ],
         "properties": {
           "end": {
@@ -4726,11 +4967,17 @@
           },
           "seconds": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Seconds counted, which is less than the interval is long when only part of it counts."
           },
           "start": {
             "type": "string",
             "description": "RFC 3339, included."
+          },
+          "weight_ppm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The share of the interval that counts, in parts per million. The rules always count all of it."
           }
         }
       },
@@ -5294,6 +5541,41 @@
           "revision": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Preferences": {
+        "type": "object",
+        "required": [
+          "consent_version",
+          "participating",
+          "dismissed",
+          "invite",
+          "answered"
+        ],
+        "properties": {
+          "answered": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Examples already answered, as `id@version`."
+          },
+          "consent_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version a member agrees to when they turn participation on.",
+            "minimum": 0
+          },
+          "dismissed": {
+            "type": "boolean"
+          },
+          "invite": {
+            "type": "boolean",
+            "description": "True only for a member with counted time who has never answered the question either way."
+          },
+          "participating": {
+            "type": "boolean"
           }
         }
       },
@@ -6145,6 +6427,35 @@
         ],
         "description": "One sampled interval, and why it is in the sample."
       },
+      "Scenario": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "title",
+          "steps"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What happens, in order. Entirely made up."
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "ScopeInfo": {
         "type": "object",
         "required": [
@@ -6190,9 +6501,15 @@
           "project_id",
           "kind",
           "start_ms",
-          "end_ms"
+          "end_ms",
+          "counted_ms"
         ],
         "properties": {
+          "counted_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds of the segment that count: all of it unless only part of an interval does. For agent-alone\nsegments it is the runtime, none of which counts."
+          },
           "end_ms": {
             "type": "integer",
             "format": "int64"

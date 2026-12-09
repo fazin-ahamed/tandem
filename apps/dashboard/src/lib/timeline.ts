@@ -34,11 +34,32 @@ export function place(segment: Segment, [start, end]: [number, number]) {
   return { left, width };
 }
 
-/** Seconds of each kind. */
+/** Seconds of each kind. Counted time is what the server counted in each segment, which can be part of it. */
 export function totals(segments: Segment[]) {
-  const sum = (kind: Segment['kind']) =>
-    segments.filter((s) => s.kind === kind).reduce((a, s) => a + s.end_ms - s.start_ms, 0) / 1000;
+  const sum = (kind: Segment['kind']) => segments.filter((s) => s.kind === kind).reduce((a, s) => a + s.counted_ms, 0) / 1000;
   const you = sum('you');
   const withAgent = sum('with_agent');
   return { counted: you + withAgent, withAgent, alone: sum('agent_alone') };
+}
+
+export type Session = { project: string; start: number; end: number; counted: number; withAgent: number; alone: number };
+
+/** Pieces of one project closer together than `gap` read as one sitting. Newest first, in seconds of each kind. It says
+ *  only when and what kind: nothing here knows what the work was. */
+export function sessions(segments: Segment[], gap = 10 * 60_000): Session[] {
+  const out: Session[] = [];
+  const open = new Map<string, Session>();
+  for (const s of [...segments].sort((a, b) => a.start_ms - b.start_ms)) {
+    let session = open.get(s.project_id);
+    if (!session || s.start_ms - session.end > gap) {
+      session = { project: s.project_id, start: s.start_ms, end: s.end_ms, counted: 0, withAgent: 0, alone: 0 };
+      open.set(s.project_id, session);
+      out.push(session);
+    }
+    session.end = Math.max(session.end, s.end_ms);
+    if (s.kind === 'agent_alone') session.alone += s.counted_ms / 1000;
+    else session.counted += s.counted_ms / 1000;
+    if (s.kind === 'with_agent') session.withAgent += s.counted_ms / 1000;
+  }
+  return out.sort((a, b) => b.start - a.start);
 }
