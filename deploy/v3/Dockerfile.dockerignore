@@ -5,6 +5,7 @@
 !crates/
 !migrations/
 !policies/
+!models/
 !apps/dashboard/
 apps/dashboard/node_modules/
 apps/dashboard/build/

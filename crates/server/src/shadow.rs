@@ -44,7 +44,7 @@ use tandem_features::{Graph, GraphOptions, SegmentOptions, Trace};
 use tandem_inference::segment::{FeatureSchema, FeatureValue};
 use tandem_inference::{
     BaselineModel, EstimateStatus, Estimator, EstimatorConfig, Feature, InferenceModel, PolicyMode,
-    ReasonCode, ReleaseId, SegmentInput,
+    ReasonCode, ReleaseId, SegmentEstimate, SegmentInput,
 };
 use tandem_research::bundle::{Mode, VerifiedBundle};
 use utoipa::{IntoParams, ToSchema};
@@ -63,7 +63,7 @@ pub const METRIC_DEFINITION: &str = "experimental_learned_human_time_estimate";
 /// constant rather than recomputed so that a change to the baseline's decision table or feature schema lands as
 /// a different release id instead of shifting every shadow figure quietly.
 pub const BASELINE_RELEASE: &str =
-    "db95906150d1874e9b7bb7444af36024dd15e0950ff8d7d329c223bac46c7e95";
+    "5eb49e1226d9d4841ebcdc6ff4d17ae1687ab66808d0dcc94341e85d9ea05013";
 
 /// Why the fallback decided instead of a model, from a closed vocabulary. This becomes the `fallback_reason`
 /// column, and it is the only place a shadow reader learns that no model ran (M42).
@@ -94,10 +94,71 @@ impl FallbackReason {
 /// so a release id can never be recorded for numbers something else produced.
 pub type Model = Arc<dyn InferenceModel + Send + Sync>;
 
-/// The loaded release that may decide the stored shadow figure, captured once for a whole pass. With none
-/// configured, or one that failed to verify, every pass records the fallback.
-fn serving(state: &AppState, mode: Mode) -> Option<Arc<VerifiedBundle>> {
-    state.models.current().filter(|bundle| bundle.allows(mode))
+/// The loaded release that may decide this member's experimental figures, captured once for a whole pass. With
+/// none configured, one that failed to verify, or one this member may not be served, the fallback is recorded.
+pub(crate) fn serving(state: &AppState, user: Uuid, mode: Mode) -> Option<Arc<VerifiedBundle>> {
+    state
+        .models
+        .serving(user)
+        .filter(|bundle| bundle.allows(mode))
+}
+
+/// Replaces the credit in an official ledger with the model's estimate of the person's own time. Where no model
+/// answers (none loaded, expired, or it failed) the strict rules the ledger was computed with stand, and it says so.
+///
+/// The model gives each stretch a share; the share is stored as that much time at the start of the stretch.
+pub(crate) fn official(
+    ledger: &mut tandem_engine::Ledger,
+    user: Uuid,
+    events: &[Event],
+    bundle: Option<&VerifiedBundle>,
+) -> anyhow::Result<()> {
+    let found = match bundle {
+        Some(bundle) => Some(compute(
+            user,
+            events,
+            ledger.cutoff_ms,
+            Some(bundle.model.as_ref()),
+        )?),
+        None => None,
+    };
+    let Some(pass) = found.filter(|pass| !pass.shadow.fallback_used) else {
+        ledger.metric_definition = tandem_engine::Policy::strict().metric_definition;
+        return Ok(());
+    };
+    let mut spans: Vec<tandem_engine::CreditSpan> = Vec::new();
+    for weighted in &pass.shadow.ledger.spans {
+        let share =
+            i128::from(weighted.end_ms - weighted.start_ms) * i128::from(weighted.weight_ppm);
+        let credit = (share / 1_000_000) as i64;
+        if credit <= 0 {
+            continue;
+        }
+        let (start, end) = (weighted.start_ms, weighted.start_ms + credit);
+        match spans.last_mut() {
+            Some(last)
+                if last.span.end == start
+                    && last.project == weighted.project
+                    && last.reason == weighted.reason =>
+            {
+                last.span.end = end;
+            }
+            _ => spans.push(tandem_engine::CreditSpan {
+                span: Span::new(start, end),
+                project: weighted.project,
+                kind: tandem_engine::Kind::Inferred,
+                reason: weighted.reason,
+                tier: None,
+                task: None,
+            }),
+        }
+    }
+    ledger.spans = spans;
+    ledger.engine_version = format!(
+        "{} model {:.16}",
+        ledger.engine_version, pass.shadow.release_digest
+    );
+    Ok(())
 }
 
 /// Which release decides one pass, and why the fallback decides when it does (7.4, M42). Each refusal is
@@ -435,6 +496,10 @@ pub struct Compiled {
     reconstructed: Option<tandem_engine::Ledger>,
     /// One entry per segment; None where no single project owns it, or it is longer than a model accepts.
     pub inputs: Vec<Option<SegmentInput>>,
+    /// The quiet stretches near the person's acts, which no segment covers.
+    pub quiet: Vec<SegmentInput>,
+    /// When each task's agent ran. Empty unless this is a delegation pass.
+    execution: crate::projection::Execution,
 }
 
 /// `delegation` is given for the delegation experiment, whose rules say what counted as execution.
@@ -458,20 +523,19 @@ pub fn compiled(
             let next = segments.get(index + 1).map_or(cutoff, |s| s.start_ms);
             projection.input(segment, next, cutoff)
         })
-        .collect();
-    drop(projection);
+        .collect::<Vec<_>>();
+    let quiet = projection.quiet(&segments, &inputs, cutoff);
+    let execution = projection.into_execution();
     Compiled {
         trace,
         segments,
         graph,
         reconstructed,
         inputs,
+        quiet,
+        execution,
     }
 }
-
-/// A person's time needs the person. A model may read this far before and after something they did, as composing
-/// and reading leave no events, and no further: beyond it an agent's activity is the agent's, or unknown.
-const HUMAN_REACH_MS: i64 = 10 * 60_000;
 
 fn pass(
     user: Uuid,
@@ -486,13 +550,22 @@ fn pass(
         graph,
         reconstructed,
         inputs,
+        quiet,
+        execution,
     } = compiled(events, cutoff, delegation);
+    let ran = |input: &SegmentInput| -> &[(i64, i64)] {
+        input
+            .task_link
+            .as_ref()
+            .and_then(|task| execution.get(&(input.project, task.as_str().to_owned())))
+            .map_or(&[], Vec::as_slice)
+    };
     let baseline = BaselineModel::strict();
     let (mut release, mut fallback_reason) =
         select_release(model, baseline.release(), baseline.schema());
     let mut model = model.filter(|_| fallback_reason.is_none());
 
-    let reach = crate::projection::reach(&trace, HUMAN_REACH_MS);
+    let reach = crate::projection::reach(&trace, crate::projection::HUMAN_REACH_MS);
     // The second round only happens when a model failed: one release decides a whole ledger.
     let (estimates, limited) = loop {
         // The stored shadow policy credits human time only, like strict-v1. Delegation is its own pass under its
@@ -521,38 +594,34 @@ fn pass(
                 continue;
             };
             let estimate = estimator.estimate(input);
-            failed |= estimate.reasons.iter().any(|reason| {
-                matches!(
-                    reason,
-                    ReasonCode::ModelFailed
-                        | ReasonCode::ModelIncompatible
-                        | ReasonCode::ModelOutputRejected
-                )
-            });
+            failed |= model_failed(&estimate);
             if estimate.status != EstimateStatus::Supported {
                 limited = true;
             }
-            // A segment holds no more of the person than was observed of it near something they did. Neither a
-            // stretch over quiet execution nor an agent's own events add to that: the rest is unknown.
-            let observed =
-                crate::projection::overlap(&reach, estimate.start_ms, segment.end_ms.min(cutoff))
-                    as i64;
-            let length = estimate.end_ms - estimate.start_ms;
-            let human = if observed < length {
-                (i128::from(estimate.eligible_human_ppm) * i128::from(observed)
-                    / i128::from(length)) as u32
-            } else {
-                estimate.eligible_human_ppm
-            };
-            estimates.push(EstimateSegment {
-                start_ms: estimate.start_ms,
-                end_ms: estimate.end_ms,
-                project: estimate.project,
-                eligible_human_ppm: human,
-                eligible_delegated_ppm: estimate.eligible_delegated_ppm,
-                unknown_ppm: estimate.unknown_ppm + (estimate.eligible_human_ppm - human),
-                reason: reason_of(segment, input),
-            });
+            let until = segment.end_ms.min(cutoff);
+            claim(
+                &mut estimates,
+                &estimate,
+                &reach,
+                until,
+                ran(input),
+                reason_of(segment, input),
+            );
+        }
+        // Without a model nothing could say anything about a stretch where nothing was recorded.
+        if model.is_some() {
+            for input in &quiet {
+                let estimate = estimator.estimate(input);
+                failed |= model_failed(&estimate);
+                claim(
+                    &mut estimates,
+                    &estimate,
+                    &reach,
+                    estimate.end_ms,
+                    ran(input),
+                    Reason::QuietNearActivity,
+                );
+            }
         }
         if model.is_some() && failed {
             model = None;
@@ -627,6 +696,75 @@ fn pass(
             synthetic: false,
         },
     })
+}
+
+fn model_failed(estimate: &SegmentEstimate) -> bool {
+    estimate.reasons.iter().any(|reason| {
+        matches!(
+            reason,
+            ReasonCode::ModelFailed
+                | ReasonCode::ModelIncompatible
+                | ReasonCode::ModelOutputRejected
+        )
+    })
+}
+
+/// What one estimate asks the allocator for, cut where the evidence changes so credit lands on the time that
+/// supports it. The person's share goes only near something they did (up to `until`: neither quiet execution nor an
+/// agent's own events add to that), the delegated share only while the linked task's agent ran, and the rest is
+/// unknown.
+fn claim(
+    out: &mut Vec<EstimateSegment>,
+    estimate: &SegmentEstimate,
+    reach: &[(i64, i64)],
+    until: i64,
+    ran: &[(i64, i64)],
+    reason: Reason,
+) {
+    use crate::projection::overlap;
+    const WHOLE: i64 = 1_000_000;
+    let (start, end) = (estimate.start_ms, estimate.end_ms);
+    let near_end = until.min(end);
+    let mut cuts = vec![start, end, near_end];
+    for list in [reach, ran] {
+        let from = list.partition_point(|&(_, to)| to <= start);
+        for &(a, b) in list[from..].iter().take_while(|&&(a, _)| a < end) {
+            cuts.extend([a, b]);
+        }
+    }
+    cuts.retain(|at| (start..=end).contains(at));
+    cuts.sort_unstable();
+    cuts.dedup();
+    let executing = i128::from(overlap(ran, start, end));
+    let human = i64::from(estimate.eligible_human_ppm);
+    let delegated = if executing == 0 {
+        0
+    } else {
+        (i128::from(estimate.eligible_delegated_ppm) * i128::from(end - start) / executing) as i64
+    };
+    for pair in cuts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let h = if a < near_end && overlap(reach, a, b) > 0 {
+            human
+        } else {
+            0
+        };
+        let d = if overlap(ran, a, b) > 0 {
+            delegated.min(WHOLE - h)
+        } else {
+            0
+        };
+        let unknown = (i64::from(estimate.unknown_ppm) + (human - h)).min(WHOLE - h - d);
+        out.push(EstimateSegment {
+            start_ms: a,
+            end_ms: b,
+            project: estimate.project,
+            eligible_human_ppm: h as u32,
+            eligible_delegated_ppm: d as u32,
+            unknown_ppm: unknown.max(0) as u32,
+            reason,
+        });
+    }
 }
 
 /// The closed-vocabulary reason that explains a segment's mass, chosen from what its window shows so the reason
@@ -1039,7 +1177,7 @@ pub async fn record(
     boundary: i64,
     inputs: &str,
 ) -> anyhow::Result<i64> {
-    let bundle = serving(state, Mode::Strict);
+    let bundle = serving(state, user, Mode::Strict);
     let pass = tokio::task::spawn_blocking(move || -> anyhow::Result<ShadowPass> {
         let model = bundle
             .as_ref()
@@ -1224,6 +1362,8 @@ pub struct DelegatedFigure {
     pub as_of: String,
     /// The earliest retained event. Time before it is not in this figure.
     pub covered_from: String,
+    /// Older events exist than one request reads, so earlier time is missing from this figure.
+    pub partial: bool,
 }
 
 /// `tandem_engine::prior`, for one window. Its weights have never been checked against labelled work.
@@ -1244,14 +1384,15 @@ pub struct Estimate {
     pub total_milliseconds: i64,
     /// The earliest retained event. Time before it is not in this estimate.
     pub covered_from: String,
+    /// Older events exist than one request reads, so earlier time is missing from this figure.
+    pub partial: bool,
 }
 
-/// What decides whether a cached experimental figure is still the right one: the retained events (a new, removed
-/// or expired one moves the count or the newest arrival), the instant read up to, and the rules or model used.
+/// What decides whether a cached experimental figure is still the right one: the member's evidence revision (any
+/// added or removed event moves it), the instant read up to, and the rules or model used.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Stamp {
-    events: i64,
-    newest_us: i64,
+    revision: i64,
     cutoff_ms: i64,
     rules: String,
 }
@@ -1261,49 +1402,65 @@ pub struct Stamp {
 const SETTLED_MS: i64 = 2 * DAY_MS;
 const CUTOFF_STEP_MS: i64 = 60_000;
 
-/// One request's stamp, or None when the member has no events.
+/// One request's stamp, or None when the member has no events. Two index reads, however long the history.
 async fn stamp(state: &AppState, user: Uuid, rules: String) -> anyhow::Result<Option<Stamp>> {
-    let (events, newest_us, last_ms): (i64, Option<i64>, Option<i64>) = sqlx::query_as(
-        "SELECT count(*), (extract(epoch FROM max(received_at)) * 1000000)::bigint, max(occurred_at_ms)
-         FROM events WHERE user_id = $1",
+    let (revision, last_ms): (i64, Option<i64>) = sqlx::query_as(
+        "SELECT COALESCE((SELECT revision FROM evidence_revisions WHERE user_id = $1), 0),
+                (SELECT max(occurred_at_ms) FROM events WHERE user_id = $1)",
     )
     .bind(user)
     .fetch_one(&state.db)
     .await?;
-    let (Some(newest_us), Some(last_ms)) = (newest_us, last_ms) else {
+    let Some(last_ms) = last_ms else {
         return Ok(None);
     };
-    let now = Utc::now().timestamp_millis();
-    let step = now.div_euclid(CUTOFF_STEP_MS).saturating_add(1) * CUTOFF_STEP_MS;
     Ok(Some(Stamp {
-        events,
-        newest_us,
-        cutoff_ms: step.min(last_ms.saturating_add(SETTLED_MS)),
+        revision,
+        cutoff_ms: cutoff(Utc::now().timestamp_millis(), last_ms),
         rules,
     }))
+}
+
+/// Never ahead of the request: the minute just begun, or just past the newest event when that is later.
+fn cutoff(now: i64, last_ms: i64) -> i64 {
+    let begun = now - now.rem_euclid(CUTOFF_STEP_MS);
+    begun
+        .max(last_ms.saturating_add(1).min(now))
+        .min(last_ms.saturating_add(SETTLED_MS))
 }
 
 /// The most recent events an on-request estimate reads. A model pass holds about 8 KB for each, so this bounds one
 /// request near 400 MB and a few seconds; the figure says how far back it reached.
 const EXPERIMENTAL_EVENTS: i64 = 50_000;
 
-async fn retained(state: &AppState, user: Uuid) -> anyhow::Result<Vec<serde_json::Value>> {
-    Ok(sqlx::query_scalar(
+/// The newest events, and whether older ones were left out. One statement, so they are one snapshot; it is never
+/// older than the stamp asked for, and anything newer moves the revision.
+async fn retained(state: &AppState, user: Uuid) -> anyhow::Result<(Vec<serde_json::Value>, bool)> {
+    let mut rows: Vec<serde_json::Value> = sqlx::query_scalar(
         "SELECT envelope FROM events WHERE user_id = $1 ORDER BY occurred_at_ms DESC LIMIT $2",
     )
     .bind(user)
-    .bind(EXPERIMENTAL_EVENTS)
+    .bind(EXPERIMENTAL_EVENTS + 1)
     .fetch_all(&state.db)
-    .await?)
+    .await?;
+    let partial = rows.len() as i64 > EXPERIMENTAL_EVENTS;
+    rows.truncate(EXPERIMENTAL_EVENTS as usize);
+    Ok((rows, partial))
 }
 
 fn parse(rows: &[serde_json::Value]) -> anyhow::Result<Vec<Event>> {
     Ok(rows.iter().map(Event::parse).collect::<Result<_, _>>()?)
 }
 
-impl Weigh for tandem_engine::prior::PriorEstimate {
+/// A prior estimate kept for later range reads.
+pub struct Prior {
+    estimate: tandem_engine::prior::PriorEstimate,
+    partial: bool,
+}
+
+impl Weigh for Prior {
     fn weight(&self) -> usize {
-        self.span_count()
+        self.estimate.span_count()
     }
 }
 
@@ -1311,6 +1468,7 @@ impl Weigh for tandem_engine::prior::PriorEstimate {
 pub struct Delegated {
     shadow: Shadow,
     covered_from_ms: i64,
+    partial: bool,
 }
 
 impl Weigh for Delegated {
@@ -1321,16 +1479,17 @@ impl Weigh for Delegated {
 
 /// Experimental figures, computed only for members who ask. Nothing in reconciliation touches this.
 pub struct ExperimentalCache {
-    pub estimates: Cache<Stamp, tandem_engine::prior::PriorEstimate>,
+    pub estimates: Cache<Stamp, Prior>,
     pub delegated: Cache<Stamp, Delegated>,
 }
 
 impl Default for ExperimentalCache {
     fn default() -> Self {
-        // 256 members, a few hundred thousand spans each way, and two computations at a time.
+        // 256 members, a few hundred thousand spans each way, and one computation of each kind at a time: a model
+        // pass over the most events a request reads holds about 400 MB.
         ExperimentalCache {
-            estimates: Cache::new(256, 400_000, 2),
-            delegated: Cache::new(256, 400_000, 2),
+            estimates: Cache::new(256, 400_000, 1),
+            delegated: Cache::new(256, 400_000, 1),
         }
     }
 }
@@ -1344,7 +1503,7 @@ async fn delegated(
     project: Option<Uuid>,
     window: Span,
 ) -> anyhow::Result<Option<DelegatedFigure>> {
-    let Some(bundle) = serving(state, Mode::DelegationInclusive) else {
+    let Some(bundle) = serving(state, user, Mode::DelegationInclusive) else {
         return Ok(None);
     };
     let published = state.config.policy.clone();
@@ -1358,7 +1517,7 @@ async fn delegated(
         .experimental
         .delegated
         .get(user, stamp, || async move {
-            let rows = retained(state, user).await?;
+            let (rows, partial) = retained(state, user).await?;
             tokio::task::spawn_blocking(move || -> anyhow::Result<Delegated> {
                 let events = parse(&rows)?;
                 let covered_from_ms = events
@@ -1373,6 +1532,7 @@ async fn delegated(
                 Ok(Delegated {
                     shadow,
                     covered_from_ms,
+                    partial,
                 })
             })
             .await?
@@ -1398,6 +1558,7 @@ async fn delegated(
         fallback_reason: found.shadow.fallback_reason.map(FallbackReason::as_str),
         as_of: at(found.shadow.ledger.cutoff_ms),
         covered_from: at(found.covered_from_ms),
+        partial: found.partial,
     }))
 }
 
@@ -1417,26 +1578,30 @@ async fn estimate(
         .experimental
         .estimates
         .get(user, stamp, || async move {
-            let rows = retained(state, user).await?;
+            let (rows, partial) = retained(state, user).await?;
             // A long history is real CPU work, so it stays off the threads that serve requests.
             tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-                Ok(tandem_engine::prior::estimate(
-                    user,
-                    &parse(&rows)?,
-                    &published,
-                    cutoff,
-                )?)
+                Ok(Prior {
+                    estimate: tandem_engine::prior::estimate(
+                        user,
+                        &parse(&rows)?,
+                        &published,
+                        cutoff,
+                    )?,
+                    partial,
+                })
             })
             .await?
         })
         .await?;
     let Some(from) = found
+        .estimate
         .covered_from_ms
         .and_then(DateTime::from_timestamp_millis)
     else {
         return Ok(None);
     };
-    let parts = found.breakdown(project, window);
+    let parts = found.estimate.breakdown(project, window);
     Ok(Some(Estimate {
         method: tandem_engine::prior::VERSION,
         calibrated: false,
@@ -1447,6 +1612,7 @@ async fn estimate(
         human_milliseconds: parts.human_ms(),
         total_milliseconds: parts.total_ms(),
         covered_from: from.to_rfc3339_opts(SecondsFormat::Secs, true),
+        partial: found.partial,
     }))
 }
 
@@ -1576,7 +1742,7 @@ async fn wake(state: &AppState, user: Uuid) -> sqlx::Result<()> {
 }
 
 async fn refresh_stale(state: &AppState, user: Uuid, revision: &Revision) -> sqlx::Result<()> {
-    let Some(bundle) = serving(state, Mode::Strict) else {
+    let Some(bundle) = serving(state, user, Mode::Strict) else {
         return Ok(());
     };
     let outdated = match revision.fallback_reason.as_deref() {
@@ -1766,6 +1932,250 @@ mod tests {
         assert!(
             serde_json::from_value::<Reason>(serde_json::Value::String("free text".into()))
                 .is_err()
+        );
+    }
+
+    const M: i64 = 60_000;
+    const T0: i64 = 1_700_000_000_000;
+
+    /// One event from one device, with whatever else the envelope should carry.
+    fn event(
+        n: u128,
+        device: u128,
+        at: i64,
+        kind: &str,
+        actor: &str,
+        payload: serde_json::Value,
+        extra: serde_json::Value,
+    ) -> Event {
+        let mut event = serde_json::json!({
+            "schema_version": 1, "event_id": Uuid::from_u128(n), "device_id": Uuid::from_u128(device),
+            "boot_id": Uuid::from_u128(7), "source_id": "vscode", "source_version": "1.0.0", "sequence": n as u64,
+            "event_type": kind, "actor": actor, "actor_basis": "observed_interaction",
+            "project_basis": "workspace", "project_id": Uuid::from_u128(4), "occurred_at_ms": at,
+            "payload": payload,
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            event[key] = value.clone();
+        }
+        Event::parse(&event).unwrap()
+    }
+
+    fn typing(n: u128, at: i64, extra: serde_json::Value) -> Event {
+        let mut extra = extra;
+        extra["duration_ms"] = serde_json::json!(10_000);
+        let payload = serde_json::json!({"surface": "editor", "activity": "edit"});
+        event(n, 1, at, "human.activity.span", "human", payload, extra)
+    }
+
+    /// A prompt and a run of `minutes` for one task.
+    fn run(n: u128, at: i64, minutes: i64, task: &str) -> Vec<Event> {
+        let tags = serde_json::json!({"root_task_id": task, "run_id": format!("run-{task}")});
+        let mut out = vec![event(
+            n,
+            1,
+            at,
+            "human.prompt.submit",
+            "human",
+            serde_json::json!({"turn_id": task}),
+            serde_json::json!({"root_task_id": task}),
+        )];
+        let agent = |n: u128, at: i64, kind: &str, payload: serde_json::Value| {
+            event(n, 1, at, kind, "agent", payload, tags.clone())
+        };
+        out.push(agent(
+            n + 1,
+            at + 1_000,
+            "agent.run.start",
+            serde_json::json!({"harness": "claude"}),
+        ));
+        for minute in 1..minutes {
+            out.push(agent(
+                n + 1 + minute as u128,
+                at + minute * M,
+                "agent.run.liveness",
+                serde_json::json!({}),
+            ));
+        }
+        out.push(agent(
+            n + 1 + minutes as u128,
+            at + minutes * M,
+            "agent.run.end",
+            serde_json::json!({"status": "completed"}),
+        ));
+        out
+    }
+
+    #[test]
+    fn the_cutoff_is_never_ahead_of_the_request() {
+        let now = T0 + 90_500;
+        // A quiet account reads up to the minute just begun.
+        assert_eq!(cutoff(now, now - 60 * M), now - now % M);
+        // An event from this minute is included without reaching past now.
+        assert_eq!(cutoff(now, now - 100), now - 99);
+        // A device clock running ahead does not move the cutoff past the request.
+        assert_eq!(cutoff(now, now + 5_000), now);
+        // Long after the last event the cutoff stops moving.
+        assert_eq!(cutoff(now, now - 3 * DAY_MS), now - 3 * DAY_MS + SETTLED_MS);
+    }
+
+    #[test]
+    fn credit_lands_only_on_the_time_that_supports_it() {
+        let input = SegmentInput::new(0, 100_000, Uuid::from_u128(4));
+        let estimate = SegmentEstimate {
+            eligible_human_ppm: 500_000,
+            eligible_delegated_ppm: 200_000,
+            unknown_ppm: 100_000,
+            ..SegmentEstimate::unavailable(&input, baseline())
+        };
+        let mut out = Vec::new();
+        claim(
+            &mut out,
+            &estimate,
+            &[(0, 40_000)],
+            100_000,
+            &[(60_000, 100_000)],
+            Reason::HumanEdit,
+        );
+        let at: Vec<_> = out
+            .iter()
+            .map(|s| {
+                (
+                    s.start_ms,
+                    s.end_ms,
+                    s.eligible_human_ppm,
+                    s.eligible_delegated_ppm,
+                    s.unknown_ppm,
+                )
+            })
+            .collect();
+        assert_eq!(
+            at,
+            [
+                (0, 40_000, 500_000, 0, 100_000),
+                (40_000, 60_000, 0, 0, 600_000),
+                (60_000, 100_000, 0, 500_000, 500_000),
+            ],
+            "nothing past the reach is the person's, and the agent's share sits where it ran"
+        );
+    }
+
+    #[test]
+    fn a_quiet_piece_may_be_estimated_and_was_not_observed() {
+        let events = [
+            typing(1, T0, serde_json::json!({})),
+            typing(2, T0 + 5 * M, serde_json::json!({})),
+        ];
+        let compiled = compiled(&events, T0 + 60 * M, None);
+        assert!(!compiled.quiet.is_empty());
+        for piece in &compiled.quiet {
+            assert_eq!(piece.coverage.observed_ppm, 0);
+            assert_eq!(piece.admissible_ppm, 1_000_000);
+        }
+    }
+
+    #[test]
+    fn one_tasks_runtime_is_not_anothers() {
+        let mut events = run(100, T0, 5, "a");
+        events.extend(run(200, T0 + 30 * M, 5, "b"));
+        let rules = tandem_engine::Policy::delegated();
+        let compiled = compiled(&events, T0 + 120 * M, Some(&rules));
+        let project = Uuid::from_u128(4);
+        let ran = |task: &str| &compiled.execution[&(project, task.to_owned())];
+        assert!(ran("a").iter().all(|&(_, to)| to <= T0 + 5 * M));
+        assert!(ran("b").iter().all(|&(from, _)| from >= T0 + 30 * M));
+        for input in compiled.inputs.iter().flatten() {
+            let linked_to_a = input.task_link.as_ref().is_some_and(|t| t.as_str() == "a");
+            assert!(
+                !(linked_to_a && input.start_ms >= T0 + 30 * M && input.execution_ppm > 0),
+                "task a is not executing while only task b's agent runs"
+            );
+        }
+    }
+
+    #[test]
+    fn coming_back_to_the_keyboard_is_not_looking_at_the_result() {
+        let evaluated = |later: Event| {
+            let mut events = run(100, T0, 5, "a");
+            events.push(event(
+                150,
+                1,
+                T0 + 2 * M + 1,
+                "artifact.change",
+                "agent",
+                serde_json::json!({"category": "source", "resource": "file-1"}),
+                serde_json::json!({"root_task_id": "a", "run_id": "run-a"}),
+            ));
+            events.push(later);
+            let rules = tandem_engine::Policy::delegated();
+            compiled(&events, T0 + 120 * M, Some(&rules))
+                .inputs
+                .iter()
+                .flatten()
+                .any(|i| i.features.value(tandem_inference::Feature::TaskEvaluated) == Some(1.0))
+        };
+        assert!(
+            !evaluated(typing(300, T0 + 8 * M, serde_json::json!({}))),
+            "typing that names no task and no file says nothing about the result"
+        );
+        assert!(
+            evaluated(event(
+                300,
+                1,
+                T0 + 8 * M,
+                "artifact.change",
+                "human",
+                serde_json::json!({"category": "source", "resource": "file-1"}),
+                serde_json::json!({"root_task_id": "a"}),
+            )),
+            "changing the file the agent changed does"
+        );
+    }
+
+    #[test]
+    fn device_states_do_not_end_each_other() {
+        let state = |n: u128, device: u128, at: i64, state: &str| {
+            let payload = serde_json::json!({"state": state});
+            event(
+                n,
+                device,
+                at,
+                "presence.change",
+                "unknown",
+                payload,
+                serde_json::json!({}),
+            )
+        };
+        let away =
+            |events: &[Event]| crate::projection::intervals(&Trace::new(events), T0 + 120 * M).away;
+        // Waking from sleep does not undo a pause.
+        assert_eq!(
+            away(&[
+                state(1, 1, T0, "pause"),
+                state(2, 1, T0 + M, "suspend"),
+                state(3, 1, T0 + 2 * M, "resume"),
+                state(4, 1, T0 + 9 * M, "unpause"),
+            ]),
+            [(T0, T0 + 9 * M)]
+        );
+        // A locked laptop is not absence while the person is at another machine.
+        assert_eq!(
+            away(&[
+                state(1, 1, T0, "lock"),
+                state(2, 2, T0, "active"),
+                state(3, 2, T0 + 5 * M, "active"),
+                state(4, 1, T0 + 6 * M, "unlock"),
+            ]),
+            []
+        );
+        // And what that machine said goes stale once it falls silent.
+        assert_eq!(
+            away(&[
+                state(1, 1, T0, "lock"),
+                state(2, 2, T0, "active"),
+                state(3, 1, T0 + 60 * M, "unlock"),
+            ]),
+            [(T0 + crate::projection::HUMAN_REACH_MS, T0 + 60 * M)]
         );
     }
 }

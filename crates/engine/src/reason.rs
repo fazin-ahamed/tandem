@@ -38,6 +38,10 @@ reasons!(
         "TWO_SIDED_BRIDGE",
         "Estimated: a short quiet gap with your activity on both sides."
     ),
+    QuietNearActivity = (
+        "QUIET_NEAR_ACTIVITY",
+        "Estimated: a quiet stretch close to something you did."
+    ),
     LegacyHeartbeat = (
         "LEGACY_HEARTBEAT",
         "Estimated from editor heartbeats, which don't say who typed."

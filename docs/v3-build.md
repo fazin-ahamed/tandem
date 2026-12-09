@@ -426,6 +426,10 @@ Built:
 - **Offline replay** of one person's events, including events read from local agent logs. It found a defect: quiet execution was credited as the person's own time in the delegation experiment. Fixed, with a test.
 - **Concurrency benchmark** ([results](capacity.md)): 1,000 active builders keep up with the default 2 workers once credit is stored by the hour and unread experiments are skipped; 10,000 do not; 50,000 collapsed on one machine.
 - **A bound on the experiments**: no model may give the person time farther than ten minutes from something they did. Replaying the owner's agent logs showed a model otherwise claiming far more than the logs hold near any input.
+- **Measurement fixes after an engineering audit**: observation is kept apart from permission to infer; credit is cut at the exact bounds; delegated time rests on the linked task's own execution; typing later no longer counts as evaluating; device lock, sleep and pause no longer end each other; a one-person model serves only named members; cached experiments are checked by an evidence revision; day scoring judges only labelled time. Each has a regression test. Not addressed: prompt authorship, a task-level bound on slow agents, separate calibration per lane, incremental features, and priority scheduling beyond a configurable recount wait.
+- **A model may set the official hours** (`TANDEM_OFFICIAL_MODEL`, policy `model-v1`), at the operator's choice and
+  against the specification's release gate, which needs representative data. The model in use was trained on made-up
+  days only ([details](model-pipeline.md#letting-a-model-set-the-official-hours)).
 
 | Plan item | Evidence level | What is missing for the next one |
 |---|---|---|

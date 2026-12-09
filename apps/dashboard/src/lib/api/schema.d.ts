@@ -1403,6 +1403,8 @@ export interface components {
             metric_definition: string;
             /** Format: int64 */
             owned_milliseconds: number;
+            /** @description Older events exist than one request reads, so earlier time is missing from this figure. */
+            partial: boolean;
             policy_id: string;
             release_digest: string;
             status: string;
@@ -1505,6 +1507,8 @@ export interface components {
              */
             human_milliseconds: number;
             method: string;
+            /** @description Older events exist than one request reads, so earlier time is missing from this figure. */
+            partial: boolean;
             /**
              * Format: int64
              * @description Runs you directed and have not looked at yet. Not part of any total.
@@ -1840,6 +1844,10 @@ export interface components {
             hackclub: boolean;
             /** @description Always on: a one-time code from whoever runs this Tandem. */
             invite_code: boolean;
+            /** @description The official figures here are estimated by a model, not counted by the rules. */
+            model_estimated: boolean;
+            /** @description That model learned from made-up data only. */
+            model_synthetic: boolean;
         };
         NewApp: {
             /** @description Server apps get a client secret. Native and browser apps rely on PKCE alone. */
@@ -2098,7 +2106,7 @@ export interface components {
             oldest_due_at?: string | null;
             /**
              * Format: int64
-             * @description Days whose credit chunk is still open, which is what a pin may still move.
+             * @description Hours (days, for credit stored before migration 0021) whose chunk is still open, which is what a pin may still move.
              */
             open_chunks: number;
             /** Format: int64 */

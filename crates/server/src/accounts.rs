@@ -175,13 +175,22 @@ pub struct Methods {
     pub invite_code: bool,
     /// Sign in with Hack Club. On only when the server has its client ID and secret.
     pub hackclub: bool,
+    /// The official figures here are estimated by a model, not counted by the rules.
+    pub model_estimated: bool,
+    /// That model learned from made-up data only.
+    pub model_synthetic: bool,
 }
 
 #[utoipa::path(get, path = "/api/v1/auth/methods", tag = "account", responses((status = 200, body = Methods)))]
 pub async fn methods(State(state): State<AppState>) -> Json<Methods> {
+    let model = (state.config.policy.id == tandem_engine::Policy::model().id)
+        .then(|| state.models.current())
+        .flatten();
     Json(Methods {
         invite_code: true,
         hackclub: state.hackclub.is_some(),
+        model_estimated: model.is_some(),
+        model_synthetic: model.is_some_and(|bundle| bundle.synthetic()),
     })
 }
 

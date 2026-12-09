@@ -1,0 +1,21 @@
+# Official figures estimated by a signed model. The rules below are strict-v1's: they build agent runs and decide the
+# count wherever no model answers. The credit itself comes from the model, which may have been trained on made-up
+# data, so this is its own policy: a program can tell the two apart.
+id = "model-v1"
+approval = "pilot"
+metric_definition = "model_estimated_human_time"
+
+[evidence]
+direct_hold_ms = 20_000
+bridge_gap_ms = 120_000
+heartbeat_gap_ms = 120_000
+reading_cap_ms = 120_000
+reading_words_per_minute = 230
+reading_base_ms = 10_000
+focus_validity_ms = 30_000
+liveness_ms = 60_000
+liveness_tolerance_ms = 5_000
+clock_tolerance_ms = 120_000
+
+[allowance]
+model = "none"

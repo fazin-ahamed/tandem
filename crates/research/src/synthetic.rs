@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Made-up builder days with known answers, to prove the pipeline end to end.
+//! Made-up builder days with known answers, to train and to try the pipeline end to end.
 //!
-//! Each day strings together a few kinds of stretch: editing, directed agent work that is later checked
-//! (behind a lock or not), agent runs nobody directed or looked at, time away, and idle time. The labels are
-//! the assumptions that generated the events, so a model that learns them has learned this file and nothing
-//! about people.
+//! Each builder gets a persona: what their tools record, how fast they work, how much they hand to an agent,
+//! whether they lock the screen. A day strings together hands-on work, reading, agent conversations (watched,
+//! worked alongside, or left alone), runs nobody directed or looked at, breaks and unrelated time. Much of it
+//! is ambiguous on purpose: reading with no scrolling records the same nothing as walking off without locking.
+//!
+//! The share of reviewing, prompting, waiting and the rest follows the shape of METR's labelled screen
+//! recordings (arXiv 2507.09089, figure 6), loosely. Every number below is still an assumption, so a model that
+//! learns these days has learned this file and nothing measured about people.
 
 use crate::bundle::Evidence;
 use crate::dataset::{DATASET_SCHEMA, Dataset, Label, Session, Split};
@@ -17,6 +21,7 @@ use uuid::Uuid;
 
 const SECOND: i64 = 1_000;
 const MINUTE: i64 = 60 * SECOND;
+const HOUR: i64 = 60 * MINUTE;
 /// 2027-01-04T09:00:00Z, a fixed instant so a seed gives one dataset.
 const START: i64 = 1_799_053_200_000;
 
@@ -39,205 +44,625 @@ impl Rng {
     fn chance(&mut self, percent: i64) -> bool {
         self.between(1, 100) <= percent
     }
+
+    /// A length from a few ranges, so most are short and a few are very long. `(weight, low, high)`.
+    fn spread(&mut self, ranges: &[(i64, i64, i64)]) -> i64 {
+        let mut left = self.between(1, ranges.iter().map(|r| r.0).sum());
+        for &(weight, low, high) in ranges {
+            left -= weight;
+            if left <= 0 {
+                return self.between(low, high);
+            }
+        }
+        unreachable!("the weights add up")
+    }
+}
+
+/// What a builder's tools write down.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Records {
+    /// Editor, terminal, browser, agent, and the screen locking.
+    Everything,
+    /// The same without lock and focus reports.
+    NoPresence,
+    /// Only what an agent harness logs: prompts, runs and tool calls.
+    AgentOnly,
+}
+
+/// The habits of one builder, the same on each of their days. Percentages.
+struct Persona {
+    records: Records,
+    /// How long things take them, 100 being usual.
+    pace: i64,
+    /// How often the next thing they do is hand work to an agent.
+    delegates: i64,
+    /// How often they lock the screen when they leave.
+    locks: i64,
+    /// How often they sit and watch a run.
+    watches: i64,
+    /// How often they move to another project while a run goes.
+    switches: i64,
+    /// How often reading leaves no trace at all.
+    silent: i64,
+}
+
+impl Persona {
+    fn new(seed: u64, builder: u32) -> Self {
+        let mut rng = Rng(seed ^ u64::from(builder).wrapping_mul(0xd134_2543_de82_ef95));
+        let records = match rng.between(0, 9) {
+            0..=4 => Records::Everything,
+            5 | 6 => Records::NoPresence,
+            _ => Records::AgentOnly,
+        };
+        Persona {
+            records,
+            pace: rng.between(60, 170),
+            delegates: rng.between(15, 75),
+            locks: rng.between(0, 90),
+            watches: rng.between(5, 45),
+            switches: rng.between(0, 30),
+            silent: rng.between(20, 80),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self.records {
+            Records::Everything => "full",
+            Records::NoPresence => "unlocked",
+            Records::AgentOnly => "agent",
+        }
+    }
 }
 
 struct Day {
     rng: Rng,
+    persona: Persona,
     now: i64,
     device: Uuid,
     project: Uuid,
+    other: Uuid,
     sequence: u64,
     ids: u128,
     task: u32,
+    run: u32,
     events: Vec<Value>,
     labels: Vec<Label>,
 }
 
+/// The task and run an event belongs to.
+#[derive(Clone, Copy, Default)]
+struct Link {
+    task: Option<u32>,
+    run: Option<u32>,
+}
+
 impl Day {
-    fn event(&mut self, at: i64, kind: &str, actor: &str, project: bool, payload: Value) -> Value {
+    fn emit(&mut self, at: i64, source: &str, kind: &str, actor: &str, link: Link, payload: Value) {
         self.sequence += 1;
         self.ids += 1;
         let mut event = json!({
             "schema_version": 1, "event_id": Uuid::from_u128(self.ids), "device_id": self.device,
-            "boot_id": Uuid::from_u128(7), "source_id": "fixture", "source_version": "1.0.0",
+            "boot_id": Uuid::from_u128(7), "source_id": source, "source_version": "1.0.0",
             "sequence": self.sequence, "event_type": kind, "actor": actor,
-            "actor_basis": "observed_interaction", "project_basis": "workspace",
-            "occurred_at_ms": at, "payload": payload,
+            "actor_basis": if actor == "agent" { "native_agent_event" } else { "observed_interaction" },
+            "project_basis": "workspace", "occurred_at_ms": at, "payload": payload,
         });
-        if project {
+        if source != "recorder" {
             event["project_id"] = json!(self.project);
         }
-        event
+        if let Some(task) = link.task {
+            event["root_task_id"] = json!(format!("task-{task}"));
+        }
+        if let Some(run) = link.run {
+            event["run_id"] = json!(format!("run-{run}"));
+        }
+        self.events.push(event);
     }
 
-    fn push(&mut self, at: i64, kind: &str, actor: &str, payload: Value) {
-        let event = self.event(at, kind, actor, true, payload);
-        self.events.push(event);
+    /// An editor, terminal or browser event, which a harness-only setup never sees.
+    fn hand(&mut self, at: i64, source: &str, kind: &str, link: Link, payload: Value) {
+        if self.persona.records != Records::AgentOnly {
+            self.emit(at, source, kind, "human", link, payload);
+        }
+    }
+
+    fn span(&mut self, at: i64, activity: &str, length: i64) {
+        if self.persona.records != Records::AgentOnly {
+            let payload = json!({"surface": "editor", "activity": activity});
+            self.emit(
+                at,
+                "vscode",
+                "human.activity.span",
+                "human",
+                Link::default(),
+                payload,
+            );
+            let last = self.events.last_mut().expect("just pushed");
+            last["duration_ms"] = json!(length);
+        }
     }
 
     fn presence(&mut self, at: i64, state: &str) {
-        let event = self.event(
+        let payload = json!({"state": state});
+        self.emit(
             at,
+            "recorder",
             "presence.change",
             "unknown",
-            false,
-            json!({"state": state}),
+            Link::default(),
+            payload,
         );
-        self.events.push(event);
     }
 
+    /// Credits a stretch to a class, joining it to the one before when they are the same.
     fn label(&mut self, from: i64, to: i64, class: &str) {
-        self.labels.push(Label {
-            from_ms: from,
-            to_ms: to,
-            class: class.into(),
-        });
+        if to <= from {
+            return;
+        }
+        match self.labels.last_mut() {
+            Some(last) if last.class == class && last.to_ms == from => last.to_ms = to,
+            _ => self.labels.push(Label {
+                from_ms: from,
+                to_ms: to,
+                class: class.into(),
+            }),
+        }
     }
 
-    fn editing(&mut self) {
-        let from = self.now;
-        let end = from + self.rng.between(4, 18) * MINUTE;
-        while self.now < end {
-            let length = self.rng.between(5, 30) * SECOND;
-            let mut event = self.event(
+    fn paced(&mut self, low: i64, high: i64) -> i64 {
+        self.rng.between(low, high) * self.persona.pace / 100
+    }
+
+    fn check(&mut self, at: i64, link: Link) {
+        let operation = format!("c{}", self.sequence);
+        self.hand(
+            at,
+            "zsh",
+            "terminal.run.start",
+            link,
+            json!({"operation_id": operation}),
+        );
+        let done = at + self.rng.between(2, 40) * SECOND;
+        let outcome = if self.rng.chance(65) { "pass" } else { "fail" };
+        self.hand(
+            done,
+            "zsh",
+            "terminal.run.end",
+            link,
+            json!({"operation_id": operation, "status": "ok"}),
+        );
+        self.hand(
+            done,
+            "zsh",
+            "test.result",
+            link,
+            json!({"outcome": outcome}),
+        );
+    }
+
+    fn commit(&mut self, at: i64, link: Link) {
+        let reference = format!("g{}", self.sequence);
+        self.hand(
+            at,
+            "zsh",
+            "git.commit",
+            link,
+            json!({"reference": reference}),
+        );
+    }
+
+    /// One burst of editing and the pause after it.
+    fn keystrokes(&mut self) {
+        let length = self.rng.between(3, 40) * SECOND;
+        self.span(self.now, "edit", length);
+        self.now += length;
+        if self.rng.chance(25) {
+            self.hand(
                 self.now,
-                "human.activity.span",
-                "human",
-                true,
-                json!({"surface": "editor", "activity": "edit"}),
+                "vscode",
+                "artifact.change",
+                Link::default(),
+                json!({"category": "source"}),
             );
-            event["duration_ms"] = json!(length);
-            self.events.push(event);
-            self.now += length + self.rng.between(5, 45) * SECOND;
-            if self.rng.chance(8) {
-                let outcome = if self.rng.chance(60) { "pass" } else { "fail" };
-                self.push(
-                    self.now,
-                    "test.result",
-                    "human",
-                    json!({"outcome": outcome}),
-                );
+        }
+        self.now += SECOND
+            * self
+                .rng
+                .spread(&[(80, 2, 30), (16, 30, 150), (4, 150, 420)]);
+    }
+
+    /// Hands-on work: editing, running checks, committing. Pauses to think are part of it.
+    fn hands_on(&mut self) {
+        let from = self.now;
+        let end = from + self.paced(3, 22) * MINUTE;
+        while self.now < end {
+            self.keystrokes();
+            if self.rng.chance(7) {
+                self.check(self.now, Link::default());
                 self.now += self.rng.between(10, 90) * SECOND;
             }
+            if self.rng.chance(3) {
+                let payload = json!({"surface": "preview", "interaction": "click"});
+                self.hand(
+                    self.now,
+                    "browser",
+                    "preview.activity",
+                    Link::default(),
+                    payload,
+                );
+                self.now += self.rng.between(10, 120) * SECOND;
+            }
+        }
+        if self.rng.chance(25) {
+            self.commit(self.now, Link::default());
+            self.now += self.rng.between(5, 40) * SECOND;
         }
         self.label(from, self.now, "eligible_human");
     }
 
-    /// An agent run. Directed and later checked is delegated work; neither directed nor looked at is not.
-    fn agent(&mut self, directed: bool) {
-        self.task += 1;
-        let task = format!("task-{}", self.task);
-        let run = format!("run-{}", self.task);
-        let tagged = |day: &mut Day, mut event: Value, run_id: bool| {
-            event["root_task_id"] = json!(task);
-            if run_id {
-                event["run_id"] = json!(run);
+    /// Reading code or documentation until `end`. Often nothing at all is recorded.
+    fn read_until(&mut self, end: i64) {
+        while self.now < end {
+            let step = SECOND
+                * self
+                    .rng
+                    .spread(&[(60, 8, 45), (30, 45, 120), (10, 120, 360)]);
+            self.now = (self.now + step).min(end);
+            if self.now < end && !self.rng.chance(self.persona.silent) {
+                if self.rng.chance(70) {
+                    let activity = if self.rng.chance(60) {
+                        "read"
+                    } else {
+                        "navigate"
+                    };
+                    let length = self.rng.between(2, 12) * SECOND;
+                    self.span(self.now, activity, length);
+                } else {
+                    let payload = json!({"surface": "research", "interaction": "scroll"});
+                    self.hand(
+                        self.now,
+                        "browser",
+                        "research.activity",
+                        Link::default(),
+                        payload,
+                    );
+                }
             }
-            day.events.push(event);
-        };
-        if directed {
-            let prompt = self.event(
-                self.now,
-                "human.prompt.submit",
-                "human",
-                true,
-                json!({"turn_id": format!("t{}", self.task)}),
-            );
-            tagged(self, prompt, false);
         }
-        let locked = directed && self.rng.chance(50);
-        if locked {
-            self.presence(self.now + 20 * SECOND, "lock");
+    }
+
+    fn reading(&mut self) {
+        let from = self.now;
+        let end = from + self.paced(2, 14) * MINUTE;
+        self.read_until(end);
+        // Reading usually ends in doing something.
+        if self.rng.chance(70) {
+            let length = self.rng.between(3, 20) * SECOND;
+            self.span(self.now, "edit", length);
+            self.now += length;
         }
-        let from = self.now + MINUTE;
-        let minutes = self.rng.between(3, 25);
-        let to = from + minutes * MINUTE;
-        let start = self.event(
+        self.label(from, self.now, "eligible_human");
+    }
+
+    /// The agent's own events from now to `end`. After `stall` it repeats one call and learns nothing.
+    fn tools(&mut self, link: Link, mut at: i64, end: i64, stall: Option<i64>) {
+        let mut call = 0;
+        let mut alive = at;
+        loop {
+            at += SECOND * self.rng.spread(&[(70, 2, 20), (22, 20, 60), (8, 60, 240)]);
+            while alive + MINUTE < at.min(end) {
+                alive += MINUTE;
+                self.emit(
+                    alive,
+                    "claude",
+                    "agent.run.liveness",
+                    "agent",
+                    link,
+                    json!({}),
+                );
+            }
+            if at >= end {
+                return;
+            }
+            call += 1;
+            let stuck = stall.is_some_and(|s| at >= s);
+            let tool = if stuck {
+                "shell"
+            } else {
+                ["read", "search", "edit", "shell", "test"][self.rng.between(0, 4) as usize]
+            };
+            let operation = format!("o{}-{call}", link.run.unwrap_or(0));
+            let signature = if stuck {
+                "same".into()
+            } else {
+                operation.clone()
+            };
+            let payload = json!({"tool": tool, "operation_id": operation, "signature": signature});
+            self.emit(at, "claude", "agent.tool.start", "agent", link, payload);
+            let done = (at + self.rng.between(1, 8) * SECOND).min(end);
+            let result = if stuck { "error" } else { "ok" };
+            let payload = json!({"tool": tool, "operation_id": operation, "result": result});
+            self.emit(done, "claude", "agent.tool.end", "agent", link, payload);
+            if !stuck && tool == "edit" {
+                self.emit(
+                    done,
+                    "claude",
+                    "artifact.change",
+                    "agent",
+                    link,
+                    json!({"category": "source"}),
+                );
+            }
+            if !stuck && tool == "test" {
+                let outcome = if self.rng.chance(60) { "pass" } else { "fail" };
+                self.emit(
+                    done,
+                    "claude",
+                    "test.result",
+                    "agent",
+                    link,
+                    json!({"outcome": outcome}),
+                );
+            }
+            alive = done;
+            at = done;
+        }
+    }
+
+    /// One run from its start to its end, and the events it leaves. Returns when a repeating tail began.
+    fn run(&mut self, link: Link, from: i64, to: i64) -> Option<i64> {
+        self.emit(
             from,
+            "claude",
             "agent.run.start",
             "agent",
-            true,
+            link,
             json!({"harness": "claude"}),
         );
-        tagged(self, start, true);
-        for minute in 1..minutes {
-            let alive = self.event(
-                from + minute * MINUTE,
-                "agent.run.liveness",
-                "agent",
-                true,
-                json!({}),
-            );
-            tagged(self, alive, true);
-        }
-        let end = self.event(
+        let stall = (to - from > 4 * MINUTE && self.rng.chance(6))
+            .then(|| from + (to - from) * self.rng.between(30, 70) / 100);
+        self.tools(link, from, to, stall);
+        self.emit(
             to,
+            "claude",
             "agent.run.end",
             "agent",
-            true,
+            link,
             json!({"status": "completed"}),
         );
-        tagged(self, end, true);
-        self.now = to + self.rng.between(1, 8) * MINUTE;
-        if locked {
-            self.presence(self.now, "unlock");
-        }
-        if directed {
-            self.label(from, to, "eligible_delegated");
-            let outcome = if self.rng.chance(70) { "pass" } else { "fail" };
-            let check = self.event(
-                self.now + 30 * SECOND,
-                "test.result",
+        stall
+    }
+
+    fn run_length(&mut self) -> i64 {
+        SECOND
+            * self.rng.spread(&[
+                (50, 20, 180),
+                (32, 180, 900),
+                (15, 900, 2_700),
+                (3, 2_700, 9_000),
+            ])
+    }
+
+    /// A conversation with an agent about one task: write a request, let it run, look at what came back.
+    fn conversation(&mut self) {
+        self.task += 1;
+        let task = self.task;
+        let asked = Link {
+            task: Some(task),
+            run: None,
+        };
+        let turns = self.rng.spread(&[(45, 1, 1), (35, 2, 3), (20, 4, 7)]);
+        for turn in 0..turns {
+            // Writing the request. Nothing is recorded until it is sent.
+            let composing = self.now;
+            let typing = self
+                .rng
+                .spread(&[(70, 10, 90), (22, 90, 240), (8, 240, 480)]);
+            self.now += typing * SECOND * self.persona.pace / 100;
+            self.label(composing, self.now, "eligible_human");
+            let payload = json!({"turn_id": format!("t{task}-{turn}")});
+            self.emit(
+                self.now,
+                "claude",
+                "human.prompt.submit",
                 "human",
-                true,
-                json!({"outcome": outcome}),
+                asked,
+                payload,
             );
-            tagged(self, check, false);
-            self.now += 2 * MINUTE;
-        } else {
-            self.label(from, to, "routine");
+
+            self.run += 1;
+            let link = Link {
+                task: Some(task),
+                run: Some(self.run),
+            };
+            let from = self.now + self.rng.between(1, 5) * SECOND;
+            let to = from + self.run_length();
+            // Sometimes the result is never looked at, and then the run was not the builder's work.
+            let abandoned = turn + 1 == turns && self.rng.chance(9);
+            self.label(self.now, from, "eligible_human");
+            let stall = self.run(link, from, to);
+            // Where the useful part of the run stops.
+            let worked = match (abandoned, stall) {
+                (true, _) => from,
+                (false, stall) => stall.unwrap_or(to),
+            };
+
+            let choice = self.rng.between(1, 100);
+            let here = choice <= self.persona.watches;
+            let alongside = !here && choice <= self.persona.watches + 14;
+            let elsewhere =
+                !here && !alongside && choice <= self.persona.watches + 14 + self.persona.switches;
+            let mut away = false;
+            self.now = from;
+            if alongside || elsewhere {
+                // The person's own hands are busy, so the instant is theirs whatever the agent does.
+                let own = self.project;
+                if elsewhere {
+                    self.project = self.other;
+                }
+                while self.now < to {
+                    self.keystrokes();
+                }
+                self.project = own;
+                self.now = self.now.max(to);
+                self.label(from, self.now, "eligible_human");
+            } else {
+                if here {
+                    if self.rng.chance(15) {
+                        let at = self.rng.between(from, to);
+                        let payload = json!({"kind": "approve"});
+                        self.emit(at, "claude", "human.intervention", "human", link, payload);
+                    }
+                } else {
+                    away = true;
+                }
+                self.label(from, worked, "eligible_delegated");
+                self.label(worked, to, "routine");
+                self.now = to;
+            }
+
+            // How long until they come back to it.
+            if away {
+                let gone = SECOND
+                    * self
+                        .rng
+                        .spread(&[(50, 5, 240), (33, 240, 1_500), (17, 1_500, 6_000)]);
+                let leaving = self.persona.records == Records::Everything
+                    && to - from > 2 * MINUTE
+                    && self.rng.chance(self.persona.locks);
+                if leaving {
+                    let locked = from + self.rng.between(10, 60) * SECOND;
+                    self.presence(locked, "lock");
+                    self.presence(self.now + gone, "unlock");
+                }
+                let class = if leaving || self.rng.chance(60) {
+                    "absence"
+                } else {
+                    "unrelated"
+                };
+                self.label(self.now, self.now + gone, class);
+                self.now += gone;
+            } else {
+                let pause = self.rng.between(0, 20) * SECOND;
+                self.label(self.now, self.now + pause, "eligible_human");
+                self.now += pause;
+            }
+            if abandoned {
+                return;
+            }
+
+            // Looking over the result.
+            let reviewing = self.now;
+            let end = reviewing
+                + SECOND
+                    * self
+                        .rng
+                        .spread(&[(55, 10, 90), (33, 90, 300), (12, 300, 720)]);
+            self.read_until(end);
+            self.label(reviewing, self.now, "eligible_human");
         }
+        // Closing the task: try it, keep it, or just move on.
+        let from = self.now;
+        if self.rng.chance(35) {
+            self.check(self.now, asked);
+            self.now += self.rng.between(20, 90) * SECOND;
+        }
+        if self.rng.chance(30) {
+            self.commit(self.now, asked);
+            self.now += self.rng.between(5, 40) * SECOND;
+        }
+        self.label(from, self.now, "eligible_human");
+    }
+
+    /// A scheduled or automatic run nobody asked for or looked at.
+    fn unattended(&mut self) {
+        self.task += 1;
+        self.run += 1;
+        let link = Link {
+            task: Some(self.task),
+            run: Some(self.run),
+        };
+        let from = self.now;
+        let to = from + SECOND * self.rng.spread(&[(60, 120, 900), (40, 900, 3_600)]);
+        self.run(link, from, to);
+        self.now = to;
+        self.label(from, to, "routine");
     }
 
     fn away(&mut self) {
         let from = self.now;
-        self.presence(from, "lock");
-        self.now += self.rng.between(8, 45) * MINUTE;
-        self.presence(self.now, "unlock");
+        let locks =
+            self.persona.records == Records::Everything && self.rng.chance(self.persona.locks);
+        if locks {
+            self.presence(from, "lock");
+        }
+        self.now += SECOND
+            * self
+                .rng
+                .spread(&[(55, 240, 1_200), (35, 1_200, 3_600), (10, 3_600, 10_800)]);
+        if locks {
+            self.presence(self.now, "unlock");
+        }
         self.label(from, self.now, "absence");
-        self.now += MINUTE;
     }
 
-    fn idle(&mut self) {
+    /// At the machine, on something else.
+    fn unrelated(&mut self) {
         let from = self.now;
-        self.now += self.rng.between(10, 40) * MINUTE;
-        self.label(from, self.now, "routine");
+        if self.persona.records == Records::Everything && self.rng.chance(50) {
+            let payload = json!({"surface": "editor", "focused": false});
+            self.emit(
+                from,
+                "vscode",
+                "focus.sample",
+                "human",
+                Link::default(),
+                payload,
+            );
+        }
+        self.now += SECOND * self.rng.spread(&[(60, 90, 600), (40, 600, 2_400)]);
+        self.label(from, self.now, "unrelated");
     }
 }
 
 fn day(seed: u64, builder: u32, index: u32) -> (Vec<Value>, Vec<Label>, i64) {
     let mut day = Day {
         rng: Rng(seed ^ (u64::from(builder) << 32) ^ u64::from(index).wrapping_mul(0x2545_f491)),
-        now: START + i64::from(index) * 24 * 60 * MINUTE,
+        persona: Persona::new(seed, builder),
+        now: START + i64::from(index) * 24 * HOUR,
         device: Uuid::from_u128(1_000 + u128::from(builder)),
         project: Uuid::from_u128(2_000 + u128::from(builder)),
+        other: Uuid::from_u128(3_000 + u128::from(builder)),
         sequence: 0,
         ids: (u128::from(builder) << 64) | (u128::from(index) << 32),
         task: 0,
+        run: 0,
         events: Vec::new(),
         labels: Vec::new(),
     };
-    for _ in 0..day.rng.between(8, 14) {
-        match day.rng.between(0, 9) {
-            0..=3 => day.editing(),
-            4 | 5 => day.agent(true),
-            6 => day.agent(false),
-            7 => day.away(),
-            _ => day.idle(),
+    day.now += day.rng.between(0, 90) * MINUTE;
+    let end = day.now + day.rng.between(3, 8) * HOUR;
+    while day.now < end {
+        let delegates = day.persona.delegates;
+        match day.rng.between(1, 135) {
+            n if n <= delegates => day.conversation(),
+            n if n <= 100 => {
+                if day.rng.chance(65) {
+                    day.hands_on();
+                } else {
+                    day.reading();
+                }
+            }
+            n if n <= 116 => day.away(),
+            n if n <= 127 => day.unrelated(),
+            n if n <= 131 => day.unattended(),
+            _ => day.reading(),
         }
-        day.now += day.rng.between(15, 90) * SECOND;
     }
-    let cutoff = day.now + 60 * MINUTE;
+    // Far enough on that what follows each stretch is settled.
+    let cutoff = day.now + 24 * HOUR;
+    day.events
+        .sort_by_key(|e| (e["occurred_at_ms"].as_i64(), e["sequence"].as_u64()));
     (day.events, day.labels, cutoff)
 }
 
@@ -259,7 +684,10 @@ pub fn write(root: &Path, seed: u64, builders: u32, days: u32) -> Result<Dataset
             let (events, labels, cutoff_ms) = day(seed, builder, index);
             let stem = format!("b{builder:03}-d{index:02}");
             let session = Session {
-                builder: format!("synthetic-{builder:03}"),
+                builder: format!(
+                    "synthetic-{builder:03}-{}",
+                    Persona::new(seed, builder).name()
+                ),
                 split,
                 events: format!("{stem}.events.jsonl"),
                 labels: format!("{stem}.labels.json"),

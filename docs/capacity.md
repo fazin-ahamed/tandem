@@ -1036,3 +1036,22 @@ and the honest statement is that this benchmark does not establish how many plan
 Second, and decisively, `unverified: "no invoice"`: this repository has no hosting contract and no invoice, so the
 tool prints the arithmetic and refuses the cap claim. I42 asks for "actual invoices and benchmark evidence"; only
 the benchmark half exists.
+
+### Recount wait and the evidence trigger (10,000 builders)
+
+Same machine and harness as above, 100 events of history each, 8 workers, request cap 2,000. The machine was running
+other things, and identical settings varied so much that only large effects can be read from these.
+
+| Run | Length | Recount wait | Counts/s | Upload p50 / p95 ms | Oldest due p95 | Uploads refused |
+|---|---:|---:|---:|---|---:|---:|
+| with the upload trigger, run 1 | 120 s | 3 s | 346 | 6 / 1,214 | 30 s | 0 |
+| with the upload trigger, run 2 | 120 s | 3 s | 269 | 7 / 792 | 34 s | 0 |
+| trigger removed | 120 s | 3 s | 255 | 7 / 2,575 | 43 s | 0 |
+| longer wait, control | 240 s | 3 s | 16 | 2,858 / 6,244 | 220 s | 471 |
+| longer wait | 240 s | 30 s | 120 | 940 / 16,323 | 93 s | 19,910 |
+| longer wait | 240 s | 60 s | 99 | 9 / 6,067 | 43 s | 3,941 |
+
+- The evidence-revision trigger added by migration 0022 shows no cost above the noise.
+- **The effect of `TANDEM_RECOUNT_SECONDS` is not established.** The 240 s control is far below the 120 s runs with the
+  same wait, so these three rows say more about the machine than the setting.
+- 10,000 builders are still not supported: the queue never empties and the upload tail is above a second.

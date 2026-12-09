@@ -277,9 +277,9 @@ impl<'m> Estimator<'m> {
         }
         // Selective prediction: poor coverage or an unsure model abstains instead of guessing (9.2).
         match self.config.selective.decide(
-            input.coverage.observed_ppm,
+            input.supported_ppm(),
             masses.uncertainty_ppm(),
-            input.observed_ms(),
+            input.supported_ms(),
         ) {
             Select::Abstain(AbstainReason::LowCoverage) => {
                 reasons.push(ReasonCode::AbstainedLowCoverage);
@@ -308,8 +308,8 @@ impl<'m> Estimator<'m> {
         reasons: Vec<ReasonCode>,
         produced_by: EstimateSource,
     ) -> SegmentEstimate {
-        let observed = input.coverage.observed_ppm as f64 / f64::from(PPM_UNIT);
-        let unobserved = 1.0 - observed;
+        let supported = f64::from(input.supported_ppm()) / f64::from(PPM_UNIT);
+        let unobserved = 1.0 - supported;
         let mut masses = masses;
         let mut reasons = reasons;
 
@@ -374,15 +374,15 @@ impl<'m> Estimator<'m> {
             }
         }
 
-        // Credit cannot exceed what was observed, and time nobody saw is unknown rather than absent.
+        // Credit cannot exceed what was observed or may be inferred, and the rest is unknown rather than absent.
         let credited =
             masses.get(StateClass::EligibleHuman) + masses.get(StateClass::EligibleDelegated);
-        if credited > observed + f64::EPSILON {
-            if observed <= 0.0 {
+        if credited > supported + f64::EPSILON {
+            if supported <= 0.0 {
                 masses.set(StateClass::EligibleHuman, 0.0);
                 masses.set(StateClass::EligibleDelegated, 0.0);
             } else {
-                let scale = observed / credited;
+                let scale = supported / credited;
                 let human = masses.get(StateClass::EligibleHuman) * scale;
                 let delegated = masses.get(StateClass::EligibleDelegated) * scale;
                 masses.set(StateClass::EligibleHuman, human);

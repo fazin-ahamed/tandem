@@ -140,3 +140,71 @@ async fn an_upload_never_waits_for_a_recompute(db: PgPool) {
         .unwrap();
     assert_eq!(taken, None, "one worker per member");
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_evidence_revision_moves_when_events_are_added_or_removed(db: PgPool) {
+    let h = without_worker(db.clone(), false);
+    let member = h.sign_in("counted").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "app").await;
+    let revision = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COALESCE(max(revision), 0) FROM evidence_revisions")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    let mut events = common::Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let batch = json!({"events": [
+        events.typing(common::recent(10), M, project),
+        events.typing(common::recent(8), M, project),
+    ]});
+    h.post("/api/v1/events/batch", &device, batch.clone()).await;
+    assert_eq!(revision().await, 1, "one batch moves it once");
+    h.post("/api/v1/events/batch", &device, batch).await;
+    assert_eq!(revision().await, 1, "a repeat adds nothing");
+    sqlx::query("DELETE FROM events")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(revision().await, 2);
+    // Deleting the member takes the counter with it and does not trip over the cascade.
+    sqlx::query("DELETE FROM users").execute(&db).await.unwrap();
+    assert_eq!(revision().await, 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_long_recount_wait_ends_when_the_figures_are_read(db: PgPool) {
+    let mut config = Config::new(ORIGIN, Policy::strict()).unwrap();
+    config.recount_after = std::time::Duration::from_secs(600);
+    let state = AppState::new(db.clone(), config);
+    let h = Harness {
+        app: app(state.clone()),
+        state,
+    };
+    let waiting = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM dirty_users WHERE due_at > now()")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    let member = h.sign_in("patient").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "app").await;
+    let mut events = common::Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let batch = json!({"events": [events.typing(common::recent(10), M, project)]});
+    h.post("/api/v1/events/batch", &device, batch).await;
+    assert_eq!(waiting().await, 1, "nobody has asked yet");
+    let path = format!(
+        "/api/v1/time?from={}&to={}",
+        common::iso(common::recent(120)),
+        common::iso(common::recent(-5))
+    );
+    assert_eq!(h.get(&path, &member).await.status, 200);
+    assert_eq!(waiting().await, 0, "the read made it due");
+}

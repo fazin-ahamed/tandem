@@ -118,6 +118,16 @@ pub(crate) async fn carry_forward(
 ) -> anyhow::Result<()> {
     // The frozen rows come from `credit_spans`, which is a view over the per-day chunks of migration 0011. Days that
     // already hold this credit are unchanged, so `write_chunks` leaves them alone instead of rewriting history.
+    // A policy with no revision yet (the published one was just switched) starts from the strict history.
+    let from: String = sqlx::query_scalar(
+        "SELECT CASE WHEN EXISTS (SELECT 1 FROM current_ledgers WHERE user_id = $1 AND policy_id = $2)
+             THEN $2 ELSE 'strict-v1' END",
+    )
+    .bind(user)
+    .bind(policy)
+    .fetch_one(&mut **tx)
+    .await?;
+    let policy = from.as_str();
     let frozen = sqlx::query(
         "SELECT s.project_id, lower(s.span) AS a, least(upper(s.span), $3) AS b, s.kind, s.reason
          FROM credit_spans s JOIN current_ledgers c USING (user_id, policy_id, revision)

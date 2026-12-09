@@ -17,6 +17,11 @@ use tandem_inference::segment::{FeatureValue, MAX_SEGMENT_MS, MissingReason, Sou
 use tandem_inference::{Coverage, Feature, HardGates, SegmentInput, SourceKind};
 use uuid::Uuid;
 
+/// A person's time needs the person. A model may read this far before and after something they did, as composing
+/// and reading leave no events, and no further: beyond it an agent's activity is the agent's, or unknown.
+pub(crate) const HUMAN_REACH_MS: i64 = 10 * 60_000;
+/// A quiet stretch is put to the model in pieces this long, so how likely it was theirs can change across it.
+const QUIET_PIECE_MS: i64 = 2 * 60_000;
 /// A person's assessment counts for work it follows by at most this long. Later review of an older result is a
 /// research question (the plan's linking horizon), not something to assume.
 const EVALUATION_HORIZON_MS: i64 = 24 * 60 * 60 * 1000;
@@ -37,7 +42,25 @@ pub struct Projection<'a> {
     focus_reported: bool,
     /// Merged intervals an agent was observed executing, per project. Empty unless the pass asked for them.
     executing: HashMap<Uuid, Vec<(i64, i64)>>,
+    /// The same, per task: one task's direction and evaluation never carry another task's runtime.
+    by_task: Execution,
+    /// The person's acts in order of start.
+    acts: Vec<Act>,
+    /// For each of `acts`, which act up to and including it ends last.
+    latest: Vec<usize>,
+    /// Where the person's acts reach, merged.
+    reach: Vec<(i64, i64)>,
 }
+
+#[derive(Clone, Copy)]
+struct Act {
+    start: i64,
+    end: i64,
+    project: Option<Uuid>,
+}
+
+/// When each task's agent was observed executing on a project.
+pub(crate) type Execution = HashMap<(Uuid, String), Vec<(i64, i64)>>;
 
 /// What the evidence graph says about one reconstructed objective.
 #[derive(Default)]
@@ -73,6 +96,13 @@ impl<'a> Projection<'a> {
                 _ => None,
             })
             .collect();
+        // The files an agent changed, so a person changing one of them again is looking at its work.
+        let agent_files: BTreeSet<&Opaque> = trace
+            .observations
+            .iter()
+            .filter(|o| o.kind == ObsKind::Artifact && o.actor == Actor::Agent)
+            .filter_map(|o| o.resource.as_ref())
+            .collect();
         // A person's act directs work. Some acts also look at its result.
         let note = |summary: &mut Objective, o: &Observation| {
             if o.actor != Actor::Human {
@@ -81,16 +111,17 @@ impl<'a> Projection<'a> {
             if human_initiated(o.kind, o.actor) {
                 summary.directed.push(o.occurred_at_ms);
             }
+            // Being back at the keyboard is not looking at the result: an edit counts when it names the task or
+            // touches a file an agent changed.
             let assessed = matches!(
                 o.kind,
-                ObsKind::Check
-                    | ObsKind::Surface
-                    | ObsKind::Intervention
-                    | ObsKind::GitRef
-                    | ObsKind::HumanSpan
-            ) || records.get(&o.event_id).is_some_and(|r| {
-                r.features.references_feedback || !r.features.evaluation.is_empty()
-            });
+                ObsKind::Check | ObsKind::Surface | ObsKind::Intervention | ObsKind::GitRef
+            ) || (o.kind == ObsKind::HumanSpan && o.root_task_id.is_some())
+                || (o.kind == ObsKind::Artifact
+                    && o.resource.as_ref().is_some_and(|f| agent_files.contains(f)))
+                || records.get(&o.event_id).is_some_and(|r| {
+                    r.features.references_feedback || !r.features.evaluation.is_empty()
+                });
             if assessed {
                 summary.assessed.push(o.occurred_at_ms);
             }
@@ -128,6 +159,7 @@ impl<'a> Projection<'a> {
         }
         let presence = intervals(trace, cutoff);
         let mut executing: HashMap<Uuid, Vec<(i64, i64)>> = HashMap::new();
+        let mut by_task: Execution = HashMap::new();
         for run in runs {
             // A pause is the person saying not to collect, so nothing that device ran during it counts. Neither
             // does time spent repeating an operation with nothing changed.
@@ -147,12 +179,38 @@ impl<'a> Projection<'a> {
             let active: Vec<(i64, i64)> = run.active.iter().map(|s| (s.start, s.end)).collect();
             let excluded: Vec<(i64, i64)> =
                 union(excluded).iter().map(|s| (s.start, s.end)).collect();
-            executing
-                .entry(run.project)
+            let ran = minus(&active, &excluded);
+            by_task
+                .entry((run.project, run.task.clone()))
                 .or_default()
-                .extend(minus(&active, &excluded));
+                .extend(ran.iter().copied());
+            executing.entry(run.project).or_default().extend(ran);
         }
         executing.values_mut().for_each(merge);
+        by_task.values_mut().for_each(merge);
+        // The trace is in time order, so these are too.
+        let acts: Vec<Act> = trace
+            .observations
+            .iter()
+            .filter(|o| o.occurred_at_ms < cutoff && human_initiated(o.kind, o.actor))
+            .map(|o| {
+                let (start, end) = o.span();
+                Act {
+                    start,
+                    end: end.min(cutoff),
+                    project: o.project_id,
+                }
+            })
+            .collect();
+        let mut last = 0;
+        let latest = (0..acts.len())
+            .map(|index| {
+                if acts[index].end >= acts[last].end {
+                    last = index;
+                }
+                last
+            })
+            .collect();
         Projection {
             observations,
             records,
@@ -163,6 +221,10 @@ impl<'a> Projection<'a> {
             focus: presence.focus,
             focus_reported: presence.focus_reported,
             executing,
+            by_task,
+            acts,
+            latest,
+            reach: reach(trace, HUMAN_REACH_MS),
         }
     }
 
@@ -406,9 +468,19 @@ impl<'a> Projection<'a> {
             );
             set(&mut input, Feature::TaskHumanActionCount, directed as f64);
         }
-        input = input.with_execution_ms(executing as i64);
+        // Delegated credit rests on the linked task's own execution, not on whatever else ran in the project.
+        let own = input.task_link.as_ref().map_or(0, |task| {
+            self.by_task
+                .get(&(*project, task.as_str().to_owned()))
+                .map_or(0, |list| overlap(list, start, end))
+        });
+        // Reading and thinking between two acts are not capped by how long the acts themselves took.
+        input = input
+            .with_execution_ms(own as i64)
+            .with_admissible_ms(overlap(&self.reach, start, end) as i64);
 
         self.semantic(&mut input, segment);
+        self.around(&mut input, *project, start, end, cutoff);
 
         set(
             &mut input,
@@ -448,6 +520,137 @@ impl<'a> Projection<'a> {
             ),
         }
         Some(input)
+    }
+
+    /// Hands over the per-task execution once the inputs are built.
+    pub(crate) fn into_execution(self) -> Execution {
+        self.by_task
+    }
+
+    /// The stretches near the person's acts that no segment covers, cut into pieces. Nothing was recorded in them,
+    /// so what a piece says is how far off the person's acts are, and what surrounded the segment before it.
+    pub fn quiet(
+        &self,
+        segments: &[Segment],
+        inputs: &[Option<SegmentInput>],
+        cutoff: i64,
+    ) -> Vec<SegmentInput> {
+        let Some(first) = segments.first() else {
+            return Vec::new();
+        };
+        let mut covered: Vec<(i64, i64)> = segments
+            .iter()
+            .zip(inputs)
+            .map(|(segment, input)| {
+                let end = input.as_ref().map_or(segment.end_ms, |i| i.end_ms);
+                (segment.start_ms, end)
+            })
+            .collect();
+        merge(&mut covered);
+        let near: Vec<(i64, i64)> = self
+            .reach
+            .iter()
+            .map(|&(from, to)| (from.max(first.start_ms), to.min(cutoff)))
+            .filter(|(from, to)| from < to)
+            .collect();
+        let mut out = Vec::new();
+        for (from, to) in minus(&near, &covered) {
+            // The project the person was last seen on.
+            let before = segments.partition_point(|s| s.start_ms <= from);
+            let Some((segment, context)) =
+                before.checked_sub(1).map(|i| (&segments[i], &inputs[i]))
+            else {
+                continue;
+            };
+            let [project] = segment.projects.as_slice() else {
+                continue;
+            };
+            let mut at = from;
+            while at < to {
+                let end = at.saturating_add(QUIET_PIECE_MS).min(to);
+                out.push(self.piece(*project, context.as_ref(), at, end, cutoff));
+                at = end;
+            }
+        }
+        out
+    }
+
+    fn piece(
+        &self,
+        project: Uuid,
+        context: Option<&SegmentInput>,
+        start: i64,
+        end: i64,
+        cutoff: i64,
+    ) -> SegmentInput {
+        let span = end - start;
+        // Nothing was observed here. A piece lies within the person's reach, so it may be estimated.
+        let mut input = SegmentInput::new(start, end, project)
+            .with_admissible_ms(span)
+            .with_gates(HardGates {
+                known_absent: overlap(&self.away, start, end) > 0,
+                ..HardGates::none()
+            });
+        for feature in [
+            Feature::HumanEditCount,
+            Feature::HumanPromptCount,
+            Feature::HumanTestCount,
+            Feature::AgentCheckCount,
+            Feature::UnknownCheckCount,
+            Feature::HumanActiveMs,
+            Feature::SharedActiveMs,
+            Feature::AgentRunActive,
+            Feature::AgentRunOpCount,
+            Feature::TaskLinked,
+            Feature::SemanticAvailable,
+            Feature::ReportingSourceCount,
+        ] {
+            set(&mut input, feature, 0.0);
+        }
+        set_ms(&mut input, Feature::QuietGapMs, span as u64, span);
+        for feature in [
+            Feature::ContextEditCount30s,
+            Feature::ContextEditCount2m,
+            Feature::ContextEditCount10m,
+            Feature::ContextAgentActiveMs,
+        ] {
+            match context.and_then(|c| c.features.value(feature)) {
+                Some(value) => set(&mut input, feature, value),
+                None => missing(&mut input, feature, MissingReason::OutOfWindow),
+            }
+        }
+        self.around(&mut input, project, start, end, cutoff);
+        // Everything else is unanswerable here, and says so.
+        for feature in Feature::ALL {
+            if input.features.is_absent(feature) {
+                missing(&mut input, feature, MissingReason::NotInstrumented);
+            }
+        }
+        input
+    }
+
+    /// How far off the person's nearest acts are, before and after, and whether they were on this project. An act
+    /// inside the segment is neither: the counts above already hold it.
+    fn around(&self, input: &mut SegmentInput, project: Uuid, start: i64, end: i64, cutoff: i64) {
+        let before = self.acts.partition_point(|a| a.start < start);
+        let last = before.checked_sub(1).map(|i| self.acts[self.latest[i]]);
+        let next = self
+            .acts
+            .get(self.acts.partition_point(|a| a.start < end))
+            .copied();
+        let since = last.map_or(MAX_SEGMENT_MS, |a| start.saturating_sub(a.end));
+        let until = next.map_or(cutoff, |a| a.start).saturating_sub(end);
+        set(input, Feature::SinceHumanActMs, since as f64);
+        set(input, Feature::UntilHumanActMs, until as f64);
+        for (feature, act) in [
+            (Feature::LastActSameProject, last),
+            (Feature::NextActSameProject, next),
+        ] {
+            match act.and_then(|a| a.project) {
+                Some(on) => set(input, feature, f64::from(u8::from(on == project))),
+                None => missing(input, feature, MissingReason::OutOfWindow),
+            }
+        }
     }
 
     /// Labels the device extracted from this segment's prompts and changes. Without a record every one is
@@ -567,12 +770,18 @@ pub struct Presence {
     focus_reported: bool,
 }
 
-/// One device's open state: since when it has been away, paused, or reporting its user present.
+/// One device's states, kept apart: waking does not undo a pause, nor unpausing a lock.
 #[derive(Default)]
 struct Device {
-    left: Option<i64>,
-    here: Option<i64>,
+    locked: bool,
+    suspended: bool,
     paused: Option<i64>,
+    /// Since when any of the three has held.
+    left: Option<i64>,
+    /// Since when it has reported its user there.
+    here: Option<i64>,
+    /// Its last report of any kind.
+    seen: i64,
     focused: Option<(Uuid, i64)>,
 }
 
@@ -588,27 +797,48 @@ pub fn intervals(trace: &Trace, cutoff: i64) -> Presence {
         .take_while(|o| o.occurred_at_ms < cutoff)
     {
         let at = o.occurred_at_ms;
+        // What the person did is the best sign they were somewhere, whichever device reported leaving.
+        if human_initiated(o.kind, o.actor) {
+            here.push(o.span());
+        }
         let device = devices.entry(o.device_id).or_default();
-        match (o.kind, o.boundary) {
-            (ObsKind::Presence, Boundary::Lock | Boundary::Suspend | Boundary::Pause) => {
-                device.left.get_or_insert(at);
-                if let Some(from) = device.here.take() {
-                    here.push((from, at));
-                }
-                if o.boundary == Boundary::Pause {
-                    device.paused.get_or_insert(at);
-                }
+        // A report that its user is there goes stale once the device falls silent.
+        if let Some(from) = device.here {
+            if at - device.seen > HUMAN_REACH_MS {
+                here.push((from, device.seen + HUMAN_REACH_MS));
+                device.here = None;
             }
-            (
-                ObsKind::Presence,
-                Boundary::Unlock | Boundary::Resume | Boundary::Unpause | Boundary::Active,
-            ) => {
-                if let Some(from) = device.left.take() {
-                    away.push((from, at));
+        }
+        device.seen = at;
+        match (o.kind, o.boundary) {
+            (ObsKind::Presence, boundary) => {
+                match boundary {
+                    Boundary::Lock => device.locked = true,
+                    Boundary::Suspend => device.suspended = true,
+                    Boundary::Pause => {
+                        device.paused.get_or_insert(at);
+                    }
+                    Boundary::Unlock | Boundary::Active => {
+                        (device.locked, device.suspended) = (false, false);
+                    }
+                    Boundary::Resume => device.suspended = false,
+                    Boundary::Unpause => {
+                        if let Some(from) = device.paused.take() {
+                            paused.entry(o.device_id).or_default().push((from, at));
+                        }
+                    }
+                    _ => continue,
                 }
-                device.here.get_or_insert(at);
-                if let Some(from) = device.paused.take() {
-                    paused.entry(o.device_id).or_default().push((from, at));
+                if device.locked || device.suspended || device.paused.is_some() {
+                    device.left.get_or_insert(at);
+                    if let Some(from) = device.here.take() {
+                        here.push((from, at));
+                    }
+                } else {
+                    if let Some(from) = device.left.take() {
+                        away.push((from, at));
+                    }
+                    device.here.get_or_insert(at);
                 }
             }
             (ObsKind::Focus, boundary) => {
@@ -628,7 +858,7 @@ pub fn intervals(trace: &Trace, cutoff: i64) -> Presence {
             away.push((from, cutoff));
         }
         if let Some(from) = device.here {
-            here.push((from, cutoff));
+            here.push((from, (device.seen + HUMAN_REACH_MS).min(cutoff)));
         }
         if let Some(from) = device.paused {
             paused.entry(id).or_default().push((from, cutoff));

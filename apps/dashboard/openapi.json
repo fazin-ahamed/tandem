@@ -3641,7 +3641,8 @@
           "learned_model",
           "synthetic_model",
           "as_of",
-          "covered_from"
+          "covered_from",
+          "partial"
         ],
         "properties": {
           "as_of": {
@@ -3675,6 +3676,10 @@
           "owned_milliseconds": {
             "type": "integer",
             "format": "int64"
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "Older events exist than one request reads, so earlier time is missing from this figure."
           },
           "policy_id": {
             "type": "string"
@@ -3956,7 +3961,8 @@
           "pending_milliseconds",
           "human_milliseconds",
           "total_milliseconds",
-          "covered_from"
+          "covered_from",
+          "partial"
         ],
         "properties": {
           "calibrated": {
@@ -3983,6 +3989,10 @@
           },
           "method": {
             "type": "string"
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "Older events exist than one request reads, so earlier time is missing from this figure."
           },
           "pending_milliseconds": {
             "type": "integer",
@@ -5006,7 +5016,9 @@
         "type": "object",
         "required": [
           "invite_code",
-          "hackclub"
+          "hackclub",
+          "model_estimated",
+          "model_synthetic"
         ],
         "properties": {
           "hackclub": {
@@ -5016,6 +5028,14 @@
           "invite_code": {
             "type": "boolean",
             "description": "Always on: a one-time code from whoever runs this Tandem."
+          },
+          "model_estimated": {
+            "type": "boolean",
+            "description": "The official figures here are estimated by a model, not counted by the rules."
+          },
+          "model_synthetic": {
+            "type": "boolean",
+            "description": "That model learned from made-up data only."
           }
         }
       },
@@ -5757,7 +5777,7 @@
           "open_chunks": {
             "type": "integer",
             "format": "int64",
-            "description": "Days whose credit chunk is still open, which is what a pin may still move."
+            "description": "Hours (days, for credit stored before migration 0021) whose chunk is still open, which is what a pin may still move."
           },
           "queue_depth": {
             "type": "integer",

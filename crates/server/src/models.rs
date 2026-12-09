@@ -14,6 +14,7 @@ use std::sync::{Arc, RwLock};
 use tandem_manifest::TrustStore;
 use tandem_manifest::sign::TrustedKey;
 use tandem_research::bundle::{self, VerifiedBundle};
+use uuid::Uuid;
 
 #[derive(Clone, Debug)]
 pub struct Source {
@@ -23,6 +24,8 @@ pub struct Source {
     /// Without this a model trained on made-up data or one person's labels is refused, so it cannot reach a real
     /// deployment by accident.
     pub allow_synthetic: bool,
+    /// The members this model may serve. Empty means everyone, which a model learned from one person never may.
+    pub members: Vec<Uuid>,
 }
 
 #[derive(Clone, Default)]
@@ -41,6 +44,15 @@ impl Models {
 
     pub fn configured(&self) -> bool {
         self.source.is_some()
+    }
+
+    /// The release that may decide this member's experimental figures.
+    pub fn serving(&self, member: Uuid) -> Option<Arc<VerifiedBundle>> {
+        let source = self.source.as_ref()?;
+        if !source.members.is_empty() && !source.members.contains(&member) {
+            return None;
+        }
+        self.current()
     }
 
     /// The release to use for one whole pass. An expired one is no release.
@@ -89,11 +101,16 @@ pub fn trusted(path: &std::path::Path) -> Result<TrustStore> {
 
 async fn load(db: &PgPool, source: Arc<Source>) -> Result<VerifiedBundle> {
     let allow_synthetic = source.allow_synthetic;
+    let scoped = !source.members.is_empty();
     let bundle = tokio::task::spawn_blocking(move || -> Result<VerifiedBundle> {
         let store = trusted(&source.trust)?;
         bundle::load(&source.dir, &store, Utc::now().timestamp_millis())
     })
     .await??;
+    ensure!(
+        scoped || !bundle.personal(),
+        "a model learned from one person is served only to the members named for it"
+    );
     if !bundle.representative() {
         ensure!(
             allow_synthetic,

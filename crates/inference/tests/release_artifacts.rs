@@ -335,7 +335,7 @@ fn bytes_the_manifest_named_load_and_keep_their_digest() {
     assert_eq!(artifact.as_bytes(), bytes.as_slice());
     assert_eq!(
         artifact.digest().to_hex(),
-        "b9abb9784610ff61608caa092b628862d2737c636e91779912bf129ad71072da"
+        "911479d1364ed74c0985e620865939836b628791c201c5c835252f03cf5bd144"
     );
     let reference = m
         .artifact(ArtifactKind::TreeEnsemble)
@@ -458,7 +458,7 @@ fn a_verified_artifact_parses_into_the_declared_shape() {
         .expect("verified bytes");
     let raw: serde_json::Value = artifact.parse().expect("a json object");
     assert_eq!(raw["schema"].as_str(), Some(TREE_SCHEMA));
-    assert_eq!(raw["feature_schema_version"].as_u64(), Some(3));
+    assert_eq!(raw["feature_schema_version"].as_u64(), Some(4));
     assert_eq!(raw["trees"].as_array().map(|t| t.len()), Some(2));
     assert_eq!(raw["classes"].as_array().map(|c| c.len()), Some(2));
 
@@ -711,11 +711,11 @@ fn the_engine_digest_is_frozen() {
 #[test]
 fn the_feature_schema_digest_is_frozen() {
     let schema = FeatureSchema::current();
-    assert_eq!(schema.version, 3);
-    assert_eq!(schema.features().len(), 34);
+    assert_eq!(schema.version, 4);
+    assert_eq!(schema.features().len(), 38);
     assert_eq!(
         schema.digest().to_hex(),
-        "a8d5d1e1623edd8e3ac7c29a3f7f12490091cbc9156f774e2ec1e59fd2a74f15"
+        "48015a7c295ed1084ee4a463cde64a0e9102207e23f2346b07bf7c439d1a75ed"
     );
     // a narrower schema is a different digest, and so a different release
     let narrow = FeatureSchema::new(1, vec![FeatureSchema::current().features()[0]])

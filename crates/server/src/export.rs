@@ -51,7 +51,7 @@ pub fn features(root: &Path, out: &Path) -> Result<usize> {
             (Mode::DelegationInclusive, Some(&rules)),
         ] {
             let pass = compiled(&loaded.events, session.cutoff_ms, delegation);
-            for input in pass.inputs.iter().flatten() {
+            for input in pass.inputs.iter().flatten().chain(&pass.quiet) {
                 let shares = overlap(&loaded.labels, input.start_ms, input.end_ms);
                 let weight_ms: i64 = shares.iter().sum();
                 if weight_ms <= 0 {
@@ -123,9 +123,39 @@ fn broken(ledger: &Ledger, first: i64, cutoff: i64) -> Vec<&'static str> {
     out
 }
 
+/// How a count compares with labelled stretches, judged only where someone said what the time was. Unlabelled time,
+/// and time labelled "unknown", is neither right nor wrong.
+fn judged(
+    labels: &[Label],
+    eligible: &[&str],
+    total: i64,
+    credited: impl Fn(Span) -> i64,
+) -> Value {
+    let (mut right, mut wrong, mut missed) = (0, 0, 0);
+    for label in labels.iter().filter(|l| l.class != "unknown") {
+        let got = credited(Span::new(label.from_ms, label.to_ms));
+        if eligible.contains(&label.class.as_str()) {
+            right += got;
+            missed += (label.to_ms - label.from_ms - got).max(0);
+        } else {
+            wrong += got;
+        }
+    }
+    json!({"right_ms": right, "wrong_ms": wrong, "missed_ms": missed, "unjudged_ms": (total - right - wrong).max(0)})
+}
+
+const HUMAN: &[&str] = &["eligible_human"];
+const HUMAN_AND_DELEGATED: &[&str] = &["eligible_human", "eligible_delegated"];
+
 /// Counts one person's event file every way the server would, and says how long each took. `model` is a bundle
-/// folder and its trust file.
-pub fn replay(events: &Path, model: Option<(&Path, &Path)>) -> Result<Value> {
+/// folder and its trust file. With `labels`, each count is also judged against them. Without a `cutoff` it reads two
+/// days past the last event, by which time nothing is still open.
+pub fn replay(
+    events: &Path,
+    model: Option<(&Path, &Path)>,
+    labels: Option<&[Label]>,
+    cutoff: Option<i64>,
+) -> Result<Value> {
     let started = Instant::now();
     let file =
         std::fs::File::open(events).with_context(|| format!("cannot read {}", events.display()))?;
@@ -138,16 +168,23 @@ pub fn replay(events: &Path, model: Option<(&Path, &Path)>) -> Result<Value> {
     }
     parsed.sort_by_key(|e| (e.envelope.occurred_at_ms, e.envelope.event_id));
     let first = parsed.first().context("no events")?.envelope.occurred_at_ms;
-    let cutoff = parsed
-        .last()
-        .map_or(first, |e| e.envelope.occurred_at_ms)
-        .saturating_add(2 * tandem_engine::DAY_MS);
+    let last = parsed.last().map_or(first, |e| e.envelope.occurred_at_ms);
+    let cutoff = cutoff.unwrap_or_else(|| last.saturating_add(2 * tandem_engine::DAY_MS));
     let seconds = |from: Instant| (from.elapsed().as_secs_f64() * 100.0).round() / 100.0;
     let mut out = json!({
         "events": parsed.len(),
-        "days": (cutoff - first) / tandem_engine::DAY_MS - 2,
+        "days": (last - first) / tandem_engine::DAY_MS,
         "read_seconds": seconds(started),
     });
+    if let Some(labels) = labels {
+        let known: i64 = labels
+            .iter()
+            .filter(|l| l.class != "unknown")
+            .map(|l| l.to_ms - l.from_ms)
+            .sum();
+        // How much of the history the judgement rests on.
+        out["annotation"] = json!({"labelled_ms": known, "observed_span_ms": last - first});
+    }
     let mut strict_ms = 0;
     for policy in [Policy::strict(), Policy::diminishing()] {
         let from = Instant::now();
@@ -173,6 +210,17 @@ pub fn replay(events: &Path, model: Option<(&Path, &Path)>) -> Result<Value> {
             "seconds": counted_seconds,
             "broken": wrong,
         });
+        if let Some(labels) = labels {
+            let eligible = if policy.id == Policy::strict().id {
+                HUMAN
+            } else {
+                HUMAN_AND_DELEGATED
+            };
+            out[policy.id.as_str()]["against_labels"] =
+                judged(labels, eligible, totals.credit_ms, |span| {
+                    ledger.totals(None, span).credit_ms
+                });
+        }
     }
     let Some((dir, trust)) = model else {
         return Ok(out);
@@ -222,6 +270,16 @@ pub fn replay(events: &Path, model: Option<(&Path, &Path)>) -> Result<Value> {
             "seconds": seconds(from),
             "broken": wrong,
         });
+        if let Some(labels) = labels {
+            let eligible = if delegation {
+                HUMAN_AND_DELEGATED
+            } else {
+                HUMAN
+            };
+            out[name]["against_labels"] = judged(labels, eligible, totals.credit_ms, |span| {
+                pass.shadow.ledger.totals(None, span).credit_ms
+            });
+        }
     }
     Ok(out)
 }

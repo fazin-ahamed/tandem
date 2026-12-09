@@ -112,6 +112,11 @@ impl VerifiedBundle {
         self.policy.evidence == Evidence::Synthetic
     }
 
+    /// Learned from one person's labels, so it is theirs.
+    pub fn personal(&self) -> bool {
+        self.policy.evidence == Evidence::Personal
+    }
+
     /// Whether it may be used without the operator saying so.
     pub fn representative(&self) -> bool {
         self.policy.evidence == Evidence::Representative

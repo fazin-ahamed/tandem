@@ -201,6 +201,7 @@
           A model reads this range as <strong>{duration(learned.total_milliseconds / 1000)}</strong>:
           {duration(learned.human_milliseconds / 1000)} of your own work and {duration(learned.delegated_milliseconds / 1000)} of agent
           work you directed and checked. It reads records since {new Date(learned.covered_from).toLocaleDateString()}.
+          {#if learned.partial}Only the newest records are read, so earlier time is missing.{/if}
         </p>
         {#if learned.synthetic_model}<p>This model was trained on made-up data or one person’s own labels. The number shows that the system runs, not how long you worked.</p>{/if}
         <p class="rule">{experimental.data?.notice}</p>
@@ -217,7 +218,7 @@
           directed and checked.
         </p>
         {#if card.pending_milliseconds}<p>{duration(card.pending_milliseconds / 1000)} of agent work is waiting for you to check it.</p>{/if}
-        <p>The weights are hand-set guesses ({card.method}), not yet tested against anyone’s real work. It reads records since {new Date(card.covered_from).toLocaleDateString()}.</p>
+        <p>The weights are hand-set guesses ({card.method}), not yet tested against anyone’s real work. It reads records since {new Date(card.covered_from).toLocaleDateString()}.{#if card.partial} Only the newest records are read, so earlier time is missing.{/if}</p>
         <p class="rule">{experimental.data?.notice}</p>
       </section>
     {/if}

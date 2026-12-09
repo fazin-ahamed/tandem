@@ -147,6 +147,12 @@ impl Policy {
             .expect("built-in policy is valid")
     }
 
+    /// Strict rules under their own name, for official figures a signed model estimates.
+    pub fn model() -> Self {
+        Self::from_toml(include_str!("../../../policies/model-v1.toml"))
+            .expect("built-in policy is valid")
+    }
+
     pub fn attended() -> Self {
         Self::from_toml(include_str!("../../../policies/attended-v1.toml"))
             .expect("built-in policy is valid")
@@ -181,6 +187,11 @@ mod tests {
         let strict = Policy::strict();
         assert_eq!(strict.id, "strict-v1");
         assert_eq!(strict.allowance, Allowance::None);
+        // The model policy is the strict rules under its own name.
+        let model = Policy::model();
+        assert_eq!(model.evidence, strict.evidence);
+        assert_eq!(model.allowance, strict.allowance);
+        assert_ne!(model.digest(), strict.digest());
         for shadow in [
             Policy::attended(),
             Policy::delegated(),

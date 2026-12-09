@@ -15,6 +15,7 @@ const ESTIMATE = {
   human_milliseconds: 3_000_000,
   total_milliseconds: 3_600_000,
   covered_from: '2026-12-04T00:00:00Z',
+  partial: false,
 } satisfies NonNullable<Read['estimate']>;
 
 const read = (over: Partial<Read> = {}): Read =>

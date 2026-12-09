@@ -46,3 +46,11 @@ utoipa-axum = "0.2"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Full debug info made each test program about 300 MB, and cargo keeps every old one. Backtraces still name the
+# file and line.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

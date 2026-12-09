@@ -10,16 +10,38 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use tandem_engine::{Kind, Ledger, Policy, compute};
 use tandem_events::Event;
+use tandem_research::bundle::Mode;
 use uuid::Uuid;
 
-/// How long after new input before recomputing, so a burst of batches costs one run.
-const DEBOUNCE: Duration = Duration::from_secs(3);
+/// How long after new input before recomputing by default, so a burst of batches costs one run.
+pub const DEBOUNCE: Duration = Duration::from_secs(3);
+/// The longest history a model sets the published figure for. A pass holds about 7 KB for each event, so this keeps
+/// one under 1.5 GB; a longer history keeps the rules' figure.
+const OFFICIAL_MODEL_EVENTS: usize = 200_000;
 /// How long a member whose count failed waits before another try.
 const RETRY: Duration = Duration::from_secs(60);
 
 /// The published policy, then shadow policies that only their owner may see.
 pub fn policies(state: &AppState) -> Vec<Policy> {
-    vec![state.config.policy.clone(), Policy::diminishing()]
+    let mut all = vec![state.config.policy.clone(), Policy::diminishing()];
+    // While a model sets the published figure, the strict one is still kept, so switching back loses nothing.
+    if state.config.policy.id == Policy::model().id {
+        all.push(Policy::strict());
+    }
+    all
+}
+
+/// Queues every member who has no figure under the published policy yet, as after switching it.
+pub async fn queue_unpublished(state: &AppState) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "INSERT INTO dirty_users (user_id) SELECT id FROM users u WHERE NOT EXISTS
+             (SELECT 1 FROM current_ledgers c WHERE c.user_id = u.id AND c.policy_id = $1)
+         ON CONFLICT (user_id) DO NOTHING",
+    )
+    .bind(&state.config.policy.id)
+    .execute(&state.db)
+    .await?
+    .rows_affected())
 }
 
 pub async fn mark_dirty(
@@ -32,12 +54,24 @@ pub async fn mark_dirty(
          ON CONFLICT (user_id) DO UPDATE SET seq = dirty_users.seq + 1",
     )
     .bind(user)
-    .bind(DEBOUNCE.as_millis() as i64)
+    .bind(state.config.recount_after.as_millis() as i64)
     .execute(&mut **tx)
     .await?;
     if state.config.recompute_on_read {
         // Ask open dashboards to fetch the pending update without waiting for a worker.
         notify_revision(tx, user).await?;
+    }
+    Ok(())
+}
+
+/// Someone is reading this member's figures, so their pending recount stops waiting. Only matters when the wait
+/// was set longer than the default to coalesce more.
+pub async fn hurry(state: &AppState, user: Uuid) -> sqlx::Result<()> {
+    if state.config.recount_after > DEBOUNCE {
+        sqlx::query("UPDATE dirty_users SET due_at = now() WHERE user_id = $1 AND due_at > now()")
+            .bind(user)
+            .execute(&state.db)
+            .await?;
     }
     Ok(())
 }
@@ -141,11 +175,13 @@ async fn notify_revision(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx
 
 /// The first read of a member who has no ledger yet computes one at once.
 pub async fn ensure_ledger(state: &AppState, user: Uuid) -> anyhow::Result<()> {
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM current_ledgers WHERE user_id = $1)")
-            .bind(user)
-            .fetch_one(&state.db)
-            .await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM current_ledgers WHERE user_id = $1 AND policy_id = $2)",
+    )
+    .bind(user)
+    .bind(&state.config.policy.id)
+    .fetch_one(&state.db)
+    .await?;
     if !exists {
         let mut tx = state.db.begin().await?;
         recompute(state, &mut tx, user).await?;
@@ -166,7 +202,11 @@ pub async fn recompute(
         .await?;
     let cutoff = chrono::Utc::now().timestamp_millis();
     let boundary = retention::boundary(tx, user).await?;
-    if let Some(resumed) = checkpoints::resume(state, tx, user, cutoff).await? {
+    let resumed = match state.config.policy.id == Policy::model().id {
+        true => None,
+        false => checkpoints::resume(state, tx, user, cutoff).await?,
+    };
+    if let Some(resumed) = resumed {
         // Only the published figure. The experiments are brought up to date by the next full replay.
         publish(tx, user, &resumed.ledger, boundary, true, &resumed.inputs).await?;
         return Ok(());
@@ -179,7 +219,15 @@ pub async fn recompute(
             .await?;
     let policies = policies(state);
     let published = state.config.policy.clone();
-    let keep_checkpoint = !state.config.full_replay_every.is_zero();
+    // A model reads the whole history, so its figure cannot resume from a checkpoint.
+    let by_model = published.id == Policy::model().id;
+    let keep_checkpoint = !state.config.full_replay_every.is_zero() && !by_model;
+    if by_model && rows.len() > OFFICIAL_MODEL_EVENTS {
+        tracing::warn!(user = %user, events = rows.len(), "history too long for the model; the rules count it");
+    }
+    let model = (by_model && rows.len() <= OFFICIAL_MODEL_EVENTS)
+        .then(|| crate::shadow::serving(state, user, Mode::Strict))
+        .flatten();
     // The engine is CPU work over the whole history, so it must not hold up a thread that serves requests.
     let (events, inputs, ledgers, point) = tokio::task::spawn_blocking(move || {
         let mut events: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>()?;
@@ -188,10 +236,13 @@ pub async fn recompute(
             (env.occurred_at_ms, env.device_id, env.event_id)
         });
         let inputs = tandem_engine::input_digest(&events, cutoff);
-        let ledgers: Vec<Ledger> = policies
+        let mut ledgers: Vec<Ledger> = policies
             .iter()
             .map(|p| compute(&events, p, cutoff))
             .collect();
+        if by_model {
+            crate::shadow::official(&mut ledgers[0], user, &events, model.as_deref())?;
+        }
         let point = keep_checkpoint
             .then(|| checkpoints::prepare(&events, &published, cutoff))
             .flatten();

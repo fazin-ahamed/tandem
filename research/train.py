@@ -121,15 +121,31 @@ def fit_tree(bins, cuts, grad, hess, depth, classes, l2):
     return splits, values, leaf
 
 
-def log_loss(scores, targets, weights):
+def log_loss(scores, sums, weights):
+    """`sums` holds each group's weighted labels, `weights` its total weight."""
     total = 0.0
-    for s, y, w in zip(scores, targets, weights):
+    for s, t in zip(scores, sums):
         p = softmax(s)
-        total -= w * sum(t * math.log(max(q, 1e-12)) for t, q in zip(y, p) if t > 0)
+        total -= sum(share * math.log(max(q, 1e-12)) for share, q in zip(t, p) if share > 0)
     return total / max(sum(weights), 1e-12)
 
 
-def train(header, rows, rounds, depth, rate, l2, shares=None):
+def gather(columns, targets, weights):
+    """Rows that fall in the same bin of every feature always get the same score, so they can be summed once and
+    trained as one. Exact, and several times faster."""
+    merged = {}
+    for key, y, w in zip(zip(*columns), targets, weights):
+        entry = merged.get(key)
+        if entry is None:
+            entry = merged[key] = [0.0, [0.0] * len(y)]
+        entry[0] += w
+        for k, share in enumerate(y):
+            entry[1][k] += w * share
+    bins = [list(column) for column in zip(*merged)]
+    return bins, [e[0] for e in merged.values()], [e[1] for e in merged.values()]
+
+
+def train(header, rows, rounds, depth, rate, l2, shares=None, patience=0):
     train_rows = [r for r in rows if r["split"] == "train"]
     check_rows = [r for r in rows if r["split"] == "calibration"]
     if not train_rows:
@@ -142,19 +158,27 @@ def train(header, rows, rounds, depth, rate, l2, shares=None):
     cuts = [thresholds(column) for column in columns]
     used = [f for f, points in enumerate(cuts) if points]
     cuts = [cuts[f] for f in used]
-    bins = [[bisect.bisect_left(cuts[j], row[f]) for row in filled] for j, f in enumerate(used)]
-    targets = [[r["y"][k] for k in present] for r in train_rows]
-    weights = group_weights(train_rows, shares)
+    def binned(table):
+        return [[bisect.bisect_left(cuts[j], row[f]) for row in table] for j, f in enumerate(used)]
 
-    share = [sum(w * y[k] for y, w in zip(targets, weights)) for k in range(classes)]
+    targets = [[r["y"][k] for k in present] for r in train_rows]
+    bins, totals, sums = gather(binned(filled), targets, group_weights(train_rows, shares))
+    # The calibration builders say when another tree stops helping people the trees never saw.
+    held = None
+    if check_rows and patience:
+        unseen = [[MISSING if v is None else float(v) for v in r["x"]] for r in check_rows]
+        held = gather(binned(unseen), [[r["y"][k] for k in present] for r in check_rows], group_weights(check_rows))
+
+    share = [sum(t[k] for t in sums) for k in range(classes)]
     base = [math.log(max(s / sum(share), 1e-6)) for s in share]
-    scores = [list(base) for _ in train_rows]
-    trees = []
+    scores = [list(base) for _ in totals]
+    held_scores = [list(base) for _ in held[1]] if held else []
+    trees, best = [], (math.inf, 0)
     for _ in range(rounds):
         grad, hess = [], []
-        for s, y, w in zip(scores, targets, weights):
+        for s, t, w in zip(scores, sums, totals):
             p = softmax(s)
-            grad.append([w * (p[k] - y[k]) for k in range(classes)])
+            grad.append([w * p[k] - t[k] for k in range(classes)])
             hess.append([w * max(p[k] * (1 - p[k]), 1e-6) for k in range(classes)])
         splits, values, leaf = fit_tree(bins, cuts, grad, hess, depth, classes, l2)
         if not splits:
@@ -170,6 +194,20 @@ def train(header, rows, rounds, depth, rate, l2, shares=None):
                 "leaves": values,
             }
         )
+        if held:
+            for i, s in enumerate(held_scores):
+                a = 0
+                for f, c in splits:
+                    a = (a << 1) | (1 if held[0][f][i] > c else 0)
+                for k in range(classes):
+                    s[k] += values[a][k]
+            loss = log_loss(held_scores, held[2], held[1])
+            if loss < best[0] - 1e-5:
+                best = (loss, len(trees))
+            elif len(trees) - best[1] >= patience:
+                break
+    if held:
+        del trees[best[1] :]
 
     model = {
         "schema": "tandem.tree-ensemble.v1",
@@ -183,10 +221,12 @@ def train(header, rows, rounds, depth, rate, l2, shares=None):
     report = {
         "train_rows": len(train_rows),
         "calibration_rows": len(check_rows),
+        "distinct_train_rows": len(totals),
         "features_used": len(used),
         "trees": len(trees),
-        "train_log_loss": round(log_loss(scores, targets, weights), 6),
     }
+    if held:
+        report["calibration_log_loss"] = round(best[0], 6)
     return model, report
 
 
@@ -213,10 +253,12 @@ def main():
     parser.add_argument("rows")
     parser.add_argument("--out", required=True)
     parser.add_argument("--parity", help="where to write predictions the runtime must reproduce")
-    parser.add_argument("--rounds", type=int, default=40)
+    parser.add_argument("--rounds", type=int, default=200)
     parser.add_argument("--depth", type=int, default=3)
     parser.add_argument("--rate", type=float, default=0.2)
     parser.add_argument("--l2", type=float, default=1.0)
+    parser.add_argument("--patience", type=int, default=15,
+                        help="stop after this many trees that do not help the calibration builders; 0 never stops")
     parser.add_argument("--share", action="append", default=[], metavar="BUILDER=FRACTION",
                         help="give one builder this fraction of the training weight")
     args = parser.parse_args()
@@ -226,7 +268,7 @@ def main():
     if not (all(v > 0 for v in shares.values()) and sum(shares.values()) < 1):
         sys.exit("shares must be positive and add to less than 1")
     header, rows = load(args.rows)
-    model, report = train(header, rows, args.rounds, args.depth, args.rate, args.l2, shares)
+    model, report = train(header, rows, args.rounds, args.depth, args.rate, args.l2, shares, args.patience)
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(model, handle, separators=(",", ":"))
     if args.parity:

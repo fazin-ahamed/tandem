@@ -13,7 +13,7 @@ use tandem_events::Opaque;
 use uuid::Uuid;
 
 /// Bump when the feature vocabulary changes. A model trained against another version is incompatible.
-pub const FEATURE_SCHEMA_VERSION: u32 = 3;
+pub const FEATURE_SCHEMA_VERSION: u32 = 4;
 /// The longest segment we will estimate. A day is the accounting unit; longer is a caller error.
 pub const MAX_SEGMENT_MS: i64 = 86_400_000;
 /// Bounds on a feature value. Anything larger is a broken extractor, not a measurement.
@@ -90,11 +90,21 @@ pub enum Feature {
     SemanticRepeatedRequest,
     /// Distinct kinds of structural change in the segment's extraction records. Count.
     SemanticStructuralCount,
+    /// Milliseconds from the end of the person's last act before this segment to its start, on any project.
+    /// A day when there is none.
+    SinceHumanActMs,
+    /// Milliseconds from this segment's end to the person's next act, or to the cutoff while there is none yet, up
+    /// to a day. A figure read before they return is provisional.
+    UntilHumanActMs,
+    /// 1 when that last act was on this segment's project.
+    LastActSameProject,
+    /// 1 when that next act was on this segment's project.
+    NextActSameProject,
 }
 
 impl Feature {
     /// Every feature the vocabulary defines, in index order.
-    pub const ALL: [Feature; 34] = [
+    pub const ALL: [Feature; 38] = [
         Feature::HumanEditCount,
         Feature::HumanPromptCount,
         Feature::HumanTerminalCount,
@@ -129,6 +139,10 @@ impl Feature {
         Feature::SemanticDebugIntent,
         Feature::SemanticRepeatedRequest,
         Feature::SemanticStructuralCount,
+        Feature::SinceHumanActMs,
+        Feature::UntilHumanActMs,
+        Feature::LastActSameProject,
+        Feature::NextActSameProject,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -167,6 +181,10 @@ impl Feature {
             Feature::SemanticDebugIntent => "semantic_debug_intent",
             Feature::SemanticRepeatedRequest => "semantic_repeated_request",
             Feature::SemanticStructuralCount => "semantic_structural_count",
+            Feature::SinceHumanActMs => "since_human_act_ms",
+            Feature::UntilHumanActMs => "until_human_act_ms",
+            Feature::LastActSameProject => "last_act_same_project",
+            Feature::NextActSameProject => "next_act_same_project",
         }
     }
 
@@ -194,7 +212,9 @@ impl Feature {
             | Feature::SemanticReasoning
             | Feature::SemanticDesignIntent
             | Feature::SemanticDebugIntent
-            | Feature::SemanticRepeatedRequest => (0.0, 1.0),
+            | Feature::SemanticRepeatedRequest
+            | Feature::LastActSameProject
+            | Feature::NextActSameProject => (0.0, 1.0),
             Feature::AgentCheckCount
             | Feature::UnknownCheckCount
             | Feature::TaskHumanActionCount
@@ -645,6 +665,9 @@ pub struct SegmentInput {
     /// How much of the segment an agent was observed executing (waits, stalls and repeats excluded), in ppm.
     /// Delegated credit can never exceed it, and a known absence does not erase it.
     pub execution_ppm: u32,
+    /// How much of the segment lies close enough to something the person did that their engagement may be inferred
+    /// there, in ppm. It is permission to estimate, never observation: `coverage` stays what was actually seen.
+    pub admissible_ppm: u32,
 }
 
 impl SegmentInput {
@@ -658,6 +681,7 @@ impl SegmentInput {
             gates: HardGates::none(),
             task_link: None,
             execution_ppm: 0,
+            admissible_ppm: 0,
         }
     }
 
@@ -725,6 +749,24 @@ impl SegmentInput {
         self
     }
 
+    /// The most of the segment an estimate may claim: what was observed, or what may be inferred.
+    pub fn supported_ppm(&self) -> u32 {
+        self.coverage.observed_ppm.max(self.admissible_ppm)
+    }
+
+    /// [`supported_ppm`](Self::supported_ppm) as milliseconds of this segment.
+    pub fn supported_ms(&self) -> i64 {
+        crate::estimate::scale_milliseconds(self.duration_ms(), self.supported_ppm())
+    }
+
+    pub fn with_admissible_ms(mut self, admissible_ms: i64) -> Self {
+        let span = self.duration_ms();
+        self.admissible_ppm =
+            Coverage::from_milliseconds(admissible_ms, span, SourceCoverage::default(), 0)
+                .observed_ppm;
+        self
+    }
+
     pub fn with_execution_ms(mut self, executing_ms: i64) -> Self {
         let span = self.duration_ms();
         self.execution_ppm =
@@ -751,7 +793,7 @@ mod tests {
 
     #[test]
     fn feature_names_and_indexes_are_a_closed_vocabulary() {
-        assert_eq!(Feature::ALL.len(), 34);
+        assert_eq!(Feature::ALL.len(), 38);
         assert_eq!(
             Feature::ALL.len(),
             Feature::ALL
@@ -830,8 +872,8 @@ mod tests {
         assert_eq!(
             wrong_schema.validate(&schema),
             Err(SegmentError::SchemaVersion {
-                expected: 3,
-                found: 4
+                expected: FEATURE_SCHEMA_VERSION,
+                found: FEATURE_SCHEMA_VERSION + 1
             })
         );
     }

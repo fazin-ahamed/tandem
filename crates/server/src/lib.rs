@@ -82,6 +82,8 @@ pub struct Config {
     /// everyone.
     pub experiments_idle_after: Option<std::time::Duration>,
     pub full_replay_every: std::time::Duration,
+    /// How long new input waits before its member is recounted, unless someone reads their figures first.
+    pub recount_after: std::time::Duration,
 }
 
 impl Config {
@@ -116,6 +118,7 @@ impl Config {
             keep_graph_edges: false,
             experiments_idle_after: None,
             full_replay_every: std::time::Duration::ZERO,
+            recount_after: reconcile::DEBOUNCE,
         })
     }
 

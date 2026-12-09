@@ -57,7 +57,8 @@ jobs:
       - run: pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm build
         working-directory: apps/dashboard
       # Browser smoke test against the build above. It needs no server or secrets: the sign-in page renders alone.
-      - run: pnpm exec playwright install --with-deps chromium
+      # The download has hung for fifteen minutes once; it normally takes under one. Stop it and try again.
+      - run: timeout 5m pnpm exec playwright install --with-deps chromium || timeout 5m pnpm exec playwright install --with-deps chromium
         working-directory: apps/dashboard
       - run: pnpm test:browser
         working-directory: apps/dashboard

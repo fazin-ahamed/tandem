@@ -264,7 +264,7 @@ fn a_model_with_the_wrong_feature_schema_is_never_consulted() {
 /// A model that needs a feature the release's schema does not ship is refused before it runs.
 #[test]
 fn a_model_asking_for_a_feature_the_release_does_not_have_is_refused() {
-    let narrow = FeatureSchema::new(3, vec![Feature::HumanEditCount, Feature::HumanActiveMs])
+    let narrow = FeatureSchema::new(4, vec![Feature::HumanEditCount, Feature::HumanActiveMs])
         .expect("a two-feature schema");
     let narrow_release = ReleaseId::from_parts(
         engine_digest(),
@@ -304,7 +304,7 @@ fn a_model_asking_for_a_feature_the_release_does_not_have_is_refused() {
     assert_eq!(second.eligible_human_ppm, 900_000, "{}", describe(&second));
 
     let fallback_model = BaselineModel::strict();
-    assert_eq!(InferenceModel::feature_schema_version(&fallback_model), 3);
+    assert_eq!(InferenceModel::feature_schema_version(&fallback_model), 4);
     assert!(InferenceModel::required_features(&fallback_model).is_empty());
 }
 
@@ -312,7 +312,7 @@ fn a_model_asking_for_a_feature_the_release_does_not_have_is_refused() {
 #[test]
 fn a_segment_outside_the_release_schema_is_rejected_not_guessed() {
     let narrow =
-        FeatureSchema::new(3, vec![Feature::HumanEditCount]).expect("a one-feature schema");
+        FeatureSchema::new(4, vec![Feature::HumanEditCount]).expect("a one-feature schema");
     let h = Harness::new();
     let est = h.without_model(config()).with_schema(narrow);
 
@@ -1009,4 +1009,27 @@ fn delegated_work_waits_for_evaluation_and_never_exceeds_execution() {
 
     let silent = agent_linked_segment(60_000).with_execution_ms(0);
     assert_eq!(estimator.estimate(&silent).eligible_delegated_ppm, 0);
+}
+
+/// A quiet stretch within the person's reach was not observed, yet a model may estimate it. Without that permission
+/// the same stretch claims nothing.
+#[test]
+fn an_unobserved_stretch_is_estimated_only_where_inference_is_admissible() {
+    let h = Harness::new();
+    let model = Scripted::returning(*h.release(), human_masses());
+    let est = h.estimator(&model);
+    let quiet = human_segment(120_000).with_coverage(Coverage::none());
+
+    let refused = est.estimate(&quiet);
+    assert_eq!(refused.eligible_human_ppm, 0, "{}", describe(&refused));
+
+    let allowed = est.estimate(&quiet.clone().with_admissible_ms(120_000));
+    assert_eq!(
+        allowed.produced_by,
+        EstimateSource::LearnedModel,
+        "{}",
+        describe(&allowed)
+    );
+    assert!(allowed.eligible_human_ppm > 0, "{}", describe(&allowed));
+    assert_eq!(allowed.coverage.observed_ppm, 0);
 }

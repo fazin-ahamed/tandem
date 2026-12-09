@@ -482,7 +482,10 @@ impl Default for SelectivePrediction {
     fn default() -> Self {
         SelectivePrediction {
             min_coverage_ppm: 700_000,
-            max_uncertainty_ppm: 500_000,
+            // An abstention falls back to strict counting, so too low a bar turns every unsure stretch into a
+            // certain zero. At half, held-out made-up days came out about a sixth short; at 0.65 hardly at all, and
+            // higher bars changed nothing more. Not measured on real work.
+            max_uncertainty_ppm: 650_000,
             min_segment_ms: 2_000,
         }
     }
@@ -998,7 +1001,7 @@ mod tests {
 
     #[test]
     fn selective_prediction_abstains_in_a_documented_order() {
-        let rule = SelectivePrediction::new(700_000, 500_000, 2_000);
+        let rule = SelectivePrediction::new(700_000, 650_000, 2_000);
         assert_eq!(rule.decide(1_000_000, 0, 60_000), Select::Use);
         assert_eq!(
             rule.decide(699_999, 900_000, 10),
@@ -1006,7 +1009,7 @@ mod tests {
             "coverage is checked first"
         );
         assert_eq!(
-            rule.decide(1_000_000, 500_001, 10),
+            rule.decide(1_000_000, 650_001, 10),
             Select::Abstain(AbstainReason::HighUncertainty)
         );
         assert_eq!(
@@ -1015,11 +1018,11 @@ mod tests {
         );
         assert_eq!(
             rule.digest(),
-            SelectivePrediction::new(700_000, 500_000, 2_000).digest()
+            SelectivePrediction::new(700_000, 650_000, 2_000).digest()
         );
         assert_ne!(
             rule.digest(),
-            SelectivePrediction::new(800_000, 500_000, 2_000).digest(),
+            SelectivePrediction::new(800_000, 650_000, 2_000).digest(),
             "a threshold is part of the release"
         );
         assert_eq!(rule.digest(), SelectivePrediction::default().digest());

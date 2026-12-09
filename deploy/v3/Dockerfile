@@ -23,6 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && install -d -o 65532 -g 65532 /var/lib/tandem/journal
 COPY --from=server /src/target/release/tandem-server /usr/local/bin/tandem-server
 COPY --from=dashboard /app/build /usr/share/tandem/dashboard
+# Signed model bundles and the public keys that check them. Unused unless TANDEM_MODEL_DIR points at one.
+COPY models /usr/share/tandem/models
 # The source for this build, as the AGPL requires of a network service.
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/tandem/
 USER 65532:65532

@@ -121,6 +121,8 @@ pub async fn current(
     // A pinned revision is read as it was.
     if state.config.recompute_on_read && revision.is_none() {
         reconcile::catch_up(state, user).await.map_err(internal)?;
+    } else if revision.is_none() {
+        reconcile::hurry(state, user).await?;
     }
     let row = sqlx::query(
         "SELECT l.policy_id, l.policy_digest, l.revision, l.detail, l.engine_version, l.input_digest, l.cutoff_ms, coalesce(c.as_of, l.created_at) AS as_of

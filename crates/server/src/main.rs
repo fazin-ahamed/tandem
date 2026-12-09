@@ -58,9 +58,30 @@ struct Cli {
     /// everyone, which costs several times the count itself.
     #[arg(long, env = "TANDEM_EXPERIMENT_DAYS", default_value_t = 14)]
     experiment_days: u64,
+    /// Seconds new activity waits before its member is recounted, so several uploads cost one count. Reading that
+    /// member's hours ends the wait. Longer takes more members per core and makes unread figures that much older.
+    #[arg(long, env = "TANDEM_RECOUNT_SECONDS", default_value_t = 3, value_parser = clap::value_parser!(u64).range(3..=600))]
+    recount_seconds: u64,
     /// Members recounted at once. Each needs a database connection and a processor core.
     #[arg(long, env = "TANDEM_WORKERS", default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..=64))]
     workers: u32,
+    /// Folder holding a signed model bundle. Its figures are experimental unless --official-model is set.
+    #[arg(long, env = "TANDEM_MODEL_DIR", requires = "model_trust")]
+    model_dir: Option<std::path::PathBuf>,
+    /// JSON array of the public keys allowed to sign a model bundle.
+    #[arg(long, env = "TANDEM_MODEL_TRUST")]
+    model_trust: Option<std::path::PathBuf>,
+    /// Accept a model trained on made-up data. Its figures say nothing about real work.
+    #[arg(long, env = "TANDEM_MODEL_ALLOW_SYNTHETIC")]
+    model_allow_synthetic: bool,
+    /// Member ids (from /api/v1/me) the model may serve, comma separated. Required for a model learned from one
+    /// person; without it any other model serves everyone.
+    #[arg(long, env = "TANDEM_MODEL_MEMBERS", value_delimiter = ',')]
+    model_members: Vec<uuid::Uuid>,
+    /// Publish the model's estimate as the official figure (policy model-v1). The strict figure is still kept, and
+    /// turning this off returns to it. Give it to the server, the worker and retention alike.
+    #[arg(long, env = "TANDEM_OFFICIAL_MODEL", action = clap::ArgAction::Set, default_value_t = false)]
+    official_model: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -84,6 +105,12 @@ enum Command {
         model_dir: Option<std::path::PathBuf>,
         #[arg(long)]
         model_trust: Option<std::path::PathBuf>,
+        /// Labelled stretches (a JSON array of from_ms, to_ms, class) to judge each count against.
+        #[arg(long)]
+        labels: Option<std::path::PathBuf>,
+        /// Read up to this instant (milliseconds) instead of two days past the last event.
+        #[arg(long)]
+        cutoff_ms: Option<i64>,
     },
     /// Serve the API. Runs a worker too unless --no-worker.
     Serve {
@@ -104,15 +131,6 @@ enum Command {
         /// or gs://BUCKET/FOLDER on Cloud Storage. Restoring an older backup then deletes those accounts again.
         #[arg(long, env = "TANDEM_DELETION_JOURNAL")]
         deletion_journal: Option<String>,
-        /// Folder holding a signed model bundle. Its figures are experimental and shown only to their owner.
-        #[arg(long, env = "TANDEM_MODEL_DIR", requires = "model_trust")]
-        model_dir: Option<std::path::PathBuf>,
-        /// JSON array of the public keys allowed to sign a model bundle.
-        #[arg(long, env = "TANDEM_MODEL_TRUST")]
-        model_trust: Option<std::path::PathBuf>,
-        /// Accept a model trained on made-up data, for trying the pipeline. Its figures say nothing about real work.
-        #[arg(long, env = "TANDEM_MODEL_ALLOW_SYNTHETIC")]
-        model_allow_synthetic: bool,
         /// Folder holding the built dashboard (apps/dashboard/build).
         #[arg(long, env = "TANDEM_DASHBOARD")]
         dashboard: Option<std::path::PathBuf>,
@@ -184,10 +202,17 @@ async fn main() -> anyhow::Result<()> {
         events,
         model_dir,
         model_trust,
+        labels,
+        cutoff_ms,
     } = &cli.command
     {
         let model = model_dir.as_deref().zip(model_trust.as_deref());
-        let found = tandem_server::export::replay(events, model)?;
+        let labels: Option<Vec<tandem_research::dataset::Label>> = labels
+            .as_deref()
+            .map(|path| -> anyhow::Result<_> { Ok(serde_json::from_slice(&std::fs::read(path)?)?) })
+            .transpose()
+            .context("cannot read the labels")?;
+        let found = tandem_server::export::replay(events, model, labels.as_deref(), *cutoff_ms)?;
         println!("{}", serde_json::to_string_pretty(&found)?);
         return Ok(());
     }
@@ -205,6 +230,28 @@ async fn main() -> anyhow::Result<()> {
         .connect(&url)
         .await
         .context("could not connect to the database")?;
+    let published = match cli.official_model {
+        true => Policy::model(),
+        false => Policy::strict(),
+    };
+    let models = cli
+        .model_dir
+        .clone()
+        .zip(cli.model_trust.clone())
+        .map(|(dir, trust)| {
+            Models::from_source(Source {
+                dir,
+                trust,
+                allow_synthetic: cli.model_allow_synthetic,
+                members: cli.model_members.clone(),
+            })
+        })
+        .unwrap_or_default();
+    // Loaded before the first pass of whichever command counts.
+    let loaded = match models.configured() {
+        true => report_model(&models, &db, None).await,
+        false => None,
+    };
     match cli.command {
         Command::Openapi | Command::ExportFeatures { .. } | Command::Replay { .. } => {
             unreachable!("handled before connecting")
@@ -221,9 +268,10 @@ async fn main() -> anyhow::Result<()> {
             println!("{}", accounts::invite(&db, &handle).await?)
         }
         Command::Retention { origin } => {
-            let mut config = Config::new(&origin, Policy::strict())?;
+            let mut config = Config::new(&origin, published.clone())?;
             config.keep_graph_edges = cli.keep_graph_edges;
-            let state = AppState::new(db, config);
+            let mut state = AppState::new(db, config);
+            state.models = models;
             let summary = retention::expire(&state, chrono::Utc::now().timestamp_millis()).await?;
             println!(
                 "Deleted {} old events for {} members.",
@@ -234,12 +282,15 @@ async fn main() -> anyhow::Result<()> {
             origin,
             for_seconds,
         } => {
-            let mut config = Config::new(&origin, Policy::strict())?;
+            let mut config = Config::new(&origin, published.clone())?;
             config.keep_graph_edges = cli.keep_graph_edges;
             config.full_replay_every = Duration::from_secs(cli.full_replay_seconds);
+            config.recount_after = Duration::from_secs(cli.recount_seconds);
             config.experiments_idle_after = (cli.experiment_days > 0)
                 .then(|| Duration::from_secs(cli.experiment_days.saturating_mul(86_400)));
-            let state = AppState::new(db, config);
+            let mut state = AppState::new(db, config);
+            state.models = models;
+            reconcile::queue_unpublished(&state).await?;
             let run = async {
                 tokio::select! {
                     _ = reconcile::work_with(state.clone(), cli.workers) => {}
@@ -264,18 +315,16 @@ async fn main() -> anyhow::Result<()> {
             dashboard,
             deletion_journal,
             hackclub_client_id,
-            model_dir,
-            model_trust,
-            model_allow_synthetic,
             hackclub_client_secret,
             hackclub_issuer,
             slack_profiles,
             operators,
         } => {
             MIGRATOR.run(&db).await.context("migration failed")?;
-            let mut config = Config::new(&origin, Policy::strict())?;
+            let mut config = Config::new(&origin, published.clone())?;
             config.keep_graph_edges = cli.keep_graph_edges;
             config.full_replay_every = Duration::from_secs(cli.full_replay_seconds);
+            config.recount_after = Duration::from_secs(cli.recount_seconds);
             config.experiments_idle_after = (cli.experiment_days > 0)
                 .then(|| Duration::from_secs(cli.experiment_days.saturating_mul(86_400)));
             config.hackclub = hackclub::Settings::from_options(
@@ -347,14 +396,9 @@ async fn main() -> anyhow::Result<()> {
                     "no deletion journal: restoring a backup would bring deleted accounts back"
                 ),
             }
-            if let (Some(dir), Some(trust)) = (model_dir, model_trust) {
-                state.models = Models::from_source(Source {
-                    dir,
-                    trust,
-                    allow_synthetic: model_allow_synthetic,
-                });
-                // Loaded before the first pass, then again on a timer so revocation and rotation take effect.
-                let loaded = report_model(&state.models, &db, None).await;
+            state.models = models;
+            // Loaded again on a timer so revocation and rotation take effect.
+            if state.models.configured() {
                 let (models, pool) = (state.models.clone(), db.clone());
                 tokio::spawn(async move {
                     let mut loaded = loaded;
@@ -364,6 +408,7 @@ async fn main() -> anyhow::Result<()> {
                     }
                 });
             }
+            reconcile::queue_unpublished(&state).await?;
             if !no_worker {
                 tokio::spawn(reconcile::work_with(state.clone(), cli.workers));
                 tokio::spawn(webhooks::work(state.clone()));

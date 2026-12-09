@@ -7,8 +7,8 @@
     python3 research/personal.py train ~/tandem-traces                  # train, sign and score
 
 The model is marked personal: it learned from one person, so it is served only where unrepresentative models are
-allowed, and its scores say nothing about anyone else. `label` picks stretches at random from recent days, so the
-ones held out for scoring are a fair sample of your own work.
+allowed, and its scores say nothing about anyone else. `label` picks stretches at random from the last week, some from
+every split, so the ones held out for scoring are a fair sample of your own work.
 
 Two kinds of label go into training. Yours are the truth. A few rules also label what they can: the two minutes
 before a prompt you typed are your work if the agent was silent then, and a long stretch where only the agent did anything is time away. Those
@@ -104,6 +104,24 @@ def describe(start, found, typed, names):
     return "\n".join(lines)
 
 
+def choose(pool, count):
+    """Which stretches to ask about, at random within each split, so that scoring gets its answers: three in ten
+    from the days held out for it and two from the days the model is calibrated on."""
+    by_split = collections.defaultdict(list)
+    for at in sorted(pool):
+        by_split[split_of(day_of(at))].append(at)
+    chosen = []
+    for split, share in (("test", 0.3), ("calibration", 0.2)):
+        chosen += random.sample(by_split[split], min(round(count * share), len(by_split[split])))
+    rest = sorted(set(pool) - set(chosen))
+    # Anything left over comes from the training days first.
+    train = [at for at in rest if split_of(day_of(at)) == "train"]
+    chosen += random.sample(train, min(count - len(chosen), len(train)))
+    others = sorted(set(rest) - set(train))
+    chosen += random.sample(others, min(count - len(chosen), len(others)))
+    random.shuffle(chosen)
+    return chosen
+
 def label(folder, count, days):
     events = read_events(folder)
     labels = read_labels(folder)
@@ -121,7 +139,7 @@ def label(folder, count, days):
         print(f"  {key}  {meaning}")
     print("  s  don't remember (skip)\n  q  stop\n")
     asked = 0
-    for start in random.sample(sorted(pool), min(count, len(pool))):
+    for start in choose(pool, count):
         print(describe(start, pool[start], typed, names))
         answer = ""
         while answer not in (*ANSWERS, "s", "q"):
@@ -228,7 +246,7 @@ def personal_sessions(events, answered, work):
                 (work / f"{stem}.labels.json").write_text(json.dumps(inside))
                 sessions.append({
                     "builder": builder, "split": split, "events": f"{stem}.events.jsonl",
-                    "labels": f"{stem}.labels.json", "cutoff_ms": part[-1][0] + 3_600_000,
+                    "labels": f"{stem}.labels.json", "cutoff_ms": part[-1][0] + 86_400_000,
                 })
     return sessions, held
 
@@ -283,7 +301,8 @@ def train(folder, bin_dir, name):
     replay = run(server, "replay", folder / "events.jsonl", "--model-dir", bundle, "--model-trust", keys / "trust.json")
     print(replay.strip())
     print(f"\nTo see it in your own dashboard, start the server with:\n  TANDEM_MODEL_DIR={bundle}\n"
-          f"  TANDEM_MODEL_TRUST={keys / 'trust.json'}\n  TANDEM_MODEL_ALLOW_SYNTHETIC=true")
+          f"  TANDEM_MODEL_TRUST={keys / 'trust.json'}\n  TANDEM_MODEL_ALLOW_SYNTHETIC=true\n"
+          "  TANDEM_MODEL_MEMBERS=<your member id, the \"id\" in /api/v1/me>")
 
 
 def main():
@@ -292,7 +311,7 @@ def main():
     ask = sub.add_parser("label", help="answer questions about recent stretches of your work")
     ask.add_argument("folder", type=Path)
     ask.add_argument("--count", type=int, default=10)
-    ask.add_argument("--days", type=int, default=3, help="how far back to ask about; recent is easier to remember")
+    ask.add_argument("--days", type=int, default=7, help="how far back to ask about; recent is easier to remember")
     fit = sub.add_parser("train", help="train, sign and score a model from your answers")
     fit.add_argument("folder", type=Path)
     fit.add_argument("--bin", type=Path, default=REPO / "target/release")

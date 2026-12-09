@@ -957,7 +957,7 @@ async fn a_disabled_sign_in_is_not_found(db: PgPool) {
     let methods = h.send("GET", "/api/v1/auth/methods", Req::default()).await;
     assert_eq!(
         methods.body,
-        json!({"invite_code": true, "hackclub": false})
+        json!({"invite_code": true, "hackclub": false, "model_estimated": false, "model_synthetic": false})
     );
     // Only one of the ID and the secret is a mistake that stops startup.
     assert!(Settings::from_options("https://auth.hackclub.com", Some("id".into()), None).is_err());
@@ -972,7 +972,10 @@ async fn a_disabled_sign_in_is_not_found(db: PgPool) {
 async fn methods_say_what_is_on(db: PgPool) {
     let h = Harness::new(db).await;
     let methods = h.send("GET", "/api/v1/auth/methods", Req::default()).await;
-    assert_eq!(methods.body, json!({"invite_code": true, "hackclub": true}));
+    assert_eq!(
+        methods.body,
+        json!({"invite_code": true, "hackclub": true, "model_estimated": false, "model_synthetic": false})
+    );
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

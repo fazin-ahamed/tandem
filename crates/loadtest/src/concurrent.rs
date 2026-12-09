@@ -485,6 +485,7 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
                     "TANDEM_WORKERS"
                         | "TANDEM_FULL_REPLAY_SECONDS"
                         | "TANDEM_DB_CONNECTIONS"
+                        | "TANDEM_RECOUNT_SECONDS"
                         | "TANDEM_MAX_REQUESTS_PER_SECOND"
                 )
             })

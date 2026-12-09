@@ -120,6 +120,7 @@ a { color: var(--brand); text-underline-offset: .2em; }
 .stat--solo { background: transparent; border: 2px dashed var(--brand-pale); }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 .rule { color: var(--muted); font-size: .84rem; }
+.estimate-note { margin: .75rem 1rem 0; padding: .55rem .8rem; border: 1px solid var(--line-strong); border-radius: .45rem; background: var(--card); font-size: .86rem; }
 .card-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 
 .chart-card { padding: 1.15rem 1.25rem 1rem; }
