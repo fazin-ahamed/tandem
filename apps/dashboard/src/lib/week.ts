@@ -20,6 +20,14 @@ export function recentEdges(weeks: number, now = new Date()): Date[] {
   );
 }
 
+/** Days in a row with counted time, ending at `today`. A today that has none yet doesn't end the run. */
+export function streak(seconds: number[], today: number): number {
+  let day = seconds[today] ? today : today - 1;
+  let days = 0;
+  while (seconds[day--]) days++;
+  return days;
+}
+
 export const edgeParam = (edges: Date[]) => edges.map((d) => d.getTime()).join(',');
 
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

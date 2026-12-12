@@ -7,7 +7,7 @@
   import Heatmap from '#lib/ui/charts/Heatmap.svelte';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
-  import { edgeParam, recentEdges } from '#lib/week.ts';
+  import { edgeParam, recentEdges, streak } from '#lib/week.ts';
 
   const WEEKS = 8;
   const dates = recentEdges(WEEKS);
@@ -24,10 +24,20 @@
     for (const day of recent.data?.days ?? []) grid[day.day % 7][Math.floor(day.day / 7)] += day.seconds;
     return grid;
   });
+  const today = (WEEKS - 1) * 7 + ((new Date().getDay() + 6) % 7);
+  const run = $derived.by(() => {
+    const seconds = Array<number>(WEEKS * 7).fill(0);
+    for (const day of recent.data?.days ?? []) seconds[day.day] += day.seconds;
+    return streak(seconds, today);
+  });
 </script>
 
 <section class="card panel recent-weeks" aria-labelledby="recent-weeks">
-  <h2 id="recent-weeks">Last eight weeks</h2>
+  <div class="card-head">
+    <h2 id="recent-weeks">Last eight weeks</h2>
+    <!-- A run that reaches back past the first day shown may be longer than what is read here. -->
+    {#if run > 1}<p><strong>{run}{run === today + 1 ? '+' : ''} days</strong> in a row</p>{/if}
+  </div>
   <Problem error={recent.error} retry={() => recent.refetch()} />
   {#if recent.data}
     <Heatmap
