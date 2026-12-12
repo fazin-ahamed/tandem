@@ -1828,6 +1828,7 @@ async fn the_dashboard_is_served_beside_the_api(db: PgPool) {
     std::fs::create_dir_all(dir.join("_app/immutable")).unwrap();
     std::fs::write(dir.join("200.html"), "<!doctype html><title>shell</title>").unwrap();
     std::fs::write(dir.join("_app/immutable/app.js"), "export {}").unwrap();
+    std::fs::write(dir.join("_app/immutable/app.js.gz"), "gzipped").unwrap();
     let mut config = Config::new(ORIGIN, Policy::strict()).unwrap();
     config.dashboard = Some(dir.clone());
     let state = AppState::new(db, config);
@@ -1853,6 +1854,16 @@ async fn the_dashboard_is_served_beside_the_api(db: PgPool) {
             .unwrap()
             .contains("immutable")
     );
+    // A browser that accepts it gets the copy the build compressed.
+    let asked = axum::http::Request::get("/_app/immutable/app.js")
+        .header(header::HOST, "tandem.test")
+        .header(header::ACCEPT_ENCODING, "gzip")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let small = tower::ServiceExt::oneshot(h.app.clone(), asked)
+        .await
+        .unwrap();
+    assert_eq!(small.headers()[header::CONTENT_ENCODING], "gzip");
     // The API reference is the same shell at another path, under the same policy.
     let docs = h.get("/docs", &Auth::default()).await;
     assert_eq!(docs.status, 200);

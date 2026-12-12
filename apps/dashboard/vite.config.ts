@@ -11,7 +11,8 @@ export default defineConfig({
   plugins: [
     tailwindcss(),
     sveltekit({
-      adapter: adapter({ fallback: '200.html' }),
+      // The server sends the .br and .gz copies as they are, so nothing is compressed per request.
+      adapter: adapter({ fallback: '200.html', precompress: true }),
       csp: {
         mode: 'hash',
         directives: {

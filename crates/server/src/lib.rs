@@ -291,8 +291,14 @@ const PAGE_CSP: &str =
 
 /// The dashboard's built files, with the app shell answering every other path.
 fn dashboard(dir: &Path) -> Router<AppState> {
-    let shell = ServeFile::new(dir.join("200.html"));
-    let files = ServeDir::new(dir).fallback(shell);
+    // A copy the build compressed is sent to a browser that accepts it.
+    let shell = ServeFile::new(dir.join("200.html"))
+        .precompressed_br()
+        .precompressed_gzip();
+    let files = ServeDir::new(dir)
+        .precompressed_br()
+        .precompressed_gzip()
+        .fallback(shell);
     Router::new()
         .fallback_service(files)
         .layer(middleware::from_fn(page_headers))
