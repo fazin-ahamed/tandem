@@ -43,6 +43,16 @@ It pairs with the hosted service, or the server this computer was last paired wi
 - Linux and macOS only. Windows finds hosts through registry keys, which this build doesn't write yet, so setup says so.
 - The extension is built separately. Until it is installed, the host is connected but nothing reaches it.
 
+## Which harness a report came from
+
+Grok Build, Devin and fx also run the hooks in Claude Code's settings. The recorder tells them apart (by the variables Grok and Devin set, and by a field fx sends) and records them under their own name. When the tool also has Tandem's own hooks, the copy from Claude Code's settings is dropped, so one prompt is never counted twice. Run `tandem setup` again after updating to add those hooks.
+
+Three tools need a word:
+
+- **DeepSeek Harness** runs hooks only through its `@deepseek-ai/dsh-hooks-claude-code` bridge, which is experimental. Setup writes `~/.dsh/tandem-hooks.json` and prints the few lines to add to your patch file; it doesn't edit that file.
+- **Grok Build** runs your own hooks only in folders you trust (`/hooks-trust`).
+- **Zed**'s own agent has no hooks, so its turns aren't counted. Agents you run inside Zed (Claude Code, Codex, Gemini CLI) report through their own hooks, and Zed's editing through its WakaTime extension.
+
 ## Screen lock
 
 On Linux the recorder asks systemd-logind for the session's `LockedHint` every two seconds, over the system bus through `zbus`. A change becomes a `presence.change` record, so locked time is never credited. A lock whose unlock was missed can't outlast your next activity: that activity ends it at its own time. `tandem doctor` says whether the desktop's lock can be read here and whether a lock has been seen. A desktop that never reports a lock stays unconfirmed, and the recorder doesn't call its time covered. macOS and Windows don't detect the lock yet.
@@ -155,7 +165,7 @@ The recorder sends facts, and the server's engine decides the credit. The rules 
 
 | Source | What counts | What doesn't count |
 | --- | --- | --- |
-| Your prompt, Claude Code (and Codex, Cursor, Gemini CLI, Copilot CLI, Hermes, pi, oh-my-pi, opencode) | Each prompt you type, as your time from when you sent it | Prompts the harness sends on its own (task notifications, loops, scheduled runs) and any prompt sent when the desktop shows no input. A prompt repeated word for word a third time in one session counts only when the desktop shows input in the last minute; otherwise it is kept with no author and adds no time |
+| Your prompt, Claude Code (and Codex, Cursor, GitHub Copilot, Gemini CLI, Qoder, Kimi Code, Grok Build, Devin, Antigravity, fx, DeepSeek Harness, Hermes, pi, oh-my-pi, opencode) | Each prompt you type, as your time from when you sent it | Prompts the harness sends on its own (task notifications, loops, scheduled runs) and any prompt sent when the desktop shows no input. A prompt repeated word for word a third time in one session counts only when the desktop shows input in the last minute; otherwise it is kept with no author and adds no time |
 | Agent runs and tool calls (Claude Code) | The agent's runtime, recorded as agent time. Test, build and lint results | Agent time is never your time in `strict-v1`. Under the proposed `delegated-v2` it can count only when you directed and evaluated it |
 | Approvals (Claude Code) | A permission prompt that you decided (permission mode `default` or `acceptEdits`), followed by its tool running, with the desktop showing input after the prompt. The approval is placed at that last input | Tools a rule or a mode allowed, classifier or policy decisions (`auto`, `bypassPermissions`, `dontAsk`, `plan`), any prompt whose mode is missing, rejections (the hooks don't say they were yours), and approvals with no input seen |
 | Interruptions (Claude Code) | An aborted tool, when the desktop showed input within the last 5 seconds. The interruption is placed at that input | An abort with no recent input |

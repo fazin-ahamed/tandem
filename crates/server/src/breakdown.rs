@@ -8,6 +8,10 @@
 //! - A counted moment takes the value its project's editor heartbeat last reported inside the same credited span. Until
 //!   the first such heartbeat, and after one that reports no value for that dimension, the moment is `not_reported`.
 //! - Two devices that report different values at the same instant cancel out: that moment is `not_reported`.
+//! - The counted `harness` is the agent tool a counted moment sits with: the one whose run is going, else the one whose
+//!   run last ran inside the same credited span, until an editor heartbeat outside any run takes over. Up to two
+//!   minutes before a span's first run go to that run too, as the typing of its prompt. A span with no run is
+//!   `not_reported`.
 //! - Raw events before the frozen boundary are deleted by retention, while their credit is kept. Those moments are
 //!   `detail_expired`, never guessed. The boundary is the ledger's `frozen_before_ms`.
 //! - The operating system is the one a device reported when it was paired, such as `linux` from `linux-x86_64`. Editor
@@ -138,11 +142,12 @@ pub struct Breakdown {
 }
 
 /// One editor heartbeat's values, in the order `DIMENSIONS` lists them.
-struct Beat {
+struct Beat<const N: usize = 3> {
     at: i64,
-    values: [Option<String>; 3],
+    values: [Option<String>; N],
 }
 
+/// The counted dimensions that editor heartbeats report. `harness` comes from agent runs and leads them.
 const COUNTED: [&str; 3] = ["editor", "language", "os"];
 const AGENT: [&str; 3] = ["harness", "model", "os"];
 
@@ -185,21 +190,21 @@ fn key(value: &Option<String>) -> Key {
     }
 }
 
-/// Attributes a credited span's live part, from the editor heartbeats of its project inside that span. The whole span is
+/// Attributes a credited span's live part, from the reports of its project inside that span. The whole span is
 /// walked, so a moment gets the same value whatever range it's asked for; only the part inside `window` is counted.
 /// `(whole, weight)` is the credited span the live part belongs to, so partial credit is shared out by the same
 /// running total every other figure uses.
-fn attribute(
-    beats: &[Beat],
+fn attribute<const N: usize>(
+    beats: &[Beat<N>],
     span: Span,
     (whole, weight): (Span, u32),
     window: Span,
-    sums: &mut [Sums; 3],
+    sums: &mut [Sums; N],
 ) {
     let from = beats.partition_point(|b| b.at < span.start);
     let to = beats.partition_point(|b| b.at < span.end);
     let mut at = span.start;
-    let mut held: [Option<String>; 3] = [None, None, None];
+    let mut held: [Option<String>; N] = std::array::from_fn(|_| None);
     for instant in beats[from..to].chunk_by(|a, b| a.at == b.at) {
         for (d, sum) in sums.iter_mut().enumerate() {
             let part = Span::new(at, instant[0].at).clip(window);
@@ -225,6 +230,67 @@ fn attribute(
             part.map_or(0, |part| share_ms(whole, weight, part)),
         );
     }
+}
+
+/// How much time before a span's first run is taken to be the typing of its prompt.
+const LEAD_IN_MS: i64 = 120_000;
+
+/// Which tool's run owns each moment of one project, by the same rule as agent runtime: the run that started first.
+/// The result is disjoint and in time order.
+fn owners(mut runs: Vec<(Span, Uuid, &str, &str)>) -> Vec<(Span, String)> {
+    runs.sort_by(|a, b| (a.0.start, a.1, a.2).cmp(&(b.0.start, b.1, b.2)));
+    let mut claimed: Vec<Span> = Vec::new();
+    let mut owned: Vec<(Span, String)> = Vec::new();
+    for (part, _, _, harness) in runs {
+        for piece in subtract(part, &claimed) {
+            owned.push((piece, harness.to_owned()));
+        }
+        claim(&mut claimed, part);
+    }
+    owned.sort_by_key(|(span, _)| span.start);
+    owned
+}
+
+/// The tool changes inside one credited span: each run that is going there, and each editor heartbeat outside every
+/// run, which says the work moved on without one.
+fn harness_beats(owned: &[(Span, String)], editor: &[Beat], span: Span) -> Vec<Beat<1>> {
+    let first = owned.partition_point(|(run, _)| run.end <= span.start);
+    let mut beats: Vec<Beat<1>> = owned[first..]
+        .iter()
+        .take_while(|(run, _)| run.start < span.end)
+        .map(|(run, harness)| Beat {
+            at: run.start.max(span.start),
+            values: [Some(harness.clone())],
+        })
+        .collect();
+    let from = editor.partition_point(|b| b.at < span.start);
+    for beat in editor[from..].iter().take_while(|b| b.at < span.end) {
+        let after = owned.partition_point(|(run, _)| run.end <= beat.at);
+        if owned.get(after).is_none_or(|(run, _)| run.start > beat.at) {
+            beats.push(Beat {
+                at: beat.at,
+                values: [None],
+            });
+        }
+    }
+    beats.sort_by_key(|b| b.at);
+    // Before the first run you were writing its prompt.
+    if let Some(Beat {
+        values: [Some(harness)],
+        at,
+    }) = beats.first()
+    {
+        let (harness, at) = (harness.clone(), (at - LEAD_IN_MS).max(span.start));
+        beats.insert(
+            0,
+            Beat {
+                at,
+                values: [Some(harness)],
+            },
+        );
+    }
+    beats.dedup_by(|b, a| a.at == b.at && a.values == b.values);
+    beats
 }
 
 /// Adds one heartbeat row to its project's beats. The main fetch arrives in time order per project; the straddling
@@ -336,6 +402,7 @@ pub async fn breakdown(
         );
     }
 
+    let ran: Vec<Run> = ledger.runs();
     let mut counted: Vec<Dimension> = Vec::new();
     if total.total_seconds.is_some() {
         // Whole credited spans that overlap the range, so a span is attributed the same way for any range around it.
@@ -422,7 +489,23 @@ pub async fn breakdown(
                 list.sort_by_key(|b| b.at);
             }
         }
+        let mut runs: HashMap<Uuid, Vec<(Span, Uuid, &str, &str)>> = HashMap::new();
+        for run in &ran {
+            for active in &run.active {
+                runs.entry(run.project).or_default().push((
+                    *active,
+                    run.device,
+                    run.run.as_str(),
+                    run.harness.as_str(),
+                ));
+            }
+        }
+        let runs: HashMap<Uuid, Vec<(Span, String)>> = runs
+            .into_iter()
+            .map(|(project, runs)| (project, owners(runs)))
+            .collect();
         let mut sums: [Sums; 3] = Default::default();
+        let mut harness: [Sums; 1] = Default::default();
         for (project, credited, weight) in credits {
             let project_beats = beats.get(&project).map_or(&[][..], Vec::as_slice);
             // Moments before the frozen boundary lost their raw events, so they're never attributed.
@@ -435,23 +518,35 @@ pub async fn breakdown(
                         .map_or(0, |part| share_ms(credited, weight, part)),
                 );
             }
+            add(
+                &mut harness[0],
+                Key::DetailExpired,
+                Span::new(credited.start, credited.end.min(frozen))
+                    .clip(span)
+                    .map_or(0, |part| share_ms(credited, weight, part)),
+            );
             let live = Span::new(credited.start.max(frozen), credited.end);
             if !live.is_empty() {
                 attribute(project_beats, live, (credited, weight), span, &mut sums);
+                let owned = runs.get(&project).map_or(&[][..], Vec::as_slice);
+                let changes = harness_beats(owned, project_beats, live);
+                attribute(&changes, live, (credited, weight), span, &mut harness);
             }
         }
-        counted = COUNTED
-            .iter()
-            .zip(&sums)
-            .map(|(name, sum)| dimension(name, sum))
+        counted = std::iter::once(dimension("harness", &harness[0]))
+            .chain(
+                COUNTED
+                    .iter()
+                    .zip(&sums)
+                    .map(|(name, sum)| dimension(name, sum)),
+            )
             .collect();
     }
 
     // Agent runtime: each moment of a project's agent wall goes to the run that started first there.
     let mut agent: [Sums; 3] = Default::default();
     let mut by_project: BTreeMap<Uuid, Vec<(Span, Uuid, String, &Run)>> = BTreeMap::new();
-    let runs: Vec<Run> = ledger.runs();
-    for run in &runs {
+    for run in &ran {
         for active in &run.active {
             if let Some(part) = active.clip(span) {
                 by_project.entry(run.project).or_default().push((
@@ -529,6 +624,35 @@ mod tests {
         assert_eq!(os_family(Some("wakatime")), None);
         assert_eq!(os_family(Some("-x")), None);
         assert_eq!(os_family(None), None);
+    }
+
+    #[test]
+    fn counted_time_sits_with_the_run_in_its_span_until_the_editor_takes_over() {
+        let device = Uuid::nil();
+        let owned = owners(vec![
+            (Span::new(10, 20), device, "a", "claude"),
+            (Span::new(15, 30), device, "b", "codex"),
+        ]);
+        let editor = [15, 40].map(|at| Beat {
+            at,
+            values: [Some("vim".to_owned()), None, None],
+        });
+        let all = Span::new(0, 50);
+        let mut sums: [Sums; 1] = Default::default();
+        let beats = harness_beats(&owned, &editor, all);
+        attribute(&beats, all, (all, 1_000_000), all, &mut sums);
+        // The lead-in and 10-20 are the first run's, 20-40 the second's, then an editor report with no run going.
+        assert_eq!(sums[0].get(&Key::Reported("claude".into())), Some(&20));
+        assert_eq!(sums[0].get(&Key::Reported("codex".into())), Some(&20));
+        assert_eq!(sums[0].get(&Key::NotReported), Some(&10));
+        assert!(harness_beats(&owned, &editor, Span::new(32, 40)).is_empty());
+        // Only so much before a run is its prompt.
+        let late = harness_beats(
+            &[(Span::new(600_000, 700_000), "fx".into())],
+            &[],
+            Span::new(0, 700_000),
+        );
+        assert_eq!(late[0].at, 600_000 - LEAD_IN_MS);
     }
 
     #[test]

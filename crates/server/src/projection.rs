@@ -983,9 +983,9 @@ fn source_kind(source: &str) -> Option<SourceKind> {
         | "sublime" | "emacs" | "helix" => SourceKind::Editor,
         "terminal" | "shell" | "tmux" | "zsh" | "fish" => SourceKind::Terminal,
         "browser" | "chrome" | "firefox" | "safari" | "edge" => SourceKind::Browser,
-        "claude" | "codex" | "opencode" | "copilot" | "gemini" | "kilo" | "aider" => {
-            SourceKind::AgentNative
-        }
+        "claude" | "codex" | "opencode" | "copilot" | "gemini" | "kilo" | "aider" | "pi"
+        | "omp" | "qoder" | "kimi" | "grok" | "devin" | "antigravity" | "fx" | "dsh"
+        | "vscode-copilot" | "droid" | "qwen" | "hermes" | "amp" => SourceKind::AgentNative,
         "harness" => SourceKind::Harness,
         "focus" | "window" => SourceKind::WindowFocus,
         "recorder" | "wakatime" | "daemon" | "cli" => SourceKind::Device,

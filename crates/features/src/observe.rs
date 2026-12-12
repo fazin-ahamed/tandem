@@ -300,9 +300,9 @@ pub fn source_group_of(source: &Slug) -> SourceGroup {
     match source.as_str() {
         "vscode" | "cursor" | "windsurf" | "browser" | "zed" => SourceGroup::EditorExtension,
         "recorder" | "wakatime" => SourceGroup::LocalDaemon,
-        "claude" | "codex" | "opencode" | "copilot" | "gemini" | "kilo" => {
-            SourceGroup::HarnessLocal
-        }
+        "claude" | "codex" | "opencode" | "copilot" | "gemini" | "kilo" | "pi" | "omp"
+        | "qoder" | "kimi" | "grok" | "devin" | "antigravity" | "fx" | "dsh" | "vscode-copilot"
+        | "droid" | "qwen" | "hermes" | "amp" => SourceGroup::HarnessLocal,
         other if other.starts_with("hook-") => SourceGroup::Hook,
         _ => SourceGroup::Other,
     }

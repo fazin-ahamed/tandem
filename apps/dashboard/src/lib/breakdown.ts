@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The personal breakdown in words. A missing part is said plainly, never filled in.
 import type { Schemas } from './api/client.ts';
+import { sourceName } from './format.ts';
 
 export type Part = Schemas['Part'];
 export type Dimension = Schemas['Dimension'];
@@ -15,11 +16,11 @@ const TITLES: Record<string, string> = {
 
 export const dimensionTitle = (name: string): string => TITLES[name] ?? name;
 
-/** What a part is called. A reported value is shown as it was sent. */
-export function partLabel(part: Part): string {
-  if (part.state === 'reported') return part.value ?? 'Not reported';
+/** What a part is called. A known tool is shown by its name; any other reported value as it was sent. */
+export function partLabel(part: Part, dimension = ''): string {
+  if (part.state === 'reported') return part.value ? sourceName(part.value) : 'Not reported';
   if (part.state === 'detail_expired') return 'Detail no longer kept';
-  return 'Not reported';
+  return dimension === 'harness' ? 'No agent run' : 'Not reported';
 }
 
 /** A part the recorder didn't attribute: shown quieter than a reported value. */

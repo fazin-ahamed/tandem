@@ -152,9 +152,10 @@
       {#if analytics.data}
         {#if analytics.data.agent_wall_seconds}
           <p><strong>{duration(analytics.data.agent_wall_seconds)}</strong> of agent runtime, <strong>{duration(analytics.data.alongside_agent_seconds)}</strong> of your counted time alongside it. They overlap, so they don’t add up. Time your agent ran without you isn’t part of your counted time.</p>
+          {@const named = analytics.data.harnesses.some((harness) => harness.model)}
           <ul class="rows">
-            {#each analytics.data.harnesses as harness (`${harness.harness}:${harness.model}`)}
-              <li><span><b>{sourceName(harness.harness)}</b><small>{harness.model ?? 'model not reported'} · {harness.runs} {harness.runs === 1 ? 'run' : 'runs'}</small></span><span>{duration(harness.seconds)}</span></li>
+            {#each [...analytics.data.harnesses].sort((a, b) => b.seconds - a.seconds) as harness (`${harness.harness}:${harness.model}`)}
+              <li><span><b>{sourceName(harness.harness)}</b><small>{named ? `${harness.model ?? 'model not reported'} · ` : ''}{harness.runs} {harness.runs === 1 ? 'run' : 'runs'}</small></span><span>{duration(harness.seconds)}</span></li>
             {/each}
           </ul>
         {:else}

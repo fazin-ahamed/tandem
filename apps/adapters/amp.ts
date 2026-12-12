@@ -19,6 +19,20 @@ export default function tandem(amp) {
       // Tracking must never break the agent.
     }
   };
-  amp.on("agent.start", event => { report("prompt", event?.thread?.id); report("start", event?.thread?.id); });
-  amp.on("agent.end", event => { report("stop", event?.thread?.id); });
+  // A subagent's thread has a parent. Nobody typed its prompt, and the parent's run already covers it.
+  const isSubagent = async ctx => {
+    try {
+      return Boolean(await ctx?.thread?.parentThreadID?.());
+    } catch {
+      return false;
+    }
+  };
+  amp.on("agent.start", async (event, ctx) => {
+    if (await isSubagent(ctx)) return;
+    report("prompt", event?.thread?.id);
+    report("start", event?.thread?.id);
+  });
+  amp.on("agent.end", async (event, ctx) => {
+    if (!(await isSubagent(ctx))) report("stop", event?.thread?.id);
+  });
 }

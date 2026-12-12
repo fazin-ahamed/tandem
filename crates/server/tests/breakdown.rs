@@ -18,7 +18,7 @@ fn range(from: i64, to: i64) -> String {
     format!("from={}&to={}", iso(from), iso(to))
 }
 
-/// The counted-time dimension named `name` (editor, language or os).
+/// The counted-time dimension named `name` (harness, editor, language or os).
 fn dimension<'a>(body: &'a Value, name: &str) -> &'a Value {
     find(body["counted"].as_array().unwrap(), name, body)
 }
@@ -67,7 +67,7 @@ async fn assert_adds_up(h: &Harness, member: &Auth, query: &str) -> Value {
         breakdown.body
     );
     if let Some(total) = breakdown.body["total_seconds"].as_i64() {
-        for name in ["editor", "language", "os"] {
+        for name in ["harness", "editor", "language", "os"] {
             assert_eq!(
                 parts_sum(dimension(&breakdown.body, name)),
                 total,
@@ -294,6 +294,15 @@ async fn agent_runs_that_overlap_are_counted_once_and_never_added_to_counted_tim
     );
     // The counted total is the typing alone: agent runtime isn't added to it.
     assert_eq!(body["total_seconds"], 20 * 60, "{body}");
+    // The run started halfway through the typing. It gets the rest, and two minutes before it for its prompt.
+    let tool = dimension(&body, "harness");
+    assert_eq!(parts_sum(tool), 20 * 60, "{body}");
+    assert_eq!(
+        seconds_of(tool, "reported", Some("claude-code")),
+        12 * 60,
+        "{body}"
+    );
+    assert_eq!(seconds_of(tool, "not_reported", None), 8 * 60, "{body}");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

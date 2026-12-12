@@ -48,6 +48,9 @@ particular installed build sends.
 | GitHub Copilot CLI, Factory Droid, Qwen Code | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
 | Hermes Agent | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
 | opencode, Kilo, amp, pi, omp (Tandem plugin) | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
+| Qoder, Kimi Code, Devin, fx, Grok Build | yes | yes | yes | part | no | yes | part | no | no | n/a | yes | no |
+| Antigravity agent | yes | yes | part | no | no | yes | part | no | no | n/a | yes | no |
+| DeepSeek Harness (through its Claude Code bridge) | yes | yes | yes | no | no | yes | part | no | no | n/a | yes | no |
 | Anything else, through the generic adapter | part | no | no | no | no | no | no | no | no | n/a | yes | no |
 
 "Feature text" is whether a report carries the words themselves, which is all a feature record can be derived from.
@@ -56,6 +59,11 @@ anyway, and nothing new is collected. The others only say that a prompt happened
 Hermes and the plugin sources are not wired, and none of them is documented here, or covered by a fixture, as carrying
 prompt or diff text, so there would be nothing to read even if the hook were added. Nothing is read unless
 `tandem features on` was run by hand: see [Privacy](#privacy).
+
+The Qoder, Kimi Code, Devin, fx, Grok Build, Antigravity and DeepSeek Harness rows were built in December 2026 from
+their published hook documentation (and, for fx and DeepSeek Harness, their source). The tests send payloads shaped
+that way to the real hook. **None of those seven has been run live**, so read their rows as what should arrive, not
+what has been seen to. Token counts aren't read for them.
 
 Focus, liveness and preview come from elsewhere, never from an agent harness:
 

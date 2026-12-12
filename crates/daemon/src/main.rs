@@ -7,6 +7,7 @@ mod autostart;
 mod browser;
 mod checks;
 mod features;
+mod harness;
 mod idle;
 mod json;
 mod local;
@@ -368,6 +369,7 @@ pub fn daemon_reading(store: &Store) -> Option<Reading> {
 fn hook(state: Option<PathBuf>, source: &str) {
     std::panic::set_hook(Box::new(|_| {}));
     let mut cursor_prompt = false;
+    let mut ended = false;
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
         let mut raw = Vec::new();
         std::io::stdin()
@@ -378,10 +380,15 @@ fn hook(state: Option<PathBuf>, source: &str) {
         }
         let payload: Value = serde_json::from_slice(&raw)?;
         cursor_prompt = payload["hook_event_name"] == "beforeSubmitPrompt";
+        ended = payload["hookEventName"] == "Stop";
         let home = user_home()?;
         let state = state.unwrap_or_else(|| data_folder(&home).join("state"));
         let store = Store::open(&state, &home)?;
         let now = now_ms();
+        let Some((from, payload)) = harness::canonical(&store, &home, source, payload)? else {
+            return Ok(());
+        };
+        let source = from.as_str();
         // Asked before taking the journal, so a slow answer doesn't hold up other hooks.
         let idle = observe::wants_input(&store, source, &payload)
             .then(|| daemon_reading(&store))
@@ -390,10 +397,12 @@ fn hook(state: Option<PathBuf>, source: &str) {
             observe::hook(&store, source, &payload, idle, now)
         })
     }));
-    // Cursor and Gemini read a JSON answer. Everyone else must get no output at all.
+    // Cursor, Gemini and Antigravity read a JSON answer. Everyone else must get no output at all.
     match source {
         "cursor" if cursor_prompt => println!("{{\"continue\": true}}"),
-        "cursor" | "gemini" => println!("{{}}"),
+        // Antigravity's Stop answer must name a decision; anything but "continue" lets the agent stop.
+        "antigravity" if ended => println!("{{\"decision\": \"stop\"}}"),
+        "cursor" | "gemini" | "antigravity" => println!("{{}}"),
         _ => {}
     }
 }

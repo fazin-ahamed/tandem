@@ -9,8 +9,11 @@
   type Loop = Schemas['ProblemLoop'];
   let { loops, seconds, names }: { loops: Loop[]; seconds: number | null; names: Map<string, string> } = $props();
 
-  // Newest first, as on the recorder's dashboard.
-  const shown = $derived([...loops].reverse());
+  // Newest first, as on the recorder's dashboard. A busy week has dozens, so the rest wait behind a button.
+  const newest = $derived([...loops].reverse());
+  const FIRST = 5;
+  let all = $state(false);
+  const shown = $derived(all ? newest : newest.slice(0, FIRST));
   const mark = { fail: '✕', pass: '✓', ran: '?' };
   const mine = (run: Loop['runs'][number], index: number) =>
     index > 0 && (run.edits > 0 || run.prompts > 0 || (run.agent && run.by === 'you'));
@@ -21,7 +24,7 @@
     <h2 id="problems-title">Problems you worked through</h2>
     <p class="loop-key"><span class="pip is-ran is-mine"><span class="pip-mark" aria-hidden="true"></span></span> Ringed runs end an attempt of yours</p>
   </div>
-  <p class="problem-summary">{loopSummary(shown, seconds)}</p>
+  <p class="problem-summary">{loopSummary(newest, seconds)}</p>
   <ul class="loops">
     {#each shown as loop (`${loop.project_id}:${loop.tool}:${loop.start_ms}`)}
       {@const state = loopState(loop)}
@@ -50,4 +53,9 @@
       </li>
     {/each}
   </ul>
+  {#if newest.length > FIRST}
+    <button type="button" class="pill pill--small loops-more" aria-expanded={all} onclick={() => (all = !all)}>
+      {all ? 'Show fewer' : `Show all ${newest.length}`}
+    </button>
+  {/if}
 </section>

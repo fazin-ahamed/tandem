@@ -42,6 +42,7 @@
     return () => clearInterval(tick);
   });
   const live = $derived(overview.data?.last_activity_at ? now - Date.parse(overview.data.last_activity_at) < 10 * 60_000 : false);
+  const tools = $derived([...new Set((overview.data?.sources ?? []).map((s) => sourceName(s.source_id)))]);
   const never = $derived(Boolean(overview.data && !overview.data.last_activity_at));
 
   // What was worked on last today, from the same read the timeline draws.
@@ -78,7 +79,7 @@
     </p>
     {#if latest}<p>Latest project: <strong>{latest}</strong></p>{/if}
     {#if overview.data && !never}<p>{overview.data.provisional ? 'Updating your time' : `Counted as of ${when(overview.data.as_of)}`}</p>{/if}
-    {#if overview.data?.sources.length}<p>{overview.data.sources.map((s) => sourceName(s.source_id)).join(', ')}</p>{/if}
+    {#if tools.length}<p title={tools.join(', ')}>{tools.length > 3 ? `${tools.slice(0, 3).join(', ')} and ${tools.length - 3} more` : tools.join(', ')}</p>{/if}
   </WeekHead>
 
   <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />

@@ -27,7 +27,7 @@
 {#snippet parts(dimension: Dimension, total: number)}
   <p class="breakdown-head">{dimensionTitle(dimension.name)}</p>
   <BarList
-    rows={dimension.parts.map((part) => ({ id: part.state + (part.value ?? ''), label: partLabel(part), value: part.seconds }))}
+    rows={dimension.parts.map((part) => ({ id: part.state + (part.value ?? ''), label: partLabel(part, dimension.name), value: part.seconds }))}
     label={dimensionTitle(dimension.name)}
     of={total}
     format={duration}

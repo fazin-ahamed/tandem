@@ -98,6 +98,15 @@ impl Context {
             .unwrap_or_else(|| self.home.join(".config"))
     }
 
+    fn devin_folder(&self) -> PathBuf {
+        if cfg!(windows) {
+            self.folder(Some("APPDATA"), "AppData/Roaming")
+                .join("devin")
+        } else {
+            self.config_home().join("devin")
+        }
+    }
+
     pub fn program(&self) -> PathBuf {
         self.data.join("bin").join(if cfg!(windows) {
             "tandem.exe"
@@ -244,6 +253,10 @@ enum Kind {
     /// A plugin or hook file that is Tandem's alone.
     Plugin,
     Hermes,
+    /// `[[hooks]]` tables appended to Kimi Code's TOML.
+    Kimi,
+    /// A named set of hooks in Antigravity's `hooks.json`.
+    Antigravity,
     VsCode,
     WakaTime,
     /// A native messaging host manifest for each installed browser.
@@ -276,7 +289,7 @@ const fn editor(command: &'static str, label: &'static str) -> Tool {
     }
 }
 
-pub static TOOLS: [Tool; 24] = [
+pub static TOOLS: [Tool; 31] = [
     tool(
         "claude",
         "Claude Code (also in T3 Code)",
@@ -290,7 +303,27 @@ pub static TOOLS: [Tool; 24] = [
     tool("omp", "oh-my-pi (omp)", Kind::Plugin),
     tool("pi", "pi", Kind::Plugin),
     tool("opencode", "opencode", Kind::Plugin),
-    tool("copilot", "GitHub Copilot CLI", Kind::Plugin),
+    tool(
+        "copilot",
+        "GitHub Copilot (CLI and VS Code agent)",
+        Kind::Plugin,
+    ),
+    tool("qoder", "Qoder", Kind::Hooks(Style::Claude)),
+    tool("kimi", "Kimi Code", Kind::Kimi),
+    Tool {
+        name: "antigravity-agent",
+        label: "Antigravity agent",
+        source: "antigravity",
+        kind: Kind::Antigravity,
+    },
+    tool(
+        "devin",
+        "Devin (CLI and Desktop, formerly Windsurf)",
+        Kind::Hooks(Style::Claude),
+    ),
+    tool("grok", "Grok Build", Kind::Hooks(Style::Claude)),
+    tool("fx", "fx", Kind::Hooks(Style::Claude)),
+    tool("dsh", "DeepSeek Harness", Kind::Hooks(Style::Claude)),
     tool("cursor", "Cursor agent", Kind::Hooks(Style::Cursor)),
     tool("gemini", "Gemini CLI", Kind::Hooks(Style::Gemini)),
     tool(
@@ -367,7 +400,24 @@ impl Tool {
                 &["opencode"],
                 vec![Self::opencode_folder(ctx), ctx.home.join(".opencode")],
             ),
-            "copilot" => (&["copilot"], vec![ctx.home.join(".copilot")]),
+            // VS Code's agent reads the same hook folder, so VS Code alone is reason enough.
+            "copilot" => (
+                &["copilot", "code", "code-insiders"],
+                vec![ctx.home.join(".copilot")],
+            ),
+            "qoder" => (&["qodercli", "qoder"], vec![ctx.home.join(".qoder")]),
+            "kimi" => (&["kimi"], vec![ctx.home.join(".kimi-code")]),
+            "antigravity-agent" => (
+                &["agy", "antigravity"],
+                ["antigravity", "antigravity-cli", "antigravity-ide"]
+                    .map(|f| ctx.home.join(".gemini").join(f))
+                    .to_vec(),
+            ),
+            "devin" => (&["devin"], vec![ctx.devin_folder()]),
+            "grok" => (&["grok"], vec![ctx.home.join(".grok")]),
+            // Other programs are also called fx and dsh, so only their folders count.
+            "fx" => (&[], vec![ctx.home.join(".fx")]),
+            "dsh" => (&[], vec![ctx.folder(Some("DSH_HOME"), ".dsh")]),
             "cursor" => (&["cursor-agent", "cursor"], vec![ctx.home.join(".cursor")]),
             "gemini" => (&["gemini"], vec![]),
             "droid" => (&["droid"], vec![ctx.home.join(".factory")]),
@@ -395,6 +445,22 @@ impl Tool {
             ],
             "codex" => vec![ctx.folder(Some("CODEX_HOME"), ".codex").join("hooks.json")],
             "cursor" => vec![ctx.home.join(".cursor/hooks.json")],
+            "qoder" => vec![ctx.home.join(".qoder/settings.json")],
+            "kimi" => vec![
+                ctx.folder(Some("KIMI_CODE_HOME"), ".kimi-code")
+                    .join("config.toml"),
+            ],
+            "antigravity-agent" => vec![ctx.home.join(".gemini/config/hooks.json")],
+            "devin" => vec![ctx.devin_folder().join("config.json")],
+            "grok" => vec![
+                ctx.folder(Some("GROK_HOME"), ".grok")
+                    .join("hooks/tandem.json"),
+            ],
+            "fx" => vec![ctx.home.join(".fx/hooks.json")],
+            "dsh" => vec![
+                ctx.folder(Some("DSH_HOME"), ".dsh")
+                    .join("tandem-hooks.json"),
+            ],
             "gemini" => vec![ctx.home.join(".gemini/settings.json")],
             "droid" => vec![ctx.home.join(".factory/settings.json")],
             "qwen" => vec![ctx.home.join(".qwen/settings.json")],
@@ -453,7 +519,9 @@ impl Tool {
                 .join(", ")
         };
         match self.kind {
-            Kind::Hooks(_) | Kind::Hermes => format!("add hooks to {}", names()),
+            Kind::Hooks(_) | Kind::Hermes | Kind::Kimi | Kind::Antigravity => {
+                format!("add hooks to {}", names())
+            }
             Kind::Plugin => format!("add {}", names()),
             Kind::VsCode => "install the Tandem extension, which connects by itself".into(),
             Kind::Browser => {
@@ -495,7 +563,7 @@ impl Tool {
                 .any(|p| read(p).ok().flatten().is_some_and(|t| t.contains(needle)))
         };
         match self.kind {
-            Kind::Hooks(_) => contains(&marker(self.name)),
+            Kind::Hooks(_) => contains(&marker(self.source)),
             Kind::Plugin => contains(OURS),
             Kind::Browser => browser::BROWSERS.iter().any(|b| {
                 read(&browser::manifest_path(&ctx.home, b))
@@ -503,7 +571,8 @@ impl Tool {
                     .flatten()
                     .is_some_and(|t| t.contains(OURS))
             }),
-            Kind::Hermes => contains(BEGIN),
+            Kind::Hermes | Kind::Kimi => contains(BEGIN),
+            Kind::Antigravity => contains(&marker(self.source)),
             Kind::WakaTime => contains(BEGIN) || contains(&format!("# {OURS}")),
             Kind::VsCode => self.run_editor(&["--list-extensions"]).is_ok_and(|out| {
                 out.to_lowercase()
@@ -565,6 +634,8 @@ impl Tool {
                 })
             }
             Kind::Hermes => self.install_hermes(ctx),
+            Kind::Kimi => self.install_kimi(ctx),
+            Kind::Antigravity => self.install_antigravity(ctx),
             Kind::VsCode => {
                 let package = ctx.data.join("tandem-recorder.vsix");
                 std::fs::create_dir_all(&ctx.data)?;
@@ -610,7 +681,7 @@ impl Tool {
         if self.name == "copilot" {
             let handler = Json::object([
                 ("type", Json::text("command")),
-                ("command", Json::text(ctx.hook_command(self.name))),
+                ("command", Json::text(ctx.hook_command(self.source))),
                 ("timeoutSec", Json::Number(10.into())),
             ]);
             let hooks = CLAUDE_TURNS.map(|e| (e.to_owned(), Json::Array(vec![handler.clone()])));
@@ -626,7 +697,7 @@ impl Tool {
             "amp" => AMP_PLUGIN,
             _ => PI_PLUGIN,
         };
-        let argv = serde_json::to_string(&ctx.hook_argv(self.name)).expect("strings serialize");
+        let argv = serde_json::to_string(&ctx.hook_argv(self.source)).expect("strings serialize");
         template.replace("__TANDEM_COMMAND__", &argv)
     }
 
@@ -658,7 +729,7 @@ impl Tool {
 
     /// Removes only entries that carry our marker. Returns whether there were any.
     fn strip(&self, data: &mut Json) -> bool {
-        let marker = marker(self.name);
+        let marker = marker(self.source);
         let ours = |handler: &Json| {
             handler
                 .get("command")
@@ -734,7 +805,7 @@ impl Tool {
         let (mut data, previous) = self.load(ctx, &path)?;
         let before = data.clone();
         self.strip(&mut data);
-        let command = Json::text(ctx.hook_command(self.name));
+        let command = Json::text(ctx.hook_command(self.source));
         let number = |n: u32| Json::Number(n.into());
         let handler = match style {
             Style::Claude => Json::object([
@@ -808,6 +879,44 @@ impl Tool {
                 );
             }
         }
+        // The others that copy Claude Code's shape don't all run a hook in the background, so these are short.
+        let (turns, calls): (&[&str], &[&str]) = match self.name {
+            "qoder" => (
+                &[],
+                &[
+                    "PreToolUse",
+                    "PostToolUse",
+                    "PostToolUseFailure",
+                    "PermissionRequest",
+                ],
+            ),
+            "devin" => (&[], &["PreToolUse", "PostToolUse", "PermissionRequest"]),
+            "grok" => (
+                &["StopFailure"],
+                &["PreToolUse", "PostToolUse", "PostToolUseFailure"],
+            ),
+            "fx" => (
+                &["StopFailure"],
+                &[
+                    "PreToolUse",
+                    "PostToolUse",
+                    "PostToolUseFailure",
+                    "PermissionRequest",
+                ],
+            ),
+            "dsh" => (&[], &["PreToolUse", "PostToolUse"]),
+            _ => (&[], &[]),
+        };
+        if !turns.is_empty() || !calls.is_empty() {
+            let short = Json::object([
+                ("type", Json::text("command")),
+                ("command", Json::text(ctx.hook_command(self.source))),
+                ("timeout", number(3)),
+            ]);
+            for event in turns.iter().chain(calls) {
+                add(event, group(short.clone()));
+            }
+        }
         // Cursor reports a finished call, an edit and the end of its session apart from the turn itself. Its
         // permission hooks are the ones that block on a malformed reply, so Tandem registers none of them.
         if style == Style::Cursor {
@@ -835,12 +944,22 @@ impl Tool {
             "codex" => "One step left: open Codex, run /hooks and approve the Tandem hooks. Codex skips new \
                         hooks until you do."
                 .into(),
+            "qoder" => "Restart Qoder so it picks up the hooks.".into(),
+            "devin" => "Restart Devin sessions so they pick up the hooks.".into(),
+            "grok" => "Grok runs your own hooks only in folders you trust. In a new folder, run /hooks-trust.".into(),
+            "fx" => "Restart fx sessions so they pick up the hooks.".into(),
+            "dsh" => format!(
+                "One step left: DeepSeek Harness runs hooks only through its bridge. Add this to {}:\n\
+                 - name: '@deepseek-ai/dsh-hooks-claude-code'\n  config:\n    configPath: {}",
+                ctx.short(&ctx.folder(Some("DSH_HOME"), ".dsh").join("cordis.patch.yml")),
+                path.display()
+            ),
             _ => String::new(),
         })
     }
 
     fn hermes_block(&self, ctx: &Context) -> String {
-        let command = command_line(&ctx.hook_argv(self.name)).replace('\'', "''");
+        let command = command_line(&ctx.hook_argv(self.source)).replace('\'', "''");
         let mut lines = vec![BEGIN.to_owned(), "hooks:".to_owned()];
         for event in ["pre_llm_call", "post_llm_call", "on_session_end"] {
             lines.push(format!("  {event}:"));
@@ -849,6 +968,87 @@ impl Tool {
         }
         lines.push(END.to_owned());
         lines.join("\n") + "\n"
+    }
+
+    /// Kimi Code reads hooks from TOML. Tables can be appended to any file, so setup adds its own marked block.
+    fn install_kimi(&self, ctx: &mut Context) -> Result<String> {
+        let path = self.files(ctx).remove(0);
+        let mut text = remove_blocks(&read(&path)?.unwrap_or_default());
+        // An inline `hooks = [...]` can't be extended by a table.
+        if text.lines().any(|l| {
+            l.strip_prefix("hooks")
+                .is_some_and(|r| r.trim_start().starts_with('='))
+        }) {
+            return manual(format!(
+                "{} already sets `hooks` on one line. Turn it into [[hooks]] tables, then run setup again",
+                ctx.short(&path)
+            ));
+        }
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        // A JSON string is also a TOML basic string.
+        let command = serde_json::to_string(&ctx.hook_command(self.source))?;
+        text.push_str(BEGIN);
+        text.push('\n');
+        for event in [
+            "UserPromptSubmit",
+            "Stop",
+            "StopFailure",
+            "Interrupt",
+            "SessionEnd",
+            "PreToolUse",
+            "PostToolUse",
+            "PostToolUseFailure",
+            "PermissionRequest",
+        ] {
+            text.push_str(&format!(
+                "[[hooks]]\nevent = \"{event}\"\ncommand = {command}\ntimeout = 3\n"
+            ));
+        }
+        text.push_str(END);
+        text.push('\n');
+        write(ctx, &path, &text)?;
+        Ok("Open Kimi Code sessions pick the hooks up by themselves, or after /reload.".into())
+    }
+
+    /// Antigravity keys each set of hooks by a name, so Tandem's is one entry of its own.
+    fn install_antigravity(&self, ctx: &mut Context) -> Result<String> {
+        let path = self.files(ctx).remove(0);
+        let (mut data, previous) = self.load(ctx, &path)?;
+        let before = data.clone();
+        let handler = Json::object([
+            ("type", Json::text("command")),
+            ("command", Json::text(ctx.hook_command(self.source))),
+            ("timeout", Json::Number(3.into())),
+        ]);
+        let plain = Json::Array(vec![handler.clone()]);
+        // No PreToolUse: its answer decides whether the call may run, which is not Tandem's to say.
+        let ours = Json::object([
+            ("PreInvocation", plain.clone()),
+            (
+                "PostToolUse",
+                Json::Array(vec![Json::object([
+                    ("matcher", Json::text("*")),
+                    ("hooks", plain.clone()),
+                ])]),
+            ),
+            ("Stop", plain),
+        ]);
+        let slot = data
+            .entry("tandem", Json::Null)
+            .context("hooks are an object")?;
+        if *slot != Json::Null && !slot.pretty("").contains(&marker(self.source)) {
+            return manual(format!(
+                "{} already has hooks named tandem that setup did not write",
+                ctx.short(&path)
+            ));
+        }
+        *slot = ours;
+        if data != before {
+            self.save(ctx, &path, &data, previous.as_deref())?;
+        }
+        Ok("Restart Antigravity, then /hooks should list tandem.".into())
     }
 
     /// Hermes reads hooks from YAML. Rather than rewrite YAML, setup appends its own marked block.
@@ -881,7 +1081,7 @@ impl Tool {
                 let (mut data, previous) = match self.load(ctx, &path) {
                     Ok(found) => found,
                     Err(error) => {
-                        let ours = read(&path)?.is_some_and(|t| t.contains(&marker(self.name)));
+                        let ours = read(&path)?.is_some_and(|t| t.contains(&marker(self.source)));
                         return if ours { Err(error) } else { Ok(false) };
                     }
                 };
@@ -907,7 +1107,21 @@ impl Tool {
                 }
                 Ok(removed)
             }
-            Kind::Hermes => {
+            Kind::Antigravity => {
+                let path = self.files(ctx).remove(0);
+                if !read(&path)?.is_some_and(|t| t.contains(&marker(self.source))) {
+                    return Ok(false);
+                }
+                let (mut data, previous) = self.load(ctx, &path)?;
+                data.remove("tandem");
+                if data == Json::Object(Vec::new()) {
+                    std::fs::remove_file(&path)?;
+                } else {
+                    self.save(ctx, &path, &data, previous.as_deref())?;
+                }
+                Ok(true)
+            }
+            Kind::Hermes | Kind::Kimi => {
                 let path = self.files(ctx).remove(0);
                 match read(&path)? {
                     Some(text) if text.contains(BEGIN) => {

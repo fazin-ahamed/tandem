@@ -141,8 +141,7 @@
       <span class="step-number" aria-hidden="true">2</span>
       <h2>Approve it in your browser</h2>
       <p>Setup opens this site in your browser. Check the name and choose <strong>Approve</strong>.</p>
-      <!-- The disk image wording follows RELEASE: a build after v3.0.0-beta.2 asks in a dialog first. -->
-      <p>It also connects the editors and coding agents it finds. {system === 'mac' ? 'Opened from the disk image, it does this without asking.' : 'It lists every change and asks first.'} Running <span class="code">tandem uninstall</span> removes them.</p>
+      <p>It also connects the editors and coding agents it finds. It lists every change and asks first{system === 'mac' ? ', in a dialog when opened from the disk image' : ''}. Running <span class="code">tandem uninstall</span> removes them.</p>
     </li>
     <li class="card panel">
       <span class="step-number" aria-hidden="true">3</span>

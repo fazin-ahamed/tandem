@@ -18,7 +18,7 @@
     <li class="project tone-{row.tone}">
       <span class="project-who">
         <span class="project-marker" aria-hidden="true">{row.name.slice(0, 1).toUpperCase()}</span>
-        <span class="project-name"><a href="/projects/{row.id}">{row.name}</a></span>
+        <span class="project-name"><a href="/projects/{row.id}" title={row.name}>{row.name}</a></span>
       </span>
       <span class="cells" aria-hidden="true">
         {#each row.counted as counted, i (i)}

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Counted time by one thing at a time: editor, language or system. -->
+     Counted time by one thing at a time: agent, editor, language or system. -->
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
@@ -19,7 +19,10 @@
       unwrap(api.GET('/api/v1/breakdown', { params: { query: { from: from.toISOString(), to: to.toISOString() } } })),
   }));
   const dimensions = $derived(breakdown.data?.counted ?? []);
-  const shown = $derived(dimensions.find((d) => d.name === by) ?? dimensions[0]);
+  // Until one is picked, the first that has something to show.
+  const shown = $derived(
+    dimensions.find((d) => d.name === by) ?? dimensions.find((d) => d.parts.some((p) => p.state === 'reported')) ?? dimensions[0],
+  );
 </script>
 
 <section class="card panel" aria-labelledby="counted-by">
@@ -36,7 +39,7 @@
   <Problem error={breakdown.error} retry={() => breakdown.refetch()} />
   {#if breakdown.data && shown && breakdown.data.total_seconds != null}
     <BarList
-      rows={shown.parts.map((part) => ({ id: part.state + (part.value ?? ''), label: partLabel(part), value: part.seconds }))}
+      rows={shown.parts.map((part) => ({ id: part.state + (part.value ?? ''), label: partLabel(part, shown.name), value: part.seconds }))}
       label={dimensionTitle(shown.name)}
       of={breakdown.data.total_seconds}
       format={duration}

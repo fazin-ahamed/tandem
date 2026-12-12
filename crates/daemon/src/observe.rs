@@ -56,8 +56,23 @@ const DECIDED_BY_YOU: [&str; 2] = ["default", "acceptEdits"];
 const CHECK_OUTPUT_BYTES: usize = 1 << 20;
 
 /// Harnesses that report through hooks, with their own names for "your prompt" and "the agent finished".
-const HOOKED: [&str; 8] = [
-    "claude", "codex", "copilot", "droid", "qwen", "cursor", "gemini", "hermes",
+const HOOKED: [&str; 16] = [
+    "claude",
+    "codex",
+    "copilot",
+    "droid",
+    "qwen",
+    "cursor",
+    "gemini",
+    "hermes",
+    "qoder",
+    "kimi",
+    "grok",
+    "devin",
+    "antigravity",
+    "fx",
+    "dsh",
+    "vscode-copilot",
 ];
 /// These report through a small Tandem plugin, which sends the moments separately.
 const PLUGINS: [&str; 5] = ["pi", "omp", "opencode", "kilo", "amp"];
@@ -83,16 +98,34 @@ enum Phase {
 
 fn phase(source: &str, name: &str) -> Option<Phase> {
     use Phase::*;
+    // Harnesses that use Claude Code's event names, or are turned into them by `harness.rs`.
+    let claude_shaped = matches!(
+        source,
+        "claude"
+            | "codex"
+            | "copilot"
+            | "vscode-copilot"
+            | "droid"
+            | "qwen"
+            | "qoder"
+            | "kimi"
+            | "grok"
+            | "devin"
+            | "antigravity"
+            | "fx"
+            | "dsh"
+    );
+    // These also report every tool call. The others were only ever asked about turns.
+    let tools = claude_shaped && !matches!(source, "copilot" | "vscode-copilot" | "droid" | "qwen");
     Some(match (source, name) {
-        ("claude" | "copilot" | "droid" | "qwen" | "codex", "UserPromptSubmit") => Prompt,
-        ("claude" | "copilot" | "droid" | "qwen" | "codex", "Stop" | "SessionEnd") => Stop,
-        ("codex", "Interrupt") => Interrupted,
-        ("claude", "StopFailure") => Failed,
-        // Claude Code and Codex report every tool call before and after it runs.
-        ("claude" | "codex", "PreToolUse") => ToolStart,
-        ("claude" | "codex", "PostToolUse") => ToolOk,
-        ("claude", "PostToolUseFailure") => ToolFailed,
-        ("claude" | "codex", "PermissionRequest") => Waiting,
+        (_, "UserPromptSubmit") if claude_shaped => Prompt,
+        (_, "Stop" | "SessionEnd") if claude_shaped => Stop,
+        ("codex" | "kimi" | "antigravity", "Interrupt") => Interrupted,
+        ("claude" | "kimi" | "grok" | "fx" | "antigravity", "StopFailure") => Failed,
+        (_, "PreToolUse") if tools => ToolStart,
+        (_, "PostToolUse") if tools => ToolOk,
+        (_, "PostToolUseFailure") if tools && source != "codex" => ToolFailed,
+        (_, "PermissionRequest") if tools => Waiting,
         ("cursor", "beforeSubmitPrompt") => Prompt,
         // Cursor reports a call once, when it has ended, and edits as their own event.
         ("cursor", "postToolUse") => ToolOk,
@@ -136,6 +169,9 @@ fn harness(source: &str) -> &str {
     match source {
         "claude" => "claude-code",
         "copilot" => "copilot-cli",
+        "kimi" => "kimi-code",
+        "grok" => "grok-build",
+        "dsh" => "deepseek-harness",
         "gemini" => "gemini-cli",
         other => other,
     }
@@ -148,6 +184,12 @@ struct Run {
     seen: i64,
     /// The permission prompt the run is waiting on, if a person decides it: when it appeared, and which tool call.
     asked: Option<(i64, String)>,
+}
+
+/// Whether this session has a run that reported recently enough to still be going.
+pub fn running(store: &Store, source: &str, session: &str) -> rusqlite::Result<bool> {
+    let task = format!("t-{}", store.hash("task", &format!("{source}:{session}")));
+    Ok(open_run(store, &task)?.is_some_and(|run| crate::now_ms() - run.seen <= SILENT_RUN_MS))
 }
 
 fn open_run(store: &Store, task: &str) -> rusqlite::Result<Option<Run>> {
@@ -271,12 +313,20 @@ fn from_subagent(payload: &Value) -> bool {
 /// tool or a function tool of their own, is "other".
 fn tool_category(name: &str) -> &'static str {
     match name {
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Delete" | "apply_patch" => "edit",
-        "Read" | "NotebookRead" => "read",
-        "Grep" | "Glob" | "LS" => "search",
-        "Bash" | "Shell" => "shell",
-        "WebFetch" | "WebSearch" => "web",
-        "Task" | "Agent" | "spawn_agent" => "subagent",
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Delete" | "apply_patch" | "edit"
+        | "write" | "edit_file" | "write_file" | "create_file" | "search_replace" => "edit",
+        "Read" | "NotebookRead" | "read" | "read_file" => "read",
+        "Grep" | "Glob" | "LS" | "grep" | "glob" | "list_dir" => "search",
+        "Bash"
+        | "Shell"
+        | "bash"
+        | "shell"
+        | "exec"
+        | "run_command"
+        | "run_terminal_command"
+        | "run_in_terminal" => "shell",
+        "WebFetch" | "WebSearch" | "web_fetch" | "web_search" => "web",
+        "Task" | "Agent" | "spawn_agent" | "spawn_subagent" | "run_subagent" => "subagent",
         _ => "other",
     }
 }

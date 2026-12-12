@@ -758,3 +758,140 @@ fn running_with_no_arguments_reports_how_this_computer_is_doing() {
     assert!(text.contains("not paired"), "{text}");
     assert!(text.contains("tandem login"), "{text}");
 }
+
+/// The harness each run was started under, in order.
+fn harnesses(machine: &Machine) -> Vec<String> {
+    machine
+        .events()
+        .iter()
+        .filter(|e| e["event_type"] == "agent.run.start")
+        .map(|e| e["payload"]["harness"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn each_harness_is_counted_under_its_own_name() {
+    let machine = Machine::new("harnesses");
+    let cwd = json!(machine.project);
+    let claude_shaped =
+        |event: &str| json!({"hook_event_name": event, "session_id": "s", "cwd": cwd});
+    for source in ["qoder", "kimi", "devin", "fx", "dsh", "copilot"] {
+        for event in ["UserPromptSubmit", "Stop"] {
+            assert!(machine.hook(source, claude_shaped(event)).status.success());
+        }
+    }
+    // Grok names the fields its own way.
+    for event in ["UserPromptSubmit", "Stop"] {
+        let payload = json!({"hook_event_name": event, "sessionId": "s", "cwd": cwd});
+        assert!(machine.hook("grok", payload).status.success());
+    }
+    // VS Code's agent runs the same hook file as Copilot CLI; its transcript lives in VS Code's storage.
+    for event in ["UserPromptSubmit", "Stop"] {
+        let mut payload = claude_shaped(event);
+        payload["session_id"] = json!("v");
+        payload["transcript_path"] = json!("/x/workspaceStorage/1/chat.json");
+        machine.hook("copilot", payload);
+    }
+    // Antigravity reports model calls. Only the first one of a run follows your prompt.
+    let antigravity = |event: &str| {
+        json!({"hookEventName": event, "conversationId": "a", "workspacePaths": [cwd],
+               "terminationReason": "NO_TOOL_CALL", "fullyIdle": true,
+               "toolCall": {"name": "run_command", "args": {"CommandLine": "cargo test"}}})
+    };
+    for event in ["PreInvocation", "PreInvocation", "PostToolUse", "Stop"] {
+        let done = machine.hook("antigravity", antigravity(event));
+        let answer: Value = serde_json::from_slice(&done.stdout).unwrap();
+        assert_eq!(
+            answer.get("decision").is_some(),
+            event == "Stop",
+            "{answer}"
+        );
+    }
+    assert_eq!(
+        harnesses(&machine),
+        [
+            "qoder",
+            "kimi-code",
+            "devin",
+            "fx",
+            "deepseek-harness",
+            "copilot-cli",
+            "grok-build",
+            "vscode-copilot",
+            "antigravity",
+        ]
+    );
+    let prompts = machine
+        .types()
+        .iter()
+        .filter(|t| *t == "human.prompt.submit")
+        .count();
+    assert_eq!(prompts, 9, "one prompt for each run");
+    assert!(machine.types().contains(&"agent.tool.end".to_owned()));
+}
+
+/// Grok, Devin and fx run Claude Code's hooks as well as their own.
+#[test]
+fn another_harness_running_claude_hooks_is_not_counted_as_claude_code() {
+    let machine = Machine::new("compat");
+    let payload = |event: &str| json!({"hook_event_name": event, "session_id": "s", "cwd": machine.project, "fx_surface": "interactive"});
+    // Without fx's own hooks, the report is kept and counted as fx.
+    machine.hook("claude", payload("UserPromptSubmit"));
+    assert_eq!(harnesses(&machine), ["fx"]);
+    // With them, the copy from Claude Code's settings is a second report and is dropped.
+    std::fs::create_dir_all(machine.home.join(".fx")).unwrap();
+    std::fs::write(machine.home.join(".fx/hooks.json"), "hook fx --managed").unwrap();
+    let before = machine.events().len();
+    machine.hook("claude", payload("Stop"));
+    assert_eq!(machine.events().len(), before);
+}
+
+#[test]
+fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
+    let _alone = setup_runs_alone();
+    let machine = Machine::new("new-tools");
+    let kimi = "model = \"k2\"\n\n[providers.a]\nurl = \"x\"\n";
+    for folder in [
+        ".qoder",
+        ".kimi-code",
+        ".gemini/antigravity",
+        ".config/devin",
+        ".grok",
+        ".fx",
+        ".dsh",
+    ] {
+        std::fs::create_dir_all(machine.home.join(folder)).unwrap();
+    }
+    std::fs::write(machine.home.join(".kimi-code/config.toml"), kimi).unwrap();
+    let qoder = "{\n  \"model\": \"x\"\n}\n";
+    std::fs::write(machine.home.join(".qoder/settings.json"), qoder).unwrap();
+    let only = "qoder,kimi,antigravity-agent,devin,grok,fx,dsh";
+    let report = machine.ok(&["setup", "--yes", "--offline", "--only", only]);
+    assert!(report.contains("dsh-hooks-claude-code"), "{report}");
+    for (file, needle) in [
+        (".qoder/settings.json", "hook qoder --managed"),
+        (".kimi-code/config.toml", "hook kimi --managed"),
+        (".gemini/config/hooks.json", "hook antigravity --managed"),
+        (".config/devin/config.json", "hook devin --managed"),
+        (".grok/hooks/tandem.json", "hook grok --managed"),
+        (".fx/hooks.json", "hook fx --managed"),
+        (".dsh/tandem-hooks.json", "hook dsh --managed"),
+    ] {
+        let text = std::fs::read_to_string(machine.home.join(file)).unwrap();
+        assert!(text.contains(needle), "{file}: {text}");
+    }
+    let config = std::fs::read_to_string(machine.home.join(".kimi-code/config.toml")).unwrap();
+    assert!(config.starts_with(kimi), "{config}");
+    machine.ok(&["uninstall", "--yes"]);
+    let config = std::fs::read_to_string(machine.home.join(".kimi-code/config.toml")).unwrap();
+    assert_eq!(config, kimi);
+    let settings = std::fs::read_to_string(machine.home.join(".qoder/settings.json")).unwrap();
+    assert!(!settings.contains("tandem"), "{settings}");
+    for gone in [
+        ".gemini/config/hooks.json",
+        ".grok/hooks/tandem.json",
+        ".fx/hooks.json",
+    ] {
+        assert!(!machine.home.join(gone).exists(), "{gone}");
+    }
+}
