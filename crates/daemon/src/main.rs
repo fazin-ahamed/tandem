@@ -96,7 +96,7 @@ enum Do {
         /// Set up without pairing, so nothing leaves this computer. Pair later with `tandem login`.
         #[arg(long, conflicts_with = "server")]
         offline: bool,
-        /// Connect tools installed later by themselves, about once an hour.
+        /// Connect tools installed later by themselves, within minutes. This is the default.
         #[arg(long, conflicts_with = "no_auto_connect")]
         auto_connect: bool,
         /// Don't connect tools installed later by themselves.
@@ -142,7 +142,7 @@ enum Do {
         #[arg(value_enum)]
         setting: Switch,
     },
-    /// Whether tools installed later are connected by themselves, about once an hour.
+    /// Whether tools installed later are connected by themselves, checked every few minutes.
     AutoConnect {
         #[arg(value_enum)]
         setting: Switch,
@@ -428,13 +428,14 @@ fn from_double_click() -> Result<bool> {
     if !set_up(&context) {
         // There may be no terminal to read an answer from, so the questions setup would print aren't asked.
         // Changing other programs' settings still needs a yes, so that one is asked in a window, and without
-        // an answer no tool is touched. `yes` never turns auto-connect on: it keeps an earlier answer.
+        // an answer no tool is touched, then or later.
         let asked = std::io::stdin().is_terminal();
         let skip = if asked || allowed_in_a_window() {
             Vec::new()
         } else {
             setup::tool_names()
         };
+        let declined = !skip.is_empty();
         return runtime()?.block_on(setup::setup(
             &mut context,
             setup::Options {
@@ -447,7 +448,7 @@ fn from_double_click() -> Result<bool> {
                 idle_check: true,
                 server: None,
                 offline: false,
-                auto_connect: None,
+                auto_connect: declined.then_some(false),
             },
         ));
     }

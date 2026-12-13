@@ -133,8 +133,11 @@ fn let_the_recorder_check() {
 #[test]
 fn with_consent_off_a_tool_that_appears_later_is_left_alone() {
     let machine = Machine::new("auto-off");
-    let setup = machine.ok(&["setup", "--yes", "--offline"]);
+    let setup = machine.ok(&["setup", "--yes", "--offline", "--no-auto-connect"]);
     assert!(setup.contains("auto-connect"), "{setup}");
+    assert!(machine.ok(&["status"]).contains("auto       off"));
+    // A later setup keeps that no.
+    machine.ok(&["setup", "--yes", "--offline"]);
     assert!(machine.ok(&["status"]).contains("auto       off"));
     machine.stop_recorders();
     std::fs::create_dir_all(machine.home.join(".codex")).unwrap();
@@ -143,6 +146,20 @@ fn with_consent_off_a_tool_that_appears_later_is_left_alone() {
     let _ = daemon.kill();
     let _ = daemon.wait();
     assert!(!machine.codex_hooks().exists(), "nothing was connected");
+}
+
+#[test]
+fn a_setup_that_was_not_told_otherwise_connects_tools_installed_later() {
+    let machine = Machine::new("auto-default");
+    machine.ok(&["setup", "--yes", "--offline"]);
+    assert!(machine.ok(&["status"]).contains("auto       on"));
+    machine.stop_recorders();
+    std::fs::create_dir_all(machine.home.join(".codex")).unwrap();
+    let mut daemon = machine.daemon();
+    let connected = appears(&machine.codex_hooks(), Duration::from_secs(20));
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    assert!(connected, "{}", machine.log());
 }
 
 #[test]

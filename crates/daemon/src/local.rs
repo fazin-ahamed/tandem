@@ -32,7 +32,7 @@ const LONGEST_BACKOFF: Duration = Duration::from_secs(300);
 /// The wall clock running this far ahead of the awake clock means the computer slept.
 const SLEPT: Duration = Duration::from_secs(30);
 /// How often tools that appeared since setup are looked for, when the person agreed to that.
-const AUTO_CONNECT_EVERY: Duration = Duration::from_secs(3600);
+const AUTO_CONNECT_EVERY: Duration = Duration::from_secs(300);
 /// How often the desktop is asked whether the screen is locked.
 const LOCK_EVERY: Duration = Duration::from_secs(2);
 

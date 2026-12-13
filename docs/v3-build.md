@@ -152,7 +152,7 @@ Added in December 2026: charts ported from the team's `@fsquare/ui` library to S
 | Upload | Pairing through the browser or a typed code (https only, except this computer), batches of 200, retry with backoff and `Retry-After`; a repeated batch adds nothing |
 | Browser pairing | `tandem login`: a loopback callback with PKCE, one callback carrying its own state, 10 minutes to answer, and a code that only the matching verifier can exchange. See [below](#browser-pairing-and-tools-that-connect-themselves) |
 | Browser host, approvals and screen lock | A native messaging host for previews and documentation, per-browser manifests, approvals and interruptions from Claude Code, and the Linux screen lock. See [below](#browser-activity-approvals-and-the-screen-lock). Not run in a real browser; macOS and Windows lock and Windows browser hosts not built |
-| Tools installed later | Asked once at setup, and off with `--yes`. When on, checked at start and about hourly. A tool skipped, left out, disconnected or left alone is never connected by itself. `status` and `doctor` say what was connected, with `disconnect` and `auto-connect` to undo |
+| Tools installed later | On unless the person says no: asked once at setup, on with `--yes`, off with `--no-auto-connect`. Checked at start and every five minutes. A tool skipped, left out, disconnected or left alone is never connected by itself. `status` and `doctor` say what was connected, with `disconnect` and `auto-connect` to undo |
 | Other | Pause, ignore, sleep detection, 30-day and 200,000-event limits, local totals from the same engine as the server |
 
 Checks:

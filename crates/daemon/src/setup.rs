@@ -368,7 +368,12 @@ fn on_path(command: &str) -> Option<PathBuf> {
     } else {
         &[""]
     };
-    std::env::split_paths(&paths).find_map(|folder| {
+    // The recorder started at sign-in gets the system's PATH, not the shell's, so the usual places a person's own
+    // tools land are looked in too.
+    let own = variable("HOME").into_iter().flat_map(|home| {
+        [".local/bin", ".bun/bin", ".cargo/bin", ".npm-global/bin"].map(|f| home.join(f))
+    });
+    std::env::split_paths(&paths).chain(own).find_map(|folder| {
         extensions
             .iter()
             .map(|e| folder.join(format!("{command}{e}")))
@@ -1493,9 +1498,10 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     println!(
         "  auto-connect {}",
         match options.auto_connect {
-            Some(true) => "on: tools installed later are connected within an hour",
+            Some(true) => "on: tools installed later are connected within minutes",
             Some(false) => "off: tools installed later are left alone",
-            None => "asked once, after you confirm. With --yes it stays off",
+            None =>
+                "on unless you say no: asked after you confirm, and on with --yes. --no-auto-connect stops it",
         }
     );
     if let Some(server) = &server {
@@ -1675,8 +1681,8 @@ fn may_connect_by_itself(decision: Option<&str>) -> bool {
     matches!(decision, None | Some("absent"))
 }
 
-/// Whether tools installed later are connected by themselves. Asked once, unless `--auto-connect` or
-/// `--no-auto-connect` answers it, or an earlier setup did. With `--yes` it's off.
+/// Whether tools installed later are connected by themselves. On unless the person says no: asked once, unless
+/// `--auto-connect` or `--no-auto-connect` answers it, or an earlier setup did.
 fn auto_connect_choice(ctx: &Context, options: &Options) -> Result<bool> {
     if let Some(answer) = options.auto_connect {
         return Ok(answer);
@@ -1685,18 +1691,19 @@ fn auto_connect_choice(ctx: &Context, options: &Options) -> Result<bool> {
     if let Some(earlier) = store.meta("auto_connect")? {
         return Ok(earlier == "on");
     }
-    if options.yes || !std::io::stdin().is_terminal() {
-        return Ok(false);
-    }
-    print!("\nConnect tools you install later by yourself, within an hour? [y/N] ");
-    std::io::stdout().flush()?;
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+    confirmed_or_default(options.yes, "Connect tools you install later by yourself?")
 }
 
-/// The tools the daemon may connect now: the person agreed, the recorder isn't paused, and the tool turned up since
-/// setup. Cheap enough to ask about once an hour.
+/// A yes-or-no question whose answer is yes unless the person says otherwise, or nobody can be asked.
+fn confirmed_or_default(yes: bool, question: &str) -> Result<bool> {
+    if yes || !std::io::stdin().is_terminal() {
+        return Ok(true);
+    }
+    confirmed(false, question)
+}
+
+/// The tools the daemon may connect now: auto-connect is on, the recorder isn't paused, and the tool turned up since
+/// setup. A look at PATH and a few folders, so it is cheap to ask every few minutes.
 pub fn due(store: &Store, ctx: &Context) -> Result<Vec<&'static Tool>> {
     if store.meta("auto_connect")?.as_deref() != Some("on") || store.paused()? {
         return Ok(Vec::new());
@@ -1758,7 +1765,7 @@ pub fn describe_automatic(store: &Store, now: i64) -> Result<Vec<String>> {
     let mut lines = Vec::new();
     lines.push(
         if store.meta("auto_connect")?.as_deref() == Some("on") {
-            "  auto       on: tools installed later are connected within an hour. `tandem auto-connect off` stops it"
+            "  auto       on: tools installed later are connected within minutes. `tandem auto-connect off` stops it"
         } else {
             "  auto       off: tools installed later are left alone. `tandem auto-connect on` turns it on"
         }
