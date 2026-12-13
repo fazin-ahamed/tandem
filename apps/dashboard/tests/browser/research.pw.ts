@@ -77,3 +77,15 @@ test('saying no sends only the refusal', async ({ page }) => {
   await expect(page.getByRole('dialog')).toBeHidden();
   expect(writes).toEqual([{ path: '/api/v1/me/research-preferences', body: { dismissed: true } }]);
 });
+
+test('the examples open whichever of their two files arrives first', async ({ page }) => {
+  await serve(page);
+  // The order that left the dialog blank for good: the schema lands while the examples are still on their way.
+  await page.route('**/api/v1/research/scenarios', async (route) => {
+    await new Promise((done) => setTimeout(done, 500));
+    await route.fulfill({ json: SCENARIOS });
+  });
+  await page.goto('/settings?section=privacy');
+  await page.getByRole('button', { name: 'See how I can help' }).click();
+  await expect(page.getByRole('button', { name: 'I agree, show an example' })).toBeVisible();
+});

@@ -32,6 +32,9 @@
     defaultOptions: {
       queries: {
         staleTime: 15_000,
+        // Otherwise only the fields already read are watched. A condition such as `!a.data || !b.data` never reads
+        // `b.data` while `a` is loading, so `b` arriving first went unseen and its page loaded forever.
+        notifyOnChangeProps: 'all',
         retry: (count, error) => !(error instanceof ApiError && error.status > 0 && error.status < 500) && count < 2,
       },
     },
