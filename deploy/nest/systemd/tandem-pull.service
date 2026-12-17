@@ -1,0 +1,11 @@
+[Unit]
+Description=Install the newest approved Tandem server release from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/tandem/tandem.env
+ExecStart=/opt/tandem/bin/tandem-pull
+Nice=10
+TimeoutStartSec=20min

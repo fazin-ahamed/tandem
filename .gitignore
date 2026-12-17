@@ -22,3 +22,4 @@
 
 # Local-only hosting notes
 /deploy/cloudrun-v3/
+/deploy/nest/.deploy.env

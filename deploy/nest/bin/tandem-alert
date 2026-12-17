@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# tandem-alert MESSAGE : log it, and post it to TANDEM_ALERT_URL when one is set. Sends nothing but the message.
+msg="tandem on $(hostname): $*"
+logger -t tandem-alert -p user.err -- "$msg"
+[ -r /etc/tandem/tandem.env ] && . /etc/tandem/tandem.env 2>/dev/null
+[ -n "${TANDEM_ALERT_URL:-}" ] || exit 0
+curl -fsS -m 10 -H 'Content-Type: application/json' --data "$(printf '{"text":"%s"}' "$(printf '%s' "$msg" | tr -d '"\\')")" "$TANDEM_ALERT_URL" >/dev/null 2>&1 || true

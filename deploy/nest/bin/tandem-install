@@ -1,0 +1,99 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Installs one release bundle: verify, unpack beside the others, back up the database, switch, check health, and switch
+# back by itself if the new release does not come up. Run as root (tandem-gate does, through sudo).
+#   tandem-install BUNDLE.tar.gz EXPECTED_SHA256
+#   tandem-install --rollback
+set -euo pipefail
+umask 022
+root=/opt/tandem
+exec 9>/run/tandem-install.lock
+flock -n 9 || { echo "another install is running" >&2; exit 75; }
+
+alert() { "$root/bin/tandem-alert" "$*" || true; }
+healthy() { # wait up to $1 seconds for the API to answer through the same path the proxy uses
+  local i
+  for i in $(seq 1 "$1"); do
+    systemctl is-active --quiet tandem-server &&
+      curl -fsS -m 3 http://127.0.0.1:8080/health >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  return 1
+}
+switch_to() { # release directory
+  ln -sfn "$1" "$root/current.new" && mv -Tf "$root/current.new" "$root/current"
+  systemctl reset-failed tandem-server 2>/dev/null || true
+  systemctl restart tandem-server
+  systemctl is-active --quiet tandem-site || systemctl restart tandem-site || true
+}
+
+if [ "${1:-}" = "--rollback" ]; then
+  [ -L "$root/previous" ] || { echo "no previous release" >&2; exit 1; }
+  target=$(readlink -f "$root/previous")
+  current=$(readlink -f "$root/current")
+  echo "rolling back $(basename "$current") -> $(basename "$target")"
+  ln -sfn "$current" "$root/previous.new" && mv -Tf "$root/previous.new" "$root/previous"
+  switch_to "$target"
+  healthy 60 || { alert "rollback to $(basename "$target") did not come up"; exit 1; }
+  echo "rolled back, healthy"
+  exit 0
+fi
+
+bundle=${1:?usage: tandem-install BUNDLE.tar.gz SHA256}
+want=${2:?usage: tandem-install BUNDLE.tar.gz SHA256}
+[[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "bad checksum" >&2; exit 2; }
+got=$(sha256sum "$bundle" | cut -d' ' -f1)
+[ "$got" = "$want" ] || { echo "checksum mismatch: the bundle is not what was built" >&2; exit 3; }
+
+work=$(mktemp -d "$root/.unpack.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+tar -xzf "$bundle" -C "$work" --no-same-owner
+dir=$(find "$work" -mindepth 1 -maxdepth 1 -type d | head -1)
+[ -n "$dir" ] && [ -f "$dir/MANIFEST" ] || { echo "not a Tandem bundle" >&2; exit 4; }
+# Every file in the bundle must match the list the build wrote, and nothing may be missing.
+(cd "$dir" && sha256sum --check --quiet SHA256SUMS) || { echo "a file in the bundle does not match its checksum" >&2; exit 5; }
+[ -x "$dir/bin/tandem-server" ] && "$dir/bin/tandem-server" --version >/dev/null || { echo "the server binary does not run here" >&2; exit 6; }
+
+name=$(sed -n 's/^release=//p' "$dir/MANIFEST" | tr -cd 'A-Za-z0-9._-')
+[ -n "$name" ] || { echo "no release name" >&2; exit 4; }
+dest="$root/releases/$name-${want:0:8}"
+mkdir -p "$root/releases"
+if [ -d "$dest" ]; then echo "release $name already unpacked"; else mv "$dir" "$dest"; fi
+chown -R root:root "$dest"
+chmod -R go-w "$dest"
+
+current=$(readlink -f "$root/current" 2>/dev/null || true)
+if [ "$current" = "$(readlink -f "$dest")" ] && healthy 5; then
+  echo "already running $name"
+  exit 0
+fi
+
+# A restore point before the new release can migrate the database. The migrations only add; this is for the day one
+# does not. A failure to take it stops the deploy, because going on without it removes the way back.
+if [ "${TANDEM_SKIP_PREDEPLOY_BACKUP:-0}" != 1 ] && pg_isready -q -h /var/run/postgresql; then
+  "$root/bin/tandem-backup" pre-deploy || { alert "deploy of $name stopped: the pre-deploy backup failed"; exit 7; }
+fi
+
+echo "switching to $name"
+switch_to "$dest"
+if ! healthy 90; then
+  journalctl -u tandem-server -n 30 --no-pager | sed 's/^/  /' >&2 || true
+  alert "release $name did not become healthy; going back to $(basename "${current:-none}")"
+  if [ -n "$current" ]; then
+    switch_to "$current"
+    healthy 60 || alert "the previous release did not come up either: $(basename "$current")"
+  fi
+  exit 8
+fi
+echo "release $name is healthy"
+# Only a release that came up becomes the one to go back to.
+if [ -n "$current" ] && [ "$current" != "$(readlink -f "$dest")" ]; then
+  ln -sfn "$current" "$root/previous.new" && mv -Tf "$root/previous.new" "$root/previous"
+fi
+# Keep the five newest releases and whatever current and previous point at.
+keep=$(readlink -f "$root/current"; readlink -f "$root/previous" 2>/dev/null || true)
+{ ls -1dt "$root"/releases/*/ 2>/dev/null || true; } | tail -n +6 | while read -r old; do
+  old=${old%/}
+  printf '%s\n' "$keep" | grep -qx "$old" || rm -rf "$old"
+done

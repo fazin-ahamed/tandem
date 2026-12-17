@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Restores an encrypted backup (tandem-backup) or a dump streamed from elsewhere, and prints the fingerprint to compare.
+#   tandem-restore trial   --identity KEY FILE.dump.age     into a scratch database "tandem_trial"; production untouched
+#   tandem-restore live    --identity KEY FILE.dump.age     over "tandem": stops the service, keeps the old database as
+#                                                            tandem_before_restore, then starts the service again
+# KEY is the age private key, which you copy here for the length of the restore and delete after.
+set -euo pipefail
+umask 077
+mode=${1:?trial or live}; shift
+[ "${1:-}" = --identity ] || { echo "need --identity KEY" >&2; exit 2; }
+key=${2:?}; file=${3:?}
+pg=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)
+as() { runuser -u tandem -- "$@"; }
+admin() { runuser -u postgres -- "$@"; }
+verify="/opt/tandem/current/deploy/verify.sql"
+restore() { # database
+  admin "$pg/createdb" --owner=tandem "$1"
+  age --decrypt --identity "$key" "$file" | as "$pg/pg_restore" --dbname="$1" --no-owner --exit-on-error --single-transaction
+  PGOPTIONS='-c client_min_messages=error' as "$pg/psql" -X -q -d "$1" -c 'ANALYZE'
+  as "$pg/psql" -X -At -d "$1" -f "$verify" >"/var/lib/tandem/fingerprint-$1.txt"
+  echo "fingerprint written to /var/lib/tandem/fingerprint-$1.txt"
+}
+case "$mode" in
+  trial)
+    admin "$pg/dropdb" --if-exists tandem_trial
+    restore tandem_trial
+    echo "restored into tandem_trial. Drop it with: runuser -u postgres -- dropdb tandem_trial"
+    ;;
+  live)
+    echo "This replaces the live database. The old one is kept as tandem_before_restore. Type RESTORE: " >&2
+    read -r a; [ "$a" = RESTORE ] || exit 1
+    systemctl stop tandem-server
+    admin "$pg/dropdb" --if-exists tandem_before_restore
+    admin "$pg/psql" -X -q -c "ALTER DATABASE tandem RENAME TO tandem_before_restore" -c "ALTER DATABASE tandem_before_restore ALLOW_CONNECTIONS false"
+    restore tandem
+    systemctl start tandem-server
+    ;;
+  *) exit 2 ;;
+esac

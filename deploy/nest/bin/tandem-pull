@@ -1,0 +1,47 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Looks for a newer server release on GitHub and installs it. Nest only reaches OUT: nothing can log in to deploy, and no
+# credential for this machine exists in GitHub. CI builds the bundle and, after a person approves the `nest-production`
+# environment, publishes it as a GitHub release named nest-NAME. This script, started every few minutes by
+# tandem-pull.timer, installs the newest one it has not installed or refused before (tandem-install verifies the checksum,
+# every file, takes a backup, switches, checks health and goes back on failure).
+#   touch /etc/tandem/deploy-paused     stops it (use it during the cutover); rm the file to resume
+#   tandem-pull --check                 say what it would do, change nothing
+set -euo pipefail
+root=/opt/tandem
+repo=${TANDEM_REPO:-fazin-ahamed/tandem}
+state=/var/lib/tandem/pull
+mkdir -p "$state"
+[ -e /etc/tandem/deploy-paused ] && { echo "paused (/etc/tandem/deploy-paused)"; exit 0; }
+
+list=$(curl -fsS -m 30 -H 'Accept: application/vnd.github+json' -H 'User-Agent: tandem-nest-pull' \
+  "https://api.github.com/repos/$repo/releases?per_page=10")
+# The newest published release whose tag starts with nest- and that carries a bundle and its checksum.
+pick=$(printf '%s' "$list" | jq -r '[.[] | select(.draft == false and (.tag_name | startswith("nest-")))][0] // empty |
+  [.tag_name, ((.assets[] | select(.name | test("^tandem-nest-[A-Za-z0-9._-]+\\.tar\\.gz$")) | .browser_download_url) // ""),
+   ((.assets[] | select(.name | test("\\.tar\\.gz\\.sha256$")) | .browser_download_url) // "")] | @tsv')
+[ -n "$pick" ] || { echo "no nest-* release published"; exit 0; }
+IFS=$'\t' read -r tag bundle_url sum_url <<<"$pick"
+name=${tag#nest-}
+[[ $name =~ ^[A-Za-z0-9._-]+$ ]] || { echo "odd release name"; exit 1; }
+[ -n "$bundle_url" ] && [ -n "$sum_url" ] || { echo "$tag has no bundle or checksum yet"; exit 0; }
+
+if grep -qx "$name" "$state/refused" 2>/dev/null; then echo "$name was refused before; not trying again"; exit 0; fi
+current=$(sed -n 's/^release=//p' "$root/current/MANIFEST" 2>/dev/null || true)
+if [ "$current" = "$name" ]; then echo "already on $name"; exit 0; fi
+if [ "${1:-}" = --check ]; then echo "would install $name (now: ${current:-none})"; exit 0; fi
+
+for u in "$bundle_url" "$sum_url"; do case $u in https://github.com/$repo/releases/download/*) ;; *) echo "unexpected download address"; exit 1 ;; esac; done
+tmp=$(mktemp -d /var/tmp/tandem-pull.XXXXXX); trap 'rm -rf "$tmp"' EXIT
+curl -fsSL -m 600 --proto '=https' -o "$tmp/bundle.tar.gz" "$bundle_url"
+sum=$(curl -fsSL -m 30 --proto '=https' "$sum_url" | tr -d ' \n')
+echo "installing $name (sha256 ${sum:0:12}...)"
+if "$root/bin/tandem-install" "$tmp/bundle.tar.gz" "$sum"; then
+  rm -f "$state/refused.tmp"
+else
+  code=$?
+  echo "$name" >>"$state/refused"
+  "$root/bin/tandem-alert" "release $name was not installed (exit $code); it will not be tried again, publish a new one"
+  exit "$code"
+fi

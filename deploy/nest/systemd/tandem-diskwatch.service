@@ -1,0 +1,7 @@
+[Unit]
+Description=Tandem disk and service check
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/tandem/tandem.env
+ExecStart=/opt/tandem/bin/tandem-diskwatch

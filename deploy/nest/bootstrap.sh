@@ -1,0 +1,74 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# One-time, and safe to run again: prepares a Nest container (Debian or Ubuntu, systemd, root inside) to run Tandem. It
+# installs PostgreSQL and the tools, creates the service users, the database and the units, and starts nothing that is
+# not ready. It never touches an existing database's data and never prints a secret.
+#   sudo PG_MAJOR=17 bash bootstrap.sh          (run from a checkout of this folder, or copy the folder over)
+# Set PG_MAJOR to the production PostgreSQL major version (inspect-source.sh prints it): a dump restores only into the
+# same or a newer major version, and pg_dump must be at least as new as the server it reads.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+here=$(cd "$(dirname "$0")" && pwd)
+PG_MAJOR=${PG_MAJOR:-17}
+export DEBIAN_FRONTEND=noninteractive
+say() { printf '== %s\n' "$*"; }
+
+say "packages"
+apt-get update -qq
+apt-get install -y -qq ca-certificates curl gnupg age caddy logrotate util-linux jq >/dev/null
+# The stock Caddy unit would claim port 80; ours runs its own copy of the config.
+systemctl disable --now caddy >/dev/null 2>&1 || true
+candidate=$(apt-cache policy "postgresql-$PG_MAJOR" 2>/dev/null | sed -n 's/^ *Candidate: *//p')
+if [ -z "$candidate" ] || [ "$candidate" = "(none)" ]; then
+  say "adding the PostgreSQL project's apt repository (postgresql-$PG_MAJOR is not in this distribution)"
+  install -d /usr/share/keyrings
+  curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor --yes -o /usr/share/keyrings/pgdg.gpg
+  . /etc/os-release
+  echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" >/etc/apt/sources.list.d/pgdg.list
+  apt-get update -qq
+fi
+apt-get install -y -qq "postgresql-$PG_MAJOR" >/dev/null
+
+say "users and folders"
+id tandem >/dev/null 2>&1 || useradd --system --home-dir /var/lib/tandem --create-home --shell /usr/sbin/nologin tandem
+install -d -o tandem -g tandem -m 750 /var/lib/tandem /var/lib/tandem/journal /var/lib/tandem/caddy
+install -d -m 700 /var/backups/tandem
+install -d -m 755 /opt/tandem /opt/tandem/bin /opt/tandem/releases
+install -d -o root -g tandem -m 750 /etc/tandem
+install -m 755 "$here"/bin/* /opt/tandem/bin/
+
+say "PostgreSQL $PG_MAJOR"
+conf=/etc/postgresql/$PG_MAJOR/main/conf.d
+install -d "$conf"
+install -m 644 "$here/postgresql-tandem.conf" "$conf/90-tandem.conf"
+# The umbrella unit is what tandem-server depends on; it brings up every cluster.
+systemctl enable postgresql >/dev/null 2>&1
+systemctl restart postgresql
+runuser -u postgres -- psql -X -At -c "select 1 from pg_roles where rolname='tandem'" | grep -q 1 ||
+  runuser -u postgres -- psql -X -q -c "create role tandem login"
+runuser -u postgres -- psql -X -At -c "select 1 from pg_database where datname='tandem'" | grep -q 1 ||
+  runuser -u postgres -- createdb --owner=tandem tandem
+runuser -u postgres -- psql -X -q -d tandem -c "create extension if not exists pg_stat_statements"
+# Peer authentication over the socket is the default for local connections; make sure nothing else is open.
+if grep -Eq '^\s*host\s' "/etc/postgresql/$PG_MAJOR/main/pg_hba.conf"; then
+  echo "note: pg_hba.conf has host (network) entries; listen_addresses is empty so they are unused" >&2
+fi
+
+say "configuration"
+[ -f /etc/tandem/tandem.env ] || { install -m 640 -o root -g tandem "$here/tandem.env.example" /etc/tandem/tandem.env; echo "wrote /etc/tandem/tandem.env: fill in the Hack Club values"; }
+install -d /etc/systemd/journald.conf.d
+install -m 644 "$here/journald-tandem.conf" /etc/systemd/journald.conf.d/90-tandem.conf
+systemctl restart systemd-journald || true
+install -m 644 "$here"/systemd/* /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable tandem-server.service tandem-site.service tandem-backup.timer tandem-diskwatch.timer tandem-pull.timer >/dev/null 2>&1
+systemctl start tandem-backup.timer tandem-diskwatch.timer
+
+say "what is left"
+[ -r /etc/tandem/backup.pub ] || echo "  - put your age PUBLIC key in /etc/tandem/backup.pub (age-keygen on your own computer; keep the private key off this machine)"
+[ -e /opt/tandem/current ] || echo "  - deploy a release: ./deploy/nest/deploy.sh (the services start when there is one)"
+grep -q '^TANDEM_HACKCLUB_CLIENT_ID=.' /etc/tandem/tandem.env || echo "  - fill in TANDEM_HACKCLUB_* in /etc/tandem/tandem.env"
+echo "  - the pull timer is enabled but paused until you remove /etc/tandem/deploy-paused (see README.md)"
+touch /etc/tandem/deploy-paused
+echo "done"

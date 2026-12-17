@@ -1,0 +1,30 @@
+[Unit]
+Description=Tandem API server, dashboard and accounting worker
+Documentation=https://github.com/fazin-ahamed/tandem/blob/main/deploy/nest/README.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=tandem
+Group=tandem
+EnvironmentFile=/etc/tandem/tandem.env
+# serve runs the migrations, then the API and the accounting worker in one process.
+ExecStart=/opt/tandem/current/bin/tandem-server serve
+Restart=always
+RestartSec=3
+# A hung process is the usual failure, so give it a moment to finish a request and then stop it.
+TimeoutStopSec=30
+# The API plus its worker should sit near 300 MB. The ceiling keeps a leak from taking PostgreSQL's memory with it.
+MemoryHigh=700M
+MemoryMax=900M
+TasksMax=512
+LimitNOFILE=8192
+NoNewPrivileges=yes
+# Add PrivateTmp=yes, ProtectSystem=full and ProtectHome=yes here if probe.sh says the container supports them.
+
+[Install]
+WantedBy=multi-user.target

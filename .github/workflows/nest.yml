@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Builds the Tandem server bundle in CI (nothing is compiled on Nest) and, when asked, publishes it for Nest to install.
+#
+# - Run it by hand: Actions, "Nest bundle", Run workflow. Leave "publish" off to build and test the bundle only.
+# - With "publish" on, the publish job waits for a person to approve it (the `nest-production` environment's required
+#   reviewer), then creates a GitHub pre-release `nest-NAME` holding the bundle and its checksum.
+# - Nest PULLS: tandem-pull.timer on the container looks for the newest nest-* release every five minutes, verifies and
+#   installs it, and rolls back by itself if it is not healthy. No credential for the container exists in GitHub, so a
+#   leaked token or a hostile workflow cannot log in to production. (Nest's SSH gateway gives every registered key root
+#   in the container and cannot restrict a key to one command, which is why there is no SSH deploy job.)
+# - The bundle is attested (build provenance) so it can be traced to this commit.
+
+name: Nest bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the bundle for Nest to install (needs approval)
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: nest-deploy
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    name: Build the bundle
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      name: ${{ steps.name.outputs.name }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      size: ${{ steps.pack.outputs.size }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - id: name
+        run: echo "name=$(date -u +%Y%m%d)-${GITHUB_SHA::8}" >>"$GITHUB_OUTPUT"
+      - run: rustup toolchain install stable --profile minimal
+      # glibc 2.35 (this image) runs on Debian 12 and Ubuntu 22.04 and newer.
+      - name: Build the server (locked)
+        run: cargo build --release --locked -p tandem-server
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - run: corepack enable
+      - name: Build the dashboard
+        run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: apps/dashboard
+      - name: The binary must not need a newer glibc than 2.35
+        run: |
+          max=$(objdump -T target/release/tandem-server | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "needs up to $max"
+          [ "$(printf '%s\nGLIBC_2.35\n' "$max" | sort -V | tail -1)" = GLIBC_2.35 ]
+      - id: pack
+        name: Pack and check the bundle
+        run: |
+          deploy/nest/build-bundle.sh "${{ steps.name.outputs.name }}" target/release/tandem-server apps/dashboard/build out
+          f=out/tandem-nest-${{ steps.name.outputs.name }}.tar.gz
+          echo "sha256=$(cat "$f.sha256")" >>"$GITHUB_OUTPUT"
+          echo "size=$(stat -c %s "$f")" >>"$GITHUB_OUTPUT"
+          # The bundle must unpack, list its own checksums correctly and run.
+          t=$(mktemp -d); tar -xzf "$f" -C "$t"
+          (cd "$t"/tandem-* && sha256sum --check --quiet SHA256SUMS && ./bin/tandem-server --version)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/tandem-nest-*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tandem-nest-bundle
+          path: out/
+          retention-days: 30
+          if-no-files-found: error
+
+  publish:
+    name: Publish for Nest
+    needs: bundle
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    environment: nest-production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: tandem-nest-bundle
+          path: out
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.bundle.outputs.name }}
+          SHA256: ${{ needs.bundle.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          f=out/tandem-nest-$NAME.tar.gz
+          [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$SHA256" ]
+          gh release create "nest-$NAME" "$f" "$f.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "Tandem server $NAME for Nest" \
+            --notes "Server bundle built from $GITHUB_SHA. Nest installs it by itself; see deploy/nest/README.md. sha256 $SHA256"

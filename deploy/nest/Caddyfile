@@ -1,0 +1,20 @@
+# The landing page, served from the release that is current. Only static files: the API and dashboard are served by
+# tandem-server itself. Caddy runs as a plain service on :8081 and Nest's proxy sends tandem.fazin.surf to it.
+{
+	admin off
+	auto_https off
+}
+
+:8081 {
+	root * /opt/tandem/current/site
+	encode zstd gzip
+	file_server
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	log {
+		output discard
+	}
+}

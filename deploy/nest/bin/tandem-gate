@@ -1,0 +1,33 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Installs a bundle sent on stdin, for deploy.sh. It reads the request from SSH_ORIGINAL_COMMAND and accepts exactly one of
+# (where sshd supports a forced command, `restrict,command="/opt/tandem/bin/tandem-gate"` makes it the only thing a key can
+# do; Nest's gateway does not, so there it only checks what it is asked):
+#   install SHA256 SIZE   the bundle follows on stdin (at most 400 MB, and exactly SIZE bytes)
+#   rollback
+#   status
+set -euo pipefail
+root=/opt/tandem
+sudo_=""; [ "$(id -u)" = 0 ] || sudo_="sudo -n"
+read -r verb sum size extra <<<"${SSH_ORIGINAL_COMMAND:-}"
+case "$verb" in
+  install)
+    [[ ${sum:-} =~ ^[0-9a-f]{64}$ ]] && [[ ${size:-} =~ ^[0-9]{1,9}$ ]] && [ -z "${extra:-}" ] || { echo "usage: install SHA256 SIZE" >&2; exit 2; }
+    [ "$size" -le 419430400 ] || { echo "bundle too large" >&2; exit 2; }
+    tmp=$(mktemp /var/tmp/tandem-bundle.XXXXXX)
+    trap 'rm -f "$tmp"' EXIT
+    head -c "$size" >"$tmp"
+    [ "$(stat -c %s "$tmp")" = "$size" ] || { echo "short upload" >&2; exit 2; }
+    chmod 644 "$tmp"
+    $sudo_ "$root/bin/tandem-install" "$tmp" "$sum"
+    ;;
+  rollback) $sudo_ "$root/bin/tandem-install" --rollback ;;
+  status)
+    echo "current:  $(readlink -f "$root/current" 2>/dev/null || echo none)"
+    echo "previous: $(readlink -f "$root/previous" 2>/dev/null || echo none)"
+    systemctl is-active tandem-server tandem-site postgresql || true
+    curl -fsS -m 3 http://127.0.0.1:8080/health >/dev/null && echo "health: ok" || echo "health: DOWN"
+    ;;
+  *) echo "not allowed" >&2; exit 2 ;;
+esac

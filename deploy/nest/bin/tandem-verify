@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# tandem-verify [DATABASE] : print this database's fingerprint (row counts and accounting totals). Compare with the same
+# command's output on the source: they must match line for line.
+db=${1:-tandem}
+exec runuser -u tandem -- psql -X -At -d "$db" -f /opt/tandem/current/deploy/verify.sql

@@ -1,0 +1,12 @@
+[Unit]
+Description=Tandem encrypted database backup
+After=postgresql.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/tandem/tandem.env
+ExecStart=/opt/tandem/bin/tandem-backup daily
+ExecStopPost=/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || /opt/tandem/bin/tandem-alert "backup failed ($$SERVICE_RESULT); see journalctl -u tandem-backup"'
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=3h

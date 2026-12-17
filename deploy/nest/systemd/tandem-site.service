@@ -1,0 +1,17 @@
+[Unit]
+Description=Tandem landing page (static files)
+After=network-online.target
+
+[Service]
+Type=simple
+User=tandem
+Group=tandem
+ExecStart=/usr/bin/caddy run --config /opt/tandem/current/deploy/Caddyfile --adapter caddyfile
+Restart=always
+RestartSec=3
+MemoryMax=128M
+NoNewPrivileges=yes
+Environment=XDG_DATA_HOME=/var/lib/tandem/caddy XDG_CONFIG_HOME=/var/lib/tandem/caddy
+
+[Install]
+WantedBy=multi-user.target
