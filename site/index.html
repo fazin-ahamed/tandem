@@ -58,9 +58,11 @@
     <nav class="nav-links" aria-label="Main">
       <div class="nav-track">
         <span class="nav-ink" aria-hidden="true"></span>
+        <a href="#tools">Tools</a>
         <a href="#week">Dashboard</a>
         <a href="#counting">Counting</a>
-        <a href="#apps">Apps</a>
+        <a href="#apps">Privacy</a>
+        <a href="#api">API</a>
         <a href="#install">Install</a>
         <a href="#questions">Questions</a>
       </div>
@@ -98,6 +100,17 @@
     </div>
   </section>
 
+  <section class="band tools" id="tools" aria-labelledby="tools-h">
+    <div class="wrap">
+      <div class="head head--split">
+        <h2 id="tools-h">Works with the agents you already run</h2>
+        <p>The installer finds what is on your computer and asks before it changes anything. No per-session setup, and your existing WakaTime or Hackatime config is left alone.</p>
+      </div>
+      <ul class="tool-wall"><li><span class="tile" aria-hidden="true">Cl</span><b>Claude Code</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Cx</span><b>Codex</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Cu</span><b>Cursor</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Cp</span><b>GitHub Copilot</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Ge</span><b>Gemini CLI</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Qo</span><b>Qoder</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Ki</span><b>Kimi Code</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Gr</span><b>Grok Build</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">De</span><b>Devin</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">An</span><b>Antigravity</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">fx</span><b>fx</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Ds</span><b>DeepSeek Harness</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Sn</span><b>Snowflake Cortex Code</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">He</span><b>Hermes</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">pi</span><b>pi</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Om</span><b>oh-my-pi</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Oc</span><b>opencode</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Am</span><b>Amp</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">VS</span><b>VS Code</b><small>Editor</small></li><li><span class="tile" aria-hidden="true">WT</span><b>Any WakaTime plugin</b><small>Editor</small></li></ul>
+      <p class="tool-note">Not connected yet: Cline, Roo Code and Freebuff, because none of them documents a hook we can verify. Zed’s own agent reports nothing to time.</p>
+    </div>
+  </section>
+
   <section class="band band--ice week" id="week" aria-labelledby="week-h">
     <div class="wrap">
       <div class="head head--split">
@@ -113,80 +126,104 @@
     </div>
   </section>
 
-  <section class="band counting" id="counting" aria-labelledby="counting-h" data-moment="pinned-chapters">
-    <div class="wrap mo-pc__grid">
-      <div class="mo-pc__text">
-        <div class="head">
-          <h2 id="counting-h">How Tandem counts your time</h2>
-          <p>Your editor and your agent each report what happened. Tandem lines the two up, minute by minute.</p>
-        </div>
-        <ol class="mo-pc__steps">
-          <li class="mo-pc__step">
-            <h3>Records without a timer</h3><p>Editor activity and agent hooks arrive as you work. Reports close together join into blocks, and long gaps earn nothing.</p>
-            <figure class="mo-pc__visual">
-              <div class="viz viz--join" role="img" aria-label="Reports close together join into blocks of time, and the gap between the blocks stays empty">
-                <div class="beats"><i style="--x:6%"></i><i style="--x:11%"></i><i style="--x:19%"></i><i style="--x:24%"></i><i style="--x:33%"></i><i style="--x:67%"></i><i style="--x:72%"></i><i style="--x:80%"></i><i style="--x:91%"></i></div>
-                <div class="blocks"><i style="--x:6%;--w:29%"></i><i style="--x:67%;--w:26%"></i></div>
-                <span class="gap"></span>
-              </div>
-            </figure>
-          </li>
-          <li class="mo-pc__step">
-            <h3>Counts the time you put in</h3><p>While your agent runs, a minute counts when your activity shows you’re there. After its answer, the time to your next prompt counts too, up to 5 minutes, marked inferred.</p>
-            <figure class="mo-pc__visual">
-              <div class="viz viz--lanes" role="img" aria-label="Two lanes, you and your agent. Where both are active, the time is yellow and counted. Where only the agent is, the lane is hollow.">
-                <span class="lane-name">You</span>
-                <div class="lane"><i class="solid" style="--x:0%;--w:20%"></i><i class="both" style="--x:20%;--w:28%"></i><i class="both" style="--x:76%;--w:24%"></i></div>
-                <span class="lane-name">Agent</span>
-                <div class="lane"><i class="both" style="--x:20%;--w:28%"></i><i class="hollow" style="--x:48%;--w:28%"></i><i class="both" style="--x:76%;--w:24%"></i></div>
-              </div>
-            </figure>
-          </li>
-          <li class="mo-pc__step">
-            <h3>Agent-only time doesn’t count</h3><p>A run your agent does alone shows as hollow dots on your dashboard. It adds zero seconds to your total.</p>
-            <figure class="mo-pc__visual">
-              <div class="viz viz--split" role="img" aria-label="A grid of dots: solid for your time, yellow for time with your agent, hollow for the agent alone">
-                <div class="matrix"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="with"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i><i class="alone"></i></div>
-                <div class="keys"><span>You</span><span class="with">With agent</span><span class="alone">Agent alone</span></div>
-              </div>
-            </figure>
-          </li>
-        </ol>
-      </div>
-      <div class="mo-pc__visuals"></div>
-    </div>
-  </section>
-
-  <section class="band band--ink review" id="apps" aria-labelledby="apps-h">
+  <section class="band counting" id="counting" aria-labelledby="counting-h">
     <div class="wrap">
-      <div class="head">
-        <h2 id="apps-h">Your hours go only where you send them</h2>
-        <p>Hack Club programs and other apps can read your hours through Tandem’s API, and only after you allow it.</p>
+      <div class="head head--split">
+        <h2 id="counting-h">One rule, three kinds of minutes</h2>
+        <p>Your editor and your agent each report what happened, and Tandem lines the two up. The time you put in is counted. A run the agent does alone is shown and never added.</p>
       </div>
-      <div class="split">
-        <ol class="steps">
-          <li><h3><b>1.</b> Allow an app</h3><p>It asks for what it needs. You see the list and pick which projects it may read.</p></li>
-          <li><h3><b>2.</b> See every read</h3><p>Your access log names the app, what it read and when, and keeps it for 90 days.</p></li>
-          <li><h3><b>3.</b> Take it back</h3><p>Revoke an app in Settings and it can’t read anything from that moment.</p></li>
-        </ol>
-        <div class="boundary">
-          <div class="sent">
-            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M5 15v5h14v-5"/></svg>
-            <h3>What your recorder sends</h3>
-            <ul><li>Project names, and repository links you can turn off</li><li>Times and event types</li><li>Short labels such as editor, language, agent and counts of lines and tokens</li></ul>
+      <div class="cases">
+        <article class="case">
+          <h3><b>1</b> You steer, the agent works</h3>
+          <p>You prompt, it works, you review and prompt again. The two of you overlap, so all of it is your time.</p>
+          <div class="chart" role="img" aria-label="You steer, the agent works: All counted">
+            <div class="lane-row"><span class="lane-name">You</span><div class="lane"><i class="you" style="--x:4%;--w:24%"></i><i class="you" style="--x:46%;--w:14%"></i><i class="you" style="--x:76%;--w:18%"></i></div></div><div class="lane-row"><span class="lane-name">Agent</span><div class="lane"><i class="with" style="--x:10%;--w:60%"></i><i class="with" style="--x:76%;--w:18%"></i></div></div><div class="lane-row"><span class="lane-name">Counted</span><div class="lane"><i class="on" style="--x:4%;--w:90%"></i></div></div>
           </div>
-          <div class="kept">
-            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3M12 14.500v2"/></svg>
-            <h3>What never leaves your computer</h3>
-            <ul><li>Prompts, replies and commands</li><li>File contents and file paths</li><li>Keystrokes, web addresses and page titles</li></ul>
+          <p class="verdict verdict--yes">All counted</p>
+        </article>
+        <article class="case">
+          <h3><b>2</b> You read what it wrote</h3>
+          <p>You stop typing to read the answer. Up to 5 minutes from its answer to your next prompt still counts.</p>
+          <div class="chart" role="img" aria-label="You read what it wrote: Counted, up to 5 minutes of reading">
+            <div class="lane-row"><span class="lane-name">You</span><div class="lane"><i class="you" style="--x:4%;--w:22%"></i><i class="you" style="--x:72%;--w:22%"></i></div></div><div class="lane-row"><span class="lane-name">Agent</span><div class="lane"><i class="with" style="--x:4%;--w:46%"></i></div></div><div class="lane-row"><span class="lane-name">Counted</span><div class="lane"><i class="on" style="--x:4%;--w:90%"></i></div></div>
           </div>
-          <p>Nothing is sent until you approve your computer.</p>
+          <p class="verdict verdict--grace">Counted, up to 5 minutes of reading</p>
+        </article>
+        <article class="case">
+          <h3><b>3</b> The agent runs while you are away</h3>
+          <p>Nobody is at the keyboard. The run is shown on your dashboard in hollow dots and adds nothing to your total.</p>
+          <div class="chart" role="img" aria-label="The agent runs while you are away: Shown, not counted">
+            <div class="lane-row"><span class="lane-name">You</span><div class="lane"><i class="you" style="--x:4%;--w:18%"></i></div></div><div class="lane-row"><span class="lane-name">Agent</span><div class="lane"><i class="alone" style="--x:30%;--w:64%"></i></div></div><div class="lane-row"><span class="lane-name">Counted</span><div class="lane"><i class="on" style="--x:4%;--w:18%"></i></div></div>
+          </div>
+          <p class="verdict verdict--no">Shown, not counted</p>
+        </article>
+      </div>
+      <p class="rule">Official hours follow these fixed rules. Nothing learned from your data changes them.</p>
+    </div>
+  </section>
+
+  <section class="band band--ink privacy" id="apps" aria-labelledby="apps-h">
+    <div class="wrap">
+      <div class="head head--split">
+        <h2 id="apps-h">What leaves your computer, and what never does</h2>
+        <p>Your recorder sends times and short labels. Hack Club programs and other apps read your hours only after you allow them, and you see every read.</p>
+      </div>
+      <div class="flow">
+        <div class="node node--you">
+          <h3>Your computer</h3>
+          <ul><li>Prompts, replies and commands</li><li>File contents and file paths</li><li>Keystrokes, web addresses, page titles</li></ul>
+          <p class="stays">Stays here</p>
+        </div>
+        <div class="hop"><span>Times and short labels, once you approve</span><svg viewBox="0 0 120 12" aria-hidden="true"><path d="M0 6h112m-8-5 8 5-8 5"/></svg></div>
+        <div class="node node--tandem">
+          <h3>Tandem</h3>
+          <ul><li>Project names and repository links you can turn off</li><li>Times and event types</li><li>Editor, language, agent, counts of lines and tokens</li><li>Keyed fingerprints of files, never their content</li></ul>
+          <p class="stays">Details deleted after about a month</p>
+        </div>
+        <div class="hop"><span>Only after you allow an app</span><svg viewBox="0 0 120 12" aria-hidden="true"><path d="M0 6h112m-8-5 8 5-8 5"/></svg></div>
+        <div class="node node--apps">
+          <h3>Apps you allow</h3>
+          <ul><li>Only the projects you pick</li><li>Every read in your access log, for 90 days</li><li>Revoke in Settings and it stops that moment</li></ul>
+          <p class="stays">You stay in control</p>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="band band--ice install" id="install" aria-labelledby="install-h">
+  <section class="band band--ice api" id="api" aria-labelledby="api-h">
+    <div class="wrap">
+      <div class="head head--split">
+        <h2 id="api-h">On WakaTime or Hackatime already? Change one line.</h2>
+        <p>Tandem speaks their API. One key sends and reads your own time, and the same key works in the plugins you have.</p>
+      </div>
+      <div class="code-grid">
+        <figure class="code">
+          <figcaption><span>~/.wakatime.cfg</span></figcaption>
+<pre><code><i class="c"># the only line that changes</i>
+[settings]
+<b>api_url = https://app.tandem.fazin.surf/api/hackatime/v1</b>
+api_key = <i class="s">your Tandem key</i></code></pre>
+        </figure>
+        <figure class="code">
+          <figcaption><span>TypeScript</span></figcaption>
+<pre><code><i class="k">import</i> { TandemKey } <i class="k">from</i> <i class="s">'@tandem/sdk'</i>;
+
+<i class="k">const</i> tandem = <i class="k">new</i> TandemKey({
+  baseUrl: <i class="s">'https://app.tandem.fazin.surf'</i>,
+  apiKey: process.env.TANDEM_KEY!,
+});
+<i class="k">const</i> { text } = <i class="k">await</i> tandem.today(); <i class="c">// "1 hr 30 mins"</i></code></pre>
+        </figure>
+        <ul class="facts">
+          <li><b>Three addresses, one API</b><span>Tandem’s own, <code>/api/hackatime/v1</code> and <code>/api/wakatime/v1</code> reach the same routes.</span></li>
+          <li><b>Apps use OAuth</b><span>A key reads only your own time. An app that reads other people’s hours asks each person first.</span></li>
+          <li><b>Signed webhooks</b><span>Programs hear when hours change, and can verify who sent it.</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="band install" id="install" aria-labelledby="install-h">
     <div class="wrap">
       <div class="head">
         <h2 id="install-h">Install the time tracker with one command</h2>
@@ -231,7 +268,7 @@ Found on this computer:
     </div>
   </section>
 
-  <section class="band questions" id="questions" aria-labelledby="questions-h">
+  <section class="band band--ice questions" id="questions" aria-labelledby="questions-h">
     <div class="wrap">
       <div class="split">
         <div class="head">
@@ -240,7 +277,8 @@ Found on this computer:
         </div>
         <div class="faq">
           <div><h3>Does my agent’s time count?</h3><p>Your time with it does, including up to 5 minutes from its answer to your next prompt. A run it does alone is shown but adds nothing to your time.</p></div>
-          <div><h3>Which agents and editors can it time?</h3><p>Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Qoder, Kimi Code, Grok Build, Devin, Antigravity, fx, DeepSeek Harness, Snowflake Cortex Code, Hermes, pi, oh-my-pi, opencode and Amp, plus VS Code and any editor with a WakaTime plugin. Zed’s own agent reports nothing to time yet.</p></div>
+          <div><h3>Which agents and editors can it time?</h3><p>Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Qoder, Kimi Code, Grok Build, Devin, Antigravity, fx, DeepSeek Harness, Snowflake Cortex Code, Hermes, pi, oh-my-pi, opencode and Amp, plus VS Code and any editor with a WakaTime plugin. Cline, Roo Code and Freebuff are not connected, and Zed’s own agent reports nothing to time yet.</p></div>
+          <div><h3>Will the installer change my WakaTime or Hackatime setup?</h3><p>No. It leaves your existing config alone unless you tell it to point a plugin at Tandem.</p></div>
           <div><h3>Is Tandem part of Hackatime?</h3><p>No. It’s a separate project built for Hack Club’s AI time tracking bounty. Your WakaTime plugins can point at it the same way.</p></div>
           <div><h3>How long is my time data kept?</h3><p>Detailed events are deleted after about a month. Your totals stay until you delete your account.</p></div>
           <div><h3>Is the time tracker ready?</h3><p>Tandem is free. The beta still has rough edges, so tell us about them on GitHub.</p></div>
