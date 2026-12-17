@@ -166,25 +166,51 @@ LEDGER = [  # (column, quality, how many observations a unit of the column stand
 ]
 
 
-def ledger(x, cols):
-    """Evidence confidence in [0, 1]. A column that was not observed adds nothing: missing is not fraud, only not support."""
+# Which origin each kind of evidence shares. Everything the client reports about itself is one origin, whatever it is
+# called, because one compromised client reports all of it. Only the provider is independent of the client.
+ORIGIN = {name: "client" for name, *_ in LEDGER}
+ORIGIN["provider_check_verified"] = "provider"
+
+
+def ledger(x, cols, tau=TAU, quality=None, combine="noisy", blind="zero"):
+    """Evidence confidence in [0, 1].
+    combine: noisy (every kind independent), origin (kinds that share an origin combine by their strongest term, and only
+    different origins combine as independent witnesses).
+    blind: how a column that was not observed is read. zero: it adds nothing. A row where most client counters are missing
+    is a workflow few sources can see (unavailable), not one with no evidence (unsupported), so with blind=middle it takes
+    the population's middle confidence instead of zero."""
     have = {NAMES[c]: j for j, c in enumerate(cols)}
-    keep = np.ones(len(x))
     repeat = np.nan_to_num(x[:, have["repeat_cycle"]]) if "repeat_cycle" in have else np.zeros(len(x))
-    for name, quality, scale, discounted in LEDGER:
+    terms = {}
+    for name, q, scale, discounted in LEDGER:
         if name not in have:
             continue
         n = np.nan_to_num(x[:, have[name]]) * scale
         if discounted:
             n = n * (1 - repeat)
-        keep *= 1 - quality * (1 - np.exp(-n / TAU))
+        terms[name] = (quality or {}).get(name, q) * (1 - np.exp(-n / tau))
+    if combine == "origin":
+        by = {}
+        for name, t in terms.items():
+            by[ORIGIN[name]] = np.maximum(by.get(ORIGIN[name], 0), t)
+        parts = list(by.values())
+    else:
+        parts = list(terms.values())
+    keep = np.ones(len(x))
+    for t in parts:
+        keep *= 1 - t
     confidence = 1 - keep
+    if blind == "middle":
+        client = [have[n] for n in terms if ORIGIN[n] == "client" and n not in ("provider_check_verified",)]
+        missing = np.isnan(x[:, client]).mean(1) > .7 if client else np.zeros(len(x), bool)
+        confidence = np.where(missing, np.nanmedian(np.where(missing, np.nan, confidence)), confidence)
     if "presence_contradiction" in have:
+        # Contradictory evidence widens uncertainty: it pulls confidence down, and absence of it changes nothing.
         confidence = confidence * (1 - .5 * np.nan_to_num(x[:, have["presence_contradiction"]]))
     return confidence
 
 
-def make_estimator(kind, x, truth, builder, fit, cal, cols, alphas, monotone=False):
+def make_estimator(kind, x, truth, builder, fit, cal, cols, alphas, monotone=False, options=None):
     """Base estimate, an expected over-credit score, and the builder-resampled SCoRE cut-off, as in benchmark.py.
     `kind`: tree (one boosted tree), capped (the lower of a tree on activity and a tree on state evidence, so activity
     alone cannot raise credit above what state evidence supports), ledger (saturating evidence confidence, one isotonic map).
@@ -198,8 +224,8 @@ def make_estimator(kind, x, truth, builder, fit, cal, cols, alphas, monotone=Fal
 
     def fit_raw(rows):
         if kind == "ledger":
-            iso = IsotonicRegression(y_min=0, y_max=1, out_of_bounds="clip").fit(ledger(x[rows][:, cols], cols), truth[rows])
-            return lambda z: iso.predict(ledger(z, cols))
+            iso = IsotonicRegression(y_min=0, y_max=1, out_of_bounds="clip").fit(ledger(x[rows][:, cols], cols, **(options or {})), truth[rows])
+            return lambda z: iso.predict(ledger(z, cols, **(options or {})))
         if two:
             ta = hgb().fit(x[rows][:, cols][:, activity], truth[rows])
             ts = hgb().fit(x[rows][:, cols][:, state], truth[rows])

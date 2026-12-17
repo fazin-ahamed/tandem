@@ -317,3 +317,51 @@ not an estimator failure.
 right class for each key, resume after stopping without repeating a stretch, skips remembered and never saved as labels,
 end of input stopping cleanly, unattended agent stretches asked first, `forget` refusing without a yes and deleting
 answers (not traces) with one, and refusing a folder inside a repository. `personal.py forget` is new.
+
+## Evidence ledger study (`research/ledger_study.py`)
+
+One question at a time, each against the benchmark's ledger, at alpha 0.02, with a held-out attack family and a
+100-probe policy-aware attacker. Fictional world, so it describes how the ledger behaves when that generator is true.
+
+**Reproduction.** The same seed builds an identical world, and the ledger row of this table matches the adversarial
+benchmark's (75.6% legit recall, 64.3% unattended recall, 6.1% attack credit). The script that makes them is deterministic.
+I ran both myself, so this is the author checking the author, not an independent reproduction.
+
+| Configuration | Held out | Legit | Unattended | Attack credit | Held-out family | Worst legit family | Unfamiliar workflow | Attacker, 100 probes |
+|---|---|---|---|---|---|---|---|---|
+| Independent noisy-or, tau 5 | none | 75.6% | 64.3% | 6.1% | n/a | 66.4% | 77.3% | 0.329 |
+| Independent noisy-or, tau 5 | heartbeat spam | 74.9% | 63.0% | 5.9% | 2.7% | 60.9% | 78.8% | 0.472 |
+| Independent noisy-or, tau 5 | forged client | 77.1% | 67.6% | 12.6% | 54.5% | 66.9% | 77.3% | 0.352 |
+| Independent, tau 1 | heartbeat spam | 73.4% | 60.1% | 12.9% | 42.3% | 55.8% | 81.4% | 0.381 |
+| Independent, tau 2 | heartbeat spam | 73.8% | 60.8% | 10.1% | 26.9% | 58.0% | 80.7% | 0.412 |
+| Independent, tau 10 | heartbeat spam | 75.8% | 61.5% | 6.1% | 2.8% | 63.4% | 80.1% | 0.424 |
+| Independent, tau 20 | heartbeat spam | 75.9% | 59.0% | 6.0% | 2.9% | 60.9% | 80.7% | 0.412 |
+| Client evidence is one origin | none | 72.4% | 58.8% | 5.4% | n/a | 39.1% | 88.5% | 0.209 |
+| Client evidence is one origin | heartbeat spam | 70.7% | 59.6% | 5.7% | 3.0% | 38.1% | 61.5% | 0.311 |
+| Unobserved read as unavailable (middle) | none | 73.1% | 66.0% | 7.9% | n/a | 19.7% | 19.7% | 0.705 |
+| Strengths fitted on training builders | none | 74.9% | 62.8% | 4.5% | n/a | 64.5% | 77.7% | 0.226 |
+| Fitted strengths, client one origin | none | 74.1% | 70.1% | 5.5% | n/a | 2.6% | 91.2% | 0.196 |
+
+What it shows:
+
+- **Saturation constant.** The held-out heartbeat-spam result is not stable in tau. At tau 1 it is 42% credited, at 2 it
+  is 27%, and from 5 upward it is about 3%. The 2.7% in the benchmark depends on tau being large enough, and the right
+  tau for real development styles is unknown.
+- **Independent noisy-or overstates agreement.** Treating everything the client reports as one origin (kinds combine by
+  their strongest term, and only a different origin adds) lowers the attacker's credit from 0.33 to 0.21 and leaves attack
+  credit and held-out heartbeat spam unchanged. Its price is the worst legitimate family, which falls from 66% to 39%, and
+  it also moved the unfamiliar-workflow family by tens of points either way depending on tau. Dependency-aware combination
+  is a real improvement against the attacker and a real cost to someone. It is not a free win.
+- **Unavailable must not earn credit.** Reading a workflow few sources can see as "middle confidence" instead of zero was
+  the worst result here: an attacker can blank fields to look unobservable, and credit per attack segment went from 0.33 to
+  0.71 under 100 probes while legit recall fell. Missing evidence is not fraud, and it is not support either.
+- **Fitted strengths** beat the hand-set ones on attacker credit (0.23 against 0.33) and attack credit (4.5% against
+  6.1%) while holding worst-family recall, on training builders only, with a deliberately crude fit. They also moved the
+  provider witness from 0.95 to 0.13, which is an artifact of half the builders having no CI, and they made the held-out
+  heartbeat result worse (6.1% against 2.7%). Combined with the one-origin rule, they starved one legitimate family to
+  2.6% recall. Selecting by attack credit alone would have picked that. Worst-family recall has to be read with every
+  attack figure.
+
+Four states of evidence are not the same and the ledger now reads them differently: unsupported (observed, nothing
+found) adds nothing, unavailable (not observable) also adds nothing and is not allowed to add credit, contradictory (a
+presence signal against the claim) lowers confidence, and a missing optional witness is not held against anyone.

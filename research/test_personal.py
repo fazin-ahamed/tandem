@@ -49,6 +49,7 @@ class Labelling(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.folder = Path(self.dir.name)
         (self.folder / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events()))
+        (self.folder / "consent.json").write_text(json.dumps({"version": personal.CONSENT_VERSION}))
 
     def tearDown(self):
         self.dir.cleanup()
@@ -99,6 +100,31 @@ class Labelling(unittest.TestCase):
             personal.forget(self.folder, confirmed=True)
         self.assertFalse((self.folder / "labels.json").exists())
         self.assertTrue((self.folder / "events.jsonl").exists())
+
+    def test_nothing_is_asked_or_stored_without_consent(self):
+        (self.folder / "consent.json").unlink()
+        out = run(self.folder, ["no", "w", "w"])
+        self.assertIn("Nothing was stored", out)
+        self.assertEqual(self.labels(), [])
+        self.assertFalse((self.folder / "consent.json").exists())
+        self.assertFalse((self.folder / "labels.json").exists())
+
+    def test_consent_is_recorded_once_and_withdrawn_by_forgetting(self):
+        (self.folder / "consent.json").unlink()
+        run(self.folder, ["yes", "w", "q"])
+        self.assertTrue((self.folder / "consent.json").exists())
+        self.assertEqual(len(self.labels()), 1)
+        out = run(self.folder, ["q"])
+        self.assertNotIn("Before you answer", out, "it does not ask again")
+        with contextlib.redirect_stdout(io.StringIO()):
+            personal.forget(self.folder, confirmed=True)
+        self.assertFalse((self.folder / "consent.json").exists())
+        self.assertIn("Before you answer", run(self.folder, ["no"]))
+
+    def test_training_refuses_without_consent(self):
+        (self.folder / "consent.json").unlink()
+        with self.assertRaises(SystemExit):
+            personal.train(self.folder, Path("/nonexistent"), "personal")
 
     def test_a_folder_inside_a_repository_is_refused(self):
         repo = Path(personal.REPO)

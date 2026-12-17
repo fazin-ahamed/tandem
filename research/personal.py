@@ -134,7 +134,42 @@ def choose(pool, count):
     return chosen
 
 
+CONSENT_VERSION = 1
+CONSENT_TEXT = """Before you answer, here is exactly what this does.
+
+  Stored here, in this folder, on this computer only:
+    your answers (a ten-minute span and one of a few classes), the spans you skipped, and the model trained from them.
+  Not stored by this tool: anything you typed, prompts, replies, commands, file names, file contents or web addresses.
+  Sent anywhere: nothing. Nothing in this tool uses the network, and the answers are not part of any upload.
+  Used for: training a model that is marked personal and scored on your own held-out days. It does not change the hours
+    Tandem reports, which follow fixed rules.
+  Voluntary: skip any question, stop at any time, and take it all back with `personal.py forget`, which deletes your
+    answers and the model. Your traces and your signing key are separate and are not touched by it.
+"""
+
+
+def consent(folder, ask=True):
+    """Informed consent, once per folder, recorded with the wording's version. Without it nothing is asked or trained."""
+    path = folder / "consent.json"
+    if path.exists() and json.loads(path.read_text()).get("version") == CONSENT_VERSION:
+        return True
+    if not ask:
+        return False
+    print(CONSENT_TEXT)
+    try:
+        agreed = input("Type yes to agree, anything else to stop > ").strip().lower() == "yes"
+    except EOFError:
+        agreed = False
+    if agreed:
+        save(path, {"version": CONSENT_VERSION, "agreed_on": date.today().isoformat()})
+    else:
+        print("Nothing was stored.")
+    return agreed
+
+
 def label(folder, count, days):
+    if not consent(folder):
+        return
     events = read_events(folder)
     labels = read_labels(folder)
     skipped_path = folder / "skipped.json"
@@ -177,7 +212,7 @@ def label(folder, count, days):
 
 def forget(folder, confirmed):
     """Delete your answers and what was built from them. The traces stay: `local_traces.py` owns those."""
-    names = ["labels.json", "skipped.json", "rows.jsonl", "tree.json", "parity.json", "report.json", "dataset", "bundle"]
+    names = ["labels.json", "skipped.json", "consent.json", "rows.jsonl", "tree.json", "parity.json", "report.json", "dataset", "bundle"]
     found = [folder / n for n in names if (folder / n).exists()]
     if not found:
         print("nothing to forget")
@@ -194,7 +229,7 @@ def forget(folder, confirmed):
             return
     for path in found:
         shutil.rmtree(path) if path.is_dir() else path.unlink()
-    print(f"deleted {len(found)} items; your signing key and traces were not touched")
+    print(f"deleted {len(found)} items, which withdraws your consent; your signing key and traces were not touched")
 
 
 def without(start, end, taken):
@@ -287,6 +322,8 @@ def personal_sessions(events, answered, work):
 
 
 def train(folder, bin_dir, name):
+    if not consent(folder, ask=False):
+        sys.exit("no consent recorded for this folder: run `personal.py label` first, which explains and asks")
     events = read_events(folder)
     answered = read_labels(folder)
     research, server = bin_dir / "tandem-research", bin_dir / "tandem-server"
