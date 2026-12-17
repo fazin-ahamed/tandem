@@ -20,7 +20,8 @@ export default defineConfig({
           'script-src': ['self'],
           // Component styles set widths and tones through style attributes.
           'style-src': ['self', 'unsafe-inline'],
-          'img-src': ['self', 'data:'],
+          // Members' pictures come from Slack's own picture host, which the server checks before it stores an address.
+          'img-src': ['self', 'data:', 'https://avatars.slack-edge.com'],
           'font-src': ['self'],
           'connect-src': ['self'],
         },

@@ -4168,6 +4168,13 @@
           "seconds"
         ],
         "properties": {
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The member's Slack picture, left out when there is none."
+          },
           "display_name": {
             "type": "string",
             "description": "The name to show: the member's Slack or Hack Club name, or the handle when there is none."
@@ -5130,6 +5137,13 @@
           "display_name"
         ],
         "properties": {
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The member's Slack picture, an https address on Slack's own picture host. Null when there is none."
+          },
           "display_name": {
             "type": "string",
             "description": "The name to show: the member's Slack or Hack Club name, or the handle when there is none."
@@ -5878,6 +5892,13 @@
           "projects"
         ],
         "properties": {
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The member's Slack picture, left out when there is none."
+          },
           "display_name": {
             "type": "string",
             "description": "The name to show: the member's Slack or Hack Club name, or the handle when there is none."

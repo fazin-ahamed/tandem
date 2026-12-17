@@ -221,6 +221,8 @@ pub struct Me {
     pub handle: String,
     /// The name to show: the member's Slack or Hack Club name, or the handle when there is none.
     pub display_name: String,
+    /// The member's Slack picture, an https address on Slack's own picture host. Null when there is none.
+    pub avatar_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub public: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -242,7 +244,7 @@ pub struct Me {
 pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me>> {
     let user = caller.reader("profile:read")?;
     let row =
-        sqlx::query("SELECT handle, COALESCE(display_name, handle) AS display_name, public, share_total, leaderboard FROM users WHERE id = $1")
+        sqlx::query("SELECT handle, COALESCE(display_name, handle) AS display_name, avatar_url, public, share_total, leaderboard FROM users WHERE id = $1")
             .bind(user)
             .fetch_one(&state.db)
             .await?;
@@ -258,6 +260,7 @@ pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me
         id: user,
         handle,
         display_name: row.get("display_name"),
+        avatar_url: row.get("avatar_url"),
         public: member.then(|| row.get("public")),
         share_total: member.then(|| row.get("share_total")),
         leaderboard: member.then(|| row.get("leaderboard")),
@@ -769,6 +772,9 @@ pub struct PublicProfile {
     pub handle: String,
     /// The name to show: the member's Slack or Hack Club name, or the handle when there is none.
     pub display_name: String,
+    /// The member's Slack picture, left out when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
     /// Whole hours over the last 365 days, only when the member shares it. Never dates or live activity.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_hours: Option<i64>,
@@ -783,7 +789,7 @@ pub async fn public_profile(
     if !valid_handle(&handle) {
         return Err(Problem::not_found());
     }
-    let row = sqlx::query("SELECT id, COALESCE(display_name, handle) AS display_name, share_total FROM users WHERE handle = $1 AND public")
+    let row = sqlx::query("SELECT id, COALESCE(display_name, handle) AS display_name, avatar_url, share_total FROM users WHERE handle = $1 AND public")
         .bind(&handle)
         .fetch_optional(&state.db)
         .await?
@@ -810,6 +816,7 @@ pub async fn public_profile(
     Ok(Json(PublicProfile {
         handle,
         display_name: row.get("display_name"),
+        avatar_url: row.get("avatar_url"),
         total_hours,
         projects,
     }))

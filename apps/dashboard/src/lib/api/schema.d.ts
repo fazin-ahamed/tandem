@@ -1585,6 +1585,8 @@ export interface components {
             parts: components["schemas"]["Part"][];
         };
         Entry: {
+            /** @description The member's Slack picture, left out when there is none. */
+            avatar_url?: string | null;
             /** @description The name to show: the member's Slack or Hack Club name, or the handle when there is none. */
             display_name: string;
             handle: string;
@@ -1916,6 +1918,8 @@ export interface components {
             code: string;
         };
         Me: {
+            /** @description The member's Slack picture, an https address on Slack's own picture host. Null when there is none. */
+            avatar_url?: string | null;
             /** @description The name to show: the member's Slack or Hack Club name, or the handle when there is none. */
             display_name: string;
             hackclub?: null | components["schemas"]["Link"];
@@ -2168,6 +2172,8 @@ export interface components {
             total_seconds: number;
         };
         PublicProfile: {
+            /** @description The member's Slack picture, left out when there is none. */
+            avatar_url?: string | null;
             /** @description The name to show: the member's Slack or Hack Club name, or the handle when there is none. */
             display_name: string;
             handle: string;

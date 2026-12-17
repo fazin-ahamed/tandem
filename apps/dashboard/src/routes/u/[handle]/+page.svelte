@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
+  import Avatar from '#lib/components/Avatar.svelte';
   import { page } from '$app/state';
   import { createQuery } from '@tanstack/svelte-query';
   import { api, ApiError, unwrap } from '#lib/api/client.ts';
@@ -18,6 +19,7 @@
 
 <main class="center" id="main" tabindex="-1">
   {#if profile.data}
+    <Avatar name={profile.data.display_name} url={profile.data.avatar_url} size={72} />
     <h1>{profile.data.display_name}</h1>
     {#if profile.data.display_name !== profile.data.handle}<p class="text-muted">@{profile.data.handle}</p>{/if}
     {#if profile.data.total_hours !== undefined && profile.data.total_hours !== null}

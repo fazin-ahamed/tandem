@@ -8,6 +8,7 @@
   import { me, methods, refreshCounted } from '#lib/queries.ts';
   import { toasts } from '#lib/ui/toast.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
+  import Avatar from './Avatar.svelte';
   import Brand from './Brand.svelte';
 
   let { children }: { children: Snippet } = $props();
@@ -78,7 +79,7 @@
         <nav class="rail-more" aria-label="More">{@render links(more)}</nav>
         {#if member.data}
           <div class="rail-who">
-            <a href="/settings">{member.data.display_name}</a>
+            <a class="who-link" href="/settings"><Avatar name={member.data.display_name} url={member.data.avatar_url} size={26} />{member.data.display_name}</a>
             <button type="button" onclick={() => signOut.mutate()} disabled={signOut.isPending}>Sign out</button>
           </div>
         {/if}

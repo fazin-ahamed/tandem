@@ -220,13 +220,14 @@ impl Provider {
         serde_json::from_slice(&body).map_err(|_| "provider")
     }
 
-    /// The Slack display name for a Slack ID. None when there's no lookup server or it has nothing: a sign-in never
-    /// fails or waits long for a name.
-    async fn slack_name(&self, id: &str) -> Option<String> {
+    /// The Slack display name and picture for a Slack ID. None when there's no lookup server or it has nothing: a
+    /// sign-in never fails or waits long for a name.
+    async fn slack_profile(&self, id: &str) -> Option<SlackProfile> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Profile {
             display_name: String,
+            image_url: Option<String>,
         }
         let base = self.settings.profiles.as_deref()?;
         // The ID goes into a path.
@@ -245,7 +246,10 @@ impl Provider {
                 StatusCode::OK => {
                     let body = read(response).await.ok()?;
                     let profile: Profile = serde_json::from_slice(&body).ok()?;
-                    return Some(profile.display_name).filter(|name| name != "Unknown");
+                    return Some(SlackProfile {
+                        name: Some(profile.display_name).filter(|name| name != "Unknown"),
+                        avatar: profile.image_url.as_deref().and_then(slack_picture),
+                    });
                 }
                 // Not cached yet: the server fetches it from Slack in the background.
                 StatusCode::ACCEPTED if attempt == 0 => {
@@ -384,6 +388,23 @@ fn invisible(c: char) -> bool {
         || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
+/// What Slack has on a member that is shown: a name and a picture, either of which may be missing.
+struct SlackProfile {
+    name: Option<String>,
+    avatar: Option<String>,
+}
+
+/// A picture address, kept only when it is on Slack's own picture host and fits the column's rule, so a lookup server
+/// can never point a page at another site.
+fn slack_picture(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://avatars.slack-edge.com/")?;
+    let fits = (1..=200).contains(&rest.len())
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-'));
+    fits.then(|| url.to_owned())
+}
+
 /// The name to show for a member, from "Heidi H. (she/her)" to "Heidi H.". Spacing and capitals are kept; a bracket
 /// or a bar ends it, as in a handle. A long one stops after a whole word. None when there is no letter or digit.
 fn shown_name(name: &str) -> Option<String> {
@@ -421,6 +442,7 @@ fn placeholder(handle: &str) -> bool {
 #[derive(Default)]
 struct Names {
     shown: Option<String>,
+    avatar: Option<String>,
     handle: Option<String>,
 }
 
@@ -443,10 +465,12 @@ async fn wanted_names(state: &AppState, provider: &Provider, claims: &Claims) ->
         ),
         None => (None, None),
     };
-    let slack = match claims.slack_id.as_deref() {
-        Some(id) => provider.slack_name(id).await,
+    let profile = match claims.slack_id.as_deref() {
+        Some(id) => provider.slack_profile(id).await,
         None => None,
     };
+    let slack = profile.as_ref().and_then(|p| p.name.clone());
+    let avatar = profile.and_then(|p| p.avatar);
     let first = claims.nickname.as_deref();
     let shown = slack
         .as_deref()
@@ -463,7 +487,11 @@ async fn wanted_names(state: &AppState, provider: &Provider, claims: &Claims) ->
                 .or_else(|| first.and_then(handle_from))
         })
         .flatten();
-    Ok(Names { shown, handle })
+    Ok(Names {
+        shown,
+        avatar,
+        handle,
+    })
 }
 
 /// The name itself, then numbered, then with a random ending, for when others got there first.
@@ -878,6 +906,14 @@ async fn land(
                             .await
                             .map_err(db)?;
                     }
+                    if let Some(avatar) = &names.avatar {
+                        sqlx::query("UPDATE users SET avatar_url = $2 WHERE id = $1 AND avatar_url IS DISTINCT FROM $2")
+                            .bind(user)
+                            .bind(avatar)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(db)?;
+                    }
                     user
                 }
                 None => new_member(&mut tx, names).await?,
@@ -932,11 +968,12 @@ async fn new_member(tx: &mut Transaction<'_, Postgres>, names: &Names) -> Outcom
     let base = names.handle.as_deref();
     for handle in base.into_iter().flat_map(choices).chain(random.take(8)) {
         let created: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO users (id, handle, display_name) VALUES ($1, $2, $3) ON CONFLICT (handle) DO NOTHING RETURNING id",
+            "INSERT INTO users (id, handle, display_name, avatar_url) VALUES ($1, $2, $3, $4) ON CONFLICT (handle) DO NOTHING RETURNING id",
         )
         .bind(id)
         .bind(handle)
         .bind(&names.shown)
+        .bind(&names.avatar)
         .fetch_optional(&mut **tx)
         .await
         .map_err(db)?;

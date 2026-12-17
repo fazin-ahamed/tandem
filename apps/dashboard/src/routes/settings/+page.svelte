@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Settings, one section at a time, so each reads only what it shows. Computers live under Connections. -->
 <script lang="ts">
+  import Avatar from '#lib/components/Avatar.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
@@ -197,7 +198,7 @@
   <section class="card panel" id="account" aria-labelledby="account-title">
     <h2 id="account-title">Profile</h2>
     {#if member.data}
-      <p>You show up as <strong>{member.data.display_name}</strong>. Your handle, used in links, is <strong>{member.data.handle}</strong>.</p>
+      <p><Avatar name={member.data.display_name} url={member.data.avatar_url} size={36} /> You show up as <strong>{member.data.display_name}</strong>. Your handle, used in links, is <strong>{member.data.handle}</strong>.</p>
       {#if member.data.hackclub}<p class="text-muted">The name comes from your Slack profile and is read again each time you sign in with Hack Club.</p>{/if}
       <form
         class="inline-form"

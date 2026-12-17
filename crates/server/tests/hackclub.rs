@@ -79,6 +79,13 @@ struct Mock {
 async fn slack_profile(Path(id): Path<String>) -> Response {
     let name = match id.as_str() {
         "U0HEIDI" => "Heidi H. (she/her)",
+        // A lookup server that names a picture on some other site.
+        "U0ELSE" => {
+            return Json(
+                json!({"id": id, "displayName": "Else", "imageUrl": "https://evil.example/a.png"}),
+            )
+            .into_response();
+        }
         // Not cached yet.
         "U0SLOW" => {
             return (
@@ -89,7 +96,13 @@ async fn slack_profile(Path(id): Path<String>) -> Response {
         }
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    Json(json!({"id": id, "displayName": name, "realName": "Never Used"})).into_response()
+    Json(json!({
+        "id": id,
+        "displayName": name,
+        "realName": "Never Used",
+        "imageUrl": "https://avatars.slack-edge.com/2026-07-01/1_abc_512.png",
+    }))
+    .into_response()
 }
 
 async fn discovery(State(mock): State<Mock>) -> Json<Value> {
@@ -493,6 +506,30 @@ async fn the_shown_name_follows_slack_at_each_sign_in(db: PgPool) {
     assert_eq!(
         handle, "heidi",
         "a handle made from the first name stays as it was"
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_picture_follows_slack_and_only_slack_hosts_are_kept(db: PgPool) {
+    let h = Harness::new(db.clone()).await;
+    let picture = || async {
+        sqlx::query_scalar::<_, Option<String>>("SELECT avatar_url FROM users")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    handle_after(&h, &db, SUBJECT, json!({"nickname": "Heidi"})).await;
+    assert_eq!(picture().await, None, "no Slack ID: no picture");
+    handle_after(&h, &db, SUBJECT, json!({"slack_id": "U0HEIDI"})).await;
+    assert_eq!(
+        picture().await.as_deref(),
+        Some("https://avatars.slack-edge.com/2026-07-01/1_abc_512.png")
+    );
+    handle_after(&h, &db, SUBJECT, json!({"slack_id": "U0ELSE"})).await;
+    assert_eq!(
+        picture().await.as_deref(),
+        Some("https://avatars.slack-edge.com/2026-07-01/1_abc_512.png"),
+        "an address on another site is dropped and the picture stays as it was"
     );
 }
 

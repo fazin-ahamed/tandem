@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
+  import Avatar from '#lib/components/Avatar.svelte';
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
   import { duration } from '#lib/format.ts';
@@ -69,7 +70,7 @@
         <ol class="rows">
           {#each board.data.entries as entry (entry.handle)}
             <li>
-              <span><b>{entry.rank}. {#if entry.public}<a href="/u/{entry.handle}">{entry.display_name}</a>{:else}{entry.display_name}{/if}</b></span>
+              <span class="who"><Avatar name={entry.display_name} url={entry.avatar_url} size={28} /><b>{entry.rank}. {#if entry.public}<a href="/u/{entry.handle}">{entry.display_name}</a>{:else}{entry.display_name}{/if}</b></span>
               <strong>{duration(entry.seconds)}</strong>
             </li>
           {/each}
