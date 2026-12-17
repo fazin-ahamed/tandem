@@ -265,6 +265,7 @@ fn two_agents_on_one_file_each_keep_their_own_revision_and_a_long_list_says_it_w
     );
 
     // A run that changed ten files has a check that names eight and says two were left out.
+    machine.claude_in("gamma", "UserPromptSubmit", json!({"prompt": "go"}));
     for n in 0..10 {
         let path = src.join(format!("f{n}.rs"));
         edit("gamma", &format!("g{n}"), &path, &format!("fn f{n}() {{}}"));
