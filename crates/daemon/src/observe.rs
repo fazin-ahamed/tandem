@@ -56,7 +56,7 @@ const DECIDED_BY_YOU: [&str; 2] = ["default", "acceptEdits"];
 const CHECK_OUTPUT_BYTES: usize = 1 << 20;
 
 /// Harnesses that report through hooks, with their own names for "your prompt" and "the agent finished".
-const HOOKED: [&str; 16] = [
+const HOOKED: [&str; 17] = [
     "claude",
     "codex",
     "copilot",
@@ -72,6 +72,7 @@ const HOOKED: [&str; 16] = [
     "antigravity",
     "fx",
     "dsh",
+    "coco",
     "vscode-copilot",
 ];
 /// These report through a small Tandem plugin, which sends the moments separately.
@@ -114,6 +115,7 @@ fn phase(source: &str, name: &str) -> Option<Phase> {
             | "antigravity"
             | "fx"
             | "dsh"
+            | "coco"
     );
     // These also report every tool call. The others were only ever asked about turns.
     let tools = claude_shaped && !matches!(source, "copilot" | "vscode-copilot" | "droid" | "qwen");
@@ -172,6 +174,7 @@ fn harness(source: &str) -> &str {
         "kimi" => "kimi-code",
         "grok" => "grok-build",
         "dsh" => "deepseek-harness",
+        "coco" => "snowflake-coco",
         "gemini" => "gemini-cli",
         other => other,
     }

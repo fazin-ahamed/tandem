@@ -984,7 +984,7 @@ fn source_kind(source: &str) -> Option<SourceKind> {
         "terminal" | "shell" | "tmux" | "zsh" | "fish" => SourceKind::Terminal,
         "browser" | "chrome" | "firefox" | "safari" | "edge" => SourceKind::Browser,
         "claude" | "codex" | "opencode" | "copilot" | "gemini" | "kilo" | "aider" | "pi"
-        | "omp" | "qoder" | "kimi" | "grok" | "devin" | "antigravity" | "fx" | "dsh"
+        | "omp" | "qoder" | "kimi" | "grok" | "devin" | "antigravity" | "fx" | "dsh" | "coco"
         | "vscode-copilot" | "droid" | "qwen" | "hermes" | "amp" => SourceKind::AgentNative,
         "harness" => SourceKind::Harness,
         "focus" | "window" => SourceKind::WindowFocus,

@@ -60,8 +60,13 @@ impl Machine {
     }
 
     fn hook(&self, source: &str, payload: Value) -> Output {
-        let mut child = self
-            .command(&["hook", source, "--managed"])
+        self.hook_with_env(source, payload, &[])
+    }
+
+    fn hook_with_env(&self, source: &str, payload: Value, env: &[(&str, &str)]) -> Output {
+        let mut command = self.command(&["hook", source, "--managed"]);
+        command.envs(env.iter().copied());
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -775,7 +780,7 @@ fn each_harness_is_counted_under_its_own_name() {
     let cwd = json!(machine.project);
     let claude_shaped =
         |event: &str| json!({"hook_event_name": event, "session_id": "s", "cwd": cwd});
-    for source in ["qoder", "kimi", "devin", "fx", "dsh", "copilot"] {
+    for source in ["qoder", "kimi", "devin", "fx", "dsh", "copilot", "coco"] {
         for event in ["UserPromptSubmit", "Stop"] {
             assert!(machine.hook(source, claude_shaped(event)).status.success());
         }
@@ -816,6 +821,7 @@ fn each_harness_is_counted_under_its_own_name() {
             "fx",
             "deepseek-harness",
             "copilot-cli",
+            "snowflake-coco",
             "grok-build",
             "vscode-copilot",
             "antigravity",
@@ -826,7 +832,7 @@ fn each_harness_is_counted_under_its_own_name() {
         .iter()
         .filter(|t| *t == "human.prompt.submit")
         .count();
-    assert_eq!(prompts, 9, "one prompt for each run");
+    assert_eq!(prompts, 10, "one prompt for each run");
     assert!(machine.types().contains(&"agent.tool.end".to_owned()));
 }
 
@@ -847,6 +853,27 @@ fn another_harness_running_claude_hooks_is_not_counted_as_claude_code() {
 }
 
 #[test]
+fn claude_hooks_run_by_snowflake_coco_are_counted_as_coco() {
+    let machine = Machine::new("coco-compat");
+    let payload =
+        json!({"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": machine.project});
+    // CoCo loads Claude Code's user settings too, and names its project folder to every hook it runs.
+    let first = machine.hook_with_env("claude", payload.clone(), &[("CORTEX_PROJECT_DIR", "/x")]);
+    assert!(first.status.success());
+    assert_eq!(harnesses(&machine), ["snowflake-coco"]);
+    // With CoCo's own hooks in place the copy is a second report and is dropped.
+    std::fs::create_dir_all(machine.home.join(".snowflake/cortex")).unwrap();
+    std::fs::write(
+        machine.home.join(".snowflake/cortex/hooks.json"),
+        "hook coco --managed",
+    )
+    .unwrap();
+    let before = machine.events().len();
+    machine.hook_with_env("claude", payload, &[("CORTEX_PROJECT_DIR", "/x")]);
+    assert_eq!(machine.events().len(), before);
+}
+
+#[test]
 fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
     let _alone = setup_runs_alone();
     let machine = Machine::new("new-tools");
@@ -859,13 +886,14 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
         ".grok",
         ".fx",
         ".dsh",
+        ".snowflake/cortex",
     ] {
         std::fs::create_dir_all(machine.home.join(folder)).unwrap();
     }
     std::fs::write(machine.home.join(".kimi-code/config.toml"), kimi).unwrap();
     let qoder = "{\n  \"model\": \"x\"\n}\n";
     std::fs::write(machine.home.join(".qoder/settings.json"), qoder).unwrap();
-    let only = "qoder,kimi,antigravity-agent,devin,grok,fx,dsh";
+    let only = "qoder,kimi,antigravity-agent,devin,grok,fx,dsh,coco";
     let report = machine.ok(&["setup", "--yes", "--offline", "--only", only]);
     assert!(report.contains("dsh-hooks-claude-code"), "{report}");
     for (file, needle) in [
@@ -876,6 +904,7 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
         (".grok/hooks/tandem.json", "hook grok --managed"),
         (".fx/hooks.json", "hook fx --managed"),
         (".dsh/tandem-hooks.json", "hook dsh --managed"),
+        (".snowflake/cortex/hooks.json", "hook coco --managed"),
     ] {
         let text = std::fs::read_to_string(machine.home.join(file)).unwrap();
         assert!(text.contains(needle), "{file}: {text}");
@@ -891,6 +920,7 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
         ".gemini/config/hooks.json",
         ".grok/hooks/tandem.json",
         ".fx/hooks.json",
+        ".snowflake/cortex/hooks.json",
     ] {
         assert!(!machine.home.join(gone).exists(), "{gone}");
     }

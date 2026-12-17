@@ -98,6 +98,13 @@ impl Context {
             .unwrap_or_else(|| self.home.join(".config"))
     }
 
+    /// Snowflake Cortex Code keeps its settings and global hooks under `~/.snowflake/cortex`, or where
+    /// `SNOWFLAKE_HOME` puts the `.snowflake` folder.
+    fn coco_folder(&self) -> PathBuf {
+        self.folder(Some("SNOWFLAKE_HOME"), ".snowflake")
+            .join("cortex")
+    }
+
     fn devin_folder(&self) -> PathBuf {
         if cfg!(windows) {
             self.folder(Some("APPDATA"), "AppData/Roaming")
@@ -289,7 +296,7 @@ const fn editor(command: &'static str, label: &'static str) -> Tool {
     }
 }
 
-pub static TOOLS: [Tool; 31] = [
+pub static TOOLS: [Tool; 32] = [
     tool(
         "claude",
         "Claude Code (also in T3 Code)",
@@ -324,6 +331,11 @@ pub static TOOLS: [Tool; 31] = [
     tool("grok", "Grok Build", Kind::Hooks(Style::Claude)),
     tool("fx", "fx", Kind::Hooks(Style::Claude)),
     tool("dsh", "DeepSeek Harness", Kind::Hooks(Style::Claude)),
+    tool(
+        "coco",
+        "Snowflake Cortex Code (CoCo)",
+        Kind::Hooks(Style::Claude),
+    ),
     tool("cursor", "Cursor agent", Kind::Hooks(Style::Cursor)),
     tool("gemini", "Gemini CLI", Kind::Hooks(Style::Gemini)),
     tool(
@@ -423,6 +435,7 @@ impl Tool {
             // Other programs are also called fx and dsh, so only their folders count.
             "fx" => (&[], vec![ctx.home.join(".fx")]),
             "dsh" => (&[], vec![ctx.folder(Some("DSH_HOME"), ".dsh")]),
+            "coco" => (&["cortex", "coco"], vec![ctx.coco_folder()]),
             "cursor" => (&["cursor-agent", "cursor"], vec![ctx.home.join(".cursor")]),
             "gemini" => (&["gemini"], vec![]),
             "droid" => (&["droid"], vec![ctx.home.join(".factory")]),
@@ -462,6 +475,8 @@ impl Tool {
                     .join("hooks/tandem.json"),
             ],
             "fx" => vec![ctx.home.join(".fx/hooks.json")],
+            // The global file CoCo loads at start-up, apart from the settings it shares with Claude Code.
+            "coco" => vec![ctx.coco_folder().join("hooks.json")],
             "dsh" => vec![
                 ctx.folder(Some("DSH_HOME"), ".dsh")
                     .join("tandem-hooks.json"),
@@ -910,6 +925,7 @@ impl Tool {
                 ],
             ),
             "dsh" => (&[], &["PreToolUse", "PostToolUse"]),
+            "coco" => (&[], &["PreToolUse", "PostToolUse", "PermissionRequest"]),
             _ => (&[], &[]),
         };
         if !turns.is_empty() || !calls.is_empty() {
@@ -950,6 +966,7 @@ impl Tool {
                         hooks until you do."
                 .into(),
             "qoder" => "Restart Qoder so it picks up the hooks.".into(),
+            "coco" => "Restart CoCo sessions so they pick up the hooks. Run /hooks inside CoCo to check them.".into(),
             "devin" => "Restart Devin sessions so they pick up the hooks.".into(),
             "grok" => "Grok runs your own hooks only in folders you trust. In a new folder, run /hooks-trust.".into(),
             "fx" => "Restart fx sessions so they pick up the hooks.".into(),

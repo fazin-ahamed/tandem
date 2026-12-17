@@ -65,6 +65,8 @@ const SOURCES: Record<string, string> = {
   antigravity: 'Antigravity',
   fx: 'fx',
   dsh: 'DeepSeek Harness',
+  coco: 'Snowflake Cortex Code',
+  'snowflake-coco': 'Snowflake Cortex Code',
   'deepseek-harness': 'DeepSeek Harness',
   'gemini-cli': 'Gemini CLI',
   omp: 'oh-my-pi',

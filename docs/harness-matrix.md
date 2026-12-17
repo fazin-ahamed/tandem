@@ -48,7 +48,7 @@ particular installed build sends.
 | GitHub Copilot CLI, Factory Droid, Qwen Code | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
 | Hermes Agent | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
 | opencode, Kilo, amp, pi, omp (Tandem plugin) | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
-| Qoder, Kimi Code, Devin, fx, Grok Build | yes | yes | yes | part | no | yes | part | no | no | n/a | yes | no |
+| Qoder, Kimi Code, Devin, fx, Grok Build, Snowflake Cortex Code (CoCo) | yes | yes | yes | part | no | yes | part | no | no | n/a | yes | no |
 | Antigravity agent | yes | yes | part | no | no | yes | part | no | no | n/a | yes | no |
 | DeepSeek Harness (through its Claude Code bridge) | yes | yes | yes | no | no | yes | part | no | no | n/a | yes | no |
 | Anything else, through the generic adapter | part | no | no | no | no | no | no | no | no | n/a | yes | no |
@@ -60,10 +60,17 @@ Hermes and the plugin sources are not wired, and none of them is documented here
 prompt or diff text, so there would be nothing to read even if the hook were added. Nothing is read unless
 `tandem features on` was run by hand: see [Privacy](#privacy).
 
-The Qoder, Kimi Code, Devin, fx, Grok Build, Antigravity and DeepSeek Harness rows were built in December 2026 from
+The Qoder, Kimi Code, Devin, fx, Grok Build, Antigravity, DeepSeek Harness and Snowflake Cortex Code rows were built in December 2026 from
 their published hook documentation (and, for fx and DeepSeek Harness, their source). The tests send payloads shaped
-that way to the real hook. **None of those seven has been run live**, so read their rows as what should arrive, not
+that way to the real hook. **None of those eight has been run live**, so read their rows as what should arrive, not
 what has been seen to. Token counts aren't read for them.
+
+Not connected, and why. Kairos also reads Cline, Roo Code and Freebuff from their session logs. Tandem connects through
+hooks it can install and remove cleanly, and none of the three publishes a hook format that was checkable in December
+2026: Cline's docs give two different global folders, Roo Code has no hooks, and Freebuff documents none. Cline and Roo
+Code run inside VS Code, so Tandem's VS Code extension still sees the editing, only not which part the agent did.
+Snowflake Cortex Code also loads Claude Code's user settings, so a hook installed for Claude Code runs inside it too;
+the recorder tells those apart by the project variable CoCo sets, and counts them as CoCo.
 
 Focus, liveness and preview come from elsewhere, never from an agent harness:
 

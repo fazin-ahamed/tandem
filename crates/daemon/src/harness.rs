@@ -27,6 +27,7 @@ fn has_own_hooks(home: &Path, source: &str) -> bool {
         "devin" => folder("XDG_CONFIG_HOME", ".config").join("devin/config.json"),
         "fx" => home.join(".fx/hooks.json"),
         "cursor" => home.join(".cursor/hooks.json"),
+        "coco" => folder("SNOWFLAKE_HOME", ".snowflake").join("cortex/hooks.json"),
         _ => return false,
     };
     std::fs::read_to_string(file).is_ok_and(|t| t.contains(&format!("hook {source} --managed")))
@@ -42,6 +43,8 @@ fn sender(source: &str, payload: &Value, home: &Path) -> Option<String> {
         }
         "claude" if variable("GROK_HOOK_EVENT").is_some() => "grok",
         "claude" if variable("DEVIN_PROJECT_DIR").is_some() => "devin",
+        // CoCo also loads Claude Code's user settings, and sets this for every hook it runs.
+        "claude" if variable("CORTEX_PROJECT_DIR").is_some() => "coco",
         "claude" if payload.get("fx_surface").is_some() => "fx",
         // VS Code's agent reads the same hook folder as Copilot CLI.
         "copilot" if text("transcript_path").contains("workspaceStorage") => {
@@ -142,7 +145,7 @@ pub fn canonical(
     // Token counts are read from Claude Code's and Codex's transcripts. Another harness's file isn't opened.
     if matches!(
         source.as_str(),
-        "grok" | "devin" | "fx" | "kimi" | "qoder" | "dsh"
+        "grok" | "devin" | "fx" | "kimi" | "qoder" | "dsh" | "coco"
     ) {
         object.remove("transcript_path");
     }
