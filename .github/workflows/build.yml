@@ -58,6 +58,9 @@ jobs:
         working-directory: apps/dashboard
       # Browser smoke test against the build above. It needs no server or secrets: the sign-in page renders alone.
       # The download has hung for fifteen minutes once; it normally takes under one. Stop it and try again.
+      # Chromium's system libraries come from Ubuntu's own mirrors. The runner image also lists Microsoft's package
+      # repository, which has answered 403 and made apt fail the whole install; nothing here needs it, so drop it.
+      - run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
       - run: timeout 5m pnpm exec playwright install --with-deps chromium || timeout 5m pnpm exec playwright install --with-deps chromium
         working-directory: apps/dashboard
       - run: pnpm test:browser
