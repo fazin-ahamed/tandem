@@ -45,6 +45,28 @@ pub struct Key {
     pub api_url: String,
 }
 
+/// The same routes under the addresses people already have in their settings: Hackatime's
+/// `/api/hackatime/v1` and WakaTime's own `/api/v1` shape under `/api/wakatime/v1`, so moving over from either is
+/// one `api_url` line. They are not listed in the OpenAPI document, which names the one canonical base.
+pub fn aliases() -> axum::Router<AppState> {
+    use axum::routing::{get, post};
+    let mut router = axum::Router::new();
+    for base in ["/api/hackatime/v1", "/api/wakatime/v1"] {
+        let at = |rest: &str| format!("{base}/users/current{rest}");
+        router = router
+            .route(&at("/heartbeats"), post(heartbeat).get(day_heartbeats))
+            .route(&at("/heartbeats.bulk"), post(bulk))
+            .route(&at("/statusbar/today"), get(today))
+            .route(&at(""), get(this_user))
+            .route(&at("/summaries"), get(day_summaries))
+            .route(&at("/projects"), get(project_totals))
+            .route(&at("/stats/{category}"), get(category_stats))
+            .route(&at("/durations"), get(day_durations))
+            .route(&at("/all_time_since_today"), get(lifetime_total));
+    }
+    router
+}
+
 /// Creates a key for WakaTime plugins. It appears with your devices and is revoked the same way.
 #[utoipa::path(post, path = "/api/v1/devices/wakatime-keys", tag = "devices", request_body = KeyRequest,
     responses((status = 201, body = Key)), security(("session" = [])))]

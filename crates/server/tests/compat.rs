@@ -618,3 +618,53 @@ async fn one_project_can_be_read_alone(db: PgPool) {
     assert_eq!(none.body["data"], json!([]));
     assert!(none.body["start"].is_string() && none.body["end"].is_string());
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn hackatime_and_wakatime_addresses_reach_the_same_routes(db: PgPool) {
+    let h = Harness::new(db);
+    let (_, auth) = keyed(
+        &h,
+        "mover",
+        &[(midday(1), "orchard"), (midday(1) + 60, "orchard")],
+    )
+    .await;
+    h.drain().await;
+    let canonical = read(
+        &h,
+        &auth,
+        "/api/compat/wakatime/v1/users/current/statusbar/today",
+    )
+    .await;
+    assert_eq!(canonical.status, 200, "{}", canonical.body);
+    for base in ["/api/hackatime/v1", "/api/wakatime/v1"] {
+        let today = read(&h, &auth, &format!("{base}/users/current/statusbar/today")).await;
+        assert_eq!(today.status, 200, "{base}: {}", today.body);
+        assert_eq!(
+            today.body["data"], canonical.body["data"],
+            "{base} says what the canonical address says"
+        );
+        let who = read(&h, &auth, &format!("{base}/users/current")).await;
+        assert_eq!(who.status, 200, "{base}: {}", who.body);
+        // A plugin's heartbeat posted to the address it was configured with is accepted.
+        let sent = h
+            .send_with(
+                "POST",
+                &format!("{base}/users/current/heartbeats"),
+                &Auth::default(),
+                json!({"time": midday(0), "project": "orchard", "type": "file"}).to_string(),
+                &[("authorization", &auth), ("user-agent", AGENT)],
+            )
+            .await;
+        assert!(sent.status.is_success(), "{base}: {}", sent.body);
+        let nobody = h
+            .send_with(
+                "GET",
+                &format!("{base}/users/current"),
+                &Auth::default(),
+                String::new(),
+                &[],
+            )
+            .await;
+        assert_eq!(nobody.status, 401, "{base} still needs a key");
+    }
+}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export { Tandem, type EvidenceRequestInput, type MeasurementInput, type TandemOptions } from './tandem.js';
+export { TandemKey, type TandemKeyOptions, type Today, type DaySummary, type SendHeartbeat } from './key.js';
 export { TandemError, type TandemErrorCode, type KnownErrorCode } from './errors.js';
 export { createPkce, createState, s256Challenge, assertRedirectUri, OAuth, type AuthorizeInput, type AuthorizeResult, type ExchangeInput, type RefreshInput, type TokenSet, type Pkce } from './oauth.js';
 export { verify, webhooks, DEFAULT_TOLERANCE_SECONDS, type TandemWebhookEvent, type VerifyOptions, type ProjectTimeUpdated, type ProjectMappingUpdated, type MeasurementSuperseded, type GrantRevoked, type Ping, type UnknownWebhookEvent } from './webhooks.js';

@@ -10,6 +10,24 @@ Tandem can send signed webhooks when they change.
 - Zero runtime dependencies. Types are generated from `apps/dashboard/openapi.json` with openapi-typescript.
 - Responses keep the server's snake_case field names (`total_seconds`, `policy_id`). They match the OpenAPI document.
 
+## Quickest start: one API key
+
+Like Hackatime, a single key is enough to send and read your own time. Make one in Setup under "Use an editor plugin
+instead", then:
+
+```ts
+import { TandemKey } from '@tandem/sdk';
+
+const tandem = new TandemKey({ baseUrl: 'https://app.tandem.fazin.surf', apiKey: process.env.TANDEM_KEY! });
+const { seconds, text } = await tandem.today(); // counted time so far today, "1 hr 30 mins"
+const week = await tandem.summaries({ from: '2026-11-01', to: '2026-11-07' });
+await tandem.heartbeats([{ time: Date.now() / 1000, project: 'orchard' }]);
+```
+
+The same key works as `api_key` in `~/.wakatime.cfg`, and `api_url` can be Tandem's address, `/api/hackatime/v1` or
+`/api/wakatime/v1`: all three reach the same routes, so a Hackatime setup moves over by changing one line. A key
+reads only its owner's time. An app that reads other people's hours uses the OAuth flow below.
+
 ## Quickstart
 
 ```sh

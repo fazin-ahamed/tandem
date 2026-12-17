@@ -265,6 +265,7 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(ops::research))
         .routes(routes!(ops::set_hold))
         .split_for_parts();
+    let router = router.merge(compat::aliases());
     let components = doc.components.get_or_insert_default();
     components.add_security_scheme(
         "session",
