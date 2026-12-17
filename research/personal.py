@@ -146,6 +146,7 @@ def label(folder, count, days):
     if not pool:
         sys.exit("nothing new to ask about in that window; refresh the traces or raise --days")
     typed = sorted(e["occurred_at_ms"] for e in events if e["actor"] == "human")
+    print("Answers stay in this folder on this computer. `personal.py forget` deletes them. Skip anything you do not remember.")
     print("What were you doing? Answer for most of the ten minutes.")
     for key, (_, meaning) in ANSWERS.items():
         print(f"  {key}  {meaning}")
@@ -172,6 +173,28 @@ def label(folder, count, days):
         print()
     held = sum(split_of(day_of(l["from_ms"])) == "test" for l in labels)
     print(f"saved {asked} new answers; {len(labels)} in all, {held} on days held out for scoring")
+
+
+def forget(folder, confirmed):
+    """Delete your answers and what was built from them. The traces stay: `local_traces.py` owns those."""
+    names = ["labels.json", "skipped.json", "rows.jsonl", "tree.json", "parity.json", "report.json", "dataset", "bundle"]
+    found = [folder / n for n in names if (folder / n).exists()]
+    if not found:
+        print("nothing to forget")
+        return
+    for path in found:
+        print(f"  {path.name}")
+    if not confirmed:
+        try:
+            if input("delete these? type yes > ").strip().lower() != "yes":
+                print("kept")
+                return
+        except EOFError:
+            print("kept")
+            return
+    for path in found:
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
+    print(f"deleted {len(found)} items; your signing key and traces were not touched")
 
 
 def without(start, end, taken):
@@ -320,6 +343,9 @@ def train(folder, bin_dir, name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    gone = sub.add_parser("forget", help="delete your answers and the model built from them")
+    gone.add_argument("folder", type=Path)
+    gone.add_argument("--yes", action="store_true", help="do not ask first")
     ask = sub.add_parser("label", help="answer questions about recent stretches of your work")
     ask.add_argument("folder", type=Path)
     ask.add_argument("--count", type=int, default=10)
@@ -334,6 +360,8 @@ def main():
         sys.exit("keep this outside any repository: it is a record of your own work")
     if args.command == "label":
         label(folder, args.count, args.days)
+    elif args.command == "forget":
+        forget(folder, args.yes)
     else:
         train(folder, args.bin.resolve(), args.name)
 

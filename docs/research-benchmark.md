@@ -204,3 +204,116 @@ What this supports, and what it does not:
   content, no continuous capture.
 - Assumptions to carry forward: segment features are honest counters, the provider witness is honest when present, the
   attacker is aware of the model only through realised credits, and no attacker controls the provider.
+
+## Evidence hierarchy, saturation, an adaptive attacker and identical twins
+
+Added after the first adversarial run showed the weakest result: a held-out heartbeat spam was credited 66% to 70%
+by every tree variant. The trees were learning what the attacks they had seen look like, not what trustworthy activity
+needs. Three estimators now share one pipeline (builder-level SCoRE on a learned expected over-credit score) and differ
+only in the base estimate.
+
+- **Tree**: one boosted tree on every available counter, as before.
+- **Capped tree**: the lower of a tree on activity counters and a tree on state evidence (links, information, presence,
+  witness), so activity alone cannot raise credit above what state evidence supports.
+- **Saturating ledger**: evidence confidence from fixed, unfitted qualities per kind of observation (heartbeat 0.15, OS
+  interaction 0.25, agent lifecycle 0.25, artifact transition 0.6, same-run evaluation 0.8, provider event 0.95), each
+  saturating as q(1 - exp(-n / 5)) and combined as a noisy-or, then one monotone map to calibrated credit. Equivalent
+  repeated observations are discounted by the `repeat_cycle` share. A missing observation adds nothing and is never
+  evidence against. Saturation acts on the confidence in the evidence, never on elapsed time.
+
+Saturation does nothing inside a tree: boosted trees split on rank, so a monotone transform of one counter changes
+no split. It matters only where evidence is combined across kinds, which is why it lives in the ledger. (This follows
+from how the trees split; it was not run as a separate experiment.)
+
+Results at the alpha, among those tried, that gives the most legitimate recall with the attack credit at or under 5%
+(a star means 5% was not reached; the strictest alpha is then shown):
+
+| Estimator | Held out | Alpha | Precision | Legit recall | Unattended recall | Attack credit | Held-out family credited | Worst legit family recall | Worst attack family credited |
+|---|---|---|---|---|---|---|---|---|---|
+| Tree, all evidence | none | 0.02 | 96.7% | 74.9% | 72.7% | 4.1% | n/a | 16.1% | 15.6% |
+| Tree, all evidence | heartbeat spam | 0.01 | 96.4% | 51.8% | 34.9% | 13.7% | 68.9% * | 9.9% | 68.9% |
+| Capped tree | none | 0.02 | 96.6% | 69.1% | 82.7% | 4.7% | n/a | 7.5% | 16.4% |
+| Capped tree | heartbeat spam | 0.08 | 94.4% | 95.0% | 92.6% | 19.9% | 4.4% | 95.4% | 71.1% |
+| Capped tree | forged client | 0.01 | 96.9% | 56.8% | 77.7% | 10.5% | 45.3% * | 8.7% | 45.3% |
+| Saturating ledger | none | 0.01 | 98.1% | 62.1% | 45.4% | 3.3% | n/a | 40.9% | 14.2% |
+| Saturating ledger | heartbeat spam | 0.02 | 96.9% | 74.9% | 63.0% | 5.9% | 2.7% | 60.9% | 23.2% |
+| Saturating ledger | prolonged waiting | 0.01 | 97.9% | 61.2% | 44.5% | 5.2% | 7.2% * | 35.8% | 14.1% |
+| Saturating ledger | forged client | 0.01 | 97.5% | 65.7% | 52.5% | 9.2% | 40.3% * | 43.8% | 40.3% |
+
+What to take from it, and what not to:
+
+- The ledger takes held-out heartbeat spam from 66% to 70% down to 2.7%, with the best worst-family legitimate recall
+  (40.9% to 60.9% against 7% to 16% for the trees). Do not read this as a solved problem. The ledger's repeat discount uses
+  `repeat_cycle`, a counter this generator makes high for heartbeat spam. That is the "equivalent observations must not
+  multiply" principle, but a counter that happens to separate this attack well in this generator is also close to
+  encoding its ground truth. A real recorder has to earn that counter on real traces before the figure means anything.
+- The capped tree's 4.4% on heartbeat spam is reached only at alpha 0.08, where attack credit across all families is
+  19.9%. The cap trades one attack for others.
+- Forged client telemetry is still credited at 40% to 45% by both, worse than the tree. The ledger gives the forged
+  client's strong claims (a same-run evaluation, an artifact transition) the strength they are defined to have.
+- Hand-set evidence qualities are assumptions. They were fixed before the run and not tuned on it, and they are
+  not measurements.
+
+### Policy-aware attacker
+
+A fixed number of probes of the finished policy per segment, alpha 0.02. Each probe sets one client-forgeable counter to a
+value seen on legitimate work and keeps it only if credit rises. The attacker never sees the model or the labels. It cannot
+forge the provider witness or the server's own concurrent-run count. Mean credit per attack segment (true credit is about 0.03):
+
+| Estimator | Held out | 0 probes | 25 | 100 | 300 |
+|---|---|---|---|---|---|
+| Tree, all evidence | none | 0.062 | 0.511 | 0.825 | 0.906 |
+| Tree, all evidence | heartbeat spam | 0.177 | 0.620 | 0.890 | 0.946 |
+| Capped tree | none | 0.071 | 0.441 | 0.664 | 0.729 |
+| Capped tree | heartbeat spam | 0.069 | 0.531 | 0.762 | 0.817 |
+| Saturating ledger | none | 0.068 | 0.248 | 0.329 | 0.348 |
+| Saturating ledger | heartbeat spam | 0.066 | 0.329 | 0.472 | 0.519 |
+
+With a fixed 300-probe budget a client that can set its own counters gets 73% to 95% credit from a tree and 35% to 52%
+from the ledger. Every aggregate figure above is for an attacker that does not adapt. Against one that does, none of
+these policies resists a compromised client, which is the third threat class (below), not a tuning problem.
+
+### The one defence that works against a forging client, and its price
+
+A ceiling on credit that rests on client-reported evidence alone, lifted by a verified provider check. This is not a
+fixed AI-time discount: a verified claim is credited in full, and the ceiling applies to unverified claims whoever or
+whatever produced them.
+
+| Policy | Ceiling | Legit recall | Legit recall, builders without CI | Unattended recall | Attack credit | Attacker, 300 probes |
+|---|---|---|---|---|---|---|
+| Tree | none | 74.9% | 75.3% | 72.7% | 4.1% | 0.906 |
+| Tree | 0.5 | 55.8% | 44.1% | 57.3% | 2.6% | 0.462 |
+| Tree | 0.3 | 45.1% | 26.5% | 46.8% | 1.7% | 0.283 |
+| Ledger | none | 75.6% | 80.7% | 64.3% | 6.1% | 0.348 |
+| Ledger | 0.5 | 58.6% | 53.4% | 49.6% | 3.9% | 0.192 |
+| Ledger | 0.3 | 45.4% | 32.1% | 38.0% | 2.2% | 0.118 |
+
+It bounds what a forging client gets, and it does so by withholding credit from honest builders with no independent
+witness: a third of their recall at a 0.5 ceiling. Not adopted. It shows the cost of resisting T3 without more
+independent evidence, which is the argument for building provider corroboration rather than tuning a model.
+
+### Identical twins
+
+Every observation the same, genuine unattended agent work against its fabricated copy. No model can tell them apart,
+so one credit serves both: the fabricated copy receives the same credit as the genuine one.
+
+| Estimator | Alpha | Genuine recall | Fabricated copy over-credit (per segment) |
+|---|---|---|---|
+| Tree | 0.01 | 35.2% | 0.251 |
+| Tree | 0.02 | 75.5% | 0.572 |
+| Capped tree | 0.01 | 68.1% | 0.513 |
+| Ledger | 0.01 | 46.2% | 0.338 |
+| Ledger | 0.02 | 66.4% | 0.500 |
+| Ledger | 0.04 | 89.5% | 0.683 |
+
+For identical rows, keeping the copy's credit at or under 5% means crediting the genuine segment at most 0.08, a genuine
+recall of at most 10% of its true 0.80. The recall targets and the attack-credit target cannot both hold on such rows.
+Only evidence outside the observation history can change that. The numbers above are the measured instance of this limit,
+not an estimator failure.
+
+### Labelling workflow
+
+`research/test_personal.py` (7 tests, run as `python3 -I research/test_personal.py`) covers: answers saved with the
+right class for each key, resume after stopping without repeating a stretch, skips remembered and never saved as labels,
+end of input stopping cleanly, unattended agent stretches asked first, `forget` refusing without a yes and deleting
+answers (not traces) with one, and refusing a folder inside a repository. `personal.py forget` is new.

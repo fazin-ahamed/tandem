@@ -12,8 +12,8 @@ productive struggle, including autonomous agent work, that says so when genuine 
 | Excessive aggregate over-credit | Improved (builder-level SCoRE keeps the aggregate at target) |
 | Choosing which segments to trust | Improved (expected over-credit as the score) |
 | Calibration under shift | Promising, not established (held on the shift split, fails for a new attack) |
-| Separating fake-busy from genuine work | **Not solved.** Held-out attack credit stays 66% to 70% (heartbeat spam) and about 30% (forged client) |
-| Adaptive attackers | Untested beyond a best-response count; no policy-aware attacker built yet |
+| Separating fake-busy from genuine work | **Not solved.** Trees credit a held-out heartbeat spam 66% to 70%; an evidence ledger credits it 2.7% but leans on a counter that fits this generator; forged client telemetry 29% to 45% |
+| Adaptive attackers | Measured once: 300 probes against the finished policy reach 73% to 95% credit (tree), 35% to 52% (ledger). Resisted only by capping unverified credit, at a large legitimate cost |
 | Accuracy on real sessions | Unmeasured; no real labels beyond a few days of one person |
 
 SCoRE bounds average deployment risk. It does not detect fraud. An aggregate bound can hide a leak concentrated in one
@@ -32,6 +32,36 @@ attack family, one builder or one task, so the measures below are reported on th
    neither.
 5. **Name the denominator.** `risk_of_credited`, `coverage`, `attack over-credit share`, `precision of credited`.
 
+## Evidence hierarchy
+
+Quantity of activity is not strength of evidence. Each kind of observation establishes only so much, and kinds are
+combined by strength and independence, never by count.
+
+| Evidence | What it establishes | Who can forge it |
+|---|---|---|
+| Heartbeats | Reported activity | The client |
+| OS activity | Observable interaction | The client |
+| Agent lifecycle events | Reported execution | The client or the agent |
+| Artifact transitions | Observable change in project state | The client, unless re-derived from the repository |
+| Run-specific evaluation | Execution related to a later assessment | The client |
+| Independently verified provider events | External corroboration of one specific claim | Only whoever controls the provider |
+
+A thousand heartbeats must not equal one verified provider event. Repeated equivalent observations saturate; confidence
+saturates, elapsed time never does. Missing evidence is uncertainty, not fraud. Contradictory evidence widens
+uncertainty. Repeated experiments that return new relevant evidence stay eligible.
+
+## Threat classes
+
+| Level | Threat | Primary defence | Measured |
+|---|---|---|---|
+| T1 | Accidental idle-time inflation | Behavioural inference | Not run on real data |
+| T2 | Deliberate artificial activity | Process consistency, evidence saturation | Ledger holds a held-out heartbeat spam at 2.7%, partly by a counter this generator makes easy |
+| T3 | Fabricated client observations | Provenance, independent corroboration | 29% to 45% credited; 300-probe attacker 35% to 95%; only an unverified-credit ceiling bounds it, and it costs honest builders |
+| T4 | Coordinated falsification across sources | Explicit trust boundaries, independent review | Not modelled |
+
+One boosted tree is not expected to solve all four. A single model's job is T1 and T2. T3 needs evidence the client
+does not control, and T4 needs a human or an institution.
+
 ## The behavioural integrity layer
 
 Six mechanisms. None decides cheating alone. Together they set how much support a segment has; the policy credits what
@@ -45,6 +75,13 @@ is supported and leaves the rest pending.
 | State-transition analysis | Did the process move through states that progress produces? | Counts of transitions between a dozen actions (hypothesis, test, failure, edit) | Attacker replays a transition script |
 | Behavioural adaptation | Is this unusual for this builder? | Per-builder baselines. Unfamiliar is reported as uncertainty, never as fraud | New workflow, new tool |
 | Risk-controlled accounting | How much to credit given the remaining uncertainty? | SCoRE on expected over-credit, builder-level calibration, attack-specific monitors | New attack, correlated segments |
+
+The monotone priors added in the first run were global and wrong in principle: more loops or waiting is not less
+productive struggle, since an intermittent concurrency bug can take hours of repeated tests and waiting. They changed
+results by under 5 points and are reported as rejected. What replaces them are conditional constraints: equivalent
+repeats do not multiply evidence, corroboration raises confidence in the claim it supports, contradiction raises
+uncertainty, and a repeat that yields a new error signature stays eligible. The ledger encodes the first two and the
+discount on `repeat_cycle`; the last two are not yet separated cleanly.
 
 ## Productive struggle by information gained
 
@@ -63,17 +100,18 @@ held-out heartbeat spam credit from 86% to 76%. That is the measured value of th
 | # | What | Judged by | Status |
 |---|---|---|---|
 | 1 | Builder-level risk calibration for correlated segments | Realised risk against target on held-out builders | Done in the benchmark |
-| 2 | Attack-specific, builder-level, worst-group risk, reported apart from aggregate | Table above | Done in the benchmark; task-level and worst-group by task not yet |
-| 3 | Matched legitimate and adversarial benchmark, human-only, agent-only, collaborative | Leave-one-attack-family-out curves | First version done (`research/adversarial.py`); collaborative and per-task breakdown remain |
+| 2 | Attack-specific, builder-level, worst-group risk, reported apart from aggregate | Table above | Done: worst legitimate family, worst attack family, builder and task 95th percentile in the JSON |
+| 3 | Matched legitimate and adversarial benchmark, human-only, agent-only, collaborative | Leave-one-attack-family-out curves | Done in `research/adversarial.py`, including identical twins; not yet on real data |
 | 4 | Run-specific causal evidence linking | Credit falls for unrelated evaluation, not for genuine delegated work | Needs recorder fields, not built |
 | 5 | Information-gain and hypothesis, experiment, feedback transitions as a compact streaming state | Held-out harness and family | Needs real traces |
 | 6 | Separate genuine repeated debugging from unsupported repetition | Debug-repeat recall against heartbeat spam credit | In the generator only |
 | 7 | Independent provider corroboration that never requires commits or passing tests | Attack credit with and without it | Needs a provider token the person chooses to give |
-| 8 | Adaptive adversaries and compromised client telemetry, with an explicit threat model | Best-response curve against a policy-aware attacker | Threat model below; attacker not built |
-| 9 | Feature ablations and recall against attack-credit curves for every method | Same table, every method | First version done |
+| 8 | Adaptive adversaries and compromised client telemetry, with an explicit threat model | Best-response curve against a policy-aware attacker | Fixed-budget attacker built and run; threat classes T1 to T4 written |
+| 9 | Feature ablations and recall against attack-credit curves for every method | Same table, every method | Done for tree, capped tree, ledger; still synthetic |
+| 11 | Evidence saturation and diminishing returns | Held-out attack credit, legit recall | One experiment (ledger); effect depends on a counter the generator favours |
 | 10 | Keep official accounting unchanged until real validation and approval | Written approval | Standing |
 
-## Threat model (draft)
+## Threat model detail
 
 In scope: a builder who controls their own client and generates activity, chooses when to run agents, and learns the
 credit they receive. Out of scope for this layer: a builder who controls the provider, the server, or the labelling
@@ -107,11 +145,23 @@ Counters are honest. The provider witness is honest where present. Every generat
 beyond synthetic data are few. Builder correlation is handled only by resampling builders. Strict alpha withholds most
 unattended agent time, which is a policy choice the curve makes visible and does not settle.
 
+## Product and research run separately
+
+Stable product releases do not wait for real labels, and research results do not ship as official accounting. A beta can
+go out for installation reliability, onboarding, dashboard usability, workflow coverage and program integration on
+its own schedule. Cline, Roo and Freebuff stay unconnected until a hook format can be verified. Learned official
+accounting stays off.
+
 ## Next, in order
 
-1. Extend the personal labelling tool so real negatives exist (done: answers `n` for an agent stretch with nothing
-   useful, `k` for quiet work, and a third of questions go to unattended agent stretches).
-2. Add run-id and evaluation-link fields to the recorder, then measure unrelated-run credit on real days.
-3. Build a policy-aware attacker and report its best-response curve.
-4. Add task-level and worst-group breakdowns.
-5. Only then train on real labels and decide whether the policy is worth proposing for official use.
+Done: labelling tool with real negatives, forgetting and a tested workflow; task, builder and worst-group metrics;
+a fixed-budget policy-aware attacker; identical-twin analysis; a saturating ledger.
+
+1. Recorder: run-specific identities, artifact relationships and evaluation links (what makes causal and temporal
+   evidence available at all). Measure unrelated-run credit on real days.
+2. Independent provider corroboration, retrieved by the server, with a written statement of what each witness can and
+   cannot establish. This is the only measured defence against T3.
+3. Compact per-run behavioural state: counts of transitions between about a dozen actions, no content.
+4. Earn or discard the ledger's repeat discount on real traces: a counter that fits a fictional generator is not evidence.
+5. An opt-in real-world pilot and a public comparative evaluation against other trackers.
+6. Only then train on real labels and decide whether the policy is worth proposing for official use.
