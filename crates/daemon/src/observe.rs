@@ -402,6 +402,12 @@ fn check(
         "target": store.hash("check", &found.id),
         "broad": found.broad,
     });
+    if let Some(task) = task {
+        let revisions = revisions_of(store, task);
+        if !revisions.is_empty() {
+            draft.payload["revisions"] = json!(revisions);
+        }
+    }
     store.append(draft)
 }
 
@@ -543,12 +549,65 @@ fn record_change(
         change["lines_added"] = json!(added);
         change["lines_removed"] = json!(removed);
     }
+    let revision = revision_of(store, &id, path);
+    if let Some(revision) = &revision {
+        change["revision"] = json!(revision);
+        // The parent is what this device last saw of the file, when that differs: saving the same bytes again is
+        // not a step forward.
+        let parent: Option<String> = store
+            .db
+            .query_row(
+                "SELECT revision FROM touched WHERE resource = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(parent) = parent.filter(|parent| parent != revision) {
+            change["parent_revision"] = json!(parent);
+        }
+    }
     store.append(agent(source, "artifact.change", task, run, at, change))?;
     store.db.execute(
-        "INSERT OR REPLACE INTO touched (resource, task, changed_ms) VALUES (?1, ?2, ?3)",
-        params![id, task, at],
+        "INSERT OR REPLACE INTO touched (resource, task, changed_ms, revision) VALUES (?1, ?2, ?3, ?4)",
+        params![id, task, at, revision],
     )?;
     Ok(())
+}
+
+/// A keyed digest of the file as it stands now, made here and never sent as anything a stranger could recompute: the
+/// file's hash is mixed with this device's secret and the resource it belongs to. A file that cannot be read, or is
+/// too large to read cheaply, has no revision, which only means nothing can be linked to it.
+fn revision_of(store: &Store, resource: &str, path: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    const LIMIT: u64 = 8 << 20;
+    let mut file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.by_ref().take(LIMIT).read_to_end(&mut bytes).ok()?;
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Some(store.hash("revision", &format!("{resource}\0{digest}")))
+}
+
+/// The revisions of the files this task has changed, newest first, at most eight. A check could have evaluated these
+/// and nothing older that the task never touched.
+fn revisions_of(store: &Store, task: &str) -> Vec<String> {
+    let mut statement = match store.db.prepare(
+        "SELECT revision FROM touched WHERE task = ?1 AND revision IS NOT NULL ORDER BY changed_ms DESC LIMIT 8",
+    ) {
+        Ok(statement) => statement,
+        Err(_) => return Vec::new(),
+    };
+    statement
+        .query_map([task], |r| r.get::<_, String>(0))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
 /// An edit Cursor reports between tool calls, with the file and the text before and after it. Only the file is used.

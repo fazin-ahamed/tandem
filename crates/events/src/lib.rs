@@ -155,6 +155,11 @@ impl Event {
         if !payload.actor_allowed(envelope.actor) {
             return Err(Rejected::Actor);
         }
+        // A check names what it could have evaluated, and a long list names everything, which says nothing.
+        if matches!(&payload, Payload::Test(check) | Payload::Build(check) if check.revisions.len() > 8)
+        {
+            return Err(Rejected::Payload);
+        }
         if envelope.coverage.len() > 16
             || matches!(&payload, Payload::SourceHealth(health) if health.capabilities.len() > 16)
         {
@@ -212,6 +217,47 @@ mod tests {
             "project_id": Uuid::from_u128(4), "project_basis": "workspace",
             "occurred_at_ms": 1_795_903_200_000_i64, "payload": payload,
         })
+    }
+
+    #[test]
+    fn a_check_names_the_revisions_it_could_have_evaluated_and_no_more_than_eight() {
+        let revision = |n: u32| format!("rev-{n}");
+        let check = |count: u32| {
+            let revisions: Vec<String> = (0..count).map(revision).collect();
+            sample(
+                "test.result",
+                "agent",
+                json!({ "outcome": "pass", "revisions": revisions }),
+            )
+        };
+        let parsed = Event::parse(&check(8)).unwrap();
+        assert_eq!(
+            Event::parse(&parsed.canonical().parse::<Value>().unwrap()),
+            Ok(parsed)
+        );
+        assert_eq!(Event::parse(&check(9)), Err(Rejected::Payload));
+        // A change carries the digest it left and the one it started from, and nothing that names a path.
+        let change = sample(
+            "artifact.change",
+            "agent",
+            json!({ "category": "source", "resource": "r1", "revision": "rev-a", "parent_revision": "rev-b" }),
+        );
+        assert!(Event::parse(&change).is_ok());
+        let path = sample(
+            "artifact.change",
+            "agent",
+            json!({ "category": "source", "revision": "/home/me/src/main.rs" }),
+        );
+        assert_eq!(Event::parse(&path), Err(Rejected::Payload));
+        // An older recorder sends neither field, and both still parse.
+        assert!(
+            Event::parse(&sample(
+                "test.result",
+                "agent",
+                json!({ "outcome": "pass" })
+            ))
+            .is_ok()
+        );
     }
 
     #[test]

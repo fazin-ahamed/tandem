@@ -111,11 +111,11 @@ pub fn private_file(path: &Path) -> std::io::Result<()> {
     options.open(path).map(drop)
 }
 
-/// Brings the schema up to version 3. Each step runs once, under a lock, however many hooks open the journal.
+/// Brings the schema up to version 4. Each step runs once, under a lock, however many hooks open the journal.
 fn migrate(db: &mut Connection) -> Result<()> {
     // Hooks open the journal on every call, so a current schema is read without taking the write lock.
     let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= 3 {
+    if current >= 4 {
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -145,6 +145,12 @@ fn migrate(db: &mut Connection) -> Result<()> {
              ALTER TABLE sessions ADD COLUMN asked_op TEXT;",
         )?;
         tx.pragma_update(None, "user_version", 3)?;
+    }
+    if version < 4 {
+        // The keyed digest of each touched file as the agent left it, so a later change names its parent and a check
+        // names the changes it could have evaluated.
+        tx.execute_batch("ALTER TABLE touched ADD COLUMN revision TEXT;")?;
+        tx.pragma_update(None, "user_version", 4)?;
     }
     tx.commit()?;
     Ok(())

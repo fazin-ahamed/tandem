@@ -192,6 +192,12 @@ body!(ArtifactChange {
     /// Line counts of the change, when the source knows them. Never the lines themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")] lines_added: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")] lines_removed: Option<u32>,
+    /// A keyed digest of the file as it was left, made on the device. Two changes that left the same file share it.
+    /// Never a hash of the content that anyone else could recompute.
+    #[serde(default, skip_serializing_if = "Option::is_none")] revision: Option<Opaque>,
+    /// The revision this change started from, when this device had seen the file before. Chains changes in any
+    /// arrival order, because each link names its own parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")] parent_revision: Option<Opaque>,
 });
 body!(TerminalStart {
     operation_id: Opaque
@@ -210,6 +216,9 @@ body!(CheckResult {
     #[serde(default, skip_serializing_if = "Option::is_none")] target: Option<Opaque>,
     /// Whether this ran the whole suite.
     #[serde(default)] broad: bool,
+    /// The revisions of the files this run had changed when the check ran, newest first, at most eight. A check names
+    /// what it could have evaluated, so a pass is tied to those changes and not to the project in general.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] revisions: Vec<Opaque>,
 });
 body!(SurfaceActivity {
     surface: Surface,

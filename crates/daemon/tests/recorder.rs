@@ -218,6 +218,77 @@ fn a_claude_session_becomes_events_without_its_contents() {
 }
 
 #[test]
+fn a_check_names_the_revisions_its_run_produced_and_a_change_names_its_parent() {
+    let machine = Machine::new("revisions");
+    let file = machine.project.join("src/lib.rs");
+    std::fs::write(&file, "fn one() {}").unwrap();
+    let edit = |call: &str, content: &str| {
+        std::fs::write(&file, content).unwrap();
+        let payload = json!({"tool_name": "Edit", "tool_use_id": call,
+            "tool_input": {"file_path": file, "new_string": "x"}, "tool_response": {}});
+        machine.claude("PreToolUse", payload.clone());
+        machine.claude("PostToolUse", payload);
+    };
+    let test = |call: &str| {
+        let shell = json!({"tool_name": "Bash", "tool_use_id": call, "tool_input": {"command": "cargo test"}});
+        machine.claude("PreToolUse", shell.clone());
+        machine.claude("PostToolUse", shell);
+    };
+    machine.claude("UserPromptSubmit", json!({"prompt": "go"}));
+    edit("toolu_1", "fn one() {}");
+    test("toolu_2");
+    edit("toolu_3", "fn two() {}");
+    // Saving the same bytes again is not a step forward.
+    edit("toolu_4", "fn two() {}");
+    test("toolu_5");
+    let events = machine.events();
+    let changes: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["event_type"] == "artifact.change")
+        .collect();
+    let checks: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["event_type"] == "test.result")
+        .collect();
+    assert_eq!((changes.len(), checks.len()), (3, 2));
+    let revision = |e: &Value| e["payload"]["revision"].as_str().unwrap().to_owned();
+    assert!(
+        changes[0]["payload"].get("parent_revision").is_none(),
+        "the first change has no parent"
+    );
+    assert_eq!(
+        changes[1]["payload"]["parent_revision"],
+        changes[0]["payload"]["revision"]
+    );
+    assert_ne!(revision(changes[1]), revision(changes[0]));
+    assert!(
+        changes[2]["payload"].get("parent_revision").is_none(),
+        "the same bytes are not a new step: {:?}",
+        changes[2]
+    );
+    assert_eq!(revision(changes[2]), revision(changes[1]));
+    // The first check could have evaluated only the first revision, the second the latest one.
+    assert_eq!(
+        checks[0]["payload"]["revisions"],
+        json!([revision(changes[0])])
+    );
+    assert_eq!(
+        checks[1]["payload"]["revisions"],
+        json!([revision(changes[2])])
+    );
+    // A keyed digest: it is not the hash of the content, and neither the path nor the content is in the events.
+    let everything = serde_json::to_string(&events).unwrap();
+    for plain in ["fn one", "fn two", "lib.rs", "secret-client-app"] {
+        assert!(!everything.contains(plain), "{plain} was stored");
+    }
+    for event in &events {
+        let mut sent = event.clone();
+        sent["project_id"] = json!(uuid::Uuid::new_v4());
+        tandem_events::Event::parse(&sent).unwrap();
+    }
+}
+
+#[test]
 fn hooks_never_fail_or_speak_and_pause_stops_recording() {
     let machine = Machine::new("hooks");
     for payload in [json!([]), json!({"hook_event_name": "Stop"}), json!("x")] {

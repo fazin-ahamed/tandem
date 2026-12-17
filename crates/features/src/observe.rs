@@ -108,6 +108,14 @@ pub struct Observation {
     pub resource: Option<Opaque>,
     /// Which check target this event refers to, as a keyed id.
     pub check_target: Option<Opaque>,
+    /// The device-keyed digest of a changed file as it was left, and of the one it started from.
+    #[serde(default)]
+    pub revision: Option<Opaque>,
+    #[serde(default)]
+    pub parent_revision: Option<Opaque>,
+    /// The revisions a check could have evaluated: what its run had changed when it ran.
+    #[serde(default)]
+    pub revisions: Vec<Opaque>,
     pub source_id: Slug,
     pub source_group: SourceGroup,
     pub sequence: u64,
@@ -140,6 +148,9 @@ impl Default for Observation {
             operation_id: None,
             resource: None,
             check_target: None,
+            revision: None,
+            parent_revision: None,
+            revisions: Vec::new(),
             source_id: Slug::new("unknown").expect("literal slug"),
             source_group: SourceGroup::Other,
             sequence: 0,
@@ -245,6 +256,8 @@ impl Observation {
                 observation.kind = ObsKind::Artifact;
                 observation.file_category = Some(change.category);
                 observation.resource = change.resource.clone();
+                observation.revision = change.revision.clone();
+                observation.parent_revision = change.parent_revision.clone();
                 observation.surface = Some(Surface::Editor);
             }
             Payload::TerminalStart(run) => {
@@ -262,6 +275,7 @@ impl Observation {
                 observation.outcome = Some(check.outcome);
                 observation.operation_id = check.operation_id.clone();
                 observation.check_target = check.target.clone();
+                observation.revisions = check.revisions.clone();
             }
             Payload::Preview(activity) | Payload::Research(activity) => {
                 observation.kind = ObsKind::Surface;

@@ -165,3 +165,28 @@ a fixed-budget policy-aware attacker; identical-twin analysis; a saturating ledg
 4. Earn or discard the ledger's repeat discount on real traces: a counter that fits a fictional generator is not evidence.
 5. An opt-in real-world pilot and a public comparative evaluation against other trackers.
 6. Only then train on real labels and decide whether the policy is worth proposing for official use.
+
+## What the recorder now says about itself (17 December 2026)
+
+The event envelope already carried a session, a root task, a run and a parent run, tool operation ids, and a device-keyed
+signature per tool call. Three things were missing for evidence that ties one event to another, and they are now sent:
+
+| Field | On | Meaning |
+|---|---|---|
+| `revision` | `artifact.change` | Keyed digest of the file as the change left it (the device secret, the resource id and the SHA-256 of the file are mixed, so nobody else can recompute it) |
+| `parent_revision` | `artifact.change` | The revision this device last saw of the file, only when it differs. Each link names its own parent, so a chain assembles in any arrival order, after offline gaps, and across resumed sessions |
+| `revisions` | `test.result`, `build.result` | The revisions of the files the check's task had changed when it ran, newest first, at most eight. A check names what it could have evaluated |
+
+Older recorders send none of these and still parse. A server that predates them refuses the new fields (the payload is
+strict), so the server is deployed before a recorder that sends them.
+
+Derived from the events, never from a client's own count (segment window features, `crates/features/src/segment.rs`):
+
+- `repeated_calls`: tool calls whose signature an earlier call of the same run already had.
+- `linked_checks` and `unlinked_checks`: a check is linked when it names a revision that its own run produced.
+  Another run's change is not this run's evidence. A check from an older recorder is unlinked, which is the absence of
+  support and not a sign of fraud.
+- `chained_changes`: changes whose parent revision this device had already seen.
+
+These are observed fields only. They are not in the model's feature vector, so training and serving parity is unchanged
+and official accounting is untouched. Putting them in a model is a separate step that needs real traces first.

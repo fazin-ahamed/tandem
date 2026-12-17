@@ -700,6 +700,7 @@ impl Generator {
                 tool: Some(label("cargo test")),
                 target: Some(self.id("tgt")),
                 broad: self.rng.random_range(0..3) == 0,
+                revisions: Vec::new(),
             };
             let project = self.project();
             human.push(self.envelope(
@@ -720,6 +721,7 @@ impl Generator {
                 tool: Some(label("cargo build")),
                 target: None,
                 broad: false,
+                revisions: Vec::new(),
             };
             let project = self.project();
             human.push(self.envelope(
@@ -838,6 +840,8 @@ impl Generator {
                 size_bucket: Some(buckets[self.rng.random_range(0..3) as usize]),
                 lines_added: Some(self.rng.random_range(1..400)),
                 lines_removed: Some(self.rng.random_range(0..120)),
+                revision: None,
+                parent_revision: None,
             };
             let project = self.project();
             agent.push(self.envelope(

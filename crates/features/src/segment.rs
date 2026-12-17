@@ -11,7 +11,7 @@
 
 use crate::observe::{Boundary, ObsKind, Observation, Trace, human_initiated, source_group_of};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tandem_events::feature::SourceGroup;
 use tandem_events::payload::{Activity, Outcome};
 use tandem_events::{Actor, Slug};
@@ -106,6 +106,15 @@ pub struct WindowFeatures {
     pub checks: u32,
     pub checks_passed: u32,
     pub checks_failed: u32,
+    /// Tool calls whose device-keyed signature an earlier call of the same run already had. Derived from the calls
+    /// themselves: what a client says about its own repetition is never read.
+    pub repeated_calls: u32,
+    /// Checks that name a revision this run produced, so the evaluation is tied to those changes and not to the project.
+    pub linked_checks: u32,
+    /// Checks of a run, or of nothing in particular, that name no revision it produced.
+    pub unlinked_checks: u32,
+    /// Artifact changes in the window whose parent revision this device had already seen, so they continue a chain.
+    pub chained_changes: u32,
     pub agent_runs: u32,
     /// Human spans that were typing or editing. A count, never what was typed.
     pub human_input: u32,
@@ -306,7 +315,7 @@ fn summarize_segment(
     projects.sort_unstable();
     projects.dedup();
 
-    let mut span = count(&members, intervals, start_ms, end_ms);
+    let mut span = count(&members, all, intervals, start_ms, end_ms);
     span.scale_ms = end_ms.saturating_sub(start_ms).max(0) as u64;
     if truncated {
         push_gap(&mut span.gaps, Gap::Truncated);
@@ -321,7 +330,7 @@ fn summarize_segment(
                 .map(|&scale_ms| {
                     let from = start_ms.saturating_sub(scale_ms as i64);
                     let reachable = near(all, |o| o.occurred_at_ms, longest, from, end_ms);
-                    let mut window = count(reachable, intervals, from, end_ms);
+                    let mut window = count(reachable, all, intervals, from, end_ms);
                     window.scale_ms = scale_ms;
                     window.start_ms = from;
                     window.end_ms = end_ms;
@@ -344,10 +353,63 @@ fn summarize_segment(
     }
 }
 
+/// How far back a call or a change can be and still be the earlier one. A check can come long after the edit it tests.
+const LINK_REACH_MS: i64 = 6 * 60 * 60 * 1000;
+
+/// What the events say about each other, read from the events and never from a count a client reported about itself.
+/// `context` is everything within reach of the window in canonical order, so a call or a change from before the
+/// window still counts as the earlier one. A check is linked when it names a revision its own run produced.
+fn links(features: &mut WindowFeatures, context: &[Observation], from: i64, to: i64) {
+    let mut signatures: BTreeSet<(Option<&str>, &str)> = BTreeSet::new();
+    let mut produced: BTreeSet<(Option<&str>, &str)> = BTreeSet::new();
+    let mut revisions: BTreeSet<&str> = BTreeSet::new();
+    for observation in context {
+        let inside = observation.end_ms >= from && observation.occurred_at_ms <= to;
+        let run = observation.run_id.as_ref().map(|id| id.as_str());
+        match observation.kind {
+            ObsKind::ToolStart => {
+                if let Some(signature) = observation.resource.as_ref().map(|id| id.as_str()) {
+                    if !signatures.insert((run, signature)) && inside {
+                        features.repeated_calls += 1;
+                    }
+                }
+            }
+            ObsKind::Artifact => {
+                if inside
+                    && observation
+                        .parent_revision
+                        .as_ref()
+                        .is_some_and(|parent| revisions.contains(parent.as_str()))
+                {
+                    features.chained_changes += 1;
+                }
+                if let Some(revision) = observation.revision.as_ref().map(|id| id.as_str()) {
+                    produced.insert((run, revision));
+                    revisions.insert(revision);
+                }
+            }
+            ObsKind::Check if inside => {
+                let tied = run.is_some()
+                    && observation
+                        .revisions
+                        .iter()
+                        .any(|revision| produced.contains(&(run, revision.as_str())));
+                if tied {
+                    features.linked_checks += 1;
+                } else {
+                    features.unlinked_checks += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Count the observations and intervals that reach `from..to`. An interval that began earlier and
 /// runs through the range still counts for the part inside it.
 fn count(
     observations: &[Observation],
+    context: &[Observation],
     intervals: &Intervals,
     from: i64,
     to: i64,
@@ -357,6 +419,12 @@ fn count(
         end_ms: to,
         ..Default::default()
     };
+    links(
+        &mut features,
+        near(context, |o| o.occurred_at_ms, LINK_REACH_MS, from, to),
+        from,
+        to,
+    );
     let mut by_source: BTreeMap<String, (u32, i64, i64)> = BTreeMap::new();
     let mut projects: Vec<Uuid> = Vec::new();
     let mut presence_seen = false;
