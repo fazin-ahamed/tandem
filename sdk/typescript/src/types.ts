@@ -24,6 +24,7 @@ export const SCOPES = [
   'measurements:create',
   'analytics:read',
   'evidence:read',
+  'identity:read',
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];

@@ -1005,6 +1005,10 @@ async fn rename(tx: &mut Transaction<'_, Postgres>, user: Uuid, base: &str) -> s
 /// The Hack Club account linked to a member, for the member's own settings.
 #[derive(Serialize, ToSchema)]
 pub struct Link {
+    /// Hack Club's own ID for the account. Only an app the member gave `identity:read` is told it, so a program can
+    /// match this member to the person it signed in with Hack Club. Never shown on the member's own settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
     /// needs_submission, pending, verified or ineligible. Null when the provider didn't say.
     pub verification_status: Option<String>,
     pub ysws_eligible: Option<bool>,
@@ -1019,10 +1023,27 @@ pub async fn linked(db: &PgPool, user: Uuid) -> sqlx::Result<Option<Link>> {
     .fetch_optional(db)
     .await?;
     Ok(row.map(|row| Link {
+        subject: None,
         verification_status: row.get("verification_status"),
         ysws_eligible: row.get("ysws_eligible"),
         linked_at: row.get("linked_at"),
     }))
+}
+
+/// The linked account with Hack Club's ID of it, for an app the member allowed to confirm who they are.
+pub async fn identified(db: &PgPool, user: Uuid) -> sqlx::Result<Option<Link>> {
+    let subject: Option<String> =
+        sqlx::query_scalar("SELECT subject FROM identities WHERE user_id = $1")
+            .bind(user)
+            .fetch_optional(db)
+            .await?;
+    Ok(linked(db, user)
+        .await?
+        .zip(subject)
+        .map(|(link, subject)| Link {
+            subject: Some(subject),
+            ..link
+        }))
 }
 
 /// Disconnects Hack Club from the member. The account stays, and signing in then needs an invite code.

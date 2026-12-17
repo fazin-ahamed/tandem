@@ -13,7 +13,7 @@ const HANDLE = required('TANDEM_CONTRACT_HANDLE');
 const SIGN_IN_CODE = required('TANDEM_CONTRACT_CODE');
 const REDIRECT = 'http://127.0.0.1:53682/callback';
 const ACCEPTED_POLICIES = new Set(['strict-v1']);
-const ALL_SCOPES = ['profile:read', 'projects:read', 'time:read', 'measurements:create', 'analytics:read', 'evidence:read'] as const;
+const ALL_SCOPES = ['profile:read', 'projects:read', 'time:read', 'measurements:create', 'analytics:read', 'evidence:read', 'identity:read'] as const;
 const HOUR = 3_600_000;
 
 function required(name: string): string {
@@ -217,6 +217,21 @@ describe('contract: SDK against tandem-server', () => {
   it('me: returns the minimal identity for the token subject', async () => {
     const me = await app.me.get();
     assert.equal(me.handle, HANDLE);
+  });
+
+  it('me: an app given identity:read learns Hack Club\'s ID of the linked account, and only then', async () => {
+    const before = await app.me.get();
+    assert.equal(before.hackclub ?? null, null, 'no link, nothing to say');
+    const db = new pg.Client({ connectionString: DATABASE_URL });
+    await db.connect();
+    await db.query(
+      "INSERT INTO identities (issuer, subject, user_id, verification_status, ysws_eligible) SELECT 'https://auth.hackclub.test', 'ident!contract', id, 'verified', true FROM users WHERE handle = $1",
+      [HANDLE],
+    );
+    await db.end();
+    const me = await app.me.get();
+    assert.equal(me.hackclub?.subject, 'ident!contract');
+    assert.equal(me.hackclub?.ysws_eligible, true);
   });
 
   it('projects: lists only the project the member shared, and refuses the other by id', async () => {

@@ -1968,6 +1968,11 @@ export interface components {
         Link: {
             /** Format: date-time */
             linked_at: string;
+            /**
+             * @description Hack Club's own ID for the account. Only an app the member gave `identity:read` is told it, so a program can
+             *     match this member to the person it signed in with Hack Club. Never shown on the member's own settings.
+             */
+            subject?: string | null;
             /** @description needs_submission, pending, verified or ineligible. Null when the provider didn't say. */
             verification_status?: string | null;
             ysws_eligible?: boolean | null;

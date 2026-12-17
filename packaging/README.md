@@ -2,7 +2,7 @@
 
 This folder has the installers for the recorder (`tandem`, from `crates/daemon`). The release workflow in `.github/workflows/release.yml` builds the archives and drafts the GitHub release.
 
-**There is no v3 release yet.** Until a `v3.*` release is published, the installers have nothing to download and fail with a message saying so. Build the recorder from source instead: `cargo install --path crates/daemon`.
+v3 releases are pre-releases (a tag with `-beta` in it), so GitHub's "latest" skips them: pin one with `TANDEM_VERSION=v3.X.Y`. The hosted installers on the dashboard already pin the current one. To build from source instead: `cargo install --path crates/daemon`.
 
 The binaries are **not code-signed and not notarized**. macOS and Windows will warn when you run them, and the checksums and attestations below are the only checks on what you download.
 

@@ -70,6 +70,10 @@ pub const SCOPES: &[(&str, &str)] = &[
         "See agent runtime and how you worked alongside it",
     ),
     ("evidence:read", "See why time was or wasn't counted"),
+    (
+        "identity:read",
+        "Confirm which Hack Club account you are, so a program can match your hours to you",
+    ),
 ];
 
 #[derive(Clone, Debug)]

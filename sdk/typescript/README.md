@@ -64,7 +64,7 @@ if (time.total_seconds === null) {
    declined or the state does not match.
 3. `const tokens = await tandem.oauth.exchange({ clientId, code, redirectUri, codeVerifier })`.
 
-Scopes: `profile:read`, `projects:read`, `time:read`, `measurements:create`, `analytics:read`, `evidence:read`.
+Scopes: `profile:read`, `projects:read`, `time:read`, `measurements:create`, `analytics:read`, `evidence:read`, `identity:read`. With `identity:read`, `GET /api/v1/me` also returns `hackclub.subject`, Hack Club's ID of the member's linked account, so a program that signed the person in with Hack Club can match them to their hours.
 
 ### Tokens: persist the rotated refresh token
 

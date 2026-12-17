@@ -234,7 +234,8 @@ pub struct Me {
     /// chooses. Only a browser session is told: an app's token never runs the machine.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operator: Option<bool>,
-    /// The linked Hack Club account, shown to the signed-in member only.
+    /// The linked Hack Club account. The signed-in member sees it, and so does an app they gave `identity:read`, which
+    /// also learns Hack Club's ID of the account so it can match this member to the person it signed in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hackclub: Option<hackclub::Link>,
 }
@@ -251,9 +252,13 @@ pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me
     let member = matches!(caller.credential, Credential::Session);
     let handle: String = row.get("handle");
     let operator = member.then(|| crate::ops::listed(&state, &handle));
-    let hackclub = match member {
-        true => hackclub::linked(&state.db, user).await?,
-        false => None,
+    let hackclub = match &caller.credential {
+        Credential::Session => hackclub::linked(&state.db, user).await?,
+        // Only an app the member gave `identity:read` is told which Hack Club account this is.
+        Credential::App(app) if app.scopes.iter().any(|s| s == "identity:read") => {
+            hackclub::identified(&state.db, user).await?
+        }
+        _ => None,
     };
     time::log_access(&state, &caller, "profile.read", None).await?;
     Ok(Json(Me {

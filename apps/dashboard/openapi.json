@@ -5278,6 +5278,13 @@
             "type": "string",
             "format": "date-time"
           },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hack Club's own ID for the account. Only an app the member gave `identity:read` is told it, so a program can\nmatch this member to the person it signed in with Hack Club. Never shown on the member's own settings."
+          },
           "verification_status": {
             "type": [
               "string",
@@ -5331,7 +5338,7 @@
               },
               {
                 "$ref": "#/components/schemas/Link",
-                "description": "The linked Hack Club account, shown to the signed-in member only."
+                "description": "The linked Hack Club account. The signed-in member sees it, and so does an app they gave `identity:read`, which\nalso learns Hack Club's ID of the account so it can match this member to the person it signed in."
               }
             ]
           },
