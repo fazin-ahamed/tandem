@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { TandemError, TandemKey } from '../../src/index.js';
 import { ORIGIN, json, scriptedFetch } from '../helpers.js';
 
-const KEY = '0b9e4a3c-1f2d-4c5b-9a8e-7d6c5b4a3921';
+const KEY = '0b9e4a3c-1f2d-4c5b-9a8e-7d6c5b4a3921'; // gitleaks:allow (made-up test key)
 
 describe('TandemKey', () => {
   it('reads today with the key as a bearer and returns the published figure', async () => {
