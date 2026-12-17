@@ -701,6 +701,7 @@ impl Generator {
                 target: Some(self.id("tgt")),
                 broad: self.rng.random_range(0..3) == 0,
                 revisions: Vec::new(),
+                omitted_revisions: 0,
             };
             let project = self.project();
             human.push(self.envelope(
@@ -722,6 +723,7 @@ impl Generator {
                 target: None,
                 broad: false,
                 revisions: Vec::new(),
+                omitted_revisions: 0,
             };
             let project = self.project();
             human.push(self.envelope(

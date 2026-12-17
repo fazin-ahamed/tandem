@@ -31,6 +31,7 @@ pub struct Ev {
     session: Option<String>,
     task: Option<String>,
     run: Option<String>,
+    parent: Option<String>,
     duration: Option<u64>,
     fields: BTreeMap<&'static str, Value>,
 }
@@ -49,6 +50,7 @@ impl Ev {
             session: None,
             task: None,
             run: None,
+            parent: None,
             duration: None,
             fields: BTreeMap::new(),
         }
@@ -98,6 +100,12 @@ impl Ev {
 
     pub fn run(mut self, id: impl Into<String>) -> Self {
         self.run = Some(id.into());
+        self
+    }
+
+    /// The run that started this one, as a nested agent reports it.
+    pub fn parent(mut self, id: impl Into<String>) -> Self {
+        self.parent = Some(id.into());
         self
     }
 
@@ -152,6 +160,7 @@ impl Ev {
             ("session_id", &self.session),
             ("root_task_id", &self.task),
             ("run_id", &self.run),
+            ("parent_run_id", &self.parent),
         ] {
             if let Some(id) = value {
                 envelope[key] = json!(opaque(id));

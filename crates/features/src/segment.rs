@@ -111,8 +111,14 @@ pub struct WindowFeatures {
     pub repeated_calls: u32,
     /// Checks that name a revision this run produced, so the evaluation is tied to those changes and not to the project.
     pub linked_checks: u32,
-    /// Checks of a run, or of nothing in particular, that name no revision it produced.
+    /// Checks that name no revision their own run produced, but one a related run did: a parent or child run, or a
+    /// run under the same root task. The relation is read from the events' run ids, never assumed.
+    pub related_checks: u32,
+    /// Checks of a run, or of nothing in particular, that name no revision of their own or of a related run.
     pub unlinked_checks: u32,
+    /// Checks that left changed files out of their list because it is cut at eight. Their missing links say nothing
+    /// about what they evaluated, so they are counted apart.
+    pub truncated_checks: u32,
     /// Artifact changes in the window whose parent revision this device had already seen, so they continue a chain.
     pub chained_changes: u32,
     pub agent_runs: u32,
@@ -361,11 +367,23 @@ const LINK_REACH_MS: i64 = 6 * 60 * 60 * 1000;
 /// window still counts as the earlier one. A check is linked when it names a revision its own run produced.
 fn links(features: &mut WindowFeatures, context: &[Observation], from: i64, to: i64) {
     let mut signatures: BTreeSet<(Option<&str>, &str)> = BTreeSet::new();
-    let mut produced: BTreeSet<(Option<&str>, &str)> = BTreeSet::new();
+    // Which runs produced each revision, and how runs relate. A revision is a digest of the file's bytes, so two runs
+    // that name the same one mean the same content.
+    let mut producers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut parents: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut roots: BTreeMap<&str, &str> = BTreeMap::new();
     let mut revisions: BTreeSet<&str> = BTreeSet::new();
     for observation in context {
         let inside = observation.end_ms >= from && observation.occurred_at_ms <= to;
         let run = observation.run_id.as_ref().map(|id| id.as_str());
+        if let Some(run) = run {
+            if let Some(parent) = observation.parent_run_id.as_ref() {
+                parents.entry(run).or_insert(parent.as_str());
+            }
+            if let Some(root) = observation.root_task_id.as_ref() {
+                roots.entry(run).or_insert(root.as_str());
+            }
+        }
         match observation.kind {
             ObsKind::ToolStart => {
                 if let Some(signature) = observation.resource.as_ref().map(|id| id.as_str()) {
@@ -384,25 +402,62 @@ fn links(features: &mut WindowFeatures, context: &[Observation], from: i64, to: 
                     features.chained_changes += 1;
                 }
                 if let Some(revision) = observation.revision.as_ref().map(|id| id.as_str()) {
-                    produced.insert((run, revision));
+                    if let Some(run) = run {
+                        producers.entry(revision).or_default().insert(run);
+                    }
                     revisions.insert(revision);
                 }
             }
             ObsKind::Check if inside => {
-                let tied = run.is_some()
-                    && observation
-                        .revisions
-                        .iter()
-                        .any(|revision| produced.contains(&(run, revision.as_str())));
-                if tied {
-                    features.linked_checks += 1;
-                } else {
-                    features.unlinked_checks += 1;
+                let named = || observation.revisions.iter().map(|r| r.as_str());
+                let by = |wanted: &dyn Fn(&str) -> bool| {
+                    named().any(|revision| {
+                        producers
+                            .get(revision)
+                            .is_some_and(|runs| runs.iter().any(|other| wanted(other)))
+                    })
+                };
+                match run {
+                    Some(run) if by(&|other| other == run) => features.linked_checks += 1,
+                    Some(run) if by(&|other| related(&parents, &roots, run, other)) => {
+                        features.related_checks += 1
+                    }
+                    _ => features.unlinked_checks += 1,
+                }
+                if observation.omitted_revisions > 0 {
+                    features.truncated_checks += 1;
                 }
             }
             _ => {}
         }
     }
+}
+
+/// Whether two different runs are one task's: one descends from the other through the parent links the events
+/// report, or both name the same root task. A run with no such link to the other is not related to it.
+fn related<'a>(
+    parents: &BTreeMap<&'a str, &'a str>,
+    roots: &BTreeMap<&'a str, &'a str>,
+    a: &'a str,
+    b: &'a str,
+) -> bool {
+    if a == b {
+        return true;
+    }
+    let descends = |mut child: &'a str, ancestor: &'a str| {
+        // Bounded, so a cycle in what a client reported cannot loop.
+        for _ in 0..16 {
+            match parents.get(child) {
+                Some(&parent) if parent == ancestor => return true,
+                Some(&parent) => child = parent,
+                None => return false,
+            }
+        }
+        false
+    };
+    descends(a, b)
+        || descends(b, a)
+        || matches!((roots.get(a), roots.get(b)), (Some(x), Some(y)) if x == y)
 }
 
 /// Count the observations and intervals that reach `from..to`. An interval that began earlier and

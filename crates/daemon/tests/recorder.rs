@@ -81,9 +81,14 @@ impl Machine {
         child.wait_with_output().unwrap()
     }
 
-    fn claude(&self, event: &str, mut payload: Value) {
+    fn claude(&self, event: &str, payload: Value) {
+        self.claude_in("session-1", event, payload);
+    }
+
+    /// The same, from another session, as a second agent working beside the first.
+    fn claude_in(&self, session: &str, event: &str, mut payload: Value) {
         payload["hook_event_name"] = json!(event);
-        payload["session_id"] = json!("session-1");
+        payload["session_id"] = json!(session);
         payload["cwd"] = json!(self.project);
         let done = self.hook("claude", payload);
         assert!(done.status.success());
@@ -215,6 +220,70 @@ fn a_claude_session_becomes_events_without_its_contents() {
     // Your editor opening the file the agent changed is tied to that task. Another file isn't.
     let status = machine.ok(&["status"]);
     assert!(status.contains("not paired"), "{status}");
+}
+
+#[test]
+fn two_agents_on_one_file_each_keep_their_own_revision_and_a_long_list_says_it_was_cut() {
+    let machine = Machine::new("parallel");
+    let src = machine.project.join("src");
+    let shared = src.join("shared.rs");
+    std::fs::write(&shared, "fn zero() {}").unwrap();
+    let edit = |session: &str, call: &str, path: &std::path::Path, content: &str| {
+        std::fs::write(path, content).unwrap();
+        let payload = json!({"session_id": session, "tool_name": "Edit", "tool_use_id": call,
+            "tool_input": {"file_path": path, "new_string": "x"}, "tool_response": {}});
+        machine.claude_in(session, "PreToolUse", payload.clone());
+        machine.claude_in(session, "PostToolUse", payload);
+    };
+    let test = |session: &str, call: &str| {
+        let shell = json!({"session_id": session, "tool_name": "Bash", "tool_use_id": call,
+            "tool_input": {"command": "cargo test"}});
+        machine.claude_in(session, "PreToolUse", shell.clone());
+        machine.claude_in(session, "PostToolUse", shell);
+    };
+    for session in ["alpha", "beta"] {
+        machine.claude_in(session, "UserPromptSubmit", json!({"prompt": "go"}));
+    }
+    edit("alpha", "a1", &shared, "fn alpha() {}");
+    // The second agent changes the same file after the first, and the first one's revision must survive.
+    edit("beta", "b1", &shared, "fn beta() {}");
+    test("alpha", "a2");
+    let events = machine.events();
+    let changes: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["event_type"] == "artifact.change")
+        .collect();
+    let check = events
+        .iter()
+        .find(|e| e["event_type"] == "test.result")
+        .unwrap();
+    assert_eq!(changes.len(), 2);
+    assert_eq!(
+        check["payload"]["revisions"],
+        json!([changes[0]["payload"]["revision"]]),
+        "alpha's check names alpha's change, not beta's"
+    );
+
+    // A run that changed ten files has a check that names eight and says two were left out.
+    for n in 0..10 {
+        let path = src.join(format!("f{n}.rs"));
+        edit("gamma", &format!("g{n}"), &path, &format!("fn f{n}() {{}}"));
+    }
+    test("gamma", "g-test");
+    let events = machine.events();
+    let last = events
+        .iter()
+        .filter(|e| e["event_type"] == "test.result")
+        .last()
+        .unwrap();
+    assert_eq!(last["payload"]["revisions"].as_array().unwrap().len(), 8);
+    assert_eq!(last["payload"]["omitted_revisions"], 2, "{last}");
+    tandem_events::Event::parse(&{
+        let mut sent = last.clone();
+        sent["project_id"] = json!(uuid::Uuid::new_v4());
+        sent
+    })
+    .unwrap();
 }
 
 #[test]

@@ -313,6 +313,16 @@ pub fn print_status(store: &Store) -> Result<()> {
             }
         }
     }
+    let held: i64 = store.db.query_row(
+        "SELECT count(*) FROM events WHERE sent = 0 AND held_ms IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    if held > 0 {
+        println!(
+            "  held       {held} events the server could not read. It is older than this recorder. They are kept and sent once it is upgraded"
+        );
+    }
     if let Some(problem) = store.meta("problem")? {
         let when: i64 = store
             .meta("problem_ms")?
@@ -574,6 +584,11 @@ fn run(cli: Cli) -> Result<bool> {
             if open()?.meta("server")?.is_none() {
                 bail!("this computer isn't paired. Run `tandem login` first");
             }
+            // Asking for a sync is asking again: events an older server could not read are tried now, not in half an hour.
+            open()?.db.execute(
+                "UPDATE events SET held_ms = NULL WHERE sent = 0 AND held_ms IS NOT NULL",
+                [],
+            )?;
             let sent = runtime()?.block_on(async {
                 // The running recorder does it, so two uploads never run at once.
                 if let Some(answer) = setup::ask_to_sync(&context()).await {
@@ -597,6 +612,17 @@ fn run(cli: Cli) -> Result<bool> {
                         r.get(0)
                     })?;
             println!("Sent {sent} events.");
+            let held: i64 = open()?.db.query_row(
+                "SELECT count(*) FROM events WHERE sent = 0 AND held_ms IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )?;
+            if held > 0 {
+                println!(
+                    "{held} events were held: the server is older than this recorder and could not read them. \
+                     They are kept and sent once it is upgraded."
+                );
+            }
             if waiting > 0 {
                 println!("{waiting} are still waiting. `tandem status` says why.");
             }

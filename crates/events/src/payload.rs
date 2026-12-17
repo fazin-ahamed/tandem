@@ -123,6 +123,10 @@ closed_enum!(CodingCategory {
     Other
 });
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 macro_rules! body {
     ($(#[$doc:meta])* $name:ident { $($(#[$meta:meta])* $field:ident : $ty:ty),* $(,)? }) => {
         $(#[$doc])*
@@ -219,6 +223,9 @@ body!(CheckResult {
     /// The revisions of the files this run had changed when the check ran, newest first, at most eight. A check names
     /// what it could have evaluated, so a pass is tied to those changes and not to the project in general.
     #[serde(default, skip_serializing_if = "Vec::is_empty")] revisions: Vec<Opaque>,
+    /// How many more changed files the run had than are named above. The list is cut at eight, and a check that
+    /// leaves some out says so, so a missing link reads as coverage that was cut and not as nothing evaluated.
+    #[serde(default, skip_serializing_if = "is_zero")] omitted_revisions: u32,
 });
 body!(SurfaceActivity {
     surface: Surface,

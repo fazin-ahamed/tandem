@@ -52,6 +52,8 @@ pub struct Book {
     pub link_status: u16,
     /// A batch containing this event ID is refused as a whole, as a malformed batch would be.
     pub refuse: Option<String>,
+    /// Events whose type this server does not know yet, as an older server says of a newer recorder's events.
+    pub unreadable: Option<String>,
     /// Pairing codes not yet used, with the challenge a browser code needs. A typed code has none.
     pub codes: HashMap<String, Option<String>>,
     /// The challenge of each browser code exchanged, in order.
@@ -281,6 +283,13 @@ fn judge(book: &mut Book, index: usize, event: &Value) -> Value {
         if !book.projects.iter().any(|p| &p.id == project) {
             return json!({ "index": index, "status": "rejected", "reason": "unknown project" });
         }
+    }
+    if book
+        .unreadable
+        .as_deref()
+        .is_some_and(|kind| event["event_type"] == kind)
+    {
+        return json!({ "index": index, "status": "rejected", "reason": "payload does not match the event type" });
     }
     if book.stored.contains_key(&id) {
         return json!({ "index": index, "status": "duplicate" });

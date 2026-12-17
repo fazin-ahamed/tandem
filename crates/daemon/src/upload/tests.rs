@@ -994,3 +994,94 @@ async fn a_record_leaves_the_machine_and_its_words_do_not() {
     }
     assert_eq!(sent, 2, "both records should have reached the server");
 }
+
+/// Rounds until one settles nothing, returning how many events were settled and how many batches were posted.
+async fn rounds(store: &Mutex<Store>, server: &Standin) -> (usize, usize) {
+    let client = client().unwrap();
+    let mut settled = 0;
+    for _ in 0..10 {
+        let sent = once(store, &client).await.unwrap();
+        settled += sent.answered;
+        if sent.answered == 0 {
+            break;
+        }
+    }
+    let batches = server
+        .book
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .filter(|r| r.contains("/api/v1/events/batch"))
+        .count();
+    (settled, batches)
+}
+
+#[tokio::test]
+async fn events_an_older_server_cannot_read_are_held_visibly_and_sent_after_it_is_upgraded() {
+    let folder = Folder::new("older-server");
+    let server = Standin::start();
+    let store = folder.open();
+    paired(&store, &server.url);
+    {
+        let s = lock(&store);
+        for i in 0..3 {
+            quiet(&s, crate::now_ms() + i);
+        }
+        let project = add_project(&s, &folder.home().join("code/app"));
+        for i in 0..2 {
+            focus(&s, &project, crate::now_ms() + 10 + i);
+        }
+    }
+    // The server knows every event type but focus samples, as if the recorder were newer than it.
+    server.book.lock().unwrap().unreadable = Some("focus.sample".into());
+    let (settled, batches) = rounds(&store, &server).await;
+    assert_eq!(settled, 3);
+    // Nothing was thrown away: the two it could not read are still here and say so, and the others arrived.
+    let held: i64 = lock(&store)
+        .db
+        .query_row(
+            "SELECT count(*) FROM events WHERE sent = 0 AND held_ms IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(held, 2);
+    assert_eq!(waiting(&store), 2, "held events still count as waiting");
+    let note = lock(&store).meta("problem").unwrap().unwrap();
+    assert!(note.contains("older than this recorder"), "{note}");
+    // They are not hammered at the server on every round.
+    let (settled, again) = rounds(&store, &server).await;
+    assert_eq!((settled, again), (0, batches));
+
+    // The server is upgraded and the retry time passes: the held events go, exactly once.
+    server.book.lock().unwrap().unreadable = None;
+    lock(&store)
+        .db
+        .execute(
+            "UPDATE events SET held_ms = held_ms - ?1",
+            [HOLD_RETRY_MS + 1],
+        )
+        .unwrap();
+    let (settled, _) = rounds(&store, &server).await;
+    assert_eq!(settled, 2);
+    assert_eq!(waiting(&store), 0);
+    stored_once(&server, &event_ids(&store));
+}
+
+#[tokio::test]
+async fn an_event_held_past_the_limit_is_settled_as_rejected() {
+    let folder = Folder::new("held-too-long");
+    let server = Standin::start();
+    let store = folder.open();
+    paired(&store, &server.url);
+    quiet(&lock(&store), crate::now_ms() - HOLD_LIMIT_MS - 1_000);
+    server.book.lock().unwrap().unreadable = Some("presence.change".into());
+    rounds(&store, &server).await;
+    assert_eq!(waiting(&store), 0);
+    let reason: String = lock(&store)
+        .db
+        .query_row("SELECT rejected FROM events", [], |r| r.get(0))
+        .unwrap();
+    assert!(reason.contains("payload does not match"), "{reason}");
+}

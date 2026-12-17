@@ -24,6 +24,11 @@ const BATCH: i64 = 200;
 const MAX_BODY: usize = 512 * 1024;
 /// Repository links are read this often, not on every event.
 const LINK_EVERY_MS: i64 = 3_600_000;
+/// A held event is tried again this often. A server that was upgraded since reads it, and one that was not turns it
+/// away again at the cost of one small answer.
+const HOLD_RETRY_MS: i64 = 30 * 60 * 1000;
+/// An event the server still cannot read after this long is settled as rejected, so a malformed one is not kept forever.
+const HOLD_LIMIT_MS: i64 = 14 * 24 * 3_600_000;
 const REFUSED_KEY: &str = "The server no longer accepts this computer's key. Pair it again.";
 
 #[derive(Debug, Default, PartialEq)]
@@ -291,10 +296,11 @@ fn links_on(store: &Store) -> Result<bool> {
 }
 
 fn unsent(store: &Store) -> Result<Vec<Waiting>> {
-    let mut statement = store
-        .db
-        .prepare("SELECT seq, project, body FROM events WHERE sent = 0 ORDER BY seq LIMIT ?1")?;
-    let rows = statement.query_map([BATCH], |r| {
+    let mut statement = store.db.prepare(
+        "SELECT seq, project, body FROM events WHERE sent = 0 AND (held_ms IS NULL OR held_ms <= ?2)
+         ORDER BY seq LIMIT ?1",
+    )?;
+    let rows = statement.query_map(params![BATCH, crate::now_ms() - HOLD_RETRY_MS], |r| {
         Ok(Waiting {
             seq: r.get(0)?,
             project: r.get(1)?,
@@ -337,6 +343,29 @@ fn due_links(store: &Store, now: i64) -> Result<Vec<(String, String, Uuid)>> {
         due.push((local, root, Uuid::parse_str(&remote)?));
     }
     Ok(due)
+}
+
+/// Whether a refusal means the server could not read the event, which an older server says of anything it does not
+/// know yet, rather than that the event is wrong.
+fn unreadable(reason: &str) -> bool {
+    [
+        "payload does not match the event type",
+        "unknown event type",
+        "unknown schema version",
+        "feature record is not valid",
+        "feature record does not describe this event",
+    ]
+    .iter()
+    .any(|known| reason.starts_with(known))
+}
+
+/// Keeps an event the server could not read, and tries it again later. Past the limit it is settled as rejected.
+fn hold(db: &Connection, seq: i64, reason: &str) -> rusqlite::Result<usize> {
+    let now = crate::now_ms();
+    db.execute(
+        "UPDATE events SET rejected = ?2, held_ms = ?3, sent = (occurred_at_ms < ?4) WHERE seq = ?1",
+        params![seq, reason, now, now - HOLD_LIMIT_MS],
+    )
 }
 
 /// Marks one event as settled. A reason means the server refused it.
@@ -769,6 +798,7 @@ fn apply(store: &Mutex<Store>, chunk: &[Outgoing], results: Vec<Answer>) -> Resu
     let store = lock(store);
     let tx = store.db.unchecked_transaction()?;
     let mut answered = 0;
+    let mut held = 0;
     let mut remapped = false;
     for answer in results {
         let Some(item) = chunk.get(answer.index) else {
@@ -798,6 +828,10 @@ fn apply(store: &Mutex<Store>, chunk: &[Outgoing], results: Vec<Answer>) -> Resu
                 )?;
                 answered += 1;
             }
+            Outcome::Rejected if reason.as_deref().is_some_and(unreadable) => {
+                hold(&tx, item.seq, reason.as_deref().unwrap_or_default())?;
+                held += 1;
+            }
             Outcome::Rejected => {
                 settle(
                     &tx,
@@ -809,7 +843,11 @@ fn apply(store: &Mutex<Store>, chunk: &[Outgoing], results: Vec<Answer>) -> Resu
         }
     }
     tx.commit()?;
-    if !remapped && answered < chunk.len() {
+    if held > 0 {
+        store.problem(&format!(
+            "the server is older than this recorder and could not read {held} events yet. They are kept and tried again every 30 minutes, and will be sent once the server is upgraded"
+        ))?;
+    } else if !remapped && answered < chunk.len() {
         store.problem(&format!(
             "the server answered for {answered} of {} events; the rest will be sent again",
             chunk.len()

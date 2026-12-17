@@ -403,9 +403,13 @@ fn check(
         "broad": found.broad,
     });
     if let Some(task) = task {
-        let revisions = revisions_of(store, task);
+        let (revisions, omitted) = revisions_of(store, task);
         if !revisions.is_empty() {
             draft.payload["revisions"] = json!(revisions);
+        }
+        // The list is cut at eight, and a check that left files out says how many.
+        if omitted > 0 {
+            draft.payload["omitted_revisions"] = json!(omitted);
         }
     }
     store.append(draft)
@@ -557,7 +561,7 @@ fn record_change(
         let parent: Option<String> = store
             .db
             .query_row(
-                "SELECT revision FROM touched WHERE resource = ?1",
+                "SELECT revision FROM touched WHERE resource = ?1 ORDER BY changed_ms DESC LIMIT 1",
                 [&id],
                 |r| r.get(0),
             )
@@ -595,19 +599,22 @@ fn revision_of(store: &Store, resource: &str, path: &str) -> Option<String> {
     Some(store.hash("revision", &format!("{resource}\0{digest}")))
 }
 
-/// The revisions of the files this task has changed, newest first, at most eight. A check could have evaluated these
-/// and nothing older that the task never touched.
-fn revisions_of(store: &Store, task: &str) -> Vec<String> {
-    let mut statement = match store.db.prepare(
-        "SELECT revision FROM touched WHERE task = ?1 AND revision IS NOT NULL ORDER BY changed_ms DESC LIMIT 8",
-    ) {
-        Ok(statement) => statement,
-        Err(_) => return Vec::new(),
-    };
-    statement
-        .query_map([task], |r| r.get::<_, String>(0))
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default()
+/// The revisions of the files this task has changed, newest first, at most eight, and how many more there were. A
+/// check could have evaluated these and nothing older that the task never touched.
+fn revisions_of(store: &Store, task: &str) -> (Vec<String>, u32) {
+    let all: Vec<String> = store
+        .db
+        .prepare(
+            "SELECT revision FROM touched WHERE task = ?1 AND revision IS NOT NULL ORDER BY changed_ms DESC, resource",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map([task], |r| r.get::<_, String>(0))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+        })
+        .unwrap_or_default();
+    let omitted = all.len().saturating_sub(8) as u32;
+    (all.into_iter().take(8).collect(), omitted)
 }
 
 /// An edit Cursor reports between tool calls, with the file and the text before and after it. Only the file is used.

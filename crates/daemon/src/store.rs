@@ -111,11 +111,11 @@ pub fn private_file(path: &Path) -> std::io::Result<()> {
     options.open(path).map(drop)
 }
 
-/// Brings the schema up to version 4. Each step runs once, under a lock, however many hooks open the journal.
+/// Brings the schema up to version 6. Each step runs once, under a lock, however many hooks open the journal.
 fn migrate(db: &mut Connection) -> Result<()> {
     // Hooks open the journal on every call, so a current schema is read without taking the write lock.
     let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= 4 {
+    if current >= 6 {
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -151,6 +151,25 @@ fn migrate(db: &mut Connection) -> Result<()> {
         // names the changes it could have evaluated.
         tx.execute_batch("ALTER TABLE touched ADD COLUMN revision TEXT;")?;
         tx.pragma_update(None, "user_version", 4)?;
+    }
+    if version < 5 {
+        // One row per file and task, not per file: two agents changing the same file keep a revision each, so the
+        // one that changed it first can still name its own change in a check.
+        tx.execute_batch(
+            "CREATE TABLE touched_by_task (resource TEXT NOT NULL, task TEXT NOT NULL, changed_ms INTEGER NOT NULL,
+                 revision TEXT, PRIMARY KEY (resource, task));
+             INSERT INTO touched_by_task SELECT resource, task, changed_ms, revision FROM touched;
+             DROP TABLE touched;
+             ALTER TABLE touched_by_task RENAME TO touched;
+             CREATE INDEX touched_by_task_idx ON touched (task, changed_ms);",
+        )?;
+        tx.pragma_update(None, "user_version", 5)?;
+    }
+    if version < 6 {
+        // When the server last turned an event away only because it could not read it yet, so the event is held and
+        // tried again later instead of being counted as sent.
+        tx.execute_batch("ALTER TABLE events ADD COLUMN held_ms INTEGER;")?;
+        tx.pragma_update(None, "user_version", 6)?;
     }
     tx.commit()?;
     Ok(())

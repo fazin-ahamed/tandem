@@ -116,6 +116,9 @@ pub struct Observation {
     /// The revisions a check could have evaluated: what its run had changed when it ran.
     #[serde(default)]
     pub revisions: Vec<Opaque>,
+    /// Changed files a check had beyond the revisions it names.
+    #[serde(default)]
+    pub omitted_revisions: u32,
     pub source_id: Slug,
     pub source_group: SourceGroup,
     pub sequence: u64,
@@ -151,6 +154,7 @@ impl Default for Observation {
             revision: None,
             parent_revision: None,
             revisions: Vec::new(),
+            omitted_revisions: 0,
             source_id: Slug::new("unknown").expect("literal slug"),
             source_group: SourceGroup::Other,
             sequence: 0,
@@ -276,6 +280,7 @@ impl Observation {
                 observation.operation_id = check.operation_id.clone();
                 observation.check_target = check.target.clone();
                 observation.revisions = check.revisions.clone();
+                observation.omitted_revisions = check.omitted_revisions;
             }
             Payload::Preview(activity) | Payload::Research(activity) => {
                 observation.kind = ObsKind::Surface;
