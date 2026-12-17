@@ -33,6 +33,8 @@ ANSWERS = {
     "w": ("eligible_human", "working on it myself: editing, reading, testing, thinking"),
     "d": ("eligible_delegated", "the agent was doing my task while I did something else, and I used the result"),
     "r": ("routine", "waiting or busy-work that should not count"),
+    "n": ("routine", "the agent ran, but nothing useful came out of it (a loop, a dead end, a wait)"),
+    "k": ("eligible_human", "quiet work: reading docs, thinking, reviewing, with little typing"),
     "x": ("unrelated", "doing something unrelated"),
     "a": ("absence", "away"),
 }
@@ -104,23 +106,33 @@ def describe(start, found, typed, names):
     return "\n".join(lines)
 
 
+def unattended(found):
+    """An agent stretch with no input from you: the kind of ten minutes that is easy to credit and easy to get wrong."""
+    return sum(e["actor"] == "agent" for e in found) >= 5 and not any(e["actor"] == "human" for e in found)
+
+
 def choose(pool, count):
     """Which stretches to ask about, at random within each split, so that scoring gets its answers: three in ten
-    from the days held out for it and two from the days the model is calibrated on."""
+    from the days held out for it and two from the days the model is calibrated on. A third go to unattended agent
+    stretches first, because those are where wrong answers hide and where real negatives are missing."""
+    quiet = [at for at in sorted(pool) if unattended(pool[at])]
+    chosen = random.sample(quiet, min(count // 3, len(quiet)))
+    pool = {at: found for at, found in pool.items() if at not in set(chosen)}
+    total, count = count, count - len(chosen)
     by_split = collections.defaultdict(list)
     for at in sorted(pool):
         by_split[split_of(day_of(at))].append(at)
-    chosen = []
     for split, share in (("test", 0.3), ("calibration", 0.2)):
         chosen += random.sample(by_split[split], min(round(count * share), len(by_split[split])))
     rest = sorted(set(pool) - set(chosen))
     # Anything left over comes from the training days first.
     train = [at for at in rest if split_of(day_of(at)) == "train"]
-    chosen += random.sample(train, min(count - len(chosen), len(train)))
+    chosen += random.sample(train, min(total - len(chosen), len(train)))
     others = sorted(set(rest) - set(train))
-    chosen += random.sample(others, min(count - len(chosen), len(others)))
+    chosen += random.sample(others, min(total - len(chosen), len(others)))
     random.shuffle(chosen)
     return chosen
+
 
 def label(folder, count, days):
     events = read_events(folder)
