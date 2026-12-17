@@ -187,6 +187,38 @@ def case(args, label, recorder_bin, server_bin, upgrade_bin=None):
     return row
 
 
+def offline_case(args, label, recorder_bin, server_bin):
+    """The server is down while the recorder works: nothing is lost, the failure is visible, and it recovers."""
+    name = "compat_" + "".join(c if c.isalnum() else "_" for c in label.lower())[:40]
+    database(args.psql, name)
+    url = args.admin_url.rsplit("/", 1)[0] + "/" + name
+    server = Server(server_bin, url, free_port())
+    row = {"case": label}
+    with tempfile.TemporaryDirectory() as home:
+        try:
+            server.migrate()
+            server.start()
+            recorder = Recorder(recorder_bin, home)
+            recorder.run("setup", "--yes", "--offline")
+            recorder.run("pair", server.pairing_code("compat"), "--server", server.origin)
+            server.stop()
+            recorder.session()
+            down = recorder.run("sync")
+            row["while_down_exit"] = down.returncode
+            row["while_down_said"] = (down.stdout + down.stderr).strip().replace("\n", " | ")[:140]
+            row["while_down_waiting"] = recorder.waiting()
+            row["while_down_status"] = [l.strip() for l in recorder.run("status").stdout.splitlines() if "problem" in l or "trouble" in l or "could not" in l or "unreachable" in l or "reach" in l]
+            server.start()
+            up = recorder.run("sync")
+            time.sleep(1)
+            row["after_return_exit"] = up.returncode
+            row["after_return_waiting"] = recorder.waiting()
+            row["server_events"], row["distinct"] = count(args.psql, name)
+        finally:
+            server.stop()
+    return row
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--old-server", required=True)
@@ -201,6 +233,7 @@ def main():
         case(args, "old recorder to new server", args.old_recorder, args.new_server),
         case(args, "new recorder to new server", args.new_recorder, args.new_server),
         case(args, "new recorder to old server then upgrade", args.new_recorder, args.old_server, args.new_server),
+        offline_case(args, "server down while recording", args.new_recorder, args.new_server),
     ]
     for row in rows:
         print(json.dumps(row, indent=1))
