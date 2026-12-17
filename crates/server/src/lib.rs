@@ -4,6 +4,7 @@
 
 pub mod access_log;
 pub mod accounts;
+pub mod attribution;
 pub mod auth;
 pub mod breakdown;
 pub mod cache;
@@ -204,6 +205,8 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(accounts::projects, accounts::create_project))
         .routes(routes!(accounts::project, accounts::update_project))
         .routes(routes!(accounts::link_repo))
+        .routes(routes!(attribution::create, attribution::list))
+        .routes(routes!(attribution::undo))
         .routes(routes!(accounts::public_profile))
         .routes(routes!(accounts::export))
         .routes(routes!(accounts::delete_account))

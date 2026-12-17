@@ -6,6 +6,7 @@
   import { duration, monthDay, sourceName, spokenDuration } from '#lib/format.ts';
   import { delegatedFigure, experimentalCard } from '#lib/experimental.ts';
   import { keys } from '#lib/queries.ts';
+  import MoveTime from '#lib/components/MoveTime.svelte';
   import Copy from '#lib/ui/Copy.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
   import Problem from '#lib/ui/Problem.svelte';
@@ -284,6 +285,7 @@
       {/if}
       {#if !editing}<Problem error={update.error} />{/if}
     </section>
+    {#if project.data}<MoveTime project={id} name={project.data.name} />{/if}
   {/if}
 </main>
 

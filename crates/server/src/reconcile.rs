@@ -370,6 +370,9 @@ async fn publish(
         )
         .await?;
     }
+    // The member's own corrections go on last, so every route to a revision applies them the same way.
+    let moves = crate::attribution::active(tx, user).await?;
+    crate::attribution::apply(&mut spans, &moves);
     let content = {
         use sha2::{Digest, Sha256};
         let value = serde_json::json!({"spans": spans, "detail": detail, "policy": ledger.policy_digest, "engine": ledger.engine_version});
