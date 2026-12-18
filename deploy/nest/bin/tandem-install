@@ -1,65 +1,108 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Installs one release bundle: verify, unpack beside the others, back up the database, switch, check health, and switch
-# back by itself if the new release does not come up. Run as root (tandem-gate does, through sudo).
+# Installs one signed Nest release bundle, takes a complete backup, verifies both services, and rolls back code only
+# when the previous release supports the database schema.
 #   tandem-install BUNDLE.tar.gz EXPECTED_SHA256
 #   tandem-install --rollback
 set -euo pipefail
 umask 022
-root=/opt/tandem
-exec 9>/run/tandem-install.lock
+root=${TANDEM_INSTALL_ROOT:-/opt/tandem}
+pg=${TANDEM_PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)}
+[[ -x "$pg/psql" ]] || { echo "PostgreSQL client tools are missing" >&2; exit 1; }
+exec 9>"${TANDEM_INSTALL_LOCK:-/run/tandem-install.lock}"
 flock -n 9 || { echo "another install is running" >&2; exit 75; }
 
 alert() { "$root/bin/tandem-alert" "$*" || true; }
-healthy() { # wait up to $1 seconds for the API to answer through the same path the proxy uses
-  local i
-  for i in $(seq 1 "$1"); do
-    systemctl is-active --quiet tandem-server &&
-      curl -fsS -m 3 http://127.0.0.1:8080/health >/dev/null 2>&1 && return 0
-    sleep 1
-  done
-  return 1
-}
-switch_to() { # release directory
+healthy() { "$root/bin/tandem-healthcheck" "$1"; }
+set_current() {
   ln -sfn "$1" "$root/current.new" && mv -Tf "$root/current.new" "$root/current"
-  systemctl reset-failed tandem-server 2>/dev/null || true
-  systemctl restart tandem-server
-  systemctl is-active --quiet tandem-site || systemctl restart tandem-site || true
+}
+activate() {
+  set_current "$1" || return 1
+  systemctl reset-failed tandem-server tandem-site 2>/dev/null || true
+  systemctl restart tandem-server || return 1
+  systemctl restart tandem-site || return 1
+}
+release_max() {
+  local value
+  value=$(sed -n 's/^migration_max=//p' "$1/MANIFEST")
+  [[ $value =~ ^[0-9]{4}$ ]] || return 1
+  printf '%s\n' "$value"
+}
+database_max() {
+  runuser -u postgres -- "$pg/psql" -X -qAt -v ON_ERROR_STOP=1 -d tandem \
+    -c 'SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations'
 }
 
 if [ "${1:-}" = "--rollback" ]; then
-  [ -L "$root/previous" ] || { echo "no previous release" >&2; exit 1; }
+  [ -L "$root/previous" ] && [ -L "$root/current" ] || { echo "no current and previous releases" >&2; exit 1; }
   target=$(readlink -f "$root/previous")
   current=$(readlink -f "$root/current")
+  [ -d "$target" ] && [ -d "$current" ] || { echo "current or previous release link is broken" >&2; exit 1; }
+  db_version=$(database_max) || { echo "could not read the live database migration version" >&2; exit 1; }
+  target_max=$(release_max "$target") || { echo "previous release has no trusted migration version; refusing rollback" >&2; exit 1; }
+  if (( 10#$target_max < 10#$db_version )); then
+    echo "previous release supports migration $target_max, but the database is at $db_version; refusing rollback" >&2
+    exit 1
+  fi
   echo "rolling back $(basename "$current") -> $(basename "$target")"
-  ln -sfn "$current" "$root/previous.new" && mv -Tf "$root/previous.new" "$root/previous"
-  switch_to "$target"
-  healthy 60 || { alert "rollback to $(basename "$target") did not come up"; exit 1; }
-  echo "rolled back, healthy"
+  if ! activate "$target" || ! healthy 60; then
+    systemctl stop tandem-server tandem-site || true
+    if activate "$current" && healthy 60; then
+      echo "rollback release failed; restored $(basename "$current")" >&2
+    else
+      alert "rollback to $(basename "$target") failed and current release $(basename "$current") did not recover"
+      echo "CRITICAL: neither release is healthy; inspect systemd immediately" >&2
+    fi
+    exit 1
+  fi
+  ln -sfn "$current" "$root/previous.new" && mv -Tf "$root/previous.new" "$root/previous" || {
+    alert "rolled back to $(basename "$target"), but could not refresh the previous-release pointer"
+    exit 1
+  }
+  echo "rolled back, API and site healthy"
   exit 0
 fi
 
 bundle=${1:?usage: tandem-install BUNDLE.tar.gz SHA256}
 want=${2:?usage: tandem-install BUNDLE.tar.gz SHA256}
 [[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "bad checksum" >&2; exit 2; }
-got=$(sha256sum "$bundle" | cut -d' ' -f1)
+got=$(sha256sum -- "$bundle" | cut -d' ' -f1)
 [ "$got" = "$want" ] || { echo "checksum mismatch: the bundle is not what was built" >&2; exit 3; }
 
 work=$(mktemp -d "$root/.unpack.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-tar -xzf "$bundle" -C "$work" --no-same-owner
-dir=$(find "$work" -mindepth 1 -maxdepth 1 -type d | head -1)
-[ -n "$dir" ] && [ -f "$dir/MANIFEST" ] || { echo "not a Tandem bundle" >&2; exit 4; }
-# Every file in the bundle must match the list the build wrote, and nothing may be missing.
+metadata=$("$root/bin/tandem-archive-check" --manifest "$bundle") || { echo "not a Tandem bundle" >&2; exit 4; }
+IFS=$'\t' read -r name commit migration_max rootname <<<"$metadata"
+[[ $name =~ ^[A-Za-z0-9._-]+$ && $commit =~ ^[0-9a-f]{40}$ && $migration_max =~ ^[0-9]{4}$ && $rootname == "tandem-$name" ]] || {
+  echo "invalid release metadata" >&2; exit 4;
+}
+[[ $name == *-"${commit:0:8}" ]] || { echo "release name does not match its source commit" >&2; exit 4; }
+if ! timeout 120 gh attestation verify "$bundle" --repo fazin-ahamed/tandem \
+  --signer-workflow fazin-ahamed/tandem/.github/workflows/nest.yml \
+  --source-ref refs/heads/main --source-digest "$commit"; then
+  echo "bundle provenance did not verify against the Nest workflow and main commit" >&2
+  exit 5
+fi
+[ "$(sha256sum -- "$bundle" | cut -d' ' -f1)" = "$got" ] || { echo "bundle changed during verification" >&2; exit 5; }
+verified=$("$root/bin/tandem-archive-check" "$bundle") || { echo "unsafe or incomplete release archive" >&2; exit 5; }
+[ "$verified" = "$metadata" ] || { echo "release metadata changed during verification" >&2; exit 5; }
+tar -xzf "$bundle" -C "$work" --no-same-owner --no-same-permissions
+dir="$work/$rootname"
 (cd "$dir" && sha256sum --check --quiet SHA256SUMS) || { echo "a file in the bundle does not match its checksum" >&2; exit 5; }
 [ -x "$dir/bin/tandem-server" ] && "$dir/bin/tandem-server" --version >/dev/null || { echo "the server binary does not run here" >&2; exit 6; }
 
-name=$(sed -n 's/^release=//p' "$dir/MANIFEST" | tr -cd 'A-Za-z0-9._-')
-[ -n "$name" ] || { echo "no release name" >&2; exit 4; }
 dest="$root/releases/$name-${want:0:8}"
 mkdir -p "$root/releases"
-if [ -d "$dest" ]; then echo "release $name already unpacked"; else mv "$dir" "$dest"; fi
+if [ -e "$dest" ] || [ -L "$dest" ]; then
+  unsafe=$(find "$dest" ! -type d ! -type f -print -quit)
+  [ -z "$unsafe" ] && [ -d "$dest" ] && [ ! -L "$dest" ] && diff -qr "$dir" "$dest" >/dev/null || {
+    echo "release destination already exists with different or unsafe contents: $dest" >&2; exit 6;
+  }
+else
+  mv "$dir" "$dest"
+fi
 chown -R root:root "$dest"
 chmod -R go-w "$dest"
 
@@ -69,31 +112,59 @@ if [ "$current" = "$(readlink -f "$dest")" ] && healthy 5; then
   exit 0
 fi
 
-# A restore point before the new release can migrate the database. The migrations only add; this is for the day one
-# does not. A failure to take it stops the deploy, because going on without it removes the way back.
-if [ "${TANDEM_SKIP_PREDEPLOY_BACKUP:-0}" != 1 ] && pg_isready -q -h /var/run/postgresql; then
-  "$root/bin/tandem-backup" pre-deploy || { alert "deploy of $name stopped: the pre-deploy backup failed"; exit 7; }
+pg_isready -q -h /var/run/postgresql || { echo "PostgreSQL is not ready; refusing to deploy" >&2; exit 7; }
+if ! db_version=$(database_max); then
+  if [ -n "$current" ]; then
+    echo "could not read the live database migration version; refusing to deploy" >&2
+    exit 7
+  fi
+  db_version=0
 fi
+if (( 10#$db_version > 10#$migration_max )); then
+  echo "release supports migration $migration_max, but the database is at $db_version; refusing to deploy" >&2
+  exit 7
+fi
+"$root/bin/tandem-backup" pre-deploy || { alert "deploy of $name stopped: the complete off-site backup failed"; exit 7; }
 
 echo "switching to $name"
-switch_to "$dest"
-if ! healthy 90; then
+failed=0
+activate "$dest" || failed=1
+if [ "$failed" -eq 0 ]; then healthy 90 || failed=1; fi
+if [ "$failed" -ne 0 ]; then
   journalctl -u tandem-server -n 30 --no-pager | sed 's/^/  /' >&2 || true
-  alert "release $name did not become healthy; going back to $(basename "${current:-none}")"
+  systemctl stop tandem-server tandem-site || true
   if [ -n "$current" ]; then
-    switch_to "$current"
-    healthy 60 || alert "the previous release did not come up either: $(basename "$current")"
+    previous_max=$(release_max "$current" 2>/dev/null || true)
+    failed_db_version=$(database_max 2>/dev/null || true)
+    if [[ $previous_max =~ ^[0-9]{4}$ && $failed_db_version =~ ^[0-9]+$ ]] &&
+       (( 10#$previous_max >= 10#$failed_db_version )); then
+      if activate "$current" && healthy 60; then
+        alert "release $name failed health; restored compatible release $(basename "$current")"
+      else
+        systemctl stop tandem-server tandem-site || true
+        set_current "$dest" || echo "CRITICAL: could not restore the failed release pointer" >&2
+        alert "release $name failed; compatible previous release $(basename "$current") also failed to recover"
+        echo "CRITICAL: both releases are unhealthy; inspect systemd immediately" >&2
+      fi
+    else
+      alert "release $name failed after database migration; previous release is incompatible, service left stopped"
+      echo "CRITICAL: previous release does not support database migration ${failed_db_version:-unknown}; service left stopped and new release retained" >&2
+    fi
+  else
+    alert "first release $name failed health; no previous release exists, services left stopped"
+    echo "first release failed health; inspect systemd before retrying" >&2
   fi
   exit 8
 fi
 echo "release $name is healthy"
-# Only a release that came up becomes the one to go back to.
 if [ -n "$current" ] && [ "$current" != "$(readlink -f "$dest")" ]; then
-  ln -sfn "$current" "$root/previous.new" && mv -Tf "$root/previous.new" "$root/previous"
+  ln -sfn "$current" "$root/previous.new" && mv -Tf "$root/previous.new" "$root/previous" || {
+    alert "release $name is healthy, but the previous-release pointer could not be updated"
+    exit 9
+  }
 fi
-# Keep the five newest releases and whatever current and previous point at.
 keep=$(readlink -f "$root/current"; readlink -f "$root/previous" 2>/dev/null || true)
 { ls -1dt "$root"/releases/*/ 2>/dev/null || true; } | tail -n +6 | while read -r old; do
   old=${old%/}
-  printf '%s\n' "$keep" | grep -qx "$old" || rm -rf "$old"
+  printf '%s\n' "$keep" | grep -Fqx -- "$old" || rm -rf -- "$old"
 done

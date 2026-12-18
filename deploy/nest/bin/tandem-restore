@@ -4,23 +4,40 @@
 # Restores an encrypted backup (tandem-backup) or a dump streamed from elsewhere, and prints the fingerprint to compare.
 #   tandem-restore trial   --identity KEY FILE.dump.age     into a scratch database "tandem_trial"; production untouched
 #   tandem-restore live    --identity KEY FILE.dump.age     over "tandem": stops the service, keeps the old database as
-#                                                            tandem_before_restore, then starts the service again
+#                                                            tandem_before_restore, restores, brings back the NEWEST
+#                                                            deletion journal (validated against the database binding),
+#                                                            then starts the service and checks health
 # KEY is the age private key, which you copy here for the length of the restore and delete after.
+# A restore of an older database is only safe next to the newest deletion journal, so live always takes the newest
+# ...-journal.tar.age in the backup directory, whatever database you restore.
 set -euo pipefail
 umask 077
 mode=${1:?trial or live}; shift
 [ "${1:-}" = --identity ] || { echo "need --identity KEY" >&2; exit 2; }
 key=${2:?}; file=${3:?}
-pg=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)
+dir=${TANDEM_BACKUP_DIR:-/var/backups/tandem}
+journal_dir=${TANDEM_JOURNAL_DIR:-/var/lib/tandem/journal}
+pg=${TANDEM_PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)}
 as() { runuser -u tandem -- "$@"; }
 admin() { runuser -u postgres -- "$@"; }
-verify="/opt/tandem/current/deploy/verify.sql"
-restore() { # database
-  admin "$pg/createdb" --owner=tandem "$1"
-  age --decrypt --identity "$key" "$file" | as "$pg/pg_restore" --dbname="$1" --no-owner --exit-on-error --single-transaction
+verify=${TANDEM_VERIFY:-/opt/tandem/current/deploy/verify.sql}
+check=${TANDEM_JOURNAL_CHECK:-/opt/tandem/current/deploy/nest/bin/tandem-journal-check}
+health=${TANDEM_HEALTHCHECK:-/opt/tandem/bin/tandem-healthcheck}
+fingerprint() { # database
   PGOPTIONS='-c client_min_messages=error' as "$pg/psql" -X -q -d "$1" -c 'ANALYZE'
   as "$pg/psql" -X -At -d "$1" -f "$verify" >"/var/lib/tandem/fingerprint-$1.txt"
   echo "fingerprint written to /var/lib/tandem/fingerprint-$1.txt"
+}
+restore() { # database
+  admin "$pg/createdb" --owner=tandem "$1"
+  age --decrypt --identity "$key" "$file" | as "$pg/pg_restore" --dbname="$1" --no-owner --exit-on-error --single-transaction
+  fingerprint "$1"
+}
+newest_journal() {
+  local newest
+  newest=$(ls -1 "$dir"/tandem-*-journal.tar.age 2>/dev/null | sort | tail -1 || true)
+  [ -n "$newest" ] || { echo "no deletion journal archive in $dir: refusing to restore without it" >&2; exit 1; }
+  printf '%s\n' "$newest"
 }
 case "$mode" in
   trial)
@@ -29,13 +46,41 @@ case "$mode" in
     echo "restored into tandem_trial. Drop it with: runuser -u postgres -- dropdb tandem_trial"
     ;;
   live)
-    echo "This replaces the live database. The old one is kept as tandem_before_restore. Type RESTORE: " >&2
+    journal=$(newest_journal)
+    echo "This replaces the live database and the deletion journal (from $journal). The old database is kept as"
+    echo "tandem_before_restore. Type RESTORE: " >&2
     read -r a; [ "$a" = RESTORE ] || exit 1
     systemctl stop tandem-server
     admin "$pg/dropdb" --if-exists tandem_before_restore
     admin "$pg/psql" -X -q -c "ALTER DATABASE tandem RENAME TO tandem_before_restore" -c "ALTER DATABASE tandem_before_restore ALLOW_CONNECTIONS false"
-    restore tandem
-    systemctl start tandem-server
+    if ! restore tandem; then
+      admin "$pg/dropdb" --if-exists tandem
+      admin "$pg/psql" -X -q -c 'ALTER DATABASE tandem_before_restore RENAME TO tandem'
+      echo "CRITICAL: the restore failed and the previous database was put back; tandem-server stays stopped" >&2
+      exit 1
+    fi
+    # The newest journal replaces the current one only after it is fully extracted and bound to this database.
+    stage=$(mktemp -d /var/lib/tandem/journal.restore.XXXXXX)
+    if ! age --decrypt --identity "$key" "$journal" | python3 "$check" extract "$stage"; then
+      rm -rf "$stage"
+      echo "CRITICAL: the newest journal did not validate; tandem-server stays stopped" >&2
+      exit 1
+    fi
+    chown -R tandem:tandem "$stage"
+    if ! TANDEM_PG_BIN=$pg python3 "$check" bound tandem "$stage"; then
+      rm -rf "$stage"
+      echo "CRITICAL: the journal does not match this database's binding; tandem-server stays stopped" >&2
+      exit 1
+    fi
+    rm -rf "$journal_dir.old"
+    [ ! -e "$journal_dir" ] || mv "$journal_dir" "$journal_dir.old"
+    mv "$stage" "$journal_dir"
+    sync -f "$journal_dir"
+    if ! systemctl start tandem-server || ! "$health" 90; then
+      echo "CRITICAL: the restored database did not become healthy; inspect systemd and the journal before enabling traffic" >&2
+      exit 1
+    fi
+    echo "restored, journal bound, and the service is healthy. tandem_before_restore is kept."
     ;;
   *) exit 2 ;;
 esac

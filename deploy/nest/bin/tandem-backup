@@ -5,9 +5,12 @@
 # touches the disk. It is encrypted to the PUBLIC key in /etc/tandem/backup.pub; the private key is not on this machine,
 # so nobody who reads this container's disk can read a backup. Restoring needs that private key (tandem-restore).
 #   tandem-backup [daily|pre-deploy|manual]
+# A run publishes nothing until the database dump, its checksum, the deletion journal and their manifest are all
+# written; the .complete marker is renamed into place last, so a killed run never looks like a finished backup.
 set -euo pipefail
 umask 077
 label=${1:-manual}
+case $label in daily|pre-deploy|manual) ;; *) echo "label must be daily, pre-deploy or manual" >&2; exit 2 ;; esac
 dir=/var/backups/tandem
 pub=/etc/tandem/backup.pub
 [ -r "$pub" ] || { echo "no $pub: generate a key pair on your own computer (age-keygen), put the public key there" >&2; exit 1; }
@@ -15,39 +18,66 @@ install -d -m 700 "$dir"
 [ -r /etc/tandem/tandem.env ] && . /etc/tandem/tandem.env
 
 # A backup that fills the disk takes the database down with it. Need twice the last one, and a gigabyte more.
-last=$( { ls -1S "$dir"/*.age 2>/dev/null || true; } | head -1 | xargs -r stat -c %s || true)
+last=$( { ls -1S "$dir"/*.dump.age 2>/dev/null || true; } | head -1 | xargs -r stat -c %s || true)
 need=$(( ${last:-0} * 2 / 1048576 + 1024 ))
 have=$(df -Pm "$dir" | awk 'NR==2 {print $4}')
 [ "$have" -ge "$need" ] || { echo "only ${have} MB free, need ${need} MB: not backing up" >&2; exit 1; }
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-out="$dir/tandem-$stamp-$label.dump.age"
+name="tandem-$stamp-$label"
+# Never overwrite or mix with an existing set from the same second.
+for f in "$dir/$name".* "$dir/$name"-*; do [ ! -e "$f" ] || { echo "a backup named $name already exists" >&2; exit 1; }; done
+stage=$(mktemp -d "$dir/.$name.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
 pg=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)
-runuser -u tandem -- "$pg/pg_dump" --dbname=tandem --format=custom --compress=6 --no-owner --no-acl |
-  age --recipients-file "$pub" >"$out.partial"
-[ "$(stat -c %s "$out.partial")" -gt 1024 ] || { rm -f "$out.partial"; echo "the backup is suspiciously small" >&2; exit 1; }
-mv "$out.partial" "$out"
-(cd "$dir" && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
-echo "wrote $out ($(du -h "$out" | cut -f1))"
+{ runuser -u tandem -- "$pg/pg_dump" --dbname=tandem --format=custom --compress=6 --no-owner --no-acl |
+    age --recipients-file "$pub" >"$stage/$name.dump.age"; }
+[ "$(stat -c %s "$stage/$name.dump.age")" -gt 1024 ] || { echo "the database backup is suspiciously small" >&2; exit 1; }
+(cd "$stage" && sha256sum "$name.dump.age" >"$name.dump.age.sha256")
 
 # The deletion journal goes with every backup, as its own file. It must outlive the database: restoring an older database
 # is only safe next to the NEWEST journal, so deleted accounts are deleted again. It is a few bytes per deleted account.
-journal="$dir/tandem-$stamp-journal.tar.age"
-tar -C /var/lib/tandem -cf - journal | age --recipients-file "$pub" >"$journal"
+{ tar -C /var/lib/tandem -cf - journal | age --recipients-file "$pub" >"$stage/$name-journal.tar.age"; }
+[ "$(stat -c %s "$stage/$name-journal.tar.age")" -gt 128 ] || { echo "the journal backup is suspiciously small" >&2; exit 1; }
+(cd "$stage" && sha256sum "$name-journal.tar.age" >"$name-journal.tar.age.sha256")
 
-# Keep 14 daily, 5 pre-deploy, 5 manual.
-for pair in daily:14 pre-deploy:5 manual:5; do
-  l=${pair%%:*}; n=${pair##*:}
-  { ls -1t "$dir"/tandem-*-"$l".dump.age 2>/dev/null || true; } | tail -n +$((n + 1)) | while read -r f; do rm -f "$f" "$f.sha256"; done
-done
-{ ls -1t "$dir"/tandem-*-journal.tar.age 2>/dev/null || true; } | tail -n +30 | while read -r f; do rm -f "$f"; done
+{
+  echo "stamp=$stamp"
+  echo "label=$label"
+  echo "database=$name.dump.age"
+  echo "journal=$name-journal.tar.age"
+  echo "journal_sha256=$(cut -d' ' -f1 "$stage/$name-journal.tar.age.sha256")"
+} >"$stage/$name.manifest"
+sync -f "$stage"
+for f in "$stage"/*; do mv "$f" "$dir/"; done
+sync -f "$dir"
+: >"$dir/$name.complete"
+sync -f "$dir"
+out="$dir/$name.dump.age"
+echo "wrote $out ($(du -h "$out" | cut -f1)) and its journal"
 
 if [ -n "${TANDEM_BACKUP_UPLOAD:-}" ]; then
   # The command is written by the operator in tandem.env. A failure here is a failed backup: the point is a copy elsewhere.
-  for f in "$out" "$journal"; do
-    sh -c "$TANDEM_BACKUP_UPLOAD" sh "$f" || { echo "the off-machine copy of $(basename "$f") failed" >&2; exit 1; }
+  for f in "$name.dump.age" "$name.dump.age.sha256" "$name-journal.tar.age" "$name-journal.tar.age.sha256" "$name.manifest" "$name.complete"; do
+    sh -c "$TANDEM_BACKUP_UPLOAD" sh "$dir/$f" || { echo "the off-machine copy of $f failed; keeping the local backup and pruning nothing" >&2; exit 1; }
   done
   echo "copied off the machine"
 else
   echo "no TANDEM_BACKUP_UPLOAD set: this backup exists only on this container" >&2
 fi
+
+# Retention runs only after a complete, uploaded set. Whole sets go together so a database is never kept without the
+# journal that makes restoring it safe. Keep 14 daily, 5 pre-deploy, 5 manual.
+for pair in daily:14 pre-deploy:5 manual:5; do
+  l=${pair%%:*}; n=${pair##*:}
+  { ls -1t "$dir"/tandem-*-"$l".complete 2>/dev/null || true; } | tail -n +$((n + 1)) | while read -r marker; do
+    base=${marker%.complete}
+    rm -f "$base.manifest" "$base.complete" "$base.dump.age" "$base.dump.age.sha256" "$base-journal.tar.age" "$base-journal.tar.age.sha256"
+  done
+done
+# Journals and manifests without their database (an interrupted older run) are useless and would eventually fill the disk.
+for f in "$dir"/tandem-*-journal.tar.age; do
+  [ -e "$f" ] || continue
+  base=${f%-journal.tar.age}
+  [ -e "$base.dump.age" ] || rm -f "$f" "$f.sha256"
+done

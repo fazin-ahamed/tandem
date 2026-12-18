@@ -15,10 +15,19 @@ export DEBIAN_FRONTEND=noninteractive
 say() { printf '== %s\n' "$*"; }
 
 say "packages"
+install -d -m 755 /usr/share/keyrings
+curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg
+chmod 644 /usr/share/keyrings/githubcli-archive-keyring.gpg
+arch=$(dpkg --print-architecture)
+printf 'deb [arch=%s signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$arch" >/etc/apt/sources.list.d/github-cli.list
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl gnupg age caddy logrotate util-linux jq >/dev/null
 # The stock Caddy unit would claim port 80; ours runs its own copy of the config.
 systemctl disable --now caddy >/dev/null 2>&1 || true
+packages=(ca-certificates curl gnupg age logrotate util-linux jq python3 gh)
+gh attestation verify --help 2>&1 | grep -q -- '--source-digest' || { echo "GitHub CLI lacks artifact provenance verification support" >&2; exit 1; }
+# Keep the system caddy.service and /etc/caddy/Caddyfile untouched; Tandem runs a separate Caddy on :8081. A missing
+# Caddy is installed; an existing one (serving the co-hosted site) is left exactly as it is.
 candidate=$(apt-cache policy "postgresql-$PG_MAJOR" 2>/dev/null | sed -n 's/^ *Candidate: *//p')
 if [ -z "$candidate" ] || [ "$candidate" = "(none)" ]; then
   say "adding the PostgreSQL project's apt repository (postgresql-$PG_MAJOR is not in this distribution)"

@@ -11,26 +11,43 @@
 # copy ./journal-download to this machine, then:
 #   import-journal.sh ./journal-download
 # The folder layout is <journal id>/started and <journal id>/<user id> for each deleted account. A folder journal has no
-# "started" file, so that one is skipped; every other name must be a user id or the import stops.
+# "started" file. Every name is validated before anything is written, and an existing journal is never merged into.
 set -euo pipefail
 src=${1:?folder downloaded from the bucket}
 dest=/var/lib/tandem/journal
-uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-n=0
-while IFS= read -r dir; do
-  id=$(basename "$dir")
-  [[ $id =~ $uuid ]] || continue
-  install -d -o tandem -g tandem -m 750 "$dest/$id"
-  for f in "$dir"/*; do
-    [ -e "$f" ] || continue
-    name=$(basename "$f")
-    [ "$name" = started ] && continue
-    [[ $name =~ $uuid ]] || { echo "unexpected file in the journal: $name" >&2; exit 1; }
-    install -o tandem -g tandem -m 640 /dev/null "$dest/$id/$name"
-    n=$((n + 1))
-  done
-  echo "journal $id: $(ls "$dest/$id" | wc -l) deleted accounts"
-done < <(find "$src" -mindepth 1 -maxdepth 2 -type d)
-[ -n "${id:-}" ] || { echo "no journal folder found under $src" >&2; exit 1; }
-sync
-echo "imported $n records into $dest"
+check=/opt/tandem/current/deploy/nest/bin/tandem-journal-check
+
+if [ -e "$dest" ] && [ "$(find "$dest" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+  echo "$dest already holds a journal; refusing to merge downloaded records into it" >&2
+  exit 1
+fi
+
+# Validate the downloaded layout as the storage it came from. A bucket has a started marker; a bare folder does not.
+if find "$src" -mindepth 2 -maxdepth 2 -name started -type f -print -quit | grep -q .; then
+  if ! id=$("$check" bucket "$src"); then
+    echo "the downloaded journal is incomplete or malformed" >&2
+    exit 1
+  fi
+else
+  if ! id=$("$check" folder "$src"); then
+    echo "the downloaded journal is incomplete or malformed" >&2
+    exit 1
+  fi
+fi
+
+stage=$(mktemp -d /var/lib/tandem/journal.import.XXXXXX)
+trap 'rm -rf "$stage"' EXIT
+install -d -m 750 "$stage/$id"
+for f in "$src/$id"/*; do
+  [ -e "$f" ] || continue
+  [ "$(basename "$f")" = started ] && continue
+  install -o tandem -g tandem -m 640 /dev/null "$stage/$id/$(basename "$f")"
+done
+"$check" expect "$id" "$stage" >/dev/null
+sync -f "$stage/$id"
+
+rm -rf "$dest"
+mv "$stage" "$dest"
+trap - EXIT
+sync -f /var/lib/tandem
+echo "imported journal $id with $(find "$dest/$id" -type f | wc -l) deleted accounts into $dest"

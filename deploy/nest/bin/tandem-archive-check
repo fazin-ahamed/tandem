@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Check a Nest release archive before tandem-install extracts it."""
+
+import hashlib
+import re
+import sys
+import tarfile
+from pathlib import PurePosixPath
+
+MANIFEST_LIMIT = 64 * 1024
+SUMS_LIMIT = 16 * 1024 * 1024
+TOTAL_LIMIT = 2 * 1024 * 1024 * 1024
+EXPECTED_FIELDS = {"release", "commit", "built", "arch", "migration_max"}
+
+
+def reject(message: str) -> None:
+    raise ValueError(message)
+
+
+def parse_manifest(data: bytes) -> dict[str, str]:
+    if len(data) > MANIFEST_LIMIT:
+        reject("MANIFEST is too large")
+    try:
+        lines = data.decode("ascii").splitlines()
+    except UnicodeDecodeError as error:
+        raise ValueError("MANIFEST is not ASCII") from error
+    fields: dict[str, str] = {}
+    for line in lines:
+        key, separator, value = line.partition("=")
+        if not separator or not key or key in fields or not value:
+            reject("MANIFEST has a missing or duplicate field")
+        fields[key] = value
+    if set(fields) != EXPECTED_FIELDS:
+        reject("MANIFEST fields do not match the release format")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", fields["release"]):
+        reject("invalid release name")
+    if not re.fullmatch(r"[0-9a-f]{40}", fields["commit"]):
+        reject("invalid source commit")
+    if not fields["release"].endswith("-" + fields["commit"][:8]):
+        reject("release name does not match the source commit")
+    if not re.fullmatch(r"[0-9]{4}", fields["migration_max"]):
+        reject("invalid migration version")
+    if not fields["built"] or not fields["arch"]:
+        reject("MANIFEST has an empty build field")
+    return fields
+
+
+def read_manifest_only(path: str) -> tuple[dict[str, str], str]:
+    with tarfile.open(path, mode="r|gz") as archive:
+        members = iter(archive)
+        root = next(members, None)
+        if (
+            root is None
+            or not root.isdir()
+            or root.name.strip("/").count("/") != 0
+        ):
+            reject("archive must begin with one top-level release directory")
+        root_name = root.name.rstrip("/")
+        if not re.fullmatch(r"tandem-[A-Za-z0-9._-]+", root_name):
+            reject("invalid top-level release directory")
+        for manifest in members:
+            if manifest.name == f"{root_name}/MANIFEST":
+                break
+        else:
+            manifest = None
+        if (
+            manifest is None
+            or manifest.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
+            or manifest.size > MANIFEST_LIMIT
+        ):
+            reject("release has no readable MANIFEST")
+        stream = archive.extractfile(manifest)
+        if stream is None:
+            reject("MANIFEST is unreadable")
+        with stream:
+            data = stream.read(MANIFEST_LIMIT + 1)
+    fields = parse_manifest(data)
+    if root_name != f"tandem-{fields['release']}":
+        reject("top-level directory does not match MANIFEST")
+    return fields, root_name
+
+
+def verify_archive(path: str) -> tuple[dict[str, str], str]:
+    with tarfile.open(path, mode="r:gz") as archive:
+        members = archive.getmembers()
+        if len(members) < 3:
+            reject("release archive is incomplete")
+        root = members[0]
+        if not root.isdir() or root.name.strip("/").count("/") != 0:
+            reject("archive must begin with one top-level release directory")
+        root_name = root.name.rstrip("/")
+        manifest = next((m for m in members if m.name == f"{root_name}/MANIFEST"), None)
+        if (
+            manifest is None
+            or manifest.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
+            or manifest.size > MANIFEST_LIMIT
+        ):
+            reject("release has no readable MANIFEST")
+
+        entries: dict[str, tarfile.TarInfo] = {}
+        directories: set[str] = set()
+        total_size = 0
+        roots: set[str] = set()
+        for member in members:
+            name = member.name
+            if name.startswith("/") or "\\" in name or "\x00" in name or "\t" in name:
+                reject("archive contains an unsafe path")
+            if name.endswith("/"):
+                if not member.isdir():
+                    reject("non-directory archive path has a trailing slash")
+                name = name[:-1]
+            parts = name.split("/")
+            if not name or any(part in ("", ".", "..") for part in parts):
+                reject("archive contains an unsafe path")
+            roots.add(parts[0])
+            if member.isdir():
+                if member.mode & 0o6022:
+                    reject("archive contains unsafe permission bits")
+                if member.size != 0:
+                    reject("archive directory has a payload")
+                directories.add(name)
+            elif member.type in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                total_size += member.size
+                if total_size > TOTAL_LIMIT:
+                    reject("archive expands beyond the release size limit")
+            else:
+                reject("archive contains a link or special file")
+            if name in entries:
+                reject("archive contains a duplicate path")
+            entries[name] = member
+
+        if roots != {root_name} or root_name not in directories:
+            reject("archive must contain exactly one release directory")
+        for name in entries:
+            parent = PurePosixPath(name).parent.as_posix()
+            if parent != "." and parent not in directories:
+                reject("archive contains a path without a directory parent")
+
+        manifest_member = entries.get(f"{root_name}/MANIFEST")
+        sums_member = entries.get(f"{root_name}/SHA256SUMS")
+        if manifest_member is None or sums_member is None:
+            reject("archive is missing MANIFEST or SHA256SUMS")
+        manifest_stream = archive.extractfile(manifest_member)
+        sums_stream = archive.extractfile(sums_member)
+        if manifest_stream is None or sums_stream is None:
+            reject("archive metadata is unreadable")
+        with manifest_stream:
+            manifest_data = manifest_stream.read(MANIFEST_LIMIT + 1)
+        with sums_stream:
+            sums_data = sums_stream.read(SUMS_LIMIT + 1)
+        if len(sums_data) > SUMS_LIMIT or not sums_data.endswith(b"\n"):
+            reject("SHA256SUMS is too large or incomplete")
+        fields = parse_manifest(manifest_data)
+        if root_name != f"tandem-{fields['release']}":
+            reject("top-level directory does not match MANIFEST")
+
+        expected = {name for name, member in entries.items() if member.isfile() and name != f"{root_name}/SHA256SUMS"}
+        verified: set[str] = set()
+        try:
+            sum_lines = sums_data.decode("utf-8").splitlines()
+        except UnicodeDecodeError as error:
+            raise ValueError("SHA256SUMS is not UTF-8") from error
+        for line in sum_lines:
+            if len(line) < 68 or line[64:66] != "  " or not re.fullmatch(r"[0-9a-f]{64}", line[:64]):
+                reject("SHA256SUMS has an invalid line")
+            listed = line[66:]
+            if not listed.startswith("./"):
+                reject("SHA256SUMS contains a non-relative path")
+            relative = listed[2:]
+            parts = relative.split("/")
+            if not relative or any(part in ("", ".", "..") for part in parts) or "\\" in relative:
+                reject("SHA256SUMS contains an unsafe path")
+            name = f"{root_name}/{relative}"
+            if name not in expected or name in verified:
+                reject("SHA256SUMS lists an unexpected or duplicate file")
+            member_stream = archive.extractfile(entries[name])
+            if member_stream is None:
+                reject("listed file is unreadable")
+            digest = hashlib.sha256()
+            with member_stream:
+                for chunk in iter(lambda: member_stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != line[:64]:
+                reject(f"checksum mismatch for {relative}")
+            verified.add(name)
+        if verified != expected:
+            reject("SHA256SUMS does not cover every release file")
+    return fields, root_name
+
+
+def main() -> int:
+    if len(sys.argv) == 3 and sys.argv[1] == "--manifest":
+        fields, root_name = read_manifest_only(sys.argv[2])
+    elif len(sys.argv) == 2:
+        fields, root_name = verify_archive(sys.argv[1])
+    else:
+        print("usage: tandem-archive-check [--manifest] BUNDLE.tar.gz", file=sys.stderr)
+        return 2
+    print("\t".join((fields["release"], fields["commit"], fields["migration_max"], root_name)))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, tarfile.TarError, ValueError) as error:
+        print(f"invalid Tandem bundle: {error}", file=sys.stderr)
+        raise SystemExit(1)

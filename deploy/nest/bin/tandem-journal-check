@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Validate or safely extract Tandem's deletion-journal layout."""
+
+import argparse
+import os
+import re
+import stat
+import subprocess
+import sys
+import tarfile
+import uuid
+from pathlib import Path, PurePosixPath
+
+UUID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+DATABASE_PATTERN = re.compile(r"[a-z][a-z0-9_]*\Z")
+
+
+def valid_uuid(name: str) -> bool:
+    if not UUID_PATTERN.fullmatch(name):
+        return False
+    try:
+        return str(uuid.UUID(name)) == name
+    except ValueError:
+        return False
+
+
+def require_empty_regular(path: Path) -> None:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size != 0 or info.st_nlink != 1:
+        raise ValueError(f"journal record must be an empty, unlinked regular file: {path}")
+
+
+def validate_root(root: Path, storage: str, expected: str | None = None) -> str:
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"journal root is missing, linked, or not a directory: {root}")
+    children = sorted(root.iterdir(), key=lambda path: path.name)
+    if len(children) != 1:
+        raise ValueError("journal root must contain exactly one journal directory")
+    journal = children[0]
+    if journal.is_symlink() or not journal.is_dir() or not valid_uuid(journal.name):
+        raise ValueError(f"invalid journal directory: {journal.name}")
+    journal_id = journal.name
+    if expected is not None and journal_id != expected:
+        raise ValueError(f"journal id {journal_id} does not match database binding {expected}")
+
+    started = False
+    for record in journal.iterdir():
+        if record.name == "started" and storage == "bucket":
+            if started:
+                raise ValueError("duplicate started marker")
+            require_empty_regular(record)
+            started = True
+        elif valid_uuid(record.name):
+            require_empty_regular(record)
+        else:
+            raise ValueError(f"unexpected journal record: {record.name}")
+    if storage == "bucket" and not started:
+        raise ValueError("Cloud Storage journal is missing its started marker")
+    return journal_id
+
+
+def database_binding(database: str) -> str:
+    if not DATABASE_PATTERN.fullmatch(database):
+        raise ValueError("invalid database name")
+    pg_bin = os.environ.get("TANDEM_PG_BIN")
+    if not pg_bin:
+        raise ValueError("TANDEM_PG_BIN must name the PostgreSQL bin directory")
+    psql = Path(pg_bin) / "psql"
+    result = subprocess.run(
+        ["runuser", "-u", "tandem", "--", str(psql), "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "--dbname", database, "-c", "SELECT id FROM deletion_journal"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    binding = result.stdout.strip()
+    if not valid_uuid(binding):
+        raise ValueError("database must contain exactly one valid deletion-journal binding")
+    return binding
+
+
+def extract_archive(destination: Path) -> str:
+    if destination.exists() and (destination.is_symlink() or not destination.is_dir() or any(destination.iterdir())):
+        raise ValueError(f"journal extraction destination must be an empty directory: {destination}")
+    destination.mkdir(parents=True, exist_ok=True, mode=0o750)
+    os.chmod(destination, 0o750)
+    seen: set[str] = set()
+    root_seen = False
+    journal_id: str | None = None
+    journal_dir_seen = False
+    try:
+        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+            for member in archive:
+                raw_name = member.name
+                if raw_name.startswith("/") or "\\" in raw_name:
+                    raise ValueError(f"unsafe journal archive path: {raw_name!r}")
+                name = raw_name[:-1] if raw_name.endswith("/") else raw_name
+                parts = name.split("/")
+                if any(part in ("", ".", "..") for part in parts) or name in seen:
+                    raise ValueError(f"unsafe or duplicate journal archive path: {raw_name!r}")
+                seen.add(name)
+                if name == "journal":
+                    if root_seen or not member.isdir():
+                        raise ValueError("journal archive must start with one journal directory")
+                    root_seen = True
+                    continue
+                if len(parts) == 2 and parts[0] == "journal" and valid_uuid(parts[1]):
+                    if not root_seen or journal_id is not None or not member.isdir():
+                        raise ValueError("journal archive must contain one journal id directory")
+                    journal_id = parts[1]
+                    journal_dir_seen = True
+                    (destination / journal_id).mkdir(mode=0o750)
+                    continue
+                if len(parts) == 3 and parts[0] == "journal" and valid_uuid(parts[1]) and valid_uuid(parts[2]):
+                    if not root_seen or not journal_dir_seen or parts[1] != journal_id or not member.isfile() or member.size != 0:
+                        raise ValueError(f"invalid deletion marker in archive: {raw_name!r}")
+                    target = destination / parts[1] / parts[2]
+                    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+                    try:
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
+                    continue
+                raise ValueError(f"unexpected journal archive member: {raw_name!r}")
+    except tarfile.TarError as error:
+        raise ValueError(f"invalid journal tar archive: {error}") from error
+    if not root_seen or journal_id is None:
+        raise ValueError("journal archive has no journal id directory")
+    return journal_id
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="mode", required=True)
+    for mode in ("folder", "bucket"):
+        subparser = subparsers.add_parser(mode)
+        subparser.add_argument("root", type=Path)
+    bound = subparsers.add_parser("bound")
+    bound.add_argument("database")
+    bound.add_argument("root", type=Path)
+    expect = subparsers.add_parser("expect")
+    expect.add_argument("id")
+    expect.add_argument("root", type=Path)
+    extract = subparsers.add_parser("extract")
+    extract.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.mode in ("folder", "bucket"):
+            journal_id = validate_root(args.root, args.mode)
+        elif args.mode == "bound":
+            journal_id = validate_root(args.root, "folder", database_binding(args.database))
+        elif args.mode == "expect":
+            journal_id = validate_root(args.root, "folder", args.id)
+        else:
+            journal_id = extract_archive(args.destination)
+        print(journal_id)
+        return 0
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
+        print(f"tandem-journal-check: {detail}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

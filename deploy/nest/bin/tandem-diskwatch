@@ -6,7 +6,10 @@ set -u
 alert=/opt/tandem/bin/tandem-alert
 use=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
 if [ "$use" -ge 90 ]; then
-  ls -1t /var/backups/tandem/*-daily.dump.age 2>/dev/null | tail -n +4 | while read -r f; do rm -f "$f" "$f.sha256"; done
+  ls -1t /var/backups/tandem/*-daily.complete 2>/dev/null | tail -n +4 | while read -r marker; do
+    base=${marker%.complete}
+    rm -f "$base.manifest" "$marker" "$base.dump.age" "$base.dump.age.sha256" "$base-journal.tar.age" "$base-journal.tar.age.sha256"
+  done
   use=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
   [ "$use" -ge 90 ] && $alert "disk is ${use}% full after pruning old backups; the database is at risk"
 elif [ "$use" -ge 80 ]; then
@@ -17,7 +20,7 @@ for unit in tandem-server tandem-site; do
   systemctl is-active --quiet "$unit" || { $alert "$unit is not running (systemd will restart it); check journalctl -u $unit"; }
 done
 curl -fsS -m 5 http://127.0.0.1:8080/health >/dev/null 2>&1 || $alert "the API did not answer /health"
-newest=$(ls -1t /var/backups/tandem/*.dump.age 2>/dev/null | head -1)
+newest=$(ls -1t /var/backups/tandem/*.complete 2>/dev/null | head -1)
 if [ -z "$newest" ] || [ $(( $(date +%s) - $(stat -c %Y "$newest") )) -gt 129600 ]; then
   $alert "no database backup in the last 36 hours"
 fi

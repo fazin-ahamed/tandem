@@ -25,11 +25,15 @@ cp "$here/Caddyfile" "$here/verify.sql" "$d/deploy/"
 cp -r "$here/bin" "$d/deploy/bin"
 cp -r "$here/systemd" "$d/deploy/systemd"
 cp "$here/bootstrap.sh" "$here/postgresql-tandem.conf" "$here/journald-tandem.conf" "$here/tandem.env.example" "$d/deploy/"
+migration_max=$(find "$repo/migrations" -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]_*.sql' -printf '%f\n' | sed 's/_.*//' | sort -V | tail -1)
+[[ $migration_max =~ ^[0-9]{4}$ ]] || { echo "could not determine the maximum database migration" >&2; exit 1; }
+commit=${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)}
 {
   echo "release=$name"
-  echo "commit=${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)}"
+  echo "commit=$commit"
   echo "built=$(date -u +%FT%TZ)"
   echo "arch=$(file -b "$bin" | sed -n 's/.*\(x86-64\|ARM aarch64\).*/\1/p')"
+  echo "migration_max=$migration_max"
 } >"$d/MANIFEST"
 (cd "$d" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2026-01-01 00:00:00' -C "$stage" -czf "$out/tandem-nest-$name.tar.gz" "tandem-$name"

@@ -28,7 +28,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci:
+    name: Full CI for this exact SHA
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
   bundle:
+    needs: ci
     name: Build the bundle
     runs-on: ubuntu-22.04
     timeout-minutes: 45
@@ -96,6 +102,9 @@ jobs:
         with:
           name: tandem-nest-bundle
           path: out
+      - name: Require main for publication
+        if: ${{ inputs.publish }}
+        run: test "$GITHUB_REF" = refs/heads/main
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
