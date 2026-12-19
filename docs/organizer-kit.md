@@ -10,7 +10,7 @@ Beta. The API is in `apps/dashboard/openapi.json`; the TypeScript client is `sdk
 | --- | --- |
 | Count project time on the server, not from a screenshot | `GET /api/v1/projects/{id}/time` with the member's OAuth token (`time:read`). One figure, with `policy_id`, `revision` and `status`. |
 | Know who it is | Sign the person in with Hack Club yourself, then ask the member for `identity:read`. `GET /api/v1/me` returns `hackclub.subject` (Hack Club's own ID), `verification_status` and `ysws_eligible`. A handle is not an identity. |
-| A snapshot that will not move | `POST /api/v1/measurements` (`measurements:create`) pins the figure with the ledger revision. It keeps that figure for 90 days even if later activity or a correction changes the live one. |
+| A snapshot that will not move | `POST /api/v1/measurements` (`measurements:create`) pins the figure with the ledger revision. It keeps that figure for 90 days even if later activity changes the live one. |
 | A retry that cannot double up | Send an `Idempotency-Key` per submission. A replay returns the same record. A reused key with another request is a 409. |
 | Evidence a reviewer can read | `GET /api/v1/measurements/{id}/evidence` (`evidence:read`): why time counted or did not, by reason. Extra detail (intervals, devices, findings) is asked for with an evidence request and waits for the member to approve. |
 | To hear when a figure changes | Signed webhooks: `project.time.updated`, `measurement.superseded`, `grant.revoked`. Verify the signature over the raw body and dedupe on the delivery id. |
@@ -93,8 +93,7 @@ if (seen.has(event.id)) return res.status(200).end(); // a replay inside the win
 
 ## Duplicate credit
 
-Tandem counts a moment once per member: no two credited spans overlap, across all of a member's projects, and a
-correction that moves time between two projects conserves the total (`docs/project-attribution.md`). A program must add
+Tandem counts a moment once per member: no two credited spans overlap, across all of a member's projects. A program must add
 the rule Tandem cannot know, because it is the program that pays:
 
 - Keep a table of (Tandem member id, from, to, submission) with a database constraint against overlapping ranges for one
@@ -103,13 +102,6 @@ the rule Tandem cannot know, because it is the program that pays:
   make or to be refused by each program's own rule. Tandem has no shared claim registry yet, and this kit does not
   pretend to.
 - Never key on the handle or the project name. Key on `me.id` and, for who they are, `hackclub.subject`.
-
-## Pinned records and corrections
-
-A member can move counted time between their own projects (`POST /api/v1/attribution-moves`), but not while a live
-pinned measurement covers either project in that range. The refusal is `pinned`. So a submission's snapshot cannot be
-rewritten by a later correction, and a member cannot shift the hours of a submitted project to another one while the
-pin lives (90 days).
 
 ## Test environment
 

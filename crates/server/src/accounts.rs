@@ -852,7 +852,6 @@ pub async fn export(
         "devices": one("SELECT jsonb_agg(to_jsonb(d)) FROM (SELECT id, label, platform, created_at, last_seen_at, revoked_at FROM devices WHERE user_id = $1) d").await?,
         "events": one("SELECT jsonb_agg(envelope ORDER BY occurred_at_ms) FROM events WHERE user_id = $1").await?,
         "event_receipts": one("SELECT jsonb_agg(to_jsonb(e)) FROM (SELECT device_id, event_id, encode(digest, 'hex') AS event_digest, received_at, coalesce(ingest_channel, 'legacy_unverified') AS transport, observer_root, CASE WHEN ingest_channel IS NULL THEN NULL ELSE ingest_channel = 'wakatime_compat' END AS derived FROM events WHERE user_id = $1 ORDER BY received_at, device_id, event_id, digest) e").await?,
-        "attribution_moves": one("SELECT jsonb_agg(to_jsonb(a) ORDER BY a.created_at) FROM (SELECT id, from_project, to_project, from_ms, to_ms, reason, moved_ms, created_at, undone_at FROM attribution_moves WHERE user_id = $1) a").await?,
         "measurements": one("SELECT jsonb_agg(to_jsonb(m)) FROM (SELECT id, response, created_at, expires_at FROM measurements WHERE user_id = $1) m").await?,
         "grants": one("SELECT jsonb_agg(to_jsonb(g)) FROM (SELECT g.id, a.name AS app, g.scopes, g.project_ids, g.created_at, g.revoked_at FROM grants g JOIN oauth_apps a ON a.id = g.app_id WHERE g.user_id = $1) g").await?,
         "access_log": one("SELECT jsonb_agg(to_jsonb(l)) FROM (SELECT grant_id, action, project_id, at FROM access_log WHERE user_id = $1) l").await?,
