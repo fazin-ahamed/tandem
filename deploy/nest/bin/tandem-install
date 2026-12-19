@@ -79,7 +79,13 @@ IFS=$'\t' read -r name commit migration_max rootname <<<"$metadata"
   echo "invalid release metadata" >&2; exit 4;
 }
 [[ $name == *-"${commit:0:8}" ]] || { echo "release name does not match its source commit" >&2; exit 4; }
-if ! timeout 120 gh attestation verify "$bundle" --repo fazin-ahamed/tandem \
+# The attestation comes from GitHub's public API and is checked offline with --bundle: plain `gh attestation verify`
+# insists on a GitHub login, and this machine holds no GitHub credential.
+attestation="$work/attestation.jsonl"
+curl -fsS -m 60 --proto '=https' -H 'Accept: application/vnd.github+json' -H 'User-Agent: tandem-nest-install' \
+  "https://api.github.com/repos/fazin-ahamed/tandem/attestations/sha256:$got" | jq -c '.attestations[].bundle' >"$attestation" \
+  && [ -s "$attestation" ] || { echo "no provenance attestation is published for this bundle" >&2; exit 5; }
+if ! timeout 120 env -u GH_TOKEN -u GITHUB_TOKEN gh attestation verify "$bundle" --bundle "$attestation" --repo fazin-ahamed/tandem \
   --signer-workflow fazin-ahamed/tandem/.github/workflows/nest.yml \
   --source-ref refs/heads/main --source-digest "$commit"; then
   echo "bundle provenance did not verify against the Nest workflow and main commit" >&2
