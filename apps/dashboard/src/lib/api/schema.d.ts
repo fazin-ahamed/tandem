@@ -259,38 +259,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/attribution-moves": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_attribution_moves"];
-        put?: never;
-        post: operations["create_attribution_move"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/attribution-moves/{id}/undo": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["undo_attribution_move"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/auth/hackclub": {
         parameters: {
             query?: never;
@@ -1326,32 +1294,6 @@ export interface components {
             name: string;
             redirect_uris: string[];
         };
-        AttributionMove: {
-            /** Format: date-time */
-            created_at?: string | null;
-            dry_run: boolean;
-            /** Format: date-time */
-            from: string;
-            /** Format: uuid */
-            from_project: string;
-            /** Format: uuid */
-            id?: string | null;
-            /**
-             * Format: int64
-             * @description Credited seconds the move carries, under the published policy.
-             */
-            moved_seconds: number;
-            reason: string;
-            /** Format: date-time */
-            to: string;
-            /** Format: uuid */
-            to_project: string;
-            /** Format: date-time */
-            undone_at?: string | null;
-        };
-        AttributionMoves: {
-            moves: components["schemas"]["AttributionMove"][];
-        };
         Batch: {
             /** @description Event envelope v1 objects. */
             events: Record<string, never>[];
@@ -2050,25 +1992,6 @@ export interface components {
              *     that was made first instead of making a second one.
              */
             request_key: string;
-        };
-        NewMove: {
-            /** @description Only work out what would move. */
-            dry_run?: boolean;
-            /** Format: date-time */
-            from: string;
-            /**
-             * Format: uuid
-             * @description The project that holds the time now.
-             */
-            from_project: string;
-            reason?: string;
-            /** Format: date-time */
-            to: string;
-            /**
-             * Format: uuid
-             * @description The project the time belongs to.
-             */
-            to_project: string;
         };
         NewProject: {
             name: string;
@@ -3065,84 +2988,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Webhook"];
                 };
-            };
-        };
-    };
-    list_attribution_moves: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttributionMoves"];
-                };
-            };
-        };
-    };
-    create_attribution_move: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewMove"];
-            };
-        };
-        responses: {
-            /** @description With dry_run, 200 and nothing is stored. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttributionMove"];
-                };
-            };
-            /** @description pinned: a live measurement covers the range. overlap: another move already covers it. too_old: older than the detailed history. move_limit: too many moves. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    undo_attribution_move: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttributionMove"];
-                };
-            };
-            /** @description pinned: a live measurement covers the range. too_old: older than the detailed history. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };

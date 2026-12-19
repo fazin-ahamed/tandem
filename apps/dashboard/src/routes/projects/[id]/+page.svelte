@@ -6,7 +6,6 @@
   import { duration, monthDay, sourceName, spokenDuration } from '#lib/format.ts';
   import { delegatedFigure, experimentalCard } from '#lib/experimental.ts';
   import { keys } from '#lib/queries.ts';
-  import MoveTime from '#lib/components/MoveTime.svelte';
   import Copy from '#lib/ui/Copy.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
   import Problem from '#lib/ui/Problem.svelte';
@@ -181,7 +180,7 @@
             </li>
           {/each}
         </ul>
-        <p class="rule">Days are UTC. <a href="/activity">See each day on your own clock</a></p>
+        <p class="rule">Days are UTC. <a href="/sessions">See each day on your own clock</a></p>
       {:else}
         <p>Nothing counted in this range.</p>
       {/if}
@@ -285,7 +284,6 @@
       {/if}
       {#if !editing}<Problem error={update.error} />{/if}
     </section>
-    {#if project.data}<MoveTime project={id} name={project.data.name} />{/if}
   {/if}
 </main>
 

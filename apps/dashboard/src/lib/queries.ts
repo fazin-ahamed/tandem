@@ -6,7 +6,6 @@ import { api, unwrap } from './api/client.ts';
 export const keys = {
   me: ['me'] as const,
   projects: ['projects'] as const,
-  moves: ['attribution-moves'] as const,
   devices: ['devices'] as const,
   grants: ['grants'] as const,
   apps: ['apps'] as const,
