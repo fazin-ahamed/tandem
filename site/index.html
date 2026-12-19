@@ -1,312 +1,243 @@
-<!doctype html>
+<!DOCTYPE html>
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<html lang="en" data-type="software">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tandem: AI time tracking for builders</title>
-<meta name="description" content="Tandem tracks the time you spend building with AI agents. Your time counts. Runs your agent does alone are left out.">
-<meta name="site-kind" content="software">
-<meta name="page-type" content="software">
+<title>Tandem: time tracking for building with AI agents</title>
+<meta name="description" content="Tandem counts the time you build with Claude Code, Codex, Cursor and 16 more agents, and leaves out the runs you walk away from. Free, for Hack Club.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Tandem">
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://tandem.fazin.surf/">
-<meta property="og:title" content="Tandem: AI time tracking for builders">
-<meta property="og:description" content="Free time tracking for building with AI agents. Your time counts, solo agent runs don’t.">
+<meta property="og:title" content="Tandem: time tracking for building with AI agents">
+<meta property="og:description" content="Tandem counts the time you build with Claude Code, Codex, Cursor and 16 more agents, and leaves out the runs you walk away from. Free, for Hack Club.">
 <meta property="og:image" content="https://tandem.fazin.surf/share.jpg">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Tandem: time tracking for building with AI agents, beside the Tandem logo in 3D">
+<meta property="og:image:alt" content="Tandem: time tracking for building with AI agents, beside the Tandem mark">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image:alt" content="Tandem: time tracking for building with AI agents, beside the Tandem logo in 3D">
-<meta name="theme-color" content="#1b46d6">
+<meta name="twitter:image:alt" content="Tandem: time tracking for building with AI agents, beside the Tandem mark">
+<meta name="theme-color" content="#070707">
 <link rel="canonical" href="https://tandem.fazin.surf/">
 <link rel="icon" href="favicon.ico" sizes="48x48">
-<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link id="fav" rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="site.webmanifest">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Tandem","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"Tandem tracks the time you spend building with AI agents. Your time counts. Runs your agent does alone are left out.","url":"https://tandem.fazin.surf/","image":"https://tandem.fazin.surf/share.jpg","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","sameAs":"https://github.com/fazin-ahamed/tandem"}</script>
-<link rel="preload" href="assets/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/moments/pinned-chapters/moment.css">
+<link rel="preload" href="assets/fonts/allo.woff2" as="font" type="font/woff2" crossorigin>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Tandem","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"Tandem counts the time you build with Claude Code, Codex, Cursor and 16 more agents, and leaves out the runs you walk away from. Free, for Hack Club.","url":"https://tandem.fazin.surf/","image":"https://tandem.fazin.surf/share.jpg","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","sameAs":"https://github.com/fazin-ahamed/tandem"}</script>
 <link rel="stylesheet" href="styles.css">
-<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
-<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
-<link rel="modulepreload" href="assets/moments/moments.js">
-<link rel="modulepreload" href="assets/moments/lib.js">
-<link rel="modulepreload" href="assets/moments/pinned-chapters/moment.js">
-<script>document.documentElement.classList.add('js3d');setTimeout(()=>{if(!document.querySelector('.has-3d'))document.documentElement.classList.remove('js3d')},2000)</script>
-<script type="module" src="nav.js"></script>
-<script type="module" src="install.js"></script>
-<script type="module" src="hero3d.js"></script>
-<script type="module" src="assets/moments/moments.js"></script>
 </head>
 <body>
-<!-- type: software. Hand-built to the user's Hack Club Orchard reference; no deal for hero, nav or colour.
-     moments: pinned-chapters on #counting (dealt, seed a7e5ac06) -->
-<svg width="0" height="0" class="defs" aria-hidden="true">
-  <defs>
-    <path id="mark" fill-rule="evenodd" d="M14.5 2h3a5.5 5.5 0 0 1 0 11H16a1 1 0 0 0-1 1v2.5a5.5 5.5 0 0 1-5.5 5.5h-3a5.5 5.5 0 0 1 0-11H8a1 1 0 0 0 1-1V7.500A5.500 5.500 0 0 1 14.500 2Zm.7 5.500a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Zm-11 9a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/>
-  </defs>
-</svg>
-
-<header class="nav">
-  <div class="nav-bar">
-    <a class="skip" href="#top">Skip to content</a>
-    <a class="logo" href="#top"><span class="logo-tile"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg></span><span class="logo-word">tandem</span></a>
-    <nav class="nav-links" aria-label="Main">
-      <div class="nav-track">
-        <span class="nav-ink" aria-hidden="true"></span>
-        <a href="#tools">Tools</a>
-        <a href="#week">Dashboard</a>
-        <a href="#counting">Counting</a>
-        <a href="#apps">Privacy</a>
-        <a href="#api">API</a>
-        <a href="#install">Install</a>
-        <a href="#questions">Questions</a>
+<div id="page">
+<a id="skip-link" class="skip" href="#main">Skip to content</a>
+<header class="nav" id="nav">
+  <div class="bar">
+    <div class="bar-row">
+      <a id="nav-home-link" class="logo" href="#main" aria-label="Tandem home"><span class="tile"><svg viewBox="0 0 24 24" aria-hidden="true" style="overflow:visible"><path class="mk live" fill-rule="evenodd" d="M14.5 2L17.5 2A5.5 5.5 0 0 1 17.5 13L16 13A1 1 0 0 0 15 14L15 16.5A5.5 5.5 0 0 1 9.5 22L6.5 22A5.5 5.5 0 0 1 6.5 11L8 11A1 1 0 0 0 9 10L9 7.5A5.5 5.5 0 0 1 14.5 2ZM15.2 7.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0ZM4.2 16.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/></svg></span><span class="lword">tandem</span></a>
+      <nav class="links" aria-label="Main">
+        <span class="ind" aria-hidden="true"></span>
+        <a id="nav-agents" href="#agents">Agents</a>
+        <a id="nav-how" href="#counting">Counting</a>
+        <a id="nav-privacy" href="#privacy">Privacy</a>
+        <a id="nav-install" href="#install">Install</a>
+        <a id="nav-faq" href="#questions">Questions</a>
+      </nav>
+      <div class="acts">
+        <a id="nav-gh" class="gh" href="https://github.com/fazin-ahamed/tandem" aria-label="Tandem on GitHub"><svg aria-hidden="true" fill="currentColor" data-ic="ink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 250" width="256" height="250"><g>
+        <path d="M128.00106,0 C57.3172926,0 0,57.3066942 0,128.00106 C0,184.555281 36.6761997,232.535542 87.534937,249.460899 C93.9320223,250.645779 96.280588,246.684165 96.280588,243.303333 C96.280588,240.251045 96.1618878,230.167899 96.106777,219.472176 C60.4967585,227.215235 52.9826207,204.369712 52.9826207,204.369712 C47.1599584,189.574598 38.770408,185.640538 38.770408,185.640538 C27.1568785,177.696113 39.6458206,177.859325 39.6458206,177.859325 C52.4993419,178.762293 59.267365,191.04987 59.267365,191.04987 C70.6837675,210.618423 89.2115753,204.961093 96.5158685,201.690482 C97.6647155,193.417512 100.981959,187.77078 104.642583,184.574357 C76.211799,181.33766 46.324819,170.362144 46.324819,121.315702 C46.324819,107.340889 51.3250588,95.9223682 59.5132437,86.9583937 C58.1842268,83.7344152 53.8029229,70.715562 60.7532354,53.0843636 C60.7532354,53.0843636 71.5019501,49.6441813 95.9626412,66.2049595 C106.172967,63.368876 117.123047,61.9465949 128.00106,61.8978432 C138.879073,61.9465949 149.837632,63.368876 160.067033,66.2049595 C184.49805,49.6441813 195.231926,53.0843636 195.231926,53.0843636 C202.199197,70.715562 197.815773,83.7344152 196.486756,86.9583937 C204.694018,95.9223682 209.660343,107.340889 209.660343,121.315702 C209.660343,170.478725 179.716133,181.303747 151.213281,184.472614 C155.80443,188.444828 159.895342,196.234518 159.895342,208.176593 C159.895342,225.303317 159.746968,239.087361 159.746968,243.303333 C159.746968,246.709601 162.05102,250.70089 168.53925,249.443941 C219.370432,232.499507 256,184.536204 256,128.00106 C256,57.3066942 198.691187,0 128.00106,0 Z M47.9405593,182.340212 C47.6586465,182.976105 46.6581745,183.166873 45.7467277,182.730227 C44.8183235,182.312656 44.2968914,181.445722 44.5978808,180.80771 C44.8734344,180.152739 45.876026,179.97045 46.8023103,180.409216 C47.7328342,180.826786 48.2627451,181.702199 47.9405593,182.340212 Z M54.2367892,187.958254 C53.6263318,188.524199 52.4329723,188.261363 51.6232682,187.366874 C50.7860088,186.474504 50.6291553,185.281144 51.2480912,184.70672 C51.8776254,184.140775 53.0349512,184.405731 53.8743302,185.298101 C54.7115892,186.201069 54.8748019,187.38595 54.2367892,187.958254 Z M58.5562413,195.146347 C57.7719732,195.691096 56.4895886,195.180261 55.6968417,194.042013 C54.9125733,192.903764 54.9125733,191.538713 55.713799,190.991845 C56.5086651,190.444977 57.7719732,190.936735 58.5753181,192.066505 C59.3574669,193.22383 59.3574669,194.58888 58.5562413,195.146347 Z M65.8613592,203.471174 C65.1597571,204.244846 63.6654083,204.03712 62.5716717,202.981538 C61.4524999,201.94927 61.1409122,200.484596 61.8446341,199.710926 C62.5547146,198.935137 64.0575422,199.15346 65.1597571,200.200564 C66.2704506,201.230712 66.6095936,202.705984 65.8613592,203.471174 Z M75.3025151,206.281542 C74.9930474,207.284134 73.553809,207.739857 72.1039724,207.313809 C70.6562556,206.875043 69.7087748,205.700761 70.0012857,204.687571 C70.302275,203.678621 71.7478721,203.20382 73.2083069,203.659543 C74.6539041,204.09619 75.6035048,205.261994 75.3025151,206.281542 Z M86.046947,207.473627 C86.0829806,208.529209 84.8535871,209.404622 83.3316829,209.4237 C81.8013,209.457614 80.563428,208.603398 80.5464708,207.564772 C80.5464708,206.498591 81.7483088,205.631657 83.2786917,205.606221 C84.8005962,205.576546 86.046947,206.424403 86.046947,207.473627 Z M96.6021471,207.069023 C96.7844366,208.099171 95.7267341,209.156872 94.215428,209.438785 C92.7295577,209.710099 91.3539086,209.074206 91.1652603,208.052538 C90.9808515,206.996955 92.0576306,205.939253 93.5413813,205.66582 C95.054807,205.402984 96.4092596,206.021919 96.6021471,207.069023 Z" fill="#161614"></path>
+    </g></svg></a>
+        <a id="nav-signin" class="signin" href="https://app.tandem.fazin.surf/login">Sign in</a>
+        <a id="nav-signup" class="btn btn-chalk" href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up</a>
+        <button class="menu" type="button" aria-expanded="false" aria-controls="sheet" aria-label="Menu"><i></i><i></i></button>
       </div>
-    </nav>
-    <a class="nav-signin" href="https://app.tandem.fazin.surf/login">Sign in</a>
-    <a class="nav-code" href="https://github.com/fazin-ahamed/tandem" aria-label="Tandem on GitHub"><img src="assets/icons/github-icon.svg" alt="" width="22" height="22"></a>
-    <a class="btn btn--light" href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up</a>
+    </div>
+    <div class="sheet" id="sheet"><div class="sheet-in">
+      <nav aria-label="Mobile">
+        <a id="m-agents" href="#agents">Agents</a><a id="m-how" href="#counting">Counting</a><a id="m-privacy" href="#privacy">Privacy</a><a id="m-install" href="#install">Install</a><a id="m-faq" href="#questions">Questions</a>
+      </nav>
+      <div class="sheet-acts"><a id="m-signin" href="https://app.tandem.fazin.surf/login">Sign in</a><a id="m-gh" href="https://github.com/fazin-ahamed/tandem">GitHub</a></div>
+    </div></div>
   </div>
 </header>
 
-<main id="top">
-  <section class="hero" aria-labelledby="hero-h" data-enter>
-    <div class="wrap hero-wrap">
-      <div class="hero-text hero-copy">
-        <a class="badge" href="#week">Built for Hack Club’s AI time tracking bounty<span class="badge-go" aria-hidden="true"></span></a>
-        <h1 id="hero-h">Time tracking for <b>building</b> with <b><i>AI agents</i></b></h1>
-        <p class="lead">One command sets it up. You steer, your agent pedals, and the time you put in gets counted.</p>
-        <div class="run">
-          <div class="run-tabs" role="radiogroup" aria-label="How to install">
-            <label><input type="radio" name="run" value="shell" checked><span>Linux &amp; macOS</span></label>
-            <label><input type="radio" name="run" value="windows"><span>Windows</span></label>
-            <label><input type="radio" name="run" value="prompt"><span>Prompt</span></label>
-          </div>
-          <div class="cmd" data-run="shell"><code class="shell">curl -fsSL https://app.tandem.fazin.surf/<wbr>install.sh | sh</code><button type="button" class="copy" aria-label="Copy"></button></div>
-          <div class="cmd" data-run="windows"><code class="shell">irm https://app.tandem.fazin.surf/<wbr>windows.txt | iex</code><button type="button" class="copy" aria-label="Copy"></button></div>
-          <div class="cmd" data-run="prompt"><code>Install the Tandem time tracker for me. Run: curl -fsSL https://app.tandem.fazin.surf/install.sh | sh (on Windows: irm https://app.tandem.fazin.surf/windows.txt | iex). Show me the changes it lists. If I agree, run the installed tandem with setup --yes, and I’ll approve this computer in my browser.</code><button type="button" class="copy" aria-label="Copy"></button></div>
+<main id="main">
+<section class="hero" id="top" aria-labelledby="h">
+  <div class="wrap">
+    <div class="copytext">
+      <h1 id="h">Time tracking for <b>building</b> with <em>AI agents</em></h1>
+      <p class="lead">Counts the time you build with your agent. Skips the runs you walk away from.</p>
+      <div class="install">
+        <div class="itabs" role="tablist" aria-label="Install for">
+          <button role="tab" id="it-unix" aria-selected="true" aria-controls="ip-unix">Linux &amp; macOS</button>
+          <button role="tab" id="it-win" aria-selected="false" aria-controls="ip-win" tabindex="-1">Windows</button>
         </div>
-        <div class="go">
-          <a class="btn btn--light" href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up with Hack Club</a>
-        </div>
+        <div class="cmdbox" id="ip-unix" role="tabpanel" aria-labelledby="it-unix"><code><span class="p">$ </span>curl -fsSL https://app.tandem.fazin.surf/install.sh | sh</code><button class="copy" type="button" data-copy="unix" aria-label="Copy the install command"><svg class="cp" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg><svg class="ok" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3 3 7-7"/></svg><span>Copy</span></button></div>
+        <div class="cmdbox" id="ip-win" role="tabpanel" aria-labelledby="it-win" hidden><code><span class="p">&gt; </span>irm https://app.tandem.fazin.surf/windows.txt | iex</code><button class="copy" type="button" data-copy="win" aria-label="Copy the PowerShell command"><svg class="cp" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg><svg class="ok" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3 3 7-7"/></svg><span>Copy</span></button></div>
       </div>
-      <div class="giant" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><use href="#mark"/></svg>
+      <div class="act">
+        <a id="hero-signup" class="btn btn-chalk" href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up with Hack Club</a>
+        <a id="hero-how" class="more" href="#counting">How it counts</a>
       </div>
     </div>
-  </section>
-
-  <section class="band tools" id="tools" aria-labelledby="tools-h">
-    <div class="wrap">
-      <div class="head head--split">
-        <h2 id="tools-h">Works with the agents you already run</h2>
-        <p>The installer finds what is on your computer and asks before it changes anything. No per-session setup, and your existing WakaTime or Hackatime config is left alone.</p>
-      </div>
-      <ul class="tool-wall"><li><span class="tile" aria-hidden="true">Cl</span><b>Claude Code</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Cx</span><b>Codex</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Cu</span><b>Cursor</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Cp</span><b>GitHub Copilot</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Ge</span><b>Gemini CLI</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Qo</span><b>Qoder</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Ki</span><b>Kimi Code</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Gr</span><b>Grok Build</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">De</span><b>Devin</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">An</span><b>Antigravity</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">fx</span><b>fx</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Ds</span><b>DeepSeek Harness</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Sn</span><b>Snowflake Cortex Code</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">He</span><b>Hermes</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">pi</span><b>pi</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Om</span><b>oh-my-pi</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Oc</span><b>opencode</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">Am</span><b>Amp</b><small>Agent</small></li><li><span class="tile" aria-hidden="true">VS</span><b>VS Code</b><small>Editor</small></li><li><span class="tile" aria-hidden="true">WT</span><b>Any WakaTime plugin</b><small>Editor</small></li></ul>
-      <p class="tool-note">Not connected yet: Cline, Roo Code and Freebuff, because none of them documents a hook we can verify. Zed’s own agent reports nothing to time.</p>
-    </div>
-  </section>
-
-  <section class="band band--ice week" id="week" aria-labelledby="week-h">
-    <div class="wrap">
-      <div class="head head--split">
-        <h2 id="week-h">Your week, agent time included</h2>
-        <p>A timeline for each day and dots for the week. Yellow is time with your agent. Hollow is the agent alone, and stays out of your total.</p>
-      </div>
-      <div class="window">
-        <picture>
-          <source media="(max-width: 639px)" srcset="assets/dashboard-phone.webp" width="1000" height="1740">
-          <img src="assets/dashboard.webp" width="2560" height="1800" loading="lazy" alt="The Tandem dashboard with demo data: counted time, time with your agent and agent-alone time, a timeline of the day with one lane for you and one for your agent, and a chart of dots by day.">
-        </picture>
-      </div>
-    </div>
-  </section>
-
-  <section class="band counting" id="counting" aria-labelledby="counting-h">
-    <div class="wrap">
-      <div class="head head--split">
-        <h2 id="counting-h">One rule, three kinds of minutes</h2>
-        <p>Your editor and your agent each report what happened, and Tandem lines the two up. The time you put in is counted. A run the agent does alone is shown and never added.</p>
-      </div>
-      <div class="cases">
-        <article class="case">
-          <h3><b>1</b> You steer, the agent works</h3>
-          <p>You prompt, it works, you review and prompt again. The two of you overlap, so all of it is your time.</p>
-          <div class="chart" role="img" aria-label="You steer, the agent works: All counted">
-            <div class="lane-row"><span class="lane-name">You</span><div class="lane"><i class="you" style="--x:4%;--w:24%"></i><i class="you" style="--x:46%;--w:14%"></i><i class="you" style="--x:76%;--w:18%"></i></div></div><div class="lane-row"><span class="lane-name">Agent</span><div class="lane"><i class="with" style="--x:10%;--w:60%"></i><i class="with" style="--x:76%;--w:18%"></i></div></div><div class="lane-row"><span class="lane-name">Counted</span><div class="lane"><i class="on" style="--x:4%;--w:90%"></i></div></div>
-          </div>
-          <p class="verdict verdict--yes">All counted</p>
-        </article>
-        <article class="case">
-          <h3><b>2</b> You read what it wrote</h3>
-          <p>You stop typing to read the answer. Reading time is estimated from the length of the reply, up to 2 minutes, and counts when you then act on the project.</p>
-          <div class="chart" role="img" aria-label="You read what it wrote: Counted, up to 2 minutes of reading">
-            <div class="lane-row"><span class="lane-name">You</span><div class="lane"><i class="you" style="--x:4%;--w:22%"></i><i class="you" style="--x:72%;--w:22%"></i></div></div><div class="lane-row"><span class="lane-name">Agent</span><div class="lane"><i class="with" style="--x:4%;--w:46%"></i></div></div><div class="lane-row"><span class="lane-name">Counted</span><div class="lane"><i class="on" style="--x:4%;--w:90%"></i></div></div>
-          </div>
-          <p class="verdict verdict--grace">Counted, up to 2 minutes of reading</p>
-        </article>
-        <article class="case">
-          <h3><b>3</b> The agent runs while you are away</h3>
-          <p>Nobody is at the keyboard. The run is shown on your dashboard in hollow dots and adds nothing to your total.</p>
-          <div class="chart" role="img" aria-label="The agent runs while you are away: Shown, not counted">
-            <div class="lane-row"><span class="lane-name">You</span><div class="lane"><i class="you" style="--x:4%;--w:18%"></i></div></div><div class="lane-row"><span class="lane-name">Agent</span><div class="lane"><i class="alone" style="--x:30%;--w:64%"></i></div></div><div class="lane-row"><span class="lane-name">Counted</span><div class="lane"><i class="on" style="--x:4%;--w:18%"></i></div></div>
-          </div>
-          <p class="verdict verdict--no">Shown, not counted</p>
-        </article>
-      </div>
-      <p class="rule">Official hours follow these fixed rules. Nothing learned from your data changes them.</p>
-    </div>
-  </section>
-
-  <section class="band band--ink privacy" id="apps" aria-labelledby="apps-h">
-    <div class="wrap">
-      <div class="head head--split">
-        <h2 id="apps-h">What leaves your computer, and what never does</h2>
-        <p>Your recorder sends times and short labels. Hack Club programs and other apps read your hours only after you allow them, and you see every read.</p>
-      </div>
-      <div class="flow">
-        <div class="node node--you">
-          <h3>Your computer</h3>
-          <ul><li>Prompts, replies and commands</li><li>File contents and file paths</li><li>Keystrokes, web addresses, page titles</li></ul>
-          <p class="stays">Stays here</p>
+    <div class="live-wrap">
+      <div class="live-note inked" style="--d:900ms"><svg viewBox="0 0 300 175" class="art" fill="none" aria-hidden="true"><text x="96" y="26" id="note" style="font-size:21px">that’s you. right now.</text><g class="arr"><path class="pen" pathLength="1" style="--o:0" d="M111.5 39.9C108.9 41.3 100.8 45 96 48C91.1 51 86.7 54.5 82.3 58C77.8 61.5 73.3 65.1 69.3 68.8C65.3 72.6 61.8 76.4 58.3 80.6C54.9 84.8 51.6 89.6 48.7 94.2C45.8 98.7 43.2 103.1 41 108.1C38.7 113.1 37 118.7 35.3 124C33.6 129.3 31.9 134.2 30.7 139.8C29.5 145.5 28.4 155 28 158" stroke-width="2" /><path class="pen" pathLength="1" style="--o:1" d="M28 158C27.6 157.1 26.4 154.5 25.6 152.8C24.9 151.1 23.9 148.5 23.5 147.7" stroke-width="2" /><path class="pen" pathLength="1" style="--o:2" d="M28.1 158.2C28.5 157.4 29.7 155 30.9 153.5C32.1 152.1 34.6 150.2 35.3 149.5" stroke-width="2" /></g></svg><p class="note-m" id="note-m" aria-hidden="true">that’s you. right now.</p></div>
+      <div class="live" aria-label="A live Tandem card, tracking this tab">
+        <span class="sticker"><img src="assets/hackclub.svg" alt="" width="22" height="22"><span>built for<br>Hack Club</span></span>
+        <div class="live-head">
+          <span class="live-tile"><svg viewBox="0 0 24 24" aria-hidden="true" style="overflow:visible"><path class="mk live" fill-rule="evenodd" d="M14.5 2L17.5 2A5.5 5.5 0 0 1 17.5 13L16 13A1 1 0 0 0 15 14L15 16.5A5.5 5.5 0 0 1 9.5 22L6.5 22A5.5 5.5 0 0 1 6.5 11L8 11A1 1 0 0 0 9 10L9 7.5A5.5 5.5 0 0 1 14.5 2ZM15.2 7.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0ZM4.2 16.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/></svg><span class="zzz" aria-hidden="true">z<b>z</b><i>z</i></span></span>
+          <b>This tab</b><span class="beta">Live</span>
+          <span class="status"><i></i><span id="status">Recording</span></span>
         </div>
-        <div class="hop"><span>Times and short labels, once you approve</span><svg viewBox="0 0 120 12" aria-hidden="true"><path d="M0 6h112m-8-5 8 5-8 5"/></svg></div>
-        <div class="node node--tandem">
-          <h3>Tandem</h3>
-          <ul><li>Project names and repository links you can turn off</li><li>Times and event types</li><li>Editor, language, agent, counts of lines and tokens</li><li>Keyed fingerprints of files, never their content</li></ul>
-          <p class="stays">Details deleted after about a month</p>
+        <div class="stats3">
+          <div class="lst main"><small>Counted</small><b id="m-ct">0:42</b></div>
+          <div class="lst solo"><small>Agent alone</small><b id="m-al">0:09</b></div>
+          <div class="lst" id="streak"><small>Streak</small><b id="m-st">0:18</b></div>
         </div>
-        <div class="hop"><span>Only after you allow an app</span><svg viewBox="0 0 120 12" aria-hidden="true"><path d="M0 6h112m-8-5 8 5-8 5"/></svg></div>
-        <div class="node node--apps">
-          <h3>Apps you allow</h3>
-          <ul><li>Only the projects you pick</li><li>Every read in your access log, for 90 days</li><li>Revoke in Settings and it stops that moment</li></ul>
-          <p class="stays">You stay in control</p>
+        <div class="ltl">
+          <div class="ltl-h"><b>Last 90 seconds</b><span id="m-tot">0:42 counted</span></div>
+          <div class="lanes">
+            <span class="lane-label">You</span><div class="lane" id="lane-you"><i class="seg seg--you" style="left:4%;width:18%"></i><i class="seg seg--with" style="left:30%;width:28%"></i><i class="seg seg--you" style="left:66%;width:18%"></i></div>
+            <span class="lane-label">Agent</span><div class="lane" id="lane-ag"><i class="seg seg--with" style="left:30%;width:28%"></i><i class="seg seg--alone" style="left:58%;width:16%"></i></div>
+            <span class="nowline" aria-hidden="true"></span>
+            <div class="hrs" aria-hidden="true"><span>90s ago</span><span>60s</span><span>30s</span><span>now</span></div>
+          </div>
+          <div class="legend"><span class="key">You</span><span class="key key--with">With your agent</span><span class="key key--alone">Agent alone, not counted</span></div>
+        </div>
+        <p class="jobs-l">Give your agent a job</p>
+        <div class="jobs">
+          <button class="job" type="button" data-job="0" aria-pressed="false">fix the flaky test</button>
+          <button class="job" type="button" data-job="1" aria-pressed="false">rename everything to “thing”</button>
+          <button class="job" type="button" data-job="2" aria-pressed="false">make the logo bigger</button>
         </div>
       </div>
     </div>
-  </section>
+  </div>
+  <svg class="hero-bg" viewBox="0 0 24 24" aria-hidden="true"><path class="mk live" fill-rule="evenodd" d="M14.5 2L17.5 2A5.5 5.5 0 0 1 17.5 13L16 13A1 1 0 0 0 15 14L15 16.5A5.5 5.5 0 0 1 9.5 22L6.5 22A5.5 5.5 0 0 1 6.5 11L8 11A1 1 0 0 0 9 10L9 7.5A5.5 5.5 0 0 1 14.5 2ZM15.2 7.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0ZM4.2 16.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/></svg>
+</section>
 
-  <section class="band band--ice api" id="api" aria-labelledby="api-h">
-    <div class="wrap">
-      <div class="head head--split">
-        <h2 id="api-h">On WakaTime or Hackatime already? Change one line.</h2>
-        <p>Tandem speaks their API. One key sends and reads your own time, and the same key works in the plugins you have.</p>
+<section class="light" id="agents" aria-labelledby="agents-h">
+  <div class="wrap">
+    <div class="head rise"><h2 id="agents-h">Works with the agents you already run</h2><p class="lead">18 agents, VS Code, and any WakaTime plugin. The installer finds them for you.</p></div>
+    <ul class="logos rise" aria-label="Agents with a verified hook"><li class="cell"><img src="assets/agents/claude-code.svg" alt="" width="30" height="30" loading="lazy"><span>Claude Code</span></li><li class="cell"><img src="assets/agents/codex.svg" alt="" width="30" height="30" loading="lazy"><span>Codex</span></li><li class="cell"><img src="assets/agents/cursor.svg" alt="" width="30" height="30" loading="lazy"><span>Cursor</span></li><li class="cell"><img src="assets/agents/github-copilot.svg" alt="" width="30" height="30" loading="lazy"><span>GitHub Copilot</span></li><li class="cell"><img src="assets/agents/gemini.svg" alt="" width="30" height="30" loading="lazy"><span>Gemini CLI</span></li><li class="cell"><img src="assets/agents/grok.svg" alt="" width="30" height="30" loading="lazy"><span>Grok Build</span></li><li class="cell"><img src="assets/agents/deepseek.svg" alt="" width="30" height="30" loading="lazy"><span>DeepSeek Harness</span></li><li class="cell"><img src="assets/agents/snowflake.svg" alt="" width="30" height="30" loading="lazy"><span>Snowflake Cortex Code</span></li><li class="cell"><img src="assets/agents/visual-studio-code.svg" alt="" width="30" height="30" loading="lazy"><span>VS Code</span></li><li class="cell plus" title="Qoder, Kimi Code, Devin, Antigravity, fx, Hermes, pi, oh-my-pi, opencode, Amp"><b>+10</b><span>more agents</span></li></ul>
+  </div>
+</section>
+
+<section class="stone" id="week" aria-labelledby="week-h">
+  <div class="wrap">
+    <div class="head rise"><h2 id="week-h">Your week, agent time included</h2><p class="lead">Green is you with your agent. Hollow is the agent alone, and never counts.</p></div>
+    <div class="dash inked rise" style="--d:200ms">
+      <div class="dash-top"><span class="logo"><span class="tile"><svg viewBox="0 0 24 24" aria-hidden="true" style="overflow:visible"><path class="mk" fill-rule="evenodd" d="M14.5 2L17.5 2A5.5 5.5 0 0 1 17.5 13L16 13A1 1 0 0 0 15 14L15 16.5A5.5 5.5 0 0 1 9.5 22L6.5 22A5.5 5.5 0 0 1 6.5 11L8 11A1 1 0 0 0 9 10L9 7.5A5.5 5.5 0 0 1 14.5 2ZM15.2 7.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0ZM4.2 16.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/></svg></span>tandem</span><div class="dtabs"><span class="on">Overview</span><span>Agents</span><span>Sessions</span></div><span class="recpill"><i></i>Recording</span><span class="av" aria-hidden="true">OR</span></div>
+      <div class="dash-greet"><div><small>Saturday, 19 December</small><b>Good afternoon, Orpheus</b></div><span class="range">This week</span></div>
+      <div class="stats rise">
+        <div class="stat main"><small>Counted time</small><b>19h 35m</b><span>This week</span></div>
+        <div class="stat"><small><i style="background:var(--green)"></i>With your agent</small><b>7h 55m</b><span>Part of your total</span></div>
+        <div class="stat"><small><i style="box-shadow:inset 0 0 0 2px var(--green)"></i>Agent alone</small><b>4h 24m</b><span>Not counted</span></div>
+        <div class="stat"><small>From your input</small><b>100%</b><span>Backed by direct activity</span></div>
       </div>
-      <div class="code-grid">
-        <figure class="code">
-          <figcaption><span>~/.wakatime.cfg</span></figcaption>
-<pre><code><i class="c"># the only line that changes</i>
-[settings]
-<b>api_url = https://app.tandem.fazin.surf/api/hackatime/v1</b>
-api_key = <i class="s">your Tandem key</i></code></pre>
-        </figure>
-        <figure class="code">
-          <figcaption><span>TypeScript</span></figcaption>
-<pre><code><i class="k">import</i> { TandemKey } <i class="k">from</i> <i class="s">'@tandem/sdk'</i>;
+      <div class="wk"><div class="wk-head"><div><b>Time by day</b><p>Solid counts. Hollow doesn’t.</p></div><div class="legend"><span class="key">Your time</span><span class="key key--with">With your agent</span><span class="key key--alone">Agent without you</span><span>1 dot = 15 min</span></div></div><div class="chart" role="img" aria-label="This week: 19 hours 35 minutes counted, 4 hours 24 minutes of agent time without you, not counted"><div class="day" style="--i:0"><span class="stack" aria-hidden="true"><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i></span><span class="day-time">2h 30m</span><span class="day-solo">30m</span><span class="day-label">Mon</span></div><div class="day" style="--i:1"><span class="stack" aria-hidden="true"><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-solo"></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i></span><span class="day-time">3h 45m</span><span class="day-solo">15m</span><span class="day-label">Tue</span></div><div class="day" style="--i:2"><span class="stack" aria-hidden="true"><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i></span><span class="day-time">2h</span><span class="day-solo">2h 30m</span><span class="day-label">Wed</span></div><div class="day" style="--i:3"><span class="stack" aria-hidden="true"><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i></span><span class="day-time">4h 45m</span><span class="day-solo"></span><span class="day-label">Thu</span></div><div class="day" style="--i:4"><span class="stack" aria-hidden="true"><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i></span><span class="day-time">3h 15m</span><span class="day-solo">30m</span><span class="day-label">Fri</span></div><div class="day is-today" style="--i:5"><span class="stack" aria-hidden="true"><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-you"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-tandem"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot is-solo"></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i></span><span class="day-time">3h 20m</span><span class="day-solo">39m</span><span class="day-label">Sat</span></div><div class="day" style="--i:6"><span class="stack" aria-hidden="true"><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i><i class="dot "></i></span><span class="day-time">0m</span><span class="day-solo"></span><span class="day-label">Sun</span></div><div class="wk-note inked" style="--d:500ms"><svg viewBox="0 0 260 110" class="art" fill="none" aria-hidden="true"><text x="10" y="22" style="font-size:19px">ran all night. not counted.</text><path class="pen" pathLength="1" style="--o:0" d="M17.5 33.6C16.9 34.9 15.1 38.8 13.7 41.4C12.3 43.9 10.7 46.7 9.1 48.7C7.4 50.8 5.6 52.1 3.7 53.9C1.7 55.8 -0.6 58.4 -2.6 60C-4.6 61.5 -6.1 62.2 -8.2 63.3C-10.3 64.4 -12.9 65.6 -15.3 66.6C-17.8 67.7 -20.4 68.8 -23 69.5C-25.6 70.2 -28.2 70.5 -31 71C-33.8 71.4 -38.5 71.8 -40 72" stroke-width="2" /><path class="pen" pathLength="1" style="--o:1" d="M-40.2 71.8C-39.6 71.4 -37.6 70.1 -36.6 69.3C-35.6 68.5 -34.5 67.5 -34.1 67.1" stroke-width="2" /><path class="pen" pathLength="1" style="--o:2" d="M-39.7 72.2C-39.2 72.4 -37.6 73.1 -36.5 73.6C-35.4 74.1 -33.6 75 -33 75.3" stroke-width="2" /></svg></div></div></div>
+    </div>
+  </div>
+</section>
 
-<i class="k">const</i> tandem = <i class="k">new</i> TandemKey({
-  baseUrl: <i class="s">'https://app.tandem.fazin.surf'</i>,
-  apiKey: process.env.TANDEM_KEY!,
-});
-<i class="k">const</i> { text } = <i class="k">await</i> tandem.today(); <i class="c">// "1 hr 30 mins"</i></code></pre>
-        </figure>
-        <ul class="facts">
-          <li><b>Three addresses, one API</b><span>Tandem’s own, <code>/api/hackatime/v1</code> and <code>/api/wakatime/v1</code> reach the same routes.</span></li>
-          <li><b>Apps use OAuth</b><span>A key reads only your own time. An app that reads other people’s hours asks each person first.</span></li>
-          <li><b>Signed webhooks</b><span>Programs hear when hours change, and can verify who sent it.</span></li>
-        </ul>
+<section class="white" id="counting" aria-labelledby="counting-h">
+  <div class="wrap">
+    <div class="head rise"><h2 id="counting-h">Only the overlap counts</h2><p class="lead">Tandem lines up your activity with your agent’s. Fixed rules, nothing guessed.</p></div>
+    <div class="kinds">
+      <article class="kind rise"><h3><span>1</span>You steer, the agent works</h3><figure class="mini inked"><svg viewBox="0 0 360 124" class="art" fill="none" aria-hidden="true"><style>.lbl{font:400 12px Allo,system-ui!important;fill:#5f615b!important}</style><g style="font-size:15px"><text class="lbl" x="0" y="52">You</text><text class="lbl" x="0" y="84">Agent</text><text class="lbl" x="0" y="116">Counted</text><rect x="83.2" y="40" width="80.8" height="16" rx="4" fill="#131313" /><rect x="193.6" y="40" width="136" height="16" rx="4" fill="#131313" /><rect x="110.8" y="72" width="191.2" height="16" rx="4" fill="#4ade80" /><rect x="83.2" y="104" width="246.4" height="16" rx="4" fill="#0a5c43" /></g></svg></figure><span class="verdict v-yes">All counted</span></article>
+      <article class="kind rise"><h3><span>2</span>You read its reply</h3><figure class="mini inked"><svg viewBox="0 0 360 124" class="art" fill="none" aria-hidden="true"><style>.lbl{font:400 12px Allo,system-ui!important;fill:#5f615b!important}</style><g style="font-size:15px"><text class="lbl" x="0" y="52">You</text><text class="lbl" x="0" y="84">Agent</text><text class="lbl" x="0" y="116">Counted</text><rect x="83.2" y="40" width="71.6" height="16" rx="4" fill="#131313" /><rect x="258" y="40" width="71.6" height="16" rx="4" fill="#131313" /><rect x="156.8" y="40" width="44" height="16" rx="4" fill="#13131333"/><rect x="101.6" y="72" width="53.2" height="16" rx="4" fill="#4ade80" /><rect x="83.2" y="104" width="117.6" height="16" rx="4" fill="#0a5c43" /><rect x="258" y="104" width="71.6" height="16" rx="4" fill="#0a5c43" /><path class="pen" pathLength="1" style="--o:0" d="M156.8 32.1C157 31.7 157.5 30.1 158 29.3C158.5 28.5 159.3 27.6 159.6 27.3" stroke-width="2" /><path class="pen" pathLength="1" style="--o:1" d="M159.8 26.8C160.7 26.9 163 27.6 164.8 27.7C166.6 27.8 169 27.5 170.8 27.4C172.6 27.2 174.8 26.9 175.6 26.8" stroke-width="2" /><path class="pen" pathLength="1" style="--o:2" d="M175.7 26.8C176 26.4 176.8 25.2 177.3 24.4C177.9 23.7 178.7 22.5 179 22.1" stroke-width="2" /><path class="pen" pathLength="1" style="--o:3" d="M178.8 21.8C179.1 22.2 180.2 23.5 180.7 24.4C181.2 25.3 181.6 26.5 181.8 27" stroke-width="2" /><path class="pen" pathLength="1" style="--o:4" d="M181.4 26.6C182.4 26.7 185.6 26.9 187.5 26.9C189.4 26.9 190.9 26.6 192.7 26.6C194.4 26.7 197.1 27 198 27.1" stroke-width="2" /><path class="pen" pathLength="1" style="--o:5" d="M197.7 26.9C198 27.3 198.9 28.7 199.4 29.5C199.9 30.3 200.5 31.4 200.7 31.7" stroke-width="2" /><text style="font-size:15px" x="178.8" y="14" text-anchor="middle">reading</text></g></svg></figure><span class="verdict v-read">Up to 2 minutes counted</span></article>
+      <article class="kind rise"><h3><span>3</span>It runs while you’re away</h3><figure class="mini inked"><svg viewBox="0 0 360 124" class="art" fill="none" aria-hidden="true"><style>.lbl{font:400 12px Allo,system-ui!important;fill:#5f615b!important}</style><g style="font-size:15px"><text class="lbl" x="0" y="52">You</text><text class="lbl" x="0" y="84">Agent</text><text class="lbl" x="0" y="116">Counted</text><rect x="83.2" y="40" width="53.2" height="16" rx="4" fill="#131313" /><rect x="110.8" y="72" width="25.6" height="16" rx="4" fill="#4ade80" /><rect x="139.4" y="73" width="189.2" height="14" rx="3.5" stroke="#16a34a" stroke-width="2"/><rect x="83.2" y="104" width="53.2" height="16" rx="4" fill="#0a5c43" /><path class="pen" pathLength="1" style="--o:0" d="M285.2 22C285.4 23.1 286.2 26.4 286.5 28.3C286.8 30.3 287 31.5 287.1 33.4C287.3 35.3 287.4 37.6 287.5 39.6C287.5 41.7 287.7 44.9 287.7 46" stroke-width="2" /><path class="pen" pathLength="1" style="--o:1" d="M288.2 46C289.2 46 291.8 45.9 293.8 45.8C295.8 45.6 298.3 45.1 300.4 45.1C302.4 45.1 304 45.7 306 45.9C308 46 311.4 46 312.5 46" stroke-width="2" /><path class="pen" pathLength="1" style="--o:2" d="M311.5 45.9C311.7 45 312.3 42.3 312.4 40.4C312.5 38.5 312.2 36.4 312.4 34.3C312.6 32.2 312.9 29.7 313.4 27.6C313.9 25.5 315 22.8 315.3 21.8" stroke-width="2" /><path class="pen" pathLength="1" style="--o:3" d="M284.1 21.7C285.4 21.6 289.1 21.4 291.8 21.3C294.4 21.3 297.4 21.2 300.1 21.2C302.8 21.2 305.5 21 308.1 21.1C310.7 21.2 314.4 21.8 315.7 21.9" stroke-width="2" /><path class="pen" pathLength="1" style="--o:4" d="M314.4 27.9C314.6 27.7 315.1 27 315.5 26.6C315.9 26.2 316.4 26 316.9 25.7C317.3 25.4 317.8 25 318.3 24.8C318.8 24.6 319.4 24.7 320 24.8C320.6 24.9 321.2 24.9 321.7 25.2C322.2 25.5 322.6 26 323 26.5C323.4 27 323.6 27.5 324 28C324.3 28.6 324.8 29 325 29.6C325.3 30.2 325.2 30.9 325.2 31.6C325.2 32.2 325 32.8 324.9 33.5C324.8 34.1 325 34.9 324.8 35.5C324.6 36.1 324.1 36.6 323.6 37.1C323.2 37.5 322.7 37.7 322.2 38.1C321.7 38.4 321.3 38.9 320.8 39.2C320.2 39.5 319.6 39.7 319.1 39.7C318.5 39.7 317.9 39.6 317.3 39.3C316.8 39.1 316.3 38.6 315.8 38.3C315.3 37.9 314.7 37.8 314.3 37.3C313.9 36.9 313.6 36.2 313.4 35.6C313.1 35 313 34.3 312.8 33.7C312.7 33 312.6 32.4 312.5 31.7C312.5 31 312.4 30.2 312.5 29.6C312.7 28.9 313 28.2 313.4 27.7C313.8 27.2 314.5 26.6 314.8 26.4" stroke-width="1.8" /><path class="pen" pathLength="1" style="--o:5" d="M295 16.5C295.4 16 296.6 14.5 297.2 13.3C297.8 12.2 298.7 10.8 298.6 9.6C298.5 8.5 296.9 6.9 296.6 6.3" stroke-width="1.6" /><path class="pen" pathLength="1" style="--o:6" d="M304.1 16.9C304 16.3 303.3 14.7 303.2 13.4C303 12.2 302.9 10.6 303.4 9.5C303.9 8.3 305.7 7.1 306.2 6.6" stroke-width="1.6" /><text style="font-size:15px" x="270" y="53" text-anchor="end">out for coffee</text></g></svg></figure><span class="verdict v-no">Shown, not counted</span></article>
+    </div>
+  </div>
+</section>
+
+<section class="dark" id="privacy" aria-labelledby="privacy-h">
+  <div class="wrap">
+    <div class="head rise"><h2 id="privacy-h">Times leave your computer. Your code never does.</h2><p class="lead">Apps see your hours only when you allow them.</p></div>
+    <div class="flow inked" style="--d:150ms">
+      <div class="stop rise"><h3>Your computer</h3><ul><li>Prompts and replies</li><li>Code and file paths</li><li>Keystrokes</li></ul><p class="tag">Stays here</p></div>
+      <div class="hop"><span>Times, once you approve</span><svg viewBox="0 0 120 40" class="art" fill="none" aria-hidden="true" style="color:#cfcfcb"><path class="pen" pathLength="1" style="--o:0" d="M7.5 24.2C9.6 24.6 15.9 26 19.8 26.8C23.8 27.5 27.5 28.1 31.2 28.6C34.9 29.2 38.5 29.7 42.2 30.1C46 30.4 49.9 30.6 53.8 30.6C57.7 30.5 61.9 30.3 65.6 29.8C69.3 29.4 72.5 28.5 76.1 27.8C79.8 27.2 83.7 26.8 87.5 25.8C91.2 24.8 95 23.1 98.7 21.8C102.5 20.5 108.1 18.6 110 18" stroke-width="2" /><path class="pen" pathLength="1" style="--o:1" d="M109.9 18.4C109.5 18.9 108.2 20.6 107.2 21.9C106.3 23.1 104.6 25.2 104 25.9" stroke-width="2" /><path class="pen" pathLength="1" style="--o:2" d="M109.7 18C108.9 17.9 106.7 17.8 105.1 17.4C103.5 17 100.9 16 100.1 15.7" stroke-width="2" /></svg></div>
+      <div class="stop mid rise"><h3>Tandem</h3><ul><li>Times and event types</li><li>Editor, language, agent</li><li>Project names, if you want</li></ul><p class="tag">Details deleted after a month</p></div>
+      <div class="hop"><span>If you allow it</span><svg viewBox="0 0 120 40" class="art" fill="none" aria-hidden="true" style="color:#cfcfcb"><path class="pen" pathLength="1" style="--o:0" d="M7.5 23.7C9.6 24.2 15.9 25.6 19.8 26.6C23.8 27.6 27.6 29 31.3 29.5C35.1 30 38.7 29.6 42.4 29.8C46.1 29.9 49.7 30.3 53.5 30.3C57.3 30.3 61.3 30.3 65.2 29.9C69 29.5 72.7 28.6 76.5 28C80.2 27.3 84 27 87.7 25.9C91.3 24.9 94.7 23.2 98.4 21.9C102.1 20.5 108.1 18.6 110 18" stroke-width="2" /><path class="pen" pathLength="1" style="--o:1" d="M109.7 17.8C109.2 18.5 107.6 20.5 106.7 21.9C105.7 23.3 104.5 25.5 104.1 26.2" stroke-width="2" /><path class="pen" pathLength="1" style="--o:2" d="M110.2 17.8C109.3 17.7 106.6 17.4 104.9 17C103.2 16.7 100.9 16 100.1 15.8" stroke-width="2" /></svg></div>
+      <div class="stop rise"><h3>Apps you allow</h3><ul><li>Projects you pick</li><li>Every read logged</li><li>Revoke any time</li></ul><p class="tag">You stay in control</p></div>
+    </div>
+  </div>
+</section>
+
+
+<section class="white" id="install" aria-labelledby="install-h">
+  <div class="wrap inst">
+    <div>
+      <h2 id="install-h">Set up in a minute</h2>
+      <p class="lead">Hosted for you. Nothing to run.</p>
+      <ol class="steps rise">
+        <li><div><b>Run the installer</b><span>No sudo. It opens your browser.</span></div></li>
+        <li><div><b>Approve this computer</b><span>Sign in with Hack Club.</span></div></li>
+        <li><div><b>Work as usual</b><span>Projects show up on their own.</span></div></li>
+      </ol>
+    </div>
+    <div class="term rise">
+      <div class="ttabs" role="tablist" aria-label="Your system">
+        <button role="tab" id="tt-linux" aria-selected="true" aria-controls="tp-linux">Linux</button>
+        <button role="tab" id="tt-win" aria-selected="false" aria-controls="tp-win" tabindex="-1">Windows</button>
+        <button role="tab" id="tt-mac" aria-selected="false" aria-controls="tp-mac" tabindex="-1">macOS</button>
+        <button role="tab" id="tt-waka" aria-selected="false" aria-controls="tp-waka" tabindex="-1">WakaTime</button>
+      </div>
+      <div class="tpane" id="tp-linux" role="tabpanel" aria-labelledby="tt-linux">
+        <div class="cmdbox"><code><span class="p">$ </span>curl -fsSL https://app.tandem.fazin.surf/install.sh | sh</code><button class="copy" type="button" data-copy="unix" aria-label="Copy the Linux command"><svg class="cp" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg><svg class="ok" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3 3 7-7"/></svg><span>Copy</span></button></div>
+        <p style="margin-top:10px"><a id="dl-sh" href="https://app.tandem.fazin.surf/install.sh">Download the script to check it</a></p>
+        <div class="out"><b>Tandem setup</b><br>Found on this computer:
+          <div class="row"><span class="g">Claude Code</span><span>add hooks to ~/.claude/settings.json</span></div>
+          <div class="row"><span class="g">Codex</span><span>add hooks to ~/.codex/hooks.json</span></div>
+          <div class="row"><span class="g">VS Code</span><span>install the Tandem extension</span></div>
+          Go ahead? <span class="cursor"></span></div>
+      </div>
+      <div class="tpane" id="tp-win" role="tabpanel" aria-labelledby="tt-win" hidden>
+        <div class="cmdbox"><code><span class="p">&gt; </span>irm https://app.tandem.fazin.surf/windows.txt | iex</code><button class="copy" type="button" data-copy="win" aria-label="Copy the PowerShell command"><svg class="cp" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg><svg class="ok" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3 3 7-7"/></svg><span>Copy</span></button></div>
+        <p style="margin-top:10px"><a id="dl-ps" href="https://app.tandem.fazin.surf/windows.txt">Download the script to check it</a></p>
+      </div>
+      <div class="tpane" id="tp-mac" role="tabpanel" aria-labelledby="tt-mac" hidden>
+        
+        <div class="dmg"><a id="dl-arm" class="btn btn-ink" href="https://github.com/fazin-ahamed/tandem/releases/download/v3.0.0-beta.6/tandem-recorder-aarch64-apple-darwin.dmg">Apple silicon</a><a id="dl-intel" class="btn" style="box-shadow:inset 0 0 0 1px var(--rule)" href="https://github.com/fazin-ahamed/tandem/releases/download/v3.0.0-beta.6/tandem-recorder-x86_64-apple-darwin.dmg">Intel</a></div>
+        <p style="margin-top:14px">Beta: the first time, choose Open Anyway in Privacy &amp; Security.</p>
+      </div>
+      <div class="tpane" id="tp-waka" role="tabpanel" aria-labelledby="tt-waka" hidden>
+        <p>Already on WakaTime or Hackatime? Change one line.</p>
+        <div class="code"><div class="file">~/.wakatime.cfg</div><pre>[settings]
+<span class="hl"><span class="k">api_url</span> = <span class="s">https://app.tandem.fazin.surf/api/hackatime/v1</span></span>
+<span class="k">api_key</span> = <span class="c">your Tandem key</span></pre></div>
       </div>
     </div>
-  </section>
+  </div>
+</section>
 
-  <section class="band install" id="install" aria-labelledby="install-h">
-    <div class="wrap">
-      <div class="head">
-        <h2 id="install-h">Install the time tracker with one command</h2>
-        <p>Tandem is hosted. There’s no server for you to run.</p>
-      </div>
-      <div class="split">
-        <ol class="setup">
-          <li><h3><b>1.</b> Run the installer</h3><p>It installs the recorder for your user and opens your browser.</p></li>
-          <li><h3><b>2.</b> Sign up and approve</h3><p>Continue with Hack Club, no invite code, then choose Approve. Your computer is paired.</p></li>
-          <li><h3><b>3.</b> Work as usual</h3><code>tandem doctor</code><p>Projects appear as you work. This command shows what’s connected.</p></li>
-        </ol>
-        <div class="get" data-ui>
-          <div class="seg" role="radiogroup" aria-label="Your system">
-            <label><input type="radio" name="system" value="os-linux" checked><span>Linux</span></label>
-            <label><input type="radio" name="system" value="os-windows"><span>Windows</span></label>
-            <label><input type="radio" name="system" value="os-mac"><span>macOS</span></label>
-          </div>
-          <div data-system="linux">
-            <p>Paste into a terminal. No sudo.</p>
-            <div class="cmd"><code class="shell">curl -fsSL https://app.tandem.fazin.surf/<wbr>install.sh | sh</code><button type="button" class="copy" aria-label="Copy"></button></div>
-            <p class="small"><a href="https://app.tandem.fazin.surf/install.sh">Download the script to check it</a></p>
-          </div>
-          <div data-system="windows">
-            <p>Paste into PowerShell.</p>
-            <div class="cmd"><code class="shell">irm https://app.tandem.fazin.surf/<wbr>windows.txt | iex</code><button type="button" class="copy" aria-label="Copy"></button></div>
-            <p class="small">The beta isn’t code-signed, so Windows may warn you once. <a href="https://app.tandem.fazin.surf/windows.txt">Download the script to check it</a></p>
-          </div>
-          <div data-system="mac">
-            <p>Download the disk image, open it and double-click Tandem.</p>
-            <p class="get-files"><a class="btn btn--brand" href="https://github.com/fazin-ahamed/tandem/releases/download/v3.0.0-beta.6/tandem-recorder-aarch64-apple-darwin.dmg">Apple silicon</a><a class="btn btn--brand" href="https://github.com/fazin-ahamed/tandem/releases/download/v3.0.0-beta.6/tandem-recorder-x86_64-apple-darwin.dmg">Intel</a></p>
-            <p class="small">The beta isn’t signed with Apple. The first time, open System Settings, Privacy &amp; Security, then Open Anyway.</p>
-          </div>
-          <pre class="term" data-visual aria-label="Part of what tandem setup prints before it changes anything"><b>Tandem setup</b>
-Found on this computer:
-  <i>Claude Code</i>  add hooks to ~/.claude/settings.json
-  <i>Codex</i>        add hooks to ~/.codex/hooks.json
-  <i>VS Code</i>      install the Tandem extension
-<b>Go ahead?</b></pre>
-          <p class="get-first">Rather make your account first? <a href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up with Hack Club</a></p>
-        </div>
-      </div>
+<section class="light" id="questions" aria-labelledby="faq-h">
+  <div class="wrap faq">
+    <div>
+      <h2 id="faq-h">Questions</h2>
+      <div class="sketch inked" style="--d:100ms"><svg viewBox="0 0 440 384" class="art" fill="none" aria-hidden="true"><defs><clipPath id="skA"><rect x="155" y="36" width="210" height="165" rx="82.5"/></clipPath><clipPath id="skY"><rect x="35" y="171" width="210" height="165" rx="82.5"/></clipPath></defs><rect x="161" y="41" width="210" height="165" rx="82.5" fill="#4ade80" opacity=".55"/><g clip-path="url(#skY)"><g clip-path="url(#skA)" stroke="currentColor"><path class="pen" pathLength="1" style="--o:0" d="M124.6 202.7C126.3 200.7 131.1 194.7 134.5 190.9C137.9 187.2 141.7 183.9 145.1 180.2C148.4 176.5 153.2 170.7 154.8 168.8" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M132.4 203.5C134.1 201.5 139.1 195.3 142.4 191.5C145.7 187.8 149.3 184.5 152.5 180.8C155.8 177 160.5 171 162 169" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M137.6 202.9C139.2 200.9 143.9 194.9 147.1 191.1C150.3 187.2 153.7 183.4 157 179.7C160.3 175.9 165.4 170.4 167.1 168.5" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M144.4 202.7C146 200.9 150.9 195.3 154.1 191.6C157.3 187.8 160.4 184.1 163.7 180.3C167 176.5 172.3 170.7 174 168.8" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M149.6 203.1C151.1 201.1 155.4 194.9 158.7 191.1C162 187.3 165.9 183.8 169.3 180.2C172.7 176.6 177.5 171.3 179.1 169.5" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M156 202.8C157.5 200.9 161.8 195.4 165.1 191.6C168.4 187.8 172.3 183.9 175.7 180C179.1 176.2 183.7 170.4 185.3 168.5" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M162.4 203.3C164 201.4 169.1 196.2 172.4 192.4C175.6 188.6 178.5 184.4 181.8 180.6C185.2 176.8 190.7 171.3 192.5 169.5" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M168.5 202.8C170.1 201.1 175.1 195.9 178.5 192.2C181.9 188.5 185.6 184.4 188.9 180.5C192.3 176.7 197.1 171 198.7 169.1" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M174.1 202.7C175.7 201 180.4 195.9 183.8 192.3C187.1 188.6 190.8 184.6 194.3 180.8C197.7 177 202.7 171.3 204.3 169.5" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M179.9 202.5C181.6 200.8 186.8 195.6 190.1 191.9C193.4 188.3 196.4 184.6 199.8 180.8C203.1 177 208.4 171.2 210.1 169.2" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M186.3 202.6C188.1 200.8 193.5 195.5 196.7 191.7C200 188 202.7 184.2 206 180.4C209.4 176.5 215 170.6 216.8 168.7" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M192.7 203.2C194.4 201.3 199.5 195.3 202.9 191.5C206.4 187.7 209.9 184.2 213.2 180.4C216.4 176.6 220.9 170.5 222.4 168.5" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M197.3 202.7C199 200.8 204.4 194.8 207.8 191C211.1 187.2 214.2 183.4 217.5 179.8C220.8 176.2 225.9 171.2 227.6 169.4" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M203.3 203.1C204.9 201.2 209.8 195.5 213.2 191.6C216.6 187.8 220.2 183.9 223.6 180.1C227 176.2 231.8 170.6 233.4 168.7" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M208.8 203.3C210.4 201.4 215.1 195.4 218.4 191.6C221.6 187.8 225.1 184.3 228.4 180.5C231.8 176.7 237 170.8 238.8 168.9" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M214.5 203.2C216.3 201.3 221.7 195.7 225.2 192C228.6 188.3 232 184.6 235.2 180.8C238.5 177.1 243.1 171.3 244.6 169.4" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M221.9 203.5C223.5 201.4 228.3 194.9 231.5 191.1C234.8 187.2 237.9 184 241.3 180.4C244.7 176.8 250.3 171.3 252.1 169.5" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M227.6 202.6C229.2 200.7 234.3 195.1 237.6 191.4C240.8 187.6 243.8 183.8 247.2 180.1C250.6 176.3 256 170.7 257.8 168.8" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M233.3 202.8C235 200.9 240.2 195.3 243.5 191.6C246.9 187.9 250 184.2 253.3 180.4C256.7 176.6 261.8 170.7 263.5 168.8" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M239 202.7C240.6 200.8 245.5 194.9 248.7 191.1C251.9 187.3 255 183.5 258.3 179.8C261.7 176.2 267 171.1 268.8 169.3" stroke-width="1.7" /><path class="pen" pathLength="1" style="--o:0" d="M244.1 202.5C245.8 200.7 250.9 195.2 254.2 191.5C257.6 187.7 260.6 183.6 264 180C267.4 176.3 272.9 171.2 274.7 169.5" stroke-width="1.7" /></g></g><path class="pen" pathLength="1" style="--o:1" d="M262 36.7C263.5 36.7 267.8 36.8 270.8 36.8C273.7 36.7 276.7 36.5 279.9 36.3C283 36.1 286.5 35.5 289.6 35.6C292.8 35.8 295.9 36.4 298.9 37.2C302 38 305 39.2 307.8 40.3C310.6 41.5 312.8 42.9 315.7 44.1C318.6 45.3 322.2 46.1 325 47.5C327.8 48.9 330 50.6 332.5 52.6C334.9 54.5 337.4 56.9 339.6 59.1C341.9 61.4 343.8 63.9 345.9 66.3C347.9 68.6 350.1 70.8 351.7 73.3C353.3 75.8 354.1 78.5 355.4 81.2C356.7 83.8 358.2 86.2 359.4 89.1C360.7 92.1 361.8 95.8 362.7 99C363.6 102.2 364.6 105.5 364.9 108.3C365.2 111.1 364.4 112.9 364.3 115.9C364.2 119 364.3 123.4 364.3 126.6C364.2 129.8 364.5 132.4 363.9 135.1C363.4 137.9 362.1 140.2 360.9 143.2C359.7 146.1 358.3 149.7 356.8 152.7C355.4 155.7 354 158.3 352.4 160.9C350.9 163.6 349.3 166 347.5 168.6C345.8 171.1 344 173.8 342 176.1C339.9 178.3 337.4 180.2 335.2 182C333 183.8 331.1 185.2 328.5 187C325.9 188.7 322.4 191.1 319.6 192.6C316.7 194.1 314.3 194.8 311.4 195.7C308.6 196.6 305.4 197.3 302.6 198C299.7 198.7 297.3 199.6 294.4 199.9C291.5 200.3 288.3 200 285.2 200.1C282 200.2 278.6 200.4 275.5 200.6C272.4 200.9 269.7 201.5 266.5 201.6C263.3 201.6 259.4 201 256.3 201.1C253.2 201.1 250.6 201.7 247.7 201.8C244.8 201.9 241.8 201.6 238.7 201.5C235.6 201.4 232.5 201.5 229.2 201.1C225.9 200.7 222 199.9 219 199.1C216 198.2 213.8 197.1 211 196.1C208.3 195.2 205.3 194.9 202.4 193.6C199.5 192.2 196 189.4 193.4 187.9C190.9 186.3 189.2 185.9 187 184.2C184.8 182.5 182.3 180.2 180.1 177.9C177.9 175.6 176.1 173 174 170.5C171.9 168 169 165.6 167.4 163C165.8 160.4 165.4 157.7 164.3 154.8C163.1 152 161.6 148.9 160.3 145.9C159 143 157.2 140.1 156.4 137.3C155.6 134.5 156 131.9 155.7 128.9C155.3 125.9 154.2 122.5 154.2 119.4C154.1 116.2 155.1 113.2 155.5 110C155.9 106.9 156 103.6 156.6 100.4C157.1 97.2 157.8 93.8 158.8 90.8C159.9 87.9 161.5 85.5 162.9 82.9C164.2 80.3 165.2 77.7 166.9 75.2C168.7 72.8 171.4 70.6 173.4 68.2C175.3 65.7 176.4 62.5 178.5 60.4C180.6 58.2 183.7 56.9 186.1 55.1C188.4 53.3 190.4 51.3 192.8 49.6C195.3 47.9 197.9 46.7 200.7 45.1C203.5 43.6 206.9 41.5 209.8 40.4C212.8 39.2 215.4 39.1 218.5 38.4C221.6 37.8 225.5 37 228.5 36.6C231.4 36.2 233.2 36 236.2 35.9C239.2 35.9 243.3 36.4 246.4 36.4C249.5 36.4 251.8 36.2 254.8 36.1C257.7 36.1 260.8 36 264.1 36C267.4 36 271.4 35.9 274.5 36C277.7 36 281.7 36.4 283.2 36.5" stroke-width="2.2" /><path class="pen" pathLength="1" style="--o:2" d="M144 171.8C145.6 171.7 150.4 171.3 153.5 171.2C156.6 171.1 159.8 171.1 162.8 171.1C165.8 171.2 168.4 171.2 171.4 171.4C174.4 171.6 177.7 171.9 180.7 172.5C183.8 173.1 187.2 173.8 189.9 174.8C192.6 175.9 194.6 177.5 197.1 179C199.7 180.4 202.4 182 205.2 183.7C207.9 185.4 210.9 187 213.6 189C216.3 191 219.2 193.7 221.4 195.7C223.5 197.7 224.7 198.6 226.6 200.9C228.5 203.3 231.2 206.9 232.8 209.6C234.5 212.3 235.2 214.4 236.4 217.1C237.6 219.9 239 223 240.2 226C241.4 229 242.8 232.4 243.4 235.4C244.1 238.3 243.9 241.1 244.2 243.9C244.4 246.7 245.1 249.2 245 252.2C245 255.2 244.4 258.9 244 262C243.5 265.1 243 267.7 242.4 270.8C241.9 273.9 241.6 277.4 240.6 280.4C239.7 283.4 238 286.1 236.7 288.9C235.3 291.6 234.5 294.2 232.8 297C231.1 299.7 228.5 302.8 226.4 305.3C224.4 307.9 222.7 310.1 220.5 312.2C218.4 314.3 215.6 316.2 213.4 317.9C211.2 319.7 209.5 321 207.1 322.7C204.8 324.4 202 326.4 199.1 327.8C196.3 329.3 193 330.3 190.1 331.4C187.2 332.4 184.8 333.3 181.9 334.1C179 334.9 175.9 335.7 172.8 336.1C169.7 336.6 166.6 336.8 163.3 336.9C160 336.9 156 336.7 153 336.4C150 336.2 148.3 335.7 145.3 335.6C142.3 335.4 138.2 335.5 135 335.7C131.9 335.9 129.3 336.5 126.3 336.7C123.4 336.8 120.6 336.9 117.3 336.5C114.1 336.2 110.1 335 106.9 334.5C103.7 334.1 101.1 334.5 98.1 333.9C95 333.2 91.4 331.6 88.6 330.5C85.7 329.5 83.7 328.7 81 327.4C78.4 326.2 75.4 324.4 72.8 322.9C70.1 321.4 67.5 320.4 65.2 318.3C62.9 316.3 61 313 59 310.5C57 308.1 55.3 306.1 53.2 303.8C51.1 301.6 48.2 299.4 46.4 297C44.6 294.6 43.8 292.1 42.5 289.2C41.3 286.3 39.9 282.6 39 279.5C38.1 276.5 37.8 273.8 37.3 270.9C36.8 267.9 36.7 264.9 36.2 261.8C35.7 258.7 34.2 255.2 34.2 252.2C34.2 249.2 35.6 246.7 36.1 243.7C36.7 240.7 36.8 237.2 37.4 234.2C38 231.1 39 228.2 39.9 225.4C40.8 222.7 41.4 220.4 42.7 217.7C44 215 46.1 212 47.9 209.1C49.7 206.3 51.7 203.1 53.8 200.7C55.9 198.3 58.3 196.6 60.4 194.6C62.6 192.7 64.5 190.9 66.8 188.9C69.1 187 71.3 184.5 74 182.7C76.8 180.9 80.5 179.5 83.4 178.1C86.3 176.8 88.8 175.5 91.6 174.6C94.4 173.8 97.2 173.6 100 173C102.8 172.3 105.5 171.2 108.6 171C111.6 170.8 114.9 171.8 118.2 171.8C121.5 171.7 125.3 170.8 128.4 170.8C131.6 170.8 134.1 171.9 137 171.8C139.9 171.7 142.9 170.6 145.8 170.4C148.8 170.2 151.4 170.5 154.7 170.5C158 170.6 163.7 170.6 165.5 170.6" stroke-width="2.2" /><path class="pen" pathLength="1" style="--o:3" d="M266.1 89.3C267.4 88.5 271.4 85.9 274.3 84.8C277.3 83.8 280.6 83.1 283.8 83.1C287 83 290.4 83.4 293.4 84.5C296.4 85.5 299.3 87.4 301.8 89.3C304.4 91.2 306.3 93.7 308.6 96C310.8 98.3 313.8 100.3 315.5 103.1C317.1 105.9 318.2 109.4 318.4 112.6C318.6 115.8 317 119.1 316.4 122.3C315.9 125.5 316.1 128.8 315.1 131.7C314 134.7 312.1 137.4 310.2 140C308.3 142.6 306.4 145.3 303.9 147.5C301.4 149.6 298.5 151.6 295.5 152.7C292.4 153.8 289 153.5 285.6 154.1C282.3 154.6 278.6 156.6 275.4 156.1C272.2 155.5 269.6 152.3 266.5 150.7C263.5 149.1 259.6 148.6 257.2 146.5C254.7 144.4 253.4 140.7 251.8 137.8C250.2 134.8 248.8 131.9 247.6 128.8C246.4 125.7 245.2 122.4 244.7 119C244.2 115.6 244 111.7 244.8 108.4C245.7 105.1 247.8 101.8 249.9 99.1C252 96.4 255 94.5 257.5 92.3C260.1 90 262.4 87.7 265.2 85.7C268 83.8 272.8 81.2 274.3 80.3" stroke-width="2" /><path class="pen" pathLength="1" style="--o:4" d="M95.5 227.4C96.8 226.4 100.1 222.8 102.9 221.3C105.7 219.9 109.1 219.1 112.2 218.8C115.3 218.6 118.6 219.2 121.7 219.7C124.7 220.3 127.8 221.1 130.6 222.3C133.3 223.6 135.5 225.7 138.3 227.3C141.2 228.8 145.5 229.5 147.5 231.8C149.6 234.2 150 238.2 150.6 241.4C151.3 244.5 151.3 247.7 151.4 250.9C151.5 254 151.7 257.2 151.2 260.3C150.8 263.3 150.1 266.7 148.7 269.4C147.3 272.2 144.9 274.4 142.8 276.9C140.7 279.3 138.7 282 136.2 283.9C133.6 285.7 130.4 287.1 127.3 287.9C124.2 288.8 120.9 288.8 117.6 289.1C114.2 289.4 110.5 290.7 107.3 289.8C104.2 289 101.8 285.8 98.9 284C96 282.2 92.3 281.4 90 279.1C87.7 276.8 86.3 273.3 85 270.3C83.6 267.2 82.6 264 81.7 260.8C80.9 257.5 79.6 254.1 79.8 250.7C79.9 247.4 81.3 244 82.5 240.8C83.7 237.6 84.9 234.3 86.8 231.5C88.7 228.7 91.1 226 93.8 223.9C96.5 221.8 101.4 219.9 102.9 219.1" stroke-width="2" /><g style="font-size:19px"><text style="font-size:19px" x="250" y="26">your agent</text><path class="pen" pathLength="1" style="--o:5" d="M318.4 33.6C317.8 33.9 316.1 34.7 315 35.3C313.9 35.8 312.8 36.1 311.9 36.7C310.9 37.3 310.4 38.1 309.5 38.8C308.6 39.6 307.2 40.1 306.4 41C305.6 41.8 305.1 43.1 304.7 43.9C304.2 44.7 304 44.8 303.5 45.8C303.1 46.7 302.3 48.6 301.8 49.6C301.4 50.7 301 51 300.7 52C300.4 53.1 300.1 55.3 300 56" stroke-width="2" /><path class="pen" pathLength="1" style="--o:6" d="M300 55.9C299.6 55.2 298.5 52.9 297.9 51.6C297.3 50.3 296.8 48.6 296.6 47.9" stroke-width="2" /><path class="pen" pathLength="1" style="--o:7" d="M300 56C300.6 55.5 302.4 54.1 303.3 53C304.3 51.9 305.4 49.9 305.8 49.2" stroke-width="2" /><text style="font-size:19px" x="276" y="276">the bit that counts</text><path class="pen" pathLength="1" style="--o:8" d="M289.7 257.9C288.3 257.6 284.2 256.9 281.4 256.3C278.6 255.6 275.6 254.9 272.9 254C270.1 253.1 267.3 251.9 264.8 250.7C262.3 249.6 260.3 248.4 257.9 246.9C255.6 245.5 253.1 243.7 250.9 242C248.8 240.3 247.1 238.7 245.2 236.7C243.4 234.7 241.5 232.3 240 230C238.5 227.6 237.6 225.2 236.2 222.6C234.9 219.9 232.7 215.4 232 214" stroke-width="2" /><path class="pen" pathLength="1" style="--o:9" d="M231.8 214.3C232.4 214.7 234.4 215.9 235.7 216.6C237.1 217.3 239.2 218.2 239.9 218.5" stroke-width="2" /><path class="pen" pathLength="1" style="--o:10" d="M232.2 213.7C232.2 214.5 232.2 217.3 232 218.9C231.9 220.5 231.4 222.6 231.3 223.4" stroke-width="2" /><text style="font-size:19px" x="22" y="372">you</text><path class="pen" pathLength="1" style="--o:11" d="M56.3 364.4C56.6 363.6 57.6 361.4 58.1 360.1C58.6 358.8 58.6 357.6 59.3 356.5C60 355.4 61.4 354.3 62.3 353.5C63.2 352.7 63.7 352.5 64.5 351.7C65.4 350.9 66.6 349.5 67.6 348.7C68.6 347.9 69.4 347.4 70.5 346.9C71.5 346.5 72.7 346.3 73.9 345.9C75.1 345.5 76.4 344.9 77.8 344.6C79.1 344.3 81.3 344.1 82 344" stroke-width="2" /><path class="pen" pathLength="1" style="--o:12" d="M81.9 344.3C81.4 344.7 79.8 346 78.6 346.9C77.5 347.8 75.6 349.2 75 349.7" stroke-width="2" /><path class="pen" pathLength="1" style="--o:13" d="M82 344.2C81.4 343.9 79.5 343 78.2 342.4C76.8 341.7 74.7 340.7 74 340.3" stroke-width="2" /></g></svg></div>
     </div>
-  </section>
-
-  <section class="band band--ice questions" id="questions" aria-labelledby="questions-h">
-    <div class="wrap">
-      <div class="split">
-        <div class="head">
-          <h2 id="questions-h">Questions about Tandem</h2>
-          <svg class="head-mark" viewBox="1 2 22 20" aria-hidden="true"><use href="#mark"/></svg>
-        </div>
-        <div class="faq">
-          <div><h3>Does my agent’s time count?</h3><p>Your time with it does, including up to 2 minutes of reading its answer when you then act on the project. A run it does alone is shown but adds nothing to your time.</p></div>
-          <div><h3>Which agents and editors can it time?</h3><p>Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Qoder, Kimi Code, Grok Build, Devin, Antigravity, fx, DeepSeek Harness, Snowflake Cortex Code, Hermes, pi, oh-my-pi, opencode and Amp, plus VS Code and any editor with a WakaTime plugin. Cline, Roo Code and Freebuff are not connected, and Zed’s own agent reports nothing to time yet.</p></div>
-          <div><h3>Will the installer change my WakaTime or Hackatime setup?</h3><p>No. It leaves your existing config alone unless you tell it to point a plugin at Tandem.</p></div>
-          <div><h3>Is Tandem part of Hackatime?</h3><p>No. It’s a separate project built for Hack Club’s AI time tracking bounty. Your WakaTime plugins can point at it the same way.</p></div>
-          <div><h3>How long is my time data kept?</h3><p>Detailed events are deleted after about a month. Your totals stay until you delete your account.</p></div>
-          <div><h3>Is the time tracker ready?</h3><p>Tandem is free. The beta still has rough edges, so tell us about them on GitHub.</p></div>
-        </div>
-      </div>
+    <div>
+      <details><summary>Does my agent’s time count?<i aria-hidden="true"></i></summary><p>Your time with it does, plus up to 2 minutes reading its reply. Runs it does alone don’t.</p></details>
+            <details><summary>Will the installer change my WakaTime or Hackatime setup?<i aria-hidden="true"></i></summary><p>No. It leaves your config alone unless you ask.</p></details>
+      <details><summary>Is Tandem part of Hackatime?<i aria-hidden="true"></i></summary><p>No. It’s a separate project, built for Hack Club’s AI time tracking bounty.</p></details>
+      <details><summary>How long is my time data kept?<i aria-hidden="true"></i></summary><p>Details for about a month. Totals until you delete your account.</p></details>
+      <details><summary>Is it free?<i aria-hidden="true"></i></summary><p>Yes. It’s in beta, so tell us what breaks on GitHub.</p></details>
     </div>
-  </section>
+  </div>
+</section>
 </main>
 
 <footer class="closing" aria-labelledby="close-h">
   <div class="wrap">
-    <div class="close-call">
-    <div class="close-head">
-      <h2 id="close-h">Start your first tracked week</h2>
-      <a class="btn btn--light btn--xl" href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up with Hack Club</a>
-    </div>
-    <svg class="wordmark" viewBox="0 0 1280 300" aria-hidden="true">
-      <use href="#mark" transform="translate(-11 14) scale(11.4)"/>
-      <text x="292" y="236" textLength="988" lengthAdjust="spacingAndGlyphs">tandem</text>
-    </svg>
-    </div>
-    <div class="foot">
-      <nav aria-label="Footer">
-        <a href="#week">Dashboard</a><a href="#counting">Counting</a><a href="#apps">Apps</a><a href="#install">Install</a><a href="#questions">Questions</a><a href="LICENSE.txt">License</a>
-      </nav>
-      <p>© 2026 Tandem</p>
-    </div>
+    <div class="top rise"><h2 id="close-h">Start your first tracked week</h2><a id="close-signup" class="btn btn-ink" href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">Sign up with Hack Club</a></div>
+    <div class="word" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" style="overflow:visible"><path class="mk word-mk" fill-rule="evenodd" d="M14.5 2L17.5 2A5.5 5.5 0 0 1 17.5 13L16 13A1 1 0 0 0 15 14L15 16.5A5.5 5.5 0 0 1 9.5 22L6.5 22A5.5 5.5 0 0 1 6.5 11L8 11A1 1 0 0 0 9 10L9 7.5A5.5 5.5 0 0 1 14.5 2ZM15.2 7.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0ZM4.2 16.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/></svg><span>tandem</span></div>
+    <div class="foot"><nav aria-label="Footer"><a id="f-dash" href="https://app.tandem.fazin.surf/login">Dashboard</a><a id="f-count" href="#counting">Counting</a><a id="f-install" href="#install">Install</a><a id="f-faq" href="#questions">Questions</a><a id="f-gh" href="https://github.com/fazin-ahamed/tandem">GitHub</a><a id="f-lic" href="https://github.com/fazin-ahamed/tandem/blob/main/LICENSE">License</a></nav><span class="r">© 2026 Tandem. Built for Hack Club. Agent logos belong to their makers.</span></div>
   </div>
 </footer>
+</div>
+
+<script src="app.js" defer></script>
 </body>
 </html>
