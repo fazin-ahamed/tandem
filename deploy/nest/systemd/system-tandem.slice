@@ -1,0 +1,10 @@
+[Unit]
+Description=Tandem resource budget for a shared Nest container
+
+[Slice]
+CPUWeight=50
+CPUQuota=100%
+MemoryHigh=1024M
+MemoryMax=1280M
+IOWeight=50
+TasksMax=512

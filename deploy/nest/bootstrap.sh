@@ -21,10 +21,9 @@ chmod 644 /usr/share/keyrings/githubcli-archive-keyring.gpg
 arch=$(dpkg --print-architecture)
 printf 'deb [arch=%s signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$arch" >/etc/apt/sources.list.d/github-cli.list
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl gnupg age caddy logrotate util-linux jq >/dev/null
-# The stock Caddy unit would claim port 80; ours runs its own copy of the config.
-systemctl disable --now caddy >/dev/null 2>&1 || true
-packages=(ca-certificates curl gnupg age logrotate util-linux jq python3 gh)
+packages=(ca-certificates curl gnupg age logrotate util-linux jq python3 gh restic)
+command -v caddy >/dev/null 2>&1 || packages+=(caddy)
+apt-get install -y -qq "${packages[@]}" >/dev/null
 gh attestation verify --help 2>&1 | grep -q -- '--source-digest' || { echo "GitHub CLI lacks artifact provenance verification support" >&2; exit 1; }
 # Keep the system caddy.service and /etc/caddy/Caddyfile untouched; Tandem runs a separate Caddy on :8081. A missing
 # Caddy is installed; an existing one (serving the co-hosted site) is left exactly as it is.
@@ -49,11 +48,31 @@ install -m 755 "$here"/bin/* /opt/tandem/bin/
 
 say "PostgreSQL $PG_MAJOR"
 conf=/etc/postgresql/$PG_MAJOR/main/conf.d
+pg_restart_needed=0
 install -d "$conf"
-install -m 644 "$here/postgresql-tandem.conf" "$conf/90-tandem.conf"
-# The umbrella unit is what tandem-server depends on; it brings up every cluster.
+if ! cmp -s "$here/postgresql-tandem.conf" "$conf/90-tandem.conf"; then
+  install -m 644 "$here/postgresql-tandem.conf" "$conf/90-tandem.conf"
+  pg_restart_needed=1
+fi
+slice=/etc/systemd/system/system-tandem.slice
+if ! cmp -s "$here/systemd/system-tandem.slice" "$slice"; then
+  install -m 644 "$here/systemd/system-tandem.slice" "$slice"
+  pg_restart_needed=1
+fi
+pg_dropin_dir="/etc/systemd/system/postgresql@${PG_MAJOR}-main.service.d"
+install -d "$pg_dropin_dir"
+if ! cmp -s "$here/systemd/postgresql-tandem.conf" "$pg_dropin_dir/90-tandem.conf"; then
+  install -m 644 "$here/systemd/postgresql-tandem.conf" "$pg_dropin_dir/90-tandem.conf"
+  pg_restart_needed=1
+fi
+systemctl daemon-reload
+# Restart only Tandem's cluster, and only when its configuration changed.
 systemctl enable postgresql >/dev/null 2>&1
-systemctl restart postgresql
+if [ "$pg_restart_needed" -eq 1 ]; then
+  systemctl restart "postgresql@${PG_MAJOR}-main.service"
+else
+  systemctl start "postgresql@${PG_MAJOR}-main.service"
+fi
 runuser -u postgres -- psql -X -At -c "select 1 from pg_roles where rolname='tandem'" | grep -q 1 ||
   runuser -u postgres -- psql -X -q -c "create role tandem login"
 runuser -u postgres -- psql -X -At -c "select 1 from pg_database where datname='tandem'" | grep -q 1 ||
@@ -69,13 +88,18 @@ say "configuration"
 install -d /etc/systemd/journald.conf.d
 install -m 644 "$here/journald-tandem.conf" /etc/systemd/journald.conf.d/90-tandem.conf
 systemctl restart systemd-journald || true
-install -m 644 "$here"/systemd/* /etc/systemd/system/
+install -m 644 "$here"/systemd/*.service "$here"/systemd/*.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable tandem-server.service tandem-site.service tandem-backup.timer tandem-diskwatch.timer tandem-pull.timer >/dev/null 2>&1
 systemctl start tandem-backup.timer tandem-diskwatch.timer
+# The off-site timers run only when offsite.env exists; enabling them now means a filled-in file starts them.
+systemctl enable tandem-offsite.timer tandem-offsite-journal.timer tandem-offsite-check.timer >/dev/null 2>&1
+[ -e /etc/tandem/offsite.env ] && systemctl start tandem-offsite.timer tandem-offsite-journal.timer tandem-offsite-check.timer
+true
 
 say "what is left"
 [ -r /etc/tandem/backup.pub ] || echo "  - put your age PUBLIC key in /etc/tandem/backup.pub (age-keygen on your own computer; keep the private key off this machine)"
+[ -e /etc/tandem/offsite.env ] || echo "  - fill in /etc/tandem/offsite.env from offsite.env.example and run: /opt/tandem/bin/tandem-offsite init"
 [ -e /opt/tandem/current ] || echo "  - deploy a release: ./deploy/nest/deploy.sh (the services start when there is one)"
 grep -q '^TANDEM_HACKCLUB_CLIENT_ID=.' /etc/tandem/tandem.env || echo "  - fill in TANDEM_HACKCLUB_* in /etc/tandem/tandem.env"
 echo "  - the pull timer is enabled but paused until you remove /etc/tandem/deploy-paused (see README.md)"

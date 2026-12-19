@@ -3,6 +3,7 @@ Description=Tandem encrypted database backup
 After=postgresql.service
 
 [Service]
+Slice=system-tandem.slice
 Type=oneshot
 EnvironmentFile=/etc/tandem/tandem.env
 ExecStart=/opt/tandem/bin/tandem-backup daily

@@ -15,7 +15,7 @@
 set -euo pipefail
 src=${1:?folder downloaded from the bucket}
 dest=/var/lib/tandem/journal
-check=/opt/tandem/current/deploy/nest/bin/tandem-journal-check
+check=/opt/tandem/bin/tandem-journal-check
 
 if [ -e "$dest" ] && [ "$(find "$dest" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
   echo "$dest already holds a journal; refusing to merge downloaded records into it" >&2

@@ -14,7 +14,7 @@ unset DATABASE_URL
 q() { psql "service=src" -X -q -v ON_ERROR_STOP=1 -At "$@"; }
 echo "== server"
 q -c "select version()"
-q -c "show server_encoding" -c "show lc_collate" -c "show timezone"
+q -c "show server_encoding" -c "select datcollate from pg_database where datname=current_database()" -c "show timezone"
 echo "== extensions"
 q -c "select extname || ' ' || extversion from pg_extension order by 1"
 echo "== schemas"

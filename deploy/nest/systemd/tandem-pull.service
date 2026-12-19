@@ -4,6 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+Slice=system-tandem.slice
 Type=oneshot
 EnvironmentFile=-/etc/tandem/tandem.env
 ExecStart=/opt/tandem/bin/tandem-pull

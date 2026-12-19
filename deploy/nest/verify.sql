@@ -36,7 +36,7 @@ select format('tokens_digest %s', md5(coalesce(string_agg(format('%s/%s/%s', enc
 select format('apps_digest %s', md5(coalesce(string_agg(id::text, ',' order by id), ''))) from oauth_apps;
 select format('users_digest %s', md5(coalesce(string_agg(id::text, ',' order by id), ''))) from users;
 \echo -- attribution corrections
-select format('moves_digest %s', md5(coalesce(string_agg(format('%s/%s/%s', id, moved_ms, coalesce(undone_at::text, '-')), ',' order by id), ''))) from attribution_moves;
+select case when to_regclass('public.attribution_moves') is not null then $q$select format('moves_digest %s', md5(coalesce(string_agg(format('%s/%s/%s', id, moved_ms, coalesce(undone_at::text, '-')), ',' order by id), ''))) from attribution_moves$q$ else $q$select 'moves_digest absent'$q$ end \gexec
 \echo -- policy and release pointers
-select format('policy_epochs %s', md5(coalesce(string_agg(t::text, ',' order by t::text), ''))) from policy_epochs t;
-select format('release_pointers %s', md5(coalesce(string_agg(t::text, ',' order by t::text), ''))) from release_pointers t;
+select case when to_regclass('public.policy_epochs') is not null then $q$select format('policy_epochs %s', md5(coalesce(string_agg(t::text, ',' order by t::text), ''))) from policy_epochs t$q$ else $q$select 'policy_epochs absent'$q$ end \gexec
+select case when to_regclass('public.release_pointers') is not null then $q$select format('release_pointers %s', md5(coalesce(string_agg(t::text, ',' order by t::text), ''))) from release_pointers t$q$ else $q$select 'release_pointers absent'$q$ end \gexec

@@ -21,7 +21,7 @@ pg=${TANDEM_PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | ta
 as() { runuser -u tandem -- "$@"; }
 admin() { runuser -u postgres -- "$@"; }
 verify=${TANDEM_VERIFY:-/opt/tandem/current/deploy/verify.sql}
-check=${TANDEM_JOURNAL_CHECK:-/opt/tandem/current/deploy/nest/bin/tandem-journal-check}
+check=${TANDEM_JOURNAL_CHECK:-/opt/tandem/bin/tandem-journal-check}
 health=${TANDEM_HEALTHCHECK:-/opt/tandem/bin/tandem-healthcheck}
 fingerprint() { # database
   PGOPTIONS='-c client_min_messages=error' as "$pg/psql" -X -q -d "$1" -c 'ANALYZE'

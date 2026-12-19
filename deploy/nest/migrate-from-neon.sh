@@ -26,8 +26,8 @@ source_writers() { # fail closed while any other client session is attached to t
   sessions=$(src "$pg/psql" -X -qAt -v ON_ERROR_STOP=1 -c "select count(*) from pg_stat_activity where datname=current_database() and pid<>pg_backend_pid() and backend_type='client backend' and application_name is distinct from 'tandem-nest-migration'")
   [ "$sessions" = 0 ] || { echo "STOP: $sessions non-migration database sessions remain on Neon" >&2; return 1; }
 }
-verify=/opt/tandem/current/deploy/verify.sql
-[ -r "$verify" ] || verify=$(dirname "$0")/verify.sql
+verify=$(dirname "$0")/verify.sql
+[ -r "$verify" ] || verify=/opt/tandem/current/deploy/verify.sql
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 keep=/var/backups/tandem/neon-$stamp-$mode.dump.age
 [ ! -e "$keep" ] || { echo "refusing to overwrite existing migration backup $keep" >&2; exit 1; }
@@ -104,17 +104,17 @@ snapshot_rfd=
 
 admin "$pg/createdb" --owner=tandem "$db"
 echo "== restoring the completed encrypted snapshot into $db"
-age --decrypt "$keep" | as "$pg/pg_restore" --dbname="$db" --no-owner --exit-on-error --single-transaction
+age --decrypt --identity "${TANDEM_AGE_IDENTITY:?set TANDEM_AGE_IDENTITY to the private key file, copied here only for this run}" "$keep" | as "$pg/pg_restore" --dbname="$db" --no-owner --exit-on-error --single-transaction
 PGOPTIONS='-c client_min_messages=error' as "$pg/psql" -X -q -d "$db" -c 'ANALYZE'
 
 if [ "$mode" = final ]; then
   bound=$(as "$pg/psql" -X -At -d "$db" -c "select id from deletion_journal")
   [ -n "$bound" ] || { echo "STOP: the production database has no deletion-journal binding" >&2; exit 1; }
-  /opt/tandem/current/deploy/nest/bin/tandem-journal-check expect "$bound" /var/lib/tandem/journal
+  /opt/tandem/bin/tandem-journal-check expect "$bound" /var/lib/tandem/journal
 fi
 
 echo "== fingerprinting the restored database"
-as "$pg/psql" -X -qAt -v ON_ERROR_STOP=1 -d "$db" -f "$verify" >"$work/fingerprint-target.txt"
+as "$pg/psql" -X -qAt -v ON_ERROR_STOP=1 -d "$db" <"$verify" >"$work/fingerprint-target.txt"
 if ! diff -u "$work/fingerprint-source.txt" "$work/fingerprint-target.txt"; then
   echo "MISMATCH: the Nest API was not switched. The source Neon database was not changed." >&2
   exit 1

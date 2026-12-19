@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly Tandem off-site check: repository integrity and a restore
+
+[Timer]
+OnCalendar=Mon *-*-* 05:30:00 UTC
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

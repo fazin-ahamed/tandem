@@ -8,6 +8,7 @@ StartLimitIntervalSec=300
 StartLimitBurst=10
 
 [Service]
+Slice=system-tandem.slice
 Type=simple
 User=tandem
 Group=tandem

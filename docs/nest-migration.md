@@ -38,17 +38,34 @@ Measured by `probe.sh` over SSH on 17 December 2026:
 | --- | --- | --- |
 | CPU | 2 cores | **2** (`nproc` 2, no cgroup quota shown) |
 | Memory | 2 GB | **2048 MB**, 512 MB swap |
-| Disk | 16 GB | **16 GB**, 3% used |
+| Disk | 16 GB | **16 GB**, 5% used (about 669 MB at inspection) |
 | OS | Ubuntu, Debian or NixOS | **Debian 13 (trixie)**, glibc 2.41, x86_64, kernel 7.0 (Proxmox container) |
 | Init | systemd | systemd as pid 1; system units, `PrivateTmp`, `ProtectSystem`, `MemoryMax` all work |
 | Login | | root inside the container, through a gateway (`ssh USER@hackclub.app`) |
 | Network | no public IPv4 | IPv6 address plus NAT'd IPv4 out. GitHub, the Hack Club auth server and Debian's mirrors are all reachable |
 
+The container already hosts a separate static website: `/srv/hackclub-guides` is served by the existing system `caddy.service`
+on port 8082. It returned HTTP 200 during inspection; the content occupies 2 MB and the service used about 8.9 MiB RSS.
+Tandem's own API, landing-page Caddy and PostgreSQL were also active. The current `tandem` database is 11 MB, so this is
+not proof that the production Neon database has been migrated.
+An encrypted pre-deploy backup and journal archive are present locally. The `TANDEM_BACKUP_UPLOAD` hook is replaced by
+a proper off-site system: `tandem-offsite` backs up complete backup sets, the deletion journal and the configuration
+using restic into any S3-compatible bucket (Backblaze B2 in production, any other works). The restic binary is installed by bootstrap.
+The off-site layer uses the same age-encrypted files as the local layer, so the private key is still the only thing that
+decrypts either. Configuration is in `/etc/tandem/offsite.env`; the repository password and the age identity stay off the box.
+The host exposed 2 GiB RAM and no cgroup `memory.max` or CPU quota at the container level (the slice's own cap is below);
+aggregate cgroup memory was about 303 MiB.
+The `system-tandem.slice` limits are applied on Nest: `CPUQuota=100%`, `MemoryHigh=1024M`, `MemoryMax=1280M`, `IOWeight=50`.
+Tandem is capped at one CPU core and 1,280 MiB, with reclaim pressure above 1,024 MiB, leaving one CPU core and at least
+768 MiB outside Tandem for the OS and co-hosted services. The live slice cgroup showed `memory.max` 1342177280. These are
+ceilings, not measured capacity. Bootstrap preserves the existing Caddy service and website paths.
+
 Things the Nest guides say that shape the design:
 
-- The reverse proxy is Hack Club's own (it answers `via: 1.1 Caddy`), configured only in the **Dashboard, Domains tab**: a
-  CNAME to `USERNAME.hackclub.app`, then a target port per domain. There is no Caddyfile to edit, and the app must listen
-  on all addresses, not localhost. This container's `tandem-server` listens on `0.0.0.0:8080`, the landing page on `:8081`.
+- The public reverse proxy is Hack Club's, configured in the **Dashboard, Domains tab**: a CNAME to
+  `USERNAME.hackclub.app`, then a target port per domain. The container also runs a separate system `caddy.service` for
+  `/srv/hackclub-guides` on port 8082. Do not stop, disable or rewrite it. Tandem listens on `0.0.0.0:8080`; its own
+  landing-page Caddy listens on `:8081` using the release's `deploy/Caddyfile`.
 - The SSH gateway authenticates with keys registered in the Dashboard and gives **root** in the container. It cannot
   restrict a key to one command, so a "restricted deployment key" is not possible through it. Releases are therefore
   **pulled** by the box from GitHub (no inbound credential exists anywhere). `deploy/nest/deploy.sh` remains for manual
@@ -82,9 +99,11 @@ GitHub Actions (nest.yml)                         Nest container (Debian 13, 2 v
 - **Portable.** Nothing in the bundle or the scripts names Nest except `probe.sh` text. Any Debian or Ubuntu host with
   systemd runs `bootstrap.sh` and the same bundle: that is the move to Orchard. Only the proxy step (the Domains tab on
   Nest) changes.
-- **Resource fit** (2 vCPU, 2 GB): PostgreSQL about 1 GB (256 MB shared buffers, 30 connections, 4 MB `work_mem`, WAL capped
-  at 1 GB), API `MemoryHigh=700M` / `MemoryMax=900M`, Caddy under 128 MB, 12 pooled connections, 2 recount workers, 300
-  requests per second admission limit. The API idles near 20 MB.
+- **Shared-host resource ceiling** (2 vCPU, 2 GiB): pending application on Nest, Tandem services and PostgreSQL will run in
+  `system-tandem.slice`, capped at `CPUQuota=100%`, `MemoryHigh=1024M`, `MemoryMax=1280M`, and `IOWeight=50`. The API keeps
+  its own 700 MiB high / 900 MiB maximum; PostgreSQL uses 256 MiB shared buffers, 30 connections and 4 MiB `work_mem`;
+  the server pool is 12 connections with 2 recount workers. If applied, the group cap leaves one core and 768 MiB outside
+  Tandem. These are ceilings, not measured sustainable capacity; the existing system Caddy remains outside the slice.
 
 ## 4. Database migration plan
 
@@ -130,14 +149,15 @@ on Nest.
 
 - **Restricted SSH deploy identity**: not possible through Nest's gateway (every Dashboard key is root). Replaced by a pull
   model with an approval gate, which needs no key in GitHub.
-- **Nest's own proxy, not Caddy** for the API. The local Caddy only serves the static landing page.
+- **Nest's proxy** routes public domains; Tandem's private Caddy process serves only the Tandem landing page. The
+  pre-existing system Caddy and the other static website are preserved.
 - **Orchard**: nothing here is Nest-specific except the Domains tab.
 
 ## 7. Capacity
 
-See `docs/nest-capacity.md`. Measured in a container capped at 2 CPUs and 2 GB on a development machine, not on Nest. The
-real Nest container has not been load tested: that needs an administrator's permission, and the figures there are what
-decide the capacity statement.
+See [`docs/capacity.md`](capacity.md) for local-machine results; they are not a Nest capacity claim. The shared Nest host
+has not been load tested. Do not run substantial tests there without a Nest administrator's permission; sustainable
+capacity remains unmeasured.
 
 ## 8. What needs you
 

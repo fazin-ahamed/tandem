@@ -24,4 +24,15 @@ newest=$(ls -1t /var/backups/tandem/*.complete 2>/dev/null | head -1)
 if [ -z "$newest" ] || [ $(( $(date +%s) - $(stat -c %Y "$newest") )) -gt 129600 ]; then
   $alert "no database backup in the last 36 hours"
 fi
+
+# Off-site copies are only useful if they are current and readable. restic itself checks the repository weekly
+# (tandem-offsite-check); this catches a timer that stopped, a broken credential or a full bucket in between.
+if [ -e /etc/tandem/offsite.env ]; then
+  now=$(date +%s)
+  for pair in "last-daily,172800,off-site backup" "last-journal,259200,off-site journal copy" "last-check,1209600,off-site restore test"; do
+    IFS=',' read -r key max what <<<"$pair"
+    at=$(cat "/var/lib/tandem/offsite/$key" 2>/dev/null || echo 0)
+    [ $(( now - at )) -le "$max" ] || $alert "no successful $what in $(( max / 3600 )) hours"
+  done
+fi
 exit 0

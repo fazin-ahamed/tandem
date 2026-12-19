@@ -1,13 +1,13 @@
 # Tandem on Hack Club Nest
 
-Start with [docs/nest-migration.md](../../docs/nest-migration.md): what runs where, what was checked, what needs you. This
-file is the operator's runbook. Every command here was run against a real Nest container (Debian 13, 2 vCPU, 2 GB) or a
-systemd container built to match it, except the ones marked **not yet run**.
+Start with [docs/nest-migration.md](../../docs/nest-migration.md) for the current deployment, checks and remaining approvals.
+The original install, backup and rollback flows were rehearsed against real Nest or a matching systemd container. The shared-host
+resource limits described below are source-only and are not active on Nest; the production database and domains are not cut over.
 
 | File | Does |
 | --- | --- |
 | `probe.sh` | Read-only: the container's real CPU, memory, disk, OS, systemd and network |
-| `bootstrap.sh` | One-time and re-runnable: PostgreSQL, users, folders, systemd units, timers, journald limits |
+| `bootstrap.sh` | One-time and re-runnable: PostgreSQL, shared resource limits, users, folders, units, timers, journald limits; preserves an existing system Caddy/site |
 | `build-bundle.sh` | Packs a release from CI artifacts (`nest.yml` calls it) |
 | `bin/tandem-install` | Verify, back up, switch, health check, roll back |
 | `bin/tandem-pull` | Installs the newest `nest-*` GitHub release (timer, every 5 minutes) |
@@ -16,6 +16,7 @@ systemd container built to match it, except the ones marked **not yet run**.
 | `bin/tandem-diskwatch`, `bin/tandem-alert` | Disk, service and backup-age checks, optional webhook |
 | `inspect-source.sh`, `migrate-from-neon.sh`, `import-journal.sh`, `verify.sql` | The database move and its proof |
 | `proxy-echo.py`, `proxy-check.sh` | Prove Nest's proxy appends the client address and that Tandem cannot be reached directly |
+| `systemd/system-tandem.slice`, `systemd/postgresql-tandem.conf` | Resource envelope for Tandem and PostgreSQL, separate from co-hosted services |
 
 ## First setup of a container
 
@@ -28,6 +29,16 @@ own computer; the private key never goes on Nest), edit `/etc/tandem/tandem.env`
 `TANDEM_BACKUP_UPLOAD`: the command that copies one finished backup file to off-box storage, for example
 `rclone copyto "$1" remote:tandem/$(basename "$1")`; it runs once per file of a backup set and a failure fails the backup), and
 install the first release (below). The pull timer starts **paused**: `rm /etc/tandem/deploy-paused` when you want it live.
+
+This container already hosts another static site at `/srv/hackclub-guides`, served by the existing system `caddy.service` on
+port 8082. Tandem uses its own Caddy process on 8081 and the API on 8080. Bootstrap preserves `/etc/caddy/Caddyfile`, does
+not stop or disable `caddy.service`, and does not replace the other site's files.
+
+Bootstrap configures Tandem's API, landing-page service, PostgreSQL and maintenance jobs in `system-tandem.slice`: at most
+one CPU core, 1,280 MiB of memory total, and lower CPU/I/O weight under contention. `MemoryHigh=1,024 MiB` starts reclaim
+before the hard cap. This leaves at least 768 MiB of the observed 2 GiB outside Tandem for the OS and co-hosted services.
+These are ceilings, not a capacity claim. The limits remain inactive until bootstrap applies them; ask a Nest administrator
+before any substantial load test on the shared container.
 
 ## Releasing
 
@@ -55,10 +66,24 @@ a new one. Migrations run when the new server starts and only add; the pre-deplo
 `/var/backups/tandem/tandem-STAMP-LABEL.dump.age` (a custom-format `pg_dump` of every schema, encrypted while it streams,
 so no readable copy touches the disk), its checksum, `...-journal.tar.age` with its checksum (the deletion journal),
 `...manifest` and, last, `...complete`. Only a set with a `.complete` marker counts as a finished backup: a killed run
-leaves nothing published. It keeps 14 daily, 5 pre-deploy and 5 manual complete sets, refuses to run if the disk could
-not hold two more, and copies every file of a set with `TANDEM_BACKUP_UPLOAD` before pruning anything. A failed dump,
-encryption or upload fails the run and the timer's failure alert fires; a backup that exists only on this container does
-not survive losing the container.
+leaves nothing published. It keeps 14 daily, 5 pre-deploy and 5 manual complete sets and refuses to run if the disk could
+not hold two more. A failed dump or encryption fails the run and the timer's failure alert fires; a backup that exists
+only on this container does not survive losing the container, which is what the off-site copy below is for.
+
+**Off-site** (`tandem-offsite`, restic): copy `offsite.env.example` to `/etc/tandem/offsite.env`, fill in an S3-compatible
+repository (Cloudflare R2: endpoint `https://ACCOUNT_ID.r2.cloudflarestorage.com`, region `auto`, a private bucket and a
+token limited to it), and run `/opt/tandem/bin/tandem-offsite init` once. restic encrypts every byte on this machine
+before uploading, so the bucket never holds a readable backup even if it leaks. Then:
+
+- `tandem-offsite.timer` (04:30 UTC): new complete sets, `tandem.env` and `backup.pub`, then retention (7 daily, 4 weekly) and `prune`.
+- `tandem-offsite-journal.timer` (hourly): the deletion journal alone, 24 hourly kept. It is small and changes often.
+- `tandem-offsite-check.timer` (weekly): `restic check --read-data-subset=10%` and an actual restore of the newest set into
+  a scratch directory, verified against its checksum.
+- `tandem-diskwatch` alerts when any of those last ran too long ago, and `tandem-offsite usage` fails (and alerts) over the
+  repository budget (`TANDEM_OFFSITE_MAX_BYTES`, 8 GiB by default, under Backblaze B2's 10 GB free tier).
+
+The restic password and the age private key are the only things that can decrypt these copies. Keep both in your password
+manager and neither only on this machine. Without `/etc/tandem/offsite.env` the off-site timers skip their runs.
 
 **Restore drill** (do it once now and monthly): copy your private key to the box, then
 
@@ -78,6 +103,16 @@ put back and the service stays stopped; if the journal does not match, the servi
 ```
 
 Keep the private key off the box except for the length of a restore, then `shred -u` it.
+
+**Restore from off-site** (the container is gone or its disk is wiped): on a prepared box with the restic password:
+
+```sh
+/opt/tandem/bin/tandem-offsite restore /root/offsite-restore
+# it restores the newest database set and journal, re-encrypts the journal, and prints the tandem-restore live command
+```
+
+Then run the printed `tandem-restore live` command with the age identity. It refuses to start the server unless the
+journal matches the database, so no deleted account can come back.
 
 ## After a Nest restart or restore
 

@@ -3,6 +3,7 @@ Description=Tandem landing page (static files)
 After=network-online.target
 
 [Service]
+Slice=system-tandem.slice
 Type=simple
 User=tandem
 Group=tandem

@@ -1,0 +1,150 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Off-site copies of the encrypted backup sets, the deletion journal and the configuration, kept with restic in any
+# S3-compatible bucket (Backblaze B2 and the rest). restic encrypts every byte on this machine before it is uploaded,
+# so the bucket holds no readable database export even if it leaks. Configuration: /etc/tandem/offsite.env (root only,
+# see offsite.env.example); the repository password and the age identity belong in your own password manager, never
+# only on this machine.
+#   tandem-offsite daily     the complete backup sets and the configuration, then the retention policy
+#   tandem-offsite journal   the deletion journal only (frequent timer; a few bytes per deleted account)
+#   tandem-offsite check     repository integrity and a restore into a scratch directory (never the live data)
+#   tandem-offsite usage     repository size and snapshots; fails when the repository exceeds its budget
+#   tandem-offsite restore DIR  the newest journal and database set into DIR, prints the one safe next command
+#   tandem-offsite init      create the repository (once)
+set -euo pipefail
+umask 077
+env_file=${TANDEM_OFFSITE_ENV:-/etc/tandem/offsite.env}
+[ -r "$env_file" ] || { echo "no $env_file: off-site backups are not configured" >&2; exit 1; }
+set -a
+# shellcheck disable=SC1090
+. "$env_file"
+set +a
+: "${RESTIC_REPOSITORY:?RESTIC_REPOSITORY is not set in $env_file}"
+[ -n "${RESTIC_PASSWORD:-}${RESTIC_PASSWORD_FILE:-}${RESTIC_PASSWORD_COMMAND:-}" ] || { echo "no RESTIC_PASSWORD(_FILE/_COMMAND) in $env_file" >&2; exit 1; }
+export RESTIC_REPOSITORY AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-auto}"
+dir=${TANDEM_BACKUP_DIR:-/var/backups/tandem}
+journal=${TANDEM_JOURNAL_DIR:-/var/lib/tandem/journal}
+state=/var/lib/tandem/offsite
+keep_daily=${TANDEM_OFFSITE_KEEP_DAILY:-7}
+keep_weekly=${TANDEM_OFFSITE_KEEP_WEEKLY:-4}
+keep_journal_hourly=${TANDEM_OFFSITE_KEEP_JOURNAL_HOURLY:-24}
+max_bytes=${TANDEM_OFFSITE_MAX_BYTES:-8589934592}
+alert() { /opt/tandem/bin/tandem-alert "$*" 2>/dev/null || echo "off-site alert: $*" >&2; }
+command -v restic >/dev/null || { echo "restic is not installed (bootstrap.sh installs it)" >&2; exit 1; }
+install -d -m 700 "$state"
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+
+# A complete set is a database, its checksum, the journal and both manifests. Anything less is not copied: a database
+# without the journal that makes restoring it safe is worse than no copy.
+complete_sets() {
+  local marker base f
+  for marker in "$dir"/*.complete; do
+    [ -e "$marker" ] || continue
+    base=${marker%.complete}
+    for f in "$base.dump.age" "$base.dump.age.sha256" "$base-journal.tar.age" "$base-journal.tar.age.sha256" "$base.manifest"; do
+      [ -e "$f" ] || { echo "skipping $base: missing $(basename "$f")" >&2; continue 2; }
+    done
+    printf '%s\n' "$base"
+  done
+}
+
+lock() { exec 9>"$state/lock"; flock "$@" 9; }
+
+newest_snapshot() { # tag
+  local id
+  id=$(restic snapshots --tag "$1" --json | jq -r 'sort_by(.time) | last | .id // empty')
+  [ -n "$id" ] || { echo "no off-site snapshot tagged $1" >&2; exit 1; }
+  printf '%s\n' "$id"
+}
+
+daily() {
+  lock -w 900
+  local list sets=0 base name
+  list="$state/files.list"
+  while read -r base; do
+    ( cd "$dir" && sha256sum -c --quiet "$(basename "$base").dump.age.sha256" ) || { echo "the local backup $base is corrupt: not copying it" >&2; continue; }
+    name=$(basename "$base")
+    [ ! -e "$state/copied-$name" ] || continue
+    printf '%s\n' "$name.dump.age" "$name.dump.age.sha256" "$name-journal.tar.age" "$name-journal.tar.age.sha256" \
+      "$name.manifest" "$name.complete" >>"$list"
+    sets=$((sets + 1))
+  done < <(complete_sets)
+  # Snapshots hold only what is new; the old markers go when their local set is pruned.
+  for f in "$state"/copied-*; do [ -e "$f" ] || continue; [ -e "$dir/${f##*/copied-}.complete" ] || rm -f "$f"; done
+  if [ "$sets" -eq 0 ]; then
+    echo "every complete backup set is already off-site"
+  else
+    ( cd "$dir" && restic backup --host tandem --tag db --files-from-verbatim "$list" --quiet )
+    while read -r base; do touch "$state/copied-${base##*/}"; done < <(complete_sets)
+  fi
+  ( cd /etc/tandem && tar -cf - tandem.env backup.pub | restic backup --host tandem --tag config --stdin --stdin-filename "tandem-config-$stamp.tar" --quiet )
+  restic forget --tag db --keep-daily "$keep_daily" --keep-weekly "$keep_weekly" --quiet
+  restic forget --tag config --keep-daily "$keep_daily" --keep-weekly "$keep_weekly" --quiet
+  restic forget --tag journal --keep-hourly "$keep_journal_hourly" --keep-daily "$keep_daily" --keep-weekly "$keep_weekly" --quiet
+  restic prune --quiet
+  date -u +%s >"$state/last-daily"
+  usage
+  rm -f "$list"
+}
+
+journal() {
+  lock -n || { echo "another off-site run is active; the next timer run takes this one" >&2; exit 0; }
+  [ -d "$journal" ] || { echo "no $journal" >&2; exit 1; }
+  ( cd "$(dirname "$journal")" && restic backup --host tandem --tag journal "$(basename "$journal")" --quiet )
+  date -u +%s >"$state/last-journal"
+}
+
+check() {
+  lock -w 900
+  local scratch base
+  restic check ${1:-} --quiet
+  scratch=$(mktemp -d /var/tmp/offsite-check.XXXXXX)
+  restic restore "$(newest_snapshot db)" --target "$scratch" --quiet
+  for base in "$scratch"/*.dump.age; do
+    [ -e "$base.sha256" ] || { echo "the restored set has no checksum" >&2; exit 1; }
+    ( cd "$scratch" && sha256sum -c --quiet "$(basename "$base").sha256" )
+  done
+  rm -rf "$scratch"
+  echo "the repository checks out and the newest database set restores and matches its checksum"
+  date -u +%s >"$state/last-check"
+}
+
+usage() {
+  local bytes count
+  bytes=$(restic stats --mode raw-data --json | jq -r .total_size)
+  count=$(restic snapshots --json | jq length)
+  printf 'kept off-site: %s bytes in %s snapshots (budget %s)\n' "$bytes" "$count" "$max_bytes"
+  printf '%s\n' "$bytes" >"$state/usage-bytes"
+  [ "$bytes" -le "$max_bytes" ] || { alert "off-site backups use $bytes bytes, over the $max_bytes budget: lower the retention or the budget in $env_file"; exit 1; }
+}
+
+restore() {
+  local target=${1:?usage: tandem-offsite restore DIR}
+  target=$(realpath -m -- "$target")
+  case "$target" in /|"$dir"|"$dir"/*|"$journal"|"$journal"/*) echo "refusing to restore into $target" >&2; exit 2 ;; esac
+  install -d -m 700 "$target"
+  restic restore "$(newest_snapshot journal)" --target "$target" --quiet
+  restic restore "$(newest_snapshot db)" --target "$target" --quiet
+  # tandem-restore live takes the newest tandem-*-journal.tar.age beside the database; re-encrypt the restored journal
+  # directory into one, with this machine's public key, so the usual validated path works unchanged.
+  local pub=/etc/tandem/backup.pub
+  [ -r "$pub" ] || { echo "no $pub to re-encrypt the restored journal with" >&2; exit 1; }
+  tar -C "$target" -cf - journal | age --recipients-file "$pub" >"$target/tandem-$stamp-restored-journal.tar.age"
+  rm -rf "$target/journal"
+  local newest
+  newest=$(ls -1t "$target"/*.dump.age | head -1)
+  echo "restored into $target"
+  echo "Next, with the age identity: TANDEM_BACKUP_DIR=$target /opt/tandem/bin/tandem-restore live --identity KEY $newest"
+  echo "(it restores the journal too and refuses to start the server unless the journal matches the database)"
+}
+
+case ${1:-} in
+  daily) shift; daily ;;
+  journal) shift; journal ;;
+  check) shift; check "${1:-}" ;;
+  usage) shift; usage ;;
+  restore) shift; restore "${1:-}" ;;
+  init) shift; restic init ;;
+  *) echo "usage: tandem-offsite init|daily|journal|check|usage|restore DIR" >&2; exit 2 ;;
+esac

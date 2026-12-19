@@ -25,7 +25,7 @@ say "systemd (pid 1)" "$(ps -p 1 -o comm= 2>/dev/null)"
 say "systemctl works" "$(systemctl is-system-running 2>&1 | head -1)"
 say "linger / user units" "$(command -v loginctl >/dev/null && loginctl show-user "$(id -un)" -p Linger 2>/dev/null || echo n/a)"
 # Sandboxing options in unit files only work if the container allows namespaces.
-for opt in PrivateTmp=yes ProtectSystem=full NoNewPrivileges=yes MemoryMax=300M; do
+for opt in PrivateTmp=yes ProtectSystem=full NoNewPrivileges=yes MemoryMax=300M CPUQuota=100% CPUWeight=50 IOWeight=50; do
   if systemd-run --quiet --wait --collect -p "$opt" true >/dev/null 2>&1; then r=ok; else r="NOT SUPPORTED"; fi
   say "unit option $opt" "$r"
 done

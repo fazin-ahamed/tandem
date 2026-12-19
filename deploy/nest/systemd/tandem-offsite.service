@@ -1,0 +1,15 @@
+[Unit]
+Description=Tandem off-site backup (daily sets, config, retention)
+After=postgresql.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/tandem/offsite.env
+
+[Service]
+Slice=system-tandem.slice
+Type=oneshot
+EnvironmentFile=-/etc/tandem/offsite.env
+ExecStart=/opt/tandem/bin/tandem-offsite daily
+ExecStopPost=/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || /opt/tandem/bin/tandem-alert "off-site backup failed ($$SERVICE_RESULT); see journalctl -u tandem-offsite"'
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=3h
