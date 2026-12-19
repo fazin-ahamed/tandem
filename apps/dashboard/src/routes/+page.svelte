@@ -67,6 +67,9 @@
     const change = shown.counted - before;
     return Math.abs(change) < 60 ? `Same as ${label}` : `${duration(Math.abs(change))} ${change > 0 ? 'more' : 'less'} than ${label}`;
   });
+  // The third figure: today so far while this week is open on its own, otherwise the agent's time without you.
+  const soFar = $derived(chosen.week === 0 && chosen.day < 0 && data.view ? data.view.days[data.timelineDay] : null);
+  const kinds = $derived({ you: Math.max(0, shown.counted - shown.withAgent), withAgent: shown.withAgent, alone: shown.alone });
   const range = $derived(chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : chosen.week === 0 ? 'This week' : 'Week total');
 </script>
 
@@ -97,37 +100,70 @@
       <TandemBike riders="agent" />
     </section>
   {:else}
-    <div class="card summary">
-      <section class="totals" aria-label="Totals">
-        <p class="totals-label">Counted time</p>
-        <p class="totals-big">{loading ? '–' : duration(shown.counted)}</p>
-        <p class="rule">{range}</p>
-        {#if compared}<p class="rule">{compared}</p>{/if}
-        <dl class="figures">
-          <div><dt><i class="swatch swatch--tandem"></i>With your agent</dt><dd>{loading ? '–' : duration(shown.withAgent)}</dd></div>
-          <div><dt><i class="swatch swatch--inferred"></i>Estimated, not typed</dt><dd>{loading ? '–' : duration(shown.inferred)}</dd></div>
-          <div><dt><i class="swatch swatch--solo"></i>Agent without you</dt><dd>{loading ? '–' : duration(shown.alone)}</dd></div>
-        </dl>
-        {#if shown.alone}<p class="rule">Agent time without you is recorded, but it isn’t part of your counted time.</p>{/if}
-      </section>
-      <WeekChart days={data.view?.days ?? Array(7).fill(empty)} dates={data.dates} {loading} bind:selected={chosen.day} />
-    </div>
-
-    <div class="pair">
-      <section class="card panel" aria-labelledby="top-projects">
-        <div class="card-head">
-          <h2 id="top-projects">Projects</h2>
-          <div class="card-actions">
-            {#if chosen.day >= 0}<button type="button" class="pill pill--small" onclick={() => (chosen.day = -1)}>Show week</button>{/if}
-            <a class="pill pill--small" href="/projects{chosen.query}">All projects</a>
-          </div>
+    <section class="card strip" aria-label="Totals">
+      <div class="strip-cell">
+        <p class="strip-label">Counted time</p>
+        <p class="strip-big">{loading ? '–' : duration(shown.counted)}</p>
+        <p class="rule">{range}{#if compared}<span class="strip-change">{compared}</span>{/if}</p>
+      </div>
+      <div class="strip-cell">
+        <p class="strip-label"><i class="swatch swatch--tandem"></i>With your agent</p>
+        <p class="strip-big">{loading ? '–' : duration(shown.withAgent)}</p>
+        <p class="rule">{shown.counted ? `${Math.round((shown.withAgent / shown.counted) * 100)}% of counted time` : 'Nothing counted yet'}</p>
+      </div>
+      {#if soFar}
+        <div class="strip-cell">
+          <p class="strip-label"><i class="swatch"></i>Today so far</p>
+          <p class="strip-big">{duration(soFar.counted)}</p>
+          <p class="rule">{soFar.withAgent ? `${duration(soFar.withAgent)} with your agent` : 'On your own so far'}</p>
         </div>
-        <TopProjects rows={data.rows} selected={chosen.day} />
-      </section>
-      <CountedBy from={data.dates[chosen.day < 0 ? 0 : chosen.day]} to={data.dates[chosen.day < 0 ? 7 : chosen.day + 1]} />
+      {:else}
+        <div class="strip-cell">
+          <p class="strip-label"><i class="swatch swatch--solo"></i>Agent without you</p>
+          <p class="strip-big">{loading ? '–' : duration(shown.alone)}</p>
+          <p class="rule">Recorded, not counted</p>
+        </div>
+      {/if}
+    </section>
+
+    <div class="layout overview">
+      <div class="col-main">
+        <WeekChart days={data.view?.days ?? Array(7).fill(empty)} dates={data.dates} {loading} bind:selected={chosen.day} />
+        <DayTimeline from={data.dates[data.timelineDay]} to={data.dates[data.timelineDay + 1]} names={data.names} />
+      </div>
+      <div class="col-side">
+        <section class="card panel" aria-labelledby="kinds-title">
+          <div class="card-head">
+            <h2 id="kinds-title">Time by kind</h2>
+            <span class="rule">{range}</span>
+          </div>
+          <div class="kind-bar" aria-hidden="true">
+            <i class="is-you" style:flex-grow={kinds.you}></i>
+            <i class="is-tandem" style:flex-grow={kinds.withAgent}></i>
+            <i class="is-solo" style:flex-grow={kinds.alone}></i>
+          </div>
+          <dl class="figures">
+            <div><dt><i class="swatch"></i>Your time</dt><dd>{loading ? '–' : duration(kinds.you)}</dd></div>
+            <div><dt><i class="swatch swatch--tandem"></i>With your agent</dt><dd>{loading ? '–' : duration(kinds.withAgent)}</dd></div>
+            <div><dt><i class="swatch swatch--inferred"></i>Estimated, not typed</dt><dd>{loading ? '–' : duration(shown.inferred)}</dd></div>
+            <div><dt><i class="swatch swatch--solo"></i>Agent without you</dt><dd>{loading ? '–' : duration(kinds.alone)}</dd></div>
+          </dl>
+          {#if shown.alone}<p class="rule">Agent time without you is recorded, but it isn’t part of your counted time.</p>{/if}
+        </section>
+        <section class="card panel" aria-labelledby="top-projects">
+          <div class="card-head">
+            <h2 id="top-projects">Projects</h2>
+            <div class="card-actions">
+              {#if chosen.day >= 0}<button type="button" class="pill pill--small" onclick={() => (chosen.day = -1)}>Show week</button>{/if}
+              <a class="pill pill--small" href="/projects{chosen.query}">All projects</a>
+            </div>
+          </div>
+          <TopProjects rows={data.rows} selected={chosen.day} />
+        </section>
+        <CountedBy from={data.dates[chosen.day < 0 ? 0 : chosen.day]} to={data.dates[chosen.day < 0 ? 7 : chosen.day + 1]} />
+      </div>
     </div>
 
-    <DayTimeline from={data.dates[data.timelineDay]} to={data.dates[data.timelineDay + 1]} names={data.names} />
     <ResearchInvite />
   {/if}
 </main>

@@ -38,12 +38,20 @@
     },
   }));
 
+  // The More menu closes once a page in it is chosen.
+  let moreOpen = $state(false);
+  $effect(() => {
+    void path;
+    moreOpen = false;
+  });
+
   type Item = { href: string; label: string; active: boolean };
-  // The chosen week travels between the three pages that show it.
+  // The chosen week travels between the pages that show it.
   const time = $derived<Item[]>([
     { href: `/${chosen.query}`, label: 'Overview', active: path === '/' },
     { href: `/projects${chosen.query}`, label: 'Projects', active: path.startsWith('/projects') },
-    { href: `/activity${chosen.query}`, label: 'Activity', active: path === '/activity' },
+    { href: `/sessions${chosen.query}`, label: 'Sessions', active: path === '/sessions' },
+    { href: `/agents${chosen.query}`, label: 'Agents', active: path === '/agents' },
   ]);
   const account = $derived<Item[]>([
     { href: '/connections', label: 'Connections', active: path === '/connections' },
@@ -58,8 +66,8 @@
   ]);
 </script>
 
-{#snippet links(items: Item[])}
-  <ul>
+{#snippet links(items: Item[], kind = '')}
+  <ul class={kind}>
     {#each items as item (item.label)}
       <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}>{item.label}</a></li>
     {/each}
@@ -74,9 +82,12 @@
       {#if !bare}
         <nav class="tabs" aria-label="Main">
           {@render links(time)}
-          {@render links(account)}
+          {@render links(account, 'is-account')}
         </nav>
-        <nav class="rail-more" aria-label="More">{@render links(more)}</nav>
+        <details class="rail-more" bind:open={moreOpen}>
+          <summary>More</summary>
+          <nav aria-label="More">{@render links(account, 'is-phone')}{@render links(more)}</nav>
+        </details>
         {#if member.data}
           <div class="rail-who">
             <a class="who-link" href="/settings"><Avatar name={member.data.display_name} url={member.data.avatar_url} size={26} />{member.data.display_name}</a>

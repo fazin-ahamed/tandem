@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { frame, place, sessions, ticks, totals, type Segment } from './timeline.ts';
+import { frame, place, sessions, slots, ticks, totals, type Segment } from './timeline.ts';
 
 const H = 3_600_000;
 const day = 24 * H;
@@ -43,6 +43,20 @@ describe('timeline', () => {
       ['p', 12, 13, 0, 0, 3600],
       ['q', 10.2, 10.3, expect.closeTo(360), 0, 0],
       ['p', 9, 10.5, expect.closeTo(5040), expect.closeTo(1440), 0],
+    ]);
+  });
+});
+
+describe('slots', () => {
+  const M = 60_000;
+  const seg = (start: number, end: number, kind: 'you' | 'with_agent' | 'agent_alone') => ({ start_ms: start * M, end_ms: end * M, counted_ms: (end - start) * M, kind, project_id: 'p' });
+  it('fills a slot once a third of it was that kind', () => {
+    const out = slots([seg(0, 5, 'you'), seg(30, 50, 'with_agent'), seg(60, 90, 'agent_alone')], [0, 120 * M]);
+    expect(out.map((s) => [s.you, s.agent])).toEqual([
+      [false, ''],
+      [true, 'with'],
+      [false, 'alone'],
+      [false, ''],
     ]);
   });
 });
