@@ -15,6 +15,7 @@ mod lock;
 mod login;
 mod native;
 mod observe;
+mod pause;
 mod projects;
 mod repo;
 mod report;
@@ -25,6 +26,7 @@ mod standin;
 mod store;
 mod upload;
 mod usage;
+mod widget;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -44,7 +46,7 @@ use tandem_events::Actor;
 const MAX_HOOK_INPUT: u64 = 16 * 1024 * 1024;
 
 /// The tag a build came from, so `tandem --version` names the release. Without one, the crate version.
-fn release_version() -> &'static str {
+pub fn release_version() -> &'static str {
     match option_env!("TANDEM_RELEASE_VERSION") {
         Some(tag) if !tag.is_empty() => tag,
         _ => env!("CARGO_PKG_VERSION"),
@@ -158,17 +160,29 @@ enum Do {
         /// The tool's name, as `tandem doctor` lists it: claude, codex, code and so on.
         tool: String,
     },
-    /// Stop recording until you resume.
-    Pause,
-    Resume,
+    /// Stop recording until you resume. Work you do meanwhile is held on this computer, and you choose whether it
+    /// counts when you resume.
+    Pause {
+        /// Resume by itself after this long, such as 30m or 2h.
+        #[arg(long = "for", value_name = "DURATION", value_parser = duration_ms)]
+        for_ms: Option<i64>,
+    },
+    /// Record again.
+    Resume {
+        /// Count the work held while paused.
+        #[arg(long, conflicts_with = "drop")]
+        add: bool,
+        /// Delete the work held while paused.
+        #[arg(long)]
+        drop: bool,
+    },
+    /// The tray widget's state, as JSON.
+    #[command(hide = true)]
+    Widget,
     /// Record a folder as a project.
-    Add {
-        folder: PathBuf,
-    },
+    Add { folder: PathBuf },
     /// Forget a folder, delete what was recorded there, and never add it again.
-    Ignore {
-        folder: PathBuf,
-    },
+    Ignore { folder: PathBuf },
     /// Show the idle reading for a few seconds, to check it follows your keyboard and mouse.
     Idle {
         #[arg(long, default_value_t = 10)]
@@ -225,6 +239,28 @@ pub fn write_private(path: &Path, text: &str) -> Result<()> {
 }
 
 /// Lock, sleep and pause cover every project on this computer.
+/// Reads a length of time such as 30m, 2h or 90s.
+fn duration_ms(text: &str) -> Result<i64, String> {
+    let text = text.trim();
+    let split = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let number: i64 = number
+        .parse()
+        .map_err(|_| "give a number and a unit, such as 30m".to_owned())?;
+    let unit_ms = match unit {
+        "s" => 1_000,
+        "m" | "" => 60_000,
+        "h" => 3_600_000,
+        _ => return Err("use s, m or h, such as 30m".to_owned()),
+    };
+    match number.checked_mul(unit_ms) {
+        Some(ms) if ms > 0 && ms <= 7 * 86_400_000 => Ok(ms),
+        _ => Err("give a length from a second to a week".to_owned()),
+    }
+}
+
 pub fn presence(store: &Store, state: &str, at: i64) -> Result<()> {
     let mut draft = Draft::new("recorder", "presence.change", Actor::Unknown, at);
     draft.payload = json!({ "state": state });
@@ -359,7 +395,7 @@ pub fn print_status(store: &Store) -> Result<()> {
         );
     }
     if store.paused()? {
-        println!("  paused     nothing is recorded until `tandem resume`");
+        println!("  paused     work is held on this computer until `tandem resume`");
     }
     println!("{}", features::describe(store, now)?);
     for line in setup::describe_automatic(store, now)? {
@@ -689,25 +725,52 @@ fn run(cli: Cli) -> Result<bool> {
                 FeaturesSetting::Status => features::summary(&store, now)?,
             }
         }
-        Do::Pause => {
+        Do::Pause { for_ms } => {
             let store = open()?;
-            if !store.paused()? {
-                atomically(&store, || {
-                    presence(&store, "pause", now_ms())?;
-                    Ok(store.set_meta("paused", Some("1"))?)
-                })?;
+            let now = now_ms();
+            atomically(&store, || {
+                pause::pause(&store, now, for_ms.map(|ms| now + ms))
+            })?;
+            match for_ms {
+                Some(ms) => println!("Paused for {}.", report::hours(ms)),
+                None => println!("Paused until `tandem resume`."),
             }
-            println!("Paused. Nothing is recorded until `tandem resume`.");
+            println!(
+                "Work you do meanwhile stays on this computer. When you resume, you choose whether it counts."
+            );
         }
-        Do::Resume => {
+        Do::Resume { add, drop } => {
             let store = open()?;
-            if store.paused()? {
-                atomically(&store, || {
-                    store.set_meta("paused", None)?;
-                    presence(&store, "unpause", now_ms())
-                })?;
+            let now = now_ms();
+            let choice = match (add, drop) {
+                (true, _) => Some(pause::Choice::Add),
+                (_, true) => Some(pause::Choice::Drop),
+                _ => None,
+            };
+            if choice.is_none()
+                && let Some(held) = pause::held(&store, now)?
+            {
+                let what = match held.counted_ms {
+                    ..60_000 => "Some work".to_owned(),
+                    ms => format!("{} of work", report::hours(ms)),
+                };
+                bail!(
+                    "{what} was held while paused. `tandem resume --add` counts it, `tandem resume --drop` deletes \
+                     it."
+                );
             }
-            println!("Recording.");
+            atomically(&store, || pause::resume(&store, now, choice))?;
+            match choice {
+                Some(pause::Choice::Add) => println!("Recording. The held work was added."),
+                Some(pause::Choice::Drop) => println!("Recording. The held work was deleted."),
+                None => println!("Recording."),
+            }
+        }
+        Do::Widget => {
+            let store = open()?;
+            let now = now_ms();
+            atomically(&store, || pause::tick(&store, now))?;
+            println!("{}", widget::state(&store, now)?);
         }
         Do::Add { folder } => {
             let store = open()?;

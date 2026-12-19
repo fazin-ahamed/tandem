@@ -360,6 +360,8 @@ async fn background(app: Arc<App>, context: setup::Context) -> Result<()> {
             })
             .await;
         }
+        // A pause set to last a while ends by itself.
+        let _ = journal(&app, |store| crate::pause::tick(store, now_ms())).await;
         if Instant::now() >= auto_at {
             auto_at = Instant::now() + AUTO_CONNECT_EVERY;
             connect_new_tools(&app, &context).await;

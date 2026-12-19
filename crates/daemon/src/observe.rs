@@ -1109,7 +1109,8 @@ pub fn hook(
     idle: Option<Reading>,
     now: i64,
 ) -> Result<()> {
-    if store.paused()? || !payload.is_object() {
+    // While paused, the journal holds what follows apart until the person decides on it.
+    if !payload.is_object() {
         return Ok(());
     }
     if source == "adapter" {
@@ -1366,9 +1367,6 @@ pub fn editor(
     idle: Option<Reading>,
     now: i64,
 ) -> Result<()> {
-    if store.paused()? {
-        return Ok(());
-    }
     match route {
         // A keyboard or mouse selection.
         "editor-activity" => match file_in_project(store, body, "file")? {
@@ -1512,7 +1510,7 @@ fn waka_editor(agent: &str) -> Option<String> {
 
 /// One heartbeat from a WakaTime plugin, sanitized before it is stored.
 pub fn wakatime(store: &Store, heartbeat: &Value, user_agent: &str, now: i64) -> Result<()> {
-    if store.paused()? || text(heartbeat, "type") != Some("file") {
+    if text(heartbeat, "type") != Some("file") {
         return Ok(());
     }
     // wakatime-cli reads agent transcripts and reports the agent's edits as file heartbeats.

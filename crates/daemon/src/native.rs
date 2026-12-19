@@ -192,9 +192,6 @@ fn activity(
     reading: Option<Reading>,
     now: i64,
 ) -> Result<Reply> {
-    if store.paused()? {
-        return Ok(Reply::Skipped("paused"));
-    }
     // Only real input counts: the tab must have seen input during this slice, and so must the desktop.
     let Some(reading) = reading.filter(|r| r.proves_input) else {
         return Ok(Reply::Skipped("unsupported"));
@@ -216,6 +213,10 @@ fn activity(
         },
     };
     record(store, source, &project, ms, now)?;
+    // While paused the journal holds the activity apart, and the extension still shows the pause.
+    if store.paused()? {
+        return Ok(Reply::Skipped("paused"));
+    }
     Ok(Reply::Recorded)
 }
 

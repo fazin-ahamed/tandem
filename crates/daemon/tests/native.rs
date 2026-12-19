@@ -440,11 +440,11 @@ fn preview_and_research_end_to_end_through_a_running_recorder() {
             .any(|e| e["surface"] == "research")
     );
 
-    // A paused recorder records nothing.
+    // A paused recorder records nothing: it holds the activity apart and says it is paused.
     machine.ok(&["pause"]);
     let (_, replies) = host(&machine, &[CHROME], &[preview]);
     assert_eq!(reason(&replies[0]), "paused");
-    machine.ok(&["resume"]);
+    machine.ok(&["resume", "--drop"]);
 
     // The recorder's own port is never a project, even with a listener in a project on it.
     let own = activity("preview", json!({"port": recorder}));

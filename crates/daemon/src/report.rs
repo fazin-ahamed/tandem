@@ -11,10 +11,19 @@ use uuid::Uuid;
 pub fn today(store: &Store, now: i64) -> Result<Totals> {
     let start = now.div_euclid(DAY_MS) * DAY_MS;
     // A day earlier too, so time that began before midnight is joined up correctly.
-    let mut statement = store
-        .db
-        .prepare("SELECT seq, project, body FROM events WHERE occurred_at_ms >= ?1 ORDER BY seq")?;
-    let rows = statement.query_map([start - DAY_MS], |r| {
+    let events = load(
+        store,
+        "SELECT seq, project, body FROM events WHERE occurred_at_ms >= ?1 ORDER BY seq",
+        [start - DAY_MS],
+    )?;
+    let ledger = compute(&events, &Policy::strict(), now);
+    Ok(ledger.totals(None, Span::new(start, start + DAY_MS)))
+}
+
+/// Reads stored events with a query that returns `seq, project, body`.
+pub fn load(store: &Store, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Event>> {
+    let mut statement = store.db.prepare(sql)?;
+    let rows = statement.query_map(params, |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, Option<String>>(1)?,
@@ -32,8 +41,20 @@ pub fn today(store: &Store, now: i64) -> Result<Totals> {
             project,
         )?)?);
     }
-    let ledger = compute(&events, &Policy::strict(), now);
-    Ok(ledger.totals(None, Span::new(start, start + DAY_MS)))
+    Ok(events)
+}
+
+/// A project's name on this computer.
+pub fn project_name(store: &Store, id: Uuid) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    Ok(store
+        .db
+        .query_row(
+            "SELECT name FROM projects WHERE id = ?1",
+            [id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 pub fn today_seconds(store: &Store, now: i64) -> Result<i64> {

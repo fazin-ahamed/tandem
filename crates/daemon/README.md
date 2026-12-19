@@ -87,7 +87,7 @@ Setup and `tandem login` remember the server once paired. `tandem login` and `ta
 | `tandem auto-connect on`, `tandem auto-connect off` | Connects tools installed later by themselves, about once an hour, or stops doing so. See [tools installed later](#tools-installed-later) |
 | `tandem disconnect TOOL` | Removes one tool's connection, and keeps Tandem from connecting it by itself again |
 | `tandem repo-links on`, `tandem repo-links off` | Sends or stops sending each project's repository link |
-| `tandem pause`, `tandem resume` | Stops and restarts recording |
+| `tandem pause [--for 30m]`, `tandem resume [--add \| --drop]` | Stops and restarts recording. Work seen while paused stays on this computer until you add or drop it |
 | `tandem add FOLDER`, `tandem ignore FOLDER` | Adds a project, or forgets one on this computer and never adds it again |
 | `tandem idle` | Shows the idle reading for a few seconds, to check it follows your keyboard and mouse |
 | `tandem unpair` | Stops sending, and removes the device key from the credential store |
