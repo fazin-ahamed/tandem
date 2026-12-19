@@ -9,7 +9,9 @@
     dates,
     selected = $bindable(-1),
     loading = false,
-  }: { days: DayTotals[]; dates: Date[]; selected?: number; loading?: boolean } = $props();
+    agentOnly = false,
+  }: { days: DayTotals[]; dates: Date[]; selected?: number; loading?: boolean; agentOnly?: boolean } = $props();
+  const title = $derived(agentOnly ? 'Agent time by day' : 'Time by day');
 
   const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const unit = $derived(dotUnit(days));
@@ -25,14 +27,14 @@
   }
 </script>
 
-<figure class="card chart-card" aria-label="Time by day">
+<figure class="card chart-card" aria-label={title}>
   <div class="card-head">
     <div>
-      <h2>Time by day</h2>
+      <h2>{title}</h2>
       <p class="rule">Solid counts. Hollow doesn’t.</p>
     </div>
     <div class="legend">
-      <span class="key">Your time</span>
+      {#if !agentOnly}<span class="key">Your time</span>{/if}
       <span class="key key--tandem">With your agent</span>
       <span class="key key--solo">Agent without you</span>
       {#if longest}<span>1 dot = {unit} min</span>{/if}

@@ -91,7 +91,7 @@
     align-items: center;
     min-inline-size: 0;
     block-size: 2rem;
-    border-radius: 0.6rem;
+    border-radius: 7px;
     background: var(--shell);
     box-shadow: inset 0 0 0 1px var(--line);
     overflow: hidden;
@@ -101,8 +101,8 @@
     inset-block: 0;
     inset-inline-start: 0;
     inline-size: var(--bar, 0%);
-    border-inline-end: 2px solid var(--brand);
-    background: linear-gradient(90deg, var(--brand-soft), var(--brand-pale));
+    border-radius: 7px;
+    background: linear-gradient(90deg, #1f1f1f, #34342f);
   }
   .name {
     position: relative;
