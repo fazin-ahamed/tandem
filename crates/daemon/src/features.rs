@@ -149,9 +149,7 @@ pub fn summary(store: &Store, now: i64) -> Result<()> {
         }
     );
     if on {
-        println!(
-            "  while        paused, or for an ignored project, nothing is read or written at all"
-        );
+        println!("  while        paused, or for an ignored project, nothing is read");
     }
     Ok(())
 }
@@ -183,8 +181,9 @@ fn extracts(source: &str) -> bool {
 
 /// Whether to bother reading at all: the switch, and a harness that carries text. Checked before any patch is
 /// assembled, so a journal with the switch off copies nothing and builds nothing.
+/// Never while paused: held work carries no text, whatever the person decides about it later.
 pub(crate) fn wants(store: &Store, source: &str) -> bool {
-    on(store) && extracts(source)
+    on(store) && extracts(source) && store.paused().is_ok_and(|paused| !paused)
 }
 
 /// How long a hook waits for one record. The hook's own bound is 50 ms, and a harness never waits for us.

@@ -115,7 +115,7 @@ pub fn private_file(path: &Path) -> std::io::Result<()> {
 fn migrate(db: &mut Connection) -> Result<()> {
     // Hooks open the journal on every call, so a current schema is read without taking the write lock.
     let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= 6 {
+    if current >= 7 {
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -170,6 +170,15 @@ fn migrate(db: &mut Connection) -> Result<()> {
         // tried again later instead of being counted as sent.
         tx.execute_batch("ALTER TABLE events ADD COLUMN held_ms INTEGER;")?;
         tx.pragma_update(None, "user_version", 6)?;
+    }
+    if version < 7 {
+        // Work seen while recording was paused. It stays on this computer and is never sent unless the person adds it
+        // when they resume. Otherwise it is deleted.
+        tx.execute_batch(
+            "CREATE TABLE paused_work (seq INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at_ms INTEGER NOT NULL,
+                 source TEXT NOT NULL, event_type TEXT NOT NULL, project TEXT, body TEXT NOT NULL);",
+        )?;
+        tx.pragma_update(None, "user_version", 7)?;
     }
     tx.commit()?;
     Ok(())
@@ -419,8 +428,16 @@ impl Store {
             payload: draft.payload,
         };
         let event = Event::check(envelope)?;
+        // While paused, work is held apart until the person decides whether to add it.
+        let table = if self.paused()? {
+            "paused_work"
+        } else {
+            "events"
+        };
         self.db.execute(
-            "INSERT INTO events (occurred_at_ms, source, event_type, project, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+            &format!(
+                "INSERT INTO {table} (occurred_at_ms, source, event_type, project, body) VALUES (?1, ?2, ?3, ?4, ?5)"
+            ),
             params![
                 draft.at,
                 draft.source,

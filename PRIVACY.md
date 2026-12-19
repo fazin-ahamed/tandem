@@ -219,7 +219,7 @@ The data export is made when you ask for it and is not stored by the server.
 
 | I want to | Do this |
 |---|---|
-| Pause all recording on this computer | `tandem pause`. Resume with `tandem resume`. The pause itself is recorded as a presence change, and that record is sent. |
+| Pause all recording on this computer | `tandem pause`, or `tandem pause --for 30m`. Activity seen while paused is held on this computer and never sent unless you add it when you resume (`tandem resume --add`); `tandem resume --drop` deletes it. No text is read for features while paused. The pause itself is recorded as a presence change, and that record is sent. |
 | Pause only the browser | Click the Tandem icon, then **Pause in this browser**. |
 | Keep recording here, but stop sending | `tandem unpair`. Then remove the key in the dashboard: **Connections, Remove**. |
 | Stop sending repo links | `tandem repo-links off`. Turn back on with `tandem repo-links on`. |

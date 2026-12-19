@@ -378,7 +378,9 @@ fn hooks_never_fail_or_speak_and_pause_stops_recording() {
 
     machine.ok(&["pause"]);
     machine.claude("UserPromptSubmit", json!({"prompt": "x"}));
-    machine.ok(&["resume"]);
+    // Work held while paused needs a choice, and dropped work leaves nothing behind.
+    assert!(!machine.run(&["resume"]).status.success());
+    machine.ok(&["resume", "--drop"]);
     assert_eq!(machine.types()[2..], ["presence.change", "presence.change"]);
 
     // A prompt a harness injected on its own isn't your turn.
@@ -391,6 +393,62 @@ fn hooks_never_fail_or_speak_and_pause_stops_recording() {
     machine.ok(&["ignore", machine.project.to_str().unwrap()]);
     machine.claude("UserPromptSubmit", json!({"prompt": "again"}));
     assert!(machine.types().iter().all(|t| t == "presence.change"));
+}
+
+/// Work done while paused is held apart, shown to the widget, and counts only once added, with the pause ended where
+/// that work began.
+#[test]
+fn work_held_while_paused_counts_only_when_added() {
+    let machine = Machine::new("held");
+    machine.ok(&["pause", "--for", "30m"]);
+    machine.claude("UserPromptSubmit", json!({"prompt": "x"}));
+    assert_eq!(
+        machine.types(),
+        ["presence.change"],
+        "held work is not in the journal"
+    );
+
+    let state: Value = serde_json::from_str(&machine.ok(&["widget"])).unwrap();
+    assert!(
+        state["paused"]["until_ms"].as_i64().unwrap()
+            > state["paused"]["since_ms"].as_i64().unwrap()
+    );
+    assert!(state["held"]["from_ms"].is_i64(), "{state}");
+
+    machine.ok(&["resume", "--add"]);
+    let events = machine.events();
+    let kinds: Vec<_> = events
+        .iter()
+        .map(|e| {
+            (
+                e["event_type"].as_str().unwrap(),
+                e["payload"]["state"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds[..2],
+        [
+            ("presence.change", Some("pause")),
+            ("presence.change", Some("unpause"))
+        ]
+    );
+    assert!(
+        kinds[2..].iter().any(|(t, _)| *t == "human.prompt.submit"),
+        "{kinds:?}"
+    );
+    let held_from = events[2..]
+        .iter()
+        .map(|e| e["occurred_at_ms"].as_i64().unwrap())
+        .min()
+        .unwrap();
+    assert_eq!(events[1]["occurred_at_ms"].as_i64().unwrap(), held_from);
+
+    let state: Value = serde_json::from_str(&machine.ok(&["widget"])).unwrap();
+    assert!(
+        state["paused"].is_null() && state["held"].is_null(),
+        "{state}"
+    );
 }
 
 fn http(

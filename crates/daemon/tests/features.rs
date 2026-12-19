@@ -385,10 +385,15 @@ fn pausing_stops_the_reading_too() {
         "a paused recorder read something"
     );
 
-    machine.ok(&["resume"]);
+    machine.ok(&["resume", "--add"]);
+    assert_eq!(
+        machine.count("feature.record"),
+        1,
+        "added work carries no text"
+    );
     machine.claude(
         "UserPromptSubmit",
-        json!({"prompt": "why does the login redirect loop twice"}),
+        json!({"prompt": "why does the logout redirect loop twice"}),
     );
     assert_eq!(
         machine.count("feature.record"),
