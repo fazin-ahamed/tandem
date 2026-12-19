@@ -14,6 +14,16 @@ them, as their section explains. **No live Codex, Cursor or Claude Code was exer
 the documents, not captured from a running tool, so this matrix says what the published shapes support, not what any
 particular installed build sends.
 
+## Checking Codex locally
+
+Run `python3 scripts/codex_limits.py` for a one-time usage check through the signed-in
+[Codex app server](https://developers.openai.com/codex/app-server/). It prints available windows, usage percentages
+and local reset times. It saves nothing and sends nothing to Tandem. These limits do not establish a plan price.
+
+If `tandem doctor` shows Codex connected with no reports, open `/hooks` in Codex and review the Tandem entries.
+Codex skips untrusted hooks. Put hook events under `hooks` in the Codex hooks file. A misplaced event can cause
+Codex to reject the whole file.
+
 ## How to read it
 
 | Mark | Means |

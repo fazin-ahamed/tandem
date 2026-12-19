@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Turns this computer's coding-agent logs into Tandem events, for looking at unattended work.
 
-Reads T3 Code, Claude Code, Codex, Qoder and omp history. Only times, kinds of event and who started a turn are
+Reads T3 Code, Claude Code, Codex, Qoder, OpenCode, Copilot CLI, Cline and omp history. Only times, kinds of event and who started a turn are
 kept: no prompt, answer, command, output or path is written. Names are replaced with salted hashes, and the salt
 is thrown away. The output is still a record of when you worked, so keep it out of repositories and don't share it.
 
@@ -89,44 +89,59 @@ class Session:
             self.items.append((at, kind, detail))
 
 
+def cline_records(root):
+    for path in sorted(root.glob("*/*.messages.json")):
+        try:
+            data = json.loads(path.read_text())
+        except (ValueError, FileNotFoundError):
+            continue  # Cline may still be writing its snapshot.
+        origin = data.get("origin") or {}
+        for m in data.get("messages", []):
+            yield {"type": m.get("role"), "sessionId": data.get("sessionId"), "message": m,
+                   "timestamp": m.get("ts"), "cwd": path.parent.name,
+                   "isSidechain": origin.get("mode") != "user" or bool(origin.get("parentThreadId"))}
+
+
 def claude_like(source, root):
-    """Claude Code and Qoder share a log shape."""
+    """Normalize Claude-style tool calls and results, including user-role tool replies."""
     sessions = {}
-    for path in sorted(root.rglob("*.jsonl")):
-        for r in records(path):
-            native = r.get("sessionId")
-            if r.get("type") not in ("user", "assistant") or not native:
-                continue
-            if r.get("entrypoint") in ("t3-code", "sdk-ts"):
-                continue  # T3 started it, and T3's own record says who typed
-            session = sessions.setdefault(native, Session(source, native, r.get("cwd")))
-            at = ms(r.get("timestamp"))
-            content = (r.get("message") or {}).get("content")
-            blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
-            if r["type"] == "assistant":
-                session.add(at, "activity")
-                for b in blocks:
-                    if b.get("type") == "tool_use":
-                        session.add(at, "tool_start", (b.get("id"), category(b.get("name"))))
-                continue
-            results = [b for b in blocks if b.get("type") == "tool_result"]
-            if results:
-                for b in results:
-                    session.add(at, "tool_end", (b.get("tool_use_id"), "error" if b.get("is_error") else "ok"))
-                continue
-            if r.get("interruptedByCancel"):
-                session.add(at, "interrupt")
-                continue
-            if r.get("isMeta") or r.get("isCompactSummary"):
-                continue
-            origin = r.get("origin") or {}
-            human = (
-                not r.get("isSidechain")
-                and not r.get("isDelegatedTask")
-                and r.get("promptSource") != "system"
-                and origin.get("kind", "human") == "human"
-            )
-            session.add(at, "human" if human else "injected")
+    rows = cline_records(root) if source == "cline" else (
+        r for path in sorted(root.rglob("*.jsonl")) for r in records(path)
+    )
+    for r in rows:
+        native = r.get("sessionId")
+        if r.get("type") not in ("user", "assistant") or not native:
+            continue
+        if r.get("entrypoint") in ("t3-code", "sdk-ts"):
+            continue  # T3 started it, and T3's own record says who typed
+        session = sessions.setdefault(native, Session(source, native, r.get("cwd")))
+        at = ms(r.get("timestamp"))
+        content = (r.get("message") or {}).get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        if r["type"] == "assistant":
+            session.add(at, "activity")
+            for b in blocks:
+                if b.get("type") == "tool_use":
+                    session.add(at, "tool_start", (b.get("id"), category(b.get("name"))))
+            continue
+        results = [b for b in blocks if b.get("type") == "tool_result"]
+        if results:
+            for b in results:
+                session.add(at, "tool_end", (b.get("tool_use_id"), "error" if b.get("is_error") else "ok"))
+            continue
+        if r.get("interruptedByCancel"):
+            session.add(at, "interrupt")
+            continue
+        if r.get("isMeta") or r.get("isCompactSummary"):
+            continue
+        origin = r.get("origin") or {}
+        human = (
+            not r.get("isSidechain")
+            and not r.get("isDelegatedTask")
+            and r.get("promptSource") != "system"
+            and origin.get("kind", "human") == "human"
+        )
+        session.add(at, "human" if human else "injected")
     return list(sessions.values())
 
 
@@ -191,6 +206,60 @@ def omp(root):
     return out
 
 
+def opencode(path):
+    """Read only the fields needed for attribution. Child sessions and synthetic prompts are automation."""
+    if not path.is_file():
+        return []
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    try:
+        db.execute("BEGIN")
+        sessions = {sid: Session("opencode", sid, cwd)
+                    for sid, cwd in db.execute("SELECT id, directory FROM session")}
+        for sid, at, role, typed in db.execute("""
+            SELECT m.session_id, m.time_created, json_extract(m.data,'$.role'),
+                   s.parent_id IS NULL AND EXISTS (
+                       SELECT 1 FROM part p WHERE p.message_id=m.id AND json_extract(p.data,'$.type')='text'
+                       AND NOT coalesce(json_extract(p.data,'$.synthetic'),0)
+                       AND NOT coalesce(json_extract(p.data,'$.ignored'),0))
+            FROM message m JOIN session s ON s.id=m.session_id"""):
+            if role == "user":
+                sessions[sid].add(ms(at), "human" if typed else "injected")
+            elif role == "assistant":
+                sessions[sid].add(ms(at), "activity")
+        for sid, key, name, start, end, status in db.execute("""
+            SELECT session_id, id, json_extract(data,'$.tool'), json_extract(data,'$.state.time.start'),
+                   json_extract(data,'$.state.time.end'), json_extract(data,'$.state.status')
+            FROM part WHERE json_extract(data,'$.type')='tool'"""):
+            if sid not in sessions or start is None:
+                continue
+            sessions[sid].add(ms(start), "tool_start", (key, category(name)))
+            if status in ("completed", "error") and end is not None and end >= start:
+                sessions[sid].add(ms(end), "tool_end", (key, "ok" if status == "completed" else "error"))
+        return [s for s in sessions.values() if s.items]
+    finally:
+        db.close()
+
+
+def copilot(root):
+    for path in sorted(root.glob("*/events.jsonl")):
+        session = None
+        for row in records(path):
+            data, kind, at = row.get("data") or {}, row.get("type"), ms(row.get("timestamp"))
+            if kind == "session.start":
+                session = Session("copilot", data.get("sessionId") or path.parent.name, (data.get("context") or {}).get("cwd"))
+            elif session and kind == "user.message":
+                session.add(at, "injected" if data.get("parentAgentTaskId") or data.get("synthetic") else "human")
+            elif session and kind in ("assistant.message", "assistant.turn_start", "assistant.turn_end"):
+                session.add(at, "activity")
+            elif session and data.get("toolCallId"):
+                if kind == "tool.execution_start":
+                    session.add(at, "tool_start", (data["toolCallId"], category(data.get("toolName"))))
+                elif kind == "tool.execution_complete":
+                    session.add(at, "tool_end", (data["toolCallId"], "ok" if data.get("success") is True else "error"))
+        if session and session.items:
+            yield session
+
+
 def t3(path):
     """T3's own record, and the native ids of the sessions it drove so they aren't read twice."""
     if not path.exists():
@@ -230,8 +299,10 @@ def t3(path):
             session.add(end, "activity")
         elif kind == "run_interrupt_request":
             session.add(start, "interrupt")
-        elif kind in ("approval_request", "user_input_request") and p.get("status") == "completed":
-            session.add(end, "approve" if kind == "approval_request" else "human")
+        elif kind == "user_input_request" and p.get("status") == "completed" and p.get("questionAnswer"):
+            session.add(end, "human")
+        elif kind == "approval_request" and p.get("status") == "completed" and p.get("fullAccessOverride") is False:
+            session.add(end, "approve")
     return [s for s in sessions.values() if s.items], driven
 
 
@@ -415,6 +486,9 @@ def main():
         claude_like("claude-code", HOME / ".claude/projects"),
         claude_like("qoder", HOME / ".qoder/projects"),
         codex(HOME / ".codex/sessions"),
+        opencode(HOME / ".local/share/opencode/opencode.db"),
+        copilot(HOME / ".copilot/session-state"),
+        claude_like("cline", HOME / ".cline/data/sessions"),
         omp(HOME / ".omp/agent/session-transcripts"),
     ):
         sessions += [s for s in found if s.items and s.native not in driven]
@@ -422,9 +496,10 @@ def main():
     summary = summarize(sessions, events)
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
-    with open(out / "events.jsonl", "w") as handle:
+    with open(out / "events.jsonl.part", "w") as handle:
         for row in events:
             handle.write(json.dumps(row) + "\n")
+    os.replace(out / "events.jsonl.part", out / "events.jsonl")
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     if args.names:
         names = {ident("project", s.project): Path(str(s.project)).name for s in sessions}

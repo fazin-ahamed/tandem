@@ -474,12 +474,20 @@ fn count(
         end_ms: to,
         ..Default::default()
     };
-    links(
-        &mut features,
-        near(context, |o| o.occurred_at_ms, LINK_REACH_MS, from, to),
-        from,
-        to,
-    );
+    // Only these targets can change a link counter. Most windows need no six-hour history.
+    if intervals
+        .link_targets
+        .near(from, to)
+        .iter()
+        .any(|&(_, end)| end >= from)
+    {
+        links(
+            &mut features,
+            near(context, |o| o.occurred_at_ms, LINK_REACH_MS, from, to),
+            from,
+            to,
+        );
+    }
     let mut by_source: BTreeMap<String, (u32, i64, i64)> = BTreeMap::new();
     let mut projects: Vec<Uuid> = Vec::new();
     let mut presence_seen = false;
@@ -675,6 +683,7 @@ struct Intervals {
     /// Every interval this pass paired, before fusing. A segment uses it to reach as far as the
     /// work its own events started.
     opened: Timeline,
+    link_targets: Timeline,
 }
 
 /// An activity whose end event had not arrived yet.
@@ -702,9 +711,16 @@ impl Intervals {
         let mut tools: BTreeMap<String, Pending> = BTreeMap::new();
         let mut waits: BTreeMap<String, Pending> = BTreeMap::new();
         let mut away_from: Option<i64> = None;
+        let mut link_targets = Vec::new();
 
         for observation in observations {
             let at = observation.occurred_at_ms;
+            if matches!(observation.kind, ObsKind::Check)
+                || (observation.kind == ObsKind::ToolStart && observation.resource.is_some())
+                || (observation.kind == ObsKind::Artifact && observation.parent_revision.is_some())
+            {
+                link_targets.push((at, observation.end_ms));
+            }
             let run_key = observation.run_id.as_ref().map_or_else(
                 || format!("event:{}", observation.event_id),
                 |id| id.as_str().to_owned(),
@@ -806,6 +822,7 @@ impl Intervals {
             .collect();
         Intervals {
             opened: Timeline::new(opened),
+            link_targets: Timeline::new(link_targets),
             human: Timeline::new(human),
             agent: Timeline::new(agent),
             waiting: Timeline::new(waiting),

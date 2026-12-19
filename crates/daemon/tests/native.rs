@@ -42,6 +42,10 @@ impl Machine {
         let mut command = Command::new(env!("CARGO_BIN_EXE_tandem"));
         command
             .env_clear()
+            .env(
+                "DBUS_SYSTEM_BUS_ADDRESS",
+                "unix:path=/nonexistent/tandem-test-bus",
+            )
             .env("HOME", &self.home)
             .env("TANDEM_HOME", self.home.join(".local/share/tandem"))
             .env("TANDEM_STATE", self.state())

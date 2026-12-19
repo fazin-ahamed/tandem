@@ -445,7 +445,7 @@ type Slot = usize;
 struct Candidate {
     basis: EdgeBasis,
     proximity_ppm: u16,
-    groups: BTreeSet<SourceGroup>,
+    groups: u8,
 }
 
 fn build_from(
@@ -462,12 +462,12 @@ fn build_from(
         .collect();
 
     let mut edges: Vec<Edge> = Vec::new();
-    for ((from, to), candidate) in candidates {
+    for ((a, b), candidate) in candidates {
+        let (from, to) = (observations[a].event_id, observations[b].event_id);
         let basis = candidate.basis;
-        let score_ppm =
-            options
-                .model
-                .score(basis, candidate.proximity_ppm, candidate.groups.len() as u8);
+        let score_ppm = options
+            .model
+            .score(basis, candidate.proximity_ppm, candidate.groups);
         edges.push(Edge {
             from,
             to,
@@ -475,7 +475,7 @@ fn build_from(
             hard: basis.is_hard(),
             score_ppm,
             proximity_ppm: candidate.proximity_ppm,
-            groups: candidate.groups.len().min(u8::MAX as usize) as u8,
+            groups: candidate.groups,
         });
     }
 
@@ -545,14 +545,14 @@ fn build_from(
 fn candidates(
     observations: &[Observation],
     options: &GraphOptions,
-) -> BTreeMap<(Uuid, Uuid), Candidate> {
-    let mut out: BTreeMap<(Uuid, Uuid), Candidate> = BTreeMap::new();
-    let mut groups: BTreeMap<(&str, String), Vec<Slot>> = BTreeMap::new();
+) -> BTreeMap<(Slot, Slot), Candidate> {
+    let mut out: BTreeMap<(Slot, Slot), Candidate> = BTreeMap::new();
+    let mut groups: BTreeMap<(&str, &str), Vec<Slot>> = BTreeMap::new();
     let mut project_slots: BTreeMap<Uuid, Vec<Slot>> = BTreeMap::new();
     let mut mappings: BTreeMap<Uuid, Vec<Slot>> = BTreeMap::new();
 
     for (slot, observation) in observations.iter().enumerate() {
-        let mut keys: Vec<(&'static str, Option<&Opaque>)> = vec![
+        let keys = [
             ("run", observation.run_id.as_ref()),
             ("operation", observation.operation_id.as_ref()),
             ("session", observation.session_id.as_ref()),
@@ -560,12 +560,9 @@ fn candidates(
             ("resource", observation.resource.as_ref()),
             ("check", observation.check_target.as_ref()),
         ];
-        keys.retain(|(_, key)| key.is_some());
         for (family, key) in keys {
-            groups
-                .entry((family, key.expect("retained").as_str().to_owned()))
-                .or_default()
-                .push(slot);
+            let Some(key) = key else { continue };
+            groups.entry((family, key.as_str())).or_default().push(slot);
         }
         if let Some(project) = observation.project_id {
             project_slots.entry(project).or_default().push(slot);
@@ -620,7 +617,7 @@ fn candidates(
 }
 
 fn offer(
-    out: &mut BTreeMap<(Uuid, Uuid), Candidate>,
+    out: &mut BTreeMap<(Slot, Slot), Candidate>,
     observations: &[Observation],
     a: Slot,
     b: Slot,
@@ -635,21 +632,19 @@ fn offer(
     if elapsed > options.horizon_ms {
         return;
     }
-    let key = (observations[first].event_id, observations[second].event_id);
-    if key.0 == key.1 {
+    if observations[first].event_id == observations[second].event_id {
         return;
     }
-    let entry = out.entry(key).or_insert_with(|| Candidate {
+    let entry = out.entry((first, second)).or_insert_with(|| Candidate {
         basis,
         proximity_ppm: proximity_ppm(elapsed, options.horizon_ms),
-        groups: BTreeSet::new(),
+        // Every sighting of this pair has the same two endpoints.
+        groups: 1 + u8::from(observations[first].source_group != observations[second].source_group),
     });
     // One basis cannot be downgraded by a second sighting of the same pair.
     if basis < entry.basis {
         entry.basis = basis;
     }
-    entry.groups.insert(observations[first].source_group);
-    entry.groups.insert(observations[second].source_group);
 }
 
 fn basis_of(family: &str) -> EdgeBasis {
@@ -758,7 +753,7 @@ struct Clusters {
 
 #[derive(Clone, Debug)]
 struct Aggregate {
-    members: Vec<Slot>,
+    size: usize,
     tasks: BTreeSet<String>,
     projects: BTreeSet<Uuid>,
     resources: BTreeSet<String>,
@@ -773,7 +768,7 @@ impl Clusters {
             roots.insert(
                 slot,
                 Aggregate {
-                    members: vec![slot],
+                    size: 1,
                     tasks: observation
                         .root_task_id
                         .as_ref()
@@ -814,23 +809,20 @@ impl Clusters {
         }
         // The lower root always wins, so the same joins always build the same tree.
         let (low, high) = (ra.min(rb), ra.max(rb));
-        let mut merged = self
+        let other = self
             .roots
             .remove(&high)
             .expect("a root holds its aggregate");
-        merged
-            .members
-            .extend(self.roots[&low].members.iter().copied());
-        merged.tasks.extend(self.roots[&low].tasks.iter().cloned());
-        merged
-            .projects
-            .extend(self.roots[&low].projects.iter().copied());
-        merged
-            .resources
-            .extend(self.roots[&low].resources.iter().cloned());
-        merged.min_start_ms = merged.min_start_ms.min(self.roots[&low].min_start_ms);
-        merged.max_end_ms = merged.max_end_ms.max(self.roots[&low].max_end_ms);
-        self.roots.insert(low, merged);
+        let merged = self
+            .roots
+            .get_mut(&low)
+            .expect("a root holds its aggregate");
+        merged.size += other.size;
+        merged.tasks.extend(other.tasks);
+        merged.projects.extend(other.projects);
+        merged.resources.extend(other.resources);
+        merged.min_start_ms = merged.min_start_ms.min(other.min_start_ms);
+        merged.max_end_ms = merged.max_end_ms.max(other.max_end_ms);
         self.parent[high] = low;
     }
 
@@ -850,11 +842,11 @@ impl Clusters {
         }
         let left = self.roots.get(&ra).expect("a root holds its aggregate");
         let right = self.roots.get(&rb).expect("a root holds its aggregate");
-        if left.members.len() + right.members.len() > options.max_cluster_size {
+        if left.size + right.size > options.max_cluster_size {
             return Some(Veto::ClusterSize);
         }
         // Complete-link: a big objective only grows through an edge that stands on its own.
-        let big = left.members.len().max(right.members.len()) > options.complete_link_from;
+        let big = left.size.max(right.size) > options.complete_link_from;
         if big && !edge.hard && edge.score_ppm < options.strong_edge_ppm {
             return Some(Veto::CompleteLink);
         }
@@ -877,8 +869,7 @@ impl Clusters {
         if span.max(0) as u64 > options.max_span_ms {
             return Some(Veto::TemporalDiameter);
         }
-        let joined: BTreeSet<&String> = left.resources.union(&right.resources).collect();
-        if joined.len() > options.max_structural_diameter {
+        if left.resources.union(&right.resources).count() > options.max_structural_diameter {
             return Some(Veto::StructuralDiameter);
         }
         None

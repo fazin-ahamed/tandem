@@ -714,6 +714,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/learning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status"];
+        put: operations["participate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/research-preferences": {
         parameters: {
             query?: never;
@@ -1905,6 +1921,24 @@ export interface components {
             statuses: {
                 [key: string]: number;
             };
+        };
+        LearningChoice: {
+            participating: boolean;
+        };
+        LearningStatus: {
+            /** Format: double */
+            baseline?: number | null;
+            /** Format: double */
+            brier?: number | null;
+            /** Format: date-time */
+            evaluated_at?: string | null;
+            /** Format: int64 */
+            generation: number;
+            participating: boolean;
+            /** Format: int32 */
+            test_windows?: number | null;
+            /** Format: int32 */
+            training_windows?: number | null;
         };
         /** @description The Hack Club account linked to a member, for the member's own settings. */
         Link: {
@@ -3650,6 +3684,46 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Join"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningStatus"];
+                };
+            };
+        };
+    };
+    participate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LearningChoice"];
             };
         };
         responses: {

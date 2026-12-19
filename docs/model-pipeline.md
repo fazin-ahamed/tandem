@@ -22,6 +22,8 @@ tandem-research model package --rows rows.jsonl --tree tree.json --parity parity
 tandem-research model verify bundle --trust key/trust.json
 ```
 
+Training uses NumPy when available and otherwise runs with the Python standard library. Run `python3 -m unittest discover -s research` to compare the two paths on a small fixture with NumPy installed.
+
 Packaging refuses to sign unless the Rust runtime reproduces the trainer's predictions. The report scores the
 held-out builders, row by row. On made-up data that score only says how well the model recovers the generator's own
 assumptions.
@@ -70,6 +72,7 @@ not evidence about how anyone works, and a candidate that wins stays experimenta
 recorded all the same: when the extra days of the weakest kind do not help, the gate says so.
 
 ## A model from your own sessions
+For low-cost incremental learning on the recorder computer, see [Local neural learning](continual-learning.md).
 
 With nobody else's labels, you can still train on your own and keep improving it:
 
@@ -91,7 +94,9 @@ What goes in:
 | Rules: two silent minutes before a typed prompt are work, long input-free stretches are absence | Training only | 0.2 |
 | Made-up days | Training; calibration and scoring until you have enough answers | the rest |
 
-Whole days are held out (every fifth day scores, every fifth calibrates). The bundle is marked `personal`: it loads
+Whole days are held out (every fifth day scores, every fifth calibrates). The label picker spreads evaluation
+questions across days and prioritizes unattended agent activity only for training. Check how many days the score
+covers. If every test label describes productive time, the test cannot measure false credit for time away. The bundle is marked `personal`: it loads
 only where unrepresentative models are allowed. Until the report says it was scored on your days, its numbers
 describe made-up data. Even then they describe one person, and answers given from memory.
 

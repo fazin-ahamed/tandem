@@ -828,6 +828,17 @@ impl Tool {
     fn install_hooks(&self, ctx: &mut Context, style: Style) -> Result<String> {
         let path = self.files(ctx).remove(0);
         let (mut data, previous) = self.load(ctx, &path)?;
+        if style == Style::Codex
+            && let Json::Object(fields) = &data
+            && fields
+                .iter()
+                .any(|(name, _)| !matches!(name.as_str(), "description" | "hooks"))
+        {
+            return manual(format!(
+                "{} has unsupported top-level fields. Codex expects events inside `hooks`, so the file was left alone",
+                ctx.short(&path)
+            ));
+        }
         let before = data.clone();
         self.strip(&mut data);
         let command = Json::text(ctx.hook_command(self.source));
@@ -2034,14 +2045,18 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
             [tool.source],
             |r| r.get(0),
         )?;
-        let last = last.map_or_else(
-            || "no reports yet".to_owned(),
-            |at| format!("last report {}", report::ago(at, now_ms())),
-        );
+        let installed = tool.installed(ctx);
+        let last = match last {
+            Some(at) => format!("last report {}", report::ago(at, now_ms())),
+            None if installed && tool.name == "codex" => {
+                "no reports yet. Check /hooks in Codex and approve the Tandem hooks".to_owned()
+            }
+            None => "no reports yet".to_owned(),
+        };
         let by_itself = store
             .meta(&decision_key(tool))?
             .is_some_and(|d| d.starts_with("auto:"));
-        let state = match (tool.installed(ctx), by_itself) {
+        let state = match (installed, by_itself) {
             (true, true) => "auto-connected",
             (true, false) => "connected",
             (false, _) => "not connected",

@@ -18,6 +18,7 @@ pub mod ingest;
 pub mod integrations;
 pub mod journal;
 pub mod leaderboard;
+pub mod learning;
 pub mod limits;
 pub mod models;
 pub mod oauth;
@@ -231,6 +232,7 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(breakdown::breakdown))
         .routes(routes!(access_log::access_log))
         .routes(routes!(integrations::integrations))
+        .routes(routes!(learning::status, learning::participate))
         .routes(routes!(oauth::apps, oauth::create_app))
         .routes(routes!(oauth::delete_app))
         .routes(routes!(oauth::consent, oauth::decide))

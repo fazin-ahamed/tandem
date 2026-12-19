@@ -1,0 +1,90 @@
+# Local neural learning
+
+Tandem learns from a private snapshot and the local recorder journal. The experiment has no authority over official hours. The signed tree bundle, server policies, lock exclusions and project ownership rules stay in place. The network predicts a class for a ten-minute window. Its probabilities are not a duration.
+
+## Evidence and targets
+
+The initial import recognizes Claude Code, Qoder, Codex, T3 Code, oh-my-pi, OpenCode, Copilot CLI and Cline. Native sessions already identified as T3 sessions are excluded. The importer uses roles, timestamps, tool types, result status and origin markers. It discards message content and uses salted identifiers. The recorder supplies new windows after initialization. The timer never opens agent transcripts.
+
+Each observed ten-minute interval contributes twelve features. Eight counts cover prompts, interventions, run starts, tool starts and ends, artifact changes, tests and builds. The remaining four capture distinct minutes with human evidence, the last human event's fractional position, distinct agent minutes and tool errors. The network sees this interval and its immediately preceding interval when both fall on the same local day. A gap yields zero prior features.
+
+The main target is human work, useful delegated work, or other time. Human answers describe the majority of a window. Generated examples carry the fraction of labelled duration in each class and require at least 90% coverage. Only synthetic training builders contribute to initialization. Generated test builders are scored separately.
+
+The auxiliary target answers one observable question. Was there human activity in the next ten-minute interval, conditional on seeing events there? Missing windows and midnight transitions give no target. A silent recorder cannot prove absence. Reading without touching a tool remains hard to detect, and an agent finishing a task cannot establish that someone used the result.
+
+## Model and learning rule
+
+With 24 inputs, 16 hidden units and four outputs, one checkpoint holds 468 scalar parameters.
+
+```
+h = tanh(log1p(x) W + b)
+z = h V + c
+p = softmax(z[0:3])
+q = sigmoid(z[3])
+L = mean(mask_class CE(y, p) + 0.35 mask_next BCE(return, q))
+theta <- theta - 0.08 clip(gradient(L), -1, 1)
+```
+
+The two heads share the hidden layer. A new pair of observed intervals can update that layer even when no one has classified the work. Only answers and generated class targets supervise the class head directly. Prediction never becomes a training label.
+
+Initialization takes 500 synthetic gradient steps and 250 adaptation steps. Each subsequent update takes 20 minibatches of at most 128 examples. A mix of up to 1,024 new pairs, 512 older pairs, repeated personal answers and 512 generated examples limits forgetting. The approach draws on [experience replay](https://arxiv.org/abs/1902.10486). The stored history retains answered windows plus the latest 16,384 windows. Consecutive observations must be in the same day split.
+
+## Evaluation
+
+The calendar split matches personal training. Three days in five train, one calibrates and one tests. The timer records next-action squared error before training on each incoming batch, following [delayed progressive validation](https://github.com/online-ml/river/blob/main/river/evaluate/progressive_validation.py). Compare this with a constant equal to the initial training prevalence. The periodic report also rescans held-out windows. Repeated reports are monitoring, not independent trials.
+
+The candidate can replace the local reference only on a changed calibration sample with at least three days and five answers in each class. The mean multiclass Brier score must fall by more than 0.005 with no decline in human precision or recall. This is a minimum screening rule, not a statistical confidence guarantee. Promotion never changes the production model. Review fresh days, including absence and unrelated work, before making any claim about accuracy. Prompt-heavy convenience samples can distort precision through [selection bias](https://proceedings.mlr.press/v94/bekker18a.html).
+
+## Running on Linux
+
+Use a private directory outside Git. Python requires NumPy. Prepare events, answers and consent as described in [personal training](model-pipeline.md#a-model-from-your-own-sessions). Keep at least one pair of consecutive observed training intervals. Set `folder` to that directory and `generated` to a new scratch path.
+
+```sh
+target/release/tandem-research model synthetic "$generated" --seed 3127 --builders 120 --days 4
+python3 research/continual.py "$folder" --initialize "$generated"
+python3 research/continual.py "$folder"
+```
+
+The report calls the continuously updated candidate `net` and the gated reference `best`. Test support is ordered human, delegated, other. Undefined precision or recall is null. The generation counts training batches, while promotions count reference changes.
+
+Install the user timer with the same Python environment that has NumPy. Copy updated scripts again after editing them.
+
+```sh
+install -Dm700 -t ~/.local/share/tandem/learning research/continual.py research/personal.py
+install -Dm600 -t ~/.config/systemd/user research/systemd/tandem-learn@.*
+systemctl --user daemon-reload
+instance=$(systemd-escape --path "$folder")
+systemctl --user enable --now "tandem-learn@$instance.timer"
+```
+
+The timer checks about twice an hour. It defers when paused, when any events await upload, within five minutes of a recorder event, below 512 MiB of free disk or under sustained CPU, memory or I/O pressure. The thresholds use Linux PSI some averages over 60 seconds of 20%, 5% and 5% respectively. It checks again before saving. Training waits for the following interval and ten extra minutes for late events. Events arriving after the cursor advances are omitted. Scheduling uses the local computer's workload. There is no server traffic or remote training job.
+
+The service has a 15% single-core quota, 192 MiB memory limit, 60-second timeout and idle I/O priority. It reads SQLite in read-only mode. A lock serializes updates and an atomic rename protects the previous checkpoint. The local state contains timing metadata and model weights and must remain private.
+
+```sh
+systemctl --user disable --now "tandem-learn@$instance.timer"
+systemctl --user stop "tandem-learn@$instance.service"
+python3 research/personal.py forget "$folder"
+```
+
+Forgetting deletes the answers and the trained models in that directory. Event snapshots and signing keys remain separate. Stop the timer before moving the folder or changing time zones.
+
+## Shared learning on Nest
+
+Settings → Learning controls a separate experiment. It defaults to off. Pairing, answering fictional research questions and consenting to personal training grant no permission here. Only a member session can change enrollment. The server uses events already synced after enrollment, starting at the next full UTC interval. No local checkpoint, transcript, personal answer or local training report enters this pipeline.
+
+The API worker checks hourly. It defers to due ledger work, takes a transaction-scoped advisory lock and limits SQL statements to three seconds. A daily rotating sample covers up to 128 accounts. Each contributes at most 3,000 recent events from seven days and 144 consecutive ten-minute pairs. The oldest window can be partial at the event cap. A full interval of grace allows for late uploads. Missing next intervals supply no label.
+
+Inputs are log-scaled counts of human events, agent events, prompts or interventions and tool starts, plus the fraction of minutes with human activity and the position of the last human event. The target is any human event in the following observed interval. The network has eight tanh units and a sigmoid output. Its 65 parameters start with a synthetic checkpoint. Reproduce it with NumPy and the release research binary.
+
+```sh
+target/release/tandem-research model synthetic "$generated" --seed 1000 --builders 180 --days 4
+target/release/tandem-research model synthetic "$retry" --seed 81293 --builders 12 --days 4 --focus retry --focus-percent 70
+OPENBLAS_NUM_THREADS=1 python3 research/shared_seed.py "$generated" "$retry" > shared.json
+```
+
+The seed trained on 9,184 generated pairs plus 997 targeted retry pairs. It achieved Brier loss 0.13503 on the original 3,106 generated test pairs versus 0.22219 for training prevalence. On a retry stress set (seed 81949, 60 builders, three days, 70% retries), error fell from 0.15784 to 0.07273. On a fresh general sample (seed 714291, 150 builders, four days, 2,644 test pairs), it rose from 0.14322 to 0.14690 versus a constant 0.23702. These scores measure the simulator. The Rust parity test checks the network against NumPy.
+
+Member ID assigns each participant to exactly one of training, validation or testing. Each group needs ten contributing members, with at least 100, 50 and 50 pairs respectively. A changed training sample triggers 24 full-batch gradient steps from the last checkpoint. Validation loss must improve by more than 0.0001 to keep the new weights. The update number counts evaluations, including rejected candidates. Only the held-out test loss and constant baseline are reported. Repeated measurements may reuse test windows.
+
+The database keeps one checkpoint with aggregate metrics. Withdrawal or account deletion invalidates concurrent training and clears the checkpoint if that participant contributed. Subsequent fits restart from the seed. Ordinary event retention still applies. The shared forecast is an auxiliary research task. It cannot decide whether development was useful, release a signed time model, or change official hours.

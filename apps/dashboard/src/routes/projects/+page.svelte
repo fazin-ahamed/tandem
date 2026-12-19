@@ -66,7 +66,7 @@
   {:else if projects.data && !projects.data.length}
     <section class="card panel">
       <p>No projects yet. One appears when a connected computer reports work in it.</p>
-      <p><a href="/connections">Check your connections</a></p>
+      <p><a href="/settings?section=devices">Check your computers and editors</a></p>
     </section>
   {/if}
 </main>

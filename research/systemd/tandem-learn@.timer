@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a quiet Tandem learning window
+
+[Timer]
+OnActiveSec=5min
+OnUnitInactiveSec=30min
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

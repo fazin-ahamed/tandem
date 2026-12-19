@@ -90,6 +90,15 @@ class Labelling(unittest.TestCase):
         picked = personal.choose(pool, 9)
         self.assertGreaterEqual(len(quiet & set(picked)), 3)
 
+    def test_holdout_spans_different_days_even_when_one_day_is_busy(self):
+        pool = {BASE + day * 86_400_000 + slot * personal.STRETCH_MS: []
+                for day in range(15) for slot in range(30 if day < 5 else 1)}
+        picked = personal.choose(pool, 10)
+        self.assertEqual(len(set(picked)), 10)
+        for split, expected in (("test", 3), ("calibration", 2)):
+            days = {personal.day_of(at) for at in picked if personal.split_of(personal.day_of(at)) == split}
+            self.assertEqual(len(days), expected)
+
     def test_forget_deletes_answers_and_keeps_traces(self):
         run(self.folder, ["w", "q"])
         with contextlib.redirect_stdout(io.StringIO()):

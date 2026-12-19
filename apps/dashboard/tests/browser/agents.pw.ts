@@ -51,7 +51,7 @@ test('a week with no agent runs says so and points to connecting one', async ({ 
   await serve(page, [], []);
   await page.goto('/agents');
   await expect(page.getByRole('heading', { name: 'No agent runs this week' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Connect an agent' })).toHaveAttribute('href', '/connections');
+  await expect(page.getByRole('link', { name: 'Connect an agent' })).toHaveAttribute('href', '/settings?section=devices');
 });
 
 test('on a phone one agent shows in full, another is picked from the list, and nothing scrolls sideways', async ({ page }) => {

@@ -661,6 +661,7 @@ async fn prune_chunks(
 /// `workers` counting loops, the first of which also runs retention. A member is only ever claimed by one.
 pub async fn work_with(state: AppState, workers: u32) {
     let mut others = tokio::task::JoinSet::new();
+    others.spawn(crate::learning::work(state.db.clone()));
     for _ in 1..workers {
         let state = state.clone();
         others.spawn(async move {

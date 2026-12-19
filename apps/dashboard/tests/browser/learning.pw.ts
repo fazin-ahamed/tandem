@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { expect, test } from '@playwright/test';
+
+test('shared learning only enrolls on request and distinguishes missing scores from zero', async ({page}) => {
+  let participating = false;
+  await page.route('**/api/v1/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/v1/me') return route.fulfill({json:{id:'1', handle:'ada', display_name:'Ada'}});
+    if (path === '/api/v1/me/learning') {
+      if (route.request().method() === 'PUT') {
+        participating = route.request().postDataJSON().participating;
+        return route.fulfill({status:204});
+      }
+      return route.fulfill({json: participating ? {participating, generation:1, training_windows:500, test_windows:100, brier:0, baseline:0.25, evaluated_at:new Date().toISOString()} : {participating,generation:0}});
+    }
+    return route.fulfill({json:{}});
+  });
+  await page.goto('/settings?section=learning');
+  const toggle = page.getByRole('switch', {name:'Include my activity in shared learning'});
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByText('Waiting for enough activity')).toBeVisible();
+  await toggle.click();
+  await expect(page.getByText('0.0000')).toBeVisible();
+  await toggle.click();
+  await expect(page.getByText('Waiting for enough activity')).toBeVisible();
+  expect(participating).toBe(false);
+});
