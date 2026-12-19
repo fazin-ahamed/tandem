@@ -122,6 +122,11 @@ impl Context {
         })
     }
 
+    /// The tray widget, kept beside the program so it finds `tandem` there.
+    pub fn tray(&self) -> PathBuf {
+        self.data.join("bin").join(TRAY_NAME)
+    }
+
     fn hook_argv(&self, source: &str) -> Vec<String> {
         [
             &self.program().to_string_lossy(),
@@ -1390,6 +1395,54 @@ fn install_program(ctx: &Context) -> Result<()> {
     Ok(())
 }
 
+const TRAY_NAME: &str = if cfg!(windows) {
+    "tandem-tray.exe"
+} else {
+    "tandem-tray"
+};
+
+/// The tray widget that came with this program: beside it, or in the same app bundle.
+fn bundled_tray() -> Option<PathBuf> {
+    let tray = std::env::current_exe().ok()?.parent()?.join(TRAY_NAME);
+    tray.is_file().then_some(tray)
+}
+
+/// Whether there is a desktop to show the tray on.
+fn desktop() -> bool {
+    cfg!(any(windows, target_os = "macos"))
+        || ["WAYLAND_DISPLAY", "DISPLAY"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+}
+
+/// Copies the tray widget beside the installed program. Returns where it is, if there is one.
+fn install_tray(ctx: &Context) -> Result<Option<PathBuf>> {
+    let target = ctx.tray();
+    let Some(current) = bundled_tray() else {
+        return Ok(target.is_file().then_some(target));
+    };
+    if target.canonicalize().ok() != current.canonicalize().ok() {
+        let new = target.with_extension("new");
+        std::fs::copy(&current, &new)?;
+        #[cfg(unix)]
+        std::fs::set_permissions(&new, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        // A running tray keeps its old file open; the new one takes over at the next sign-in.
+        std::fs::rename(&new, &target)?;
+    }
+    Ok(Some(target))
+}
+
+/// Starts the tray widget now, in the tray only. It carries on after setup ends, and a second copy only shows the
+/// first one's panel.
+fn start_tray(tray: &Path) {
+    let _ = std::process::Command::new(tray)
+        .arg("--hidden")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
 /// A `tandem` command in `~/.local/bin`, when that folder is on PATH and nothing else owns the name.
 fn launcher(ctx: &Context) -> Option<PathBuf> {
     if cfg!(windows) {
@@ -1521,6 +1574,18 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
                 "on unless you say no: asked after you confirm, and on with --yes. --no-auto-connect stops it",
         }
     );
+    if bundled_tray().is_some() {
+        println!(
+            "  tray       {}",
+            if !options.idle_check {
+                "off, because you work on this machine from another one"
+            } else if desktop() {
+                "the tray widget starts at sign-in, showing today's time and pause"
+            } else {
+                "off, because there is no desktop here to show it on"
+            }
+        );
+    }
     if let Some(server) = &server {
         println!("  pairing    in your browser, with {server}, once the recorder runs");
     } else {
@@ -1618,6 +1683,22 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     }
     if let Err(error) = autostart::set(&ctx.home, &ctx.program(), &ctx.state, true) {
         println!("  [failed]  start at sign-in: {error:#}");
+    }
+    // The tray widget, when it came with this program and there is a desktop to show it on.
+    match install_tray(ctx) {
+        Ok(Some(tray)) if options.idle_check && desktop() => {
+            match autostart::set_tray(&ctx.home, &tray, true) {
+                Ok(()) => {
+                    start_tray(&tray);
+                    println!("  [ok]      tray widget, started now and at sign-in");
+                }
+                Err(error) => println!("  [failed]  tray widget at sign-in: {error:#}"),
+            }
+        }
+        Ok(_) => {
+            let _ = autostart::set_tray(&ctx.home, &ctx.tray(), false);
+        }
+        Err(error) => println!("  [failed]  tray widget: {error:#}"),
     }
     if !start(ctx).await? {
         println!(
@@ -1848,6 +1929,10 @@ pub async fn uninstall(ctx: &mut Context, yes: bool, purge: bool) -> Result<bool
         failures += 1;
         println!("  [failed]  sign-in entry: {error:#}");
     }
+    if let Err(error) = autostart::set_tray(&ctx.home, &ctx.tray(), false) {
+        failures += 1;
+        println!("  [failed]  tray sign-in entry: {error:#}");
+    }
     if !stop(ctx).await {
         failures += 1;
         println!("  [failed]  the recorder is still running");
@@ -1875,6 +1960,8 @@ pub async fn uninstall(ctx: &mut Context, yes: bool, purge: bool) -> Result<bool
     if folder.join(INSTALLED).is_file() {
         std::fs::remove_file(folder.join(INSTALLED))?;
         std::fs::remove_file(ctx.program())?;
+        // A running tray keeps its file open; on Windows that file stays until the tray quits.
+        let _ = std::fs::remove_file(ctx.tray());
         let _ = std::fs::remove_dir(&folder);
     }
     let _ = std::fs::remove_file(ctx.data.join("tandem-recorder.vsix"));

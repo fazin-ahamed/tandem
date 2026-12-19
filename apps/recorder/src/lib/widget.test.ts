@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from 'vitest';
+import { agentName, cells, dur, markOf, span, stripWindow, ticks } from './widget.ts';
+
+const H = 3_600_000;
+const M = 60_000;
+// A local midnight, so hour labels read the same in any time zone.
+const day0 = new Date(2026, 11, 19).getTime();
+const day = { start_ms: day0, end_ms: day0 + 24 * H, counted_ms: 0, with_agent_ms: 0, you_ms: 0, agent_alone_ms: 0 };
+
+describe('figures', () => {
+  it('reads like the design', () => {
+    expect(dur(22 * M + 30_000)).toBe('22 min');
+    expect(dur(4 * H + 5 * M)).toBe('4h 05m');
+    expect(span(30 * M)).toBe('30 min');
+    expect(span(H)).toBe('1 hour');
+    expect(span(2 * H)).toBe('2 hours');
+    expect(agentName('claude-code')).toBe('Claude Code');
+    expect(markOf('gemini')).toBe('gemini');
+    expect(markOf('amp')).toBeNull();
+  });
+});
+
+describe('the day strip', () => {
+  it('shows 9 to 21 on an ordinary day, and widens for early work', () => {
+    const plain = stripWindow({ day, segments: [], now_ms: day0 + 15 * H });
+    expect(plain).toEqual([day0 + 9 * H, day0 + 21 * H]);
+    expect(ticks(plain)).toEqual(['9', '12', '15', '18', '21']);
+    const early = stripWindow({ day, segments: [{ start_ms: day0 + 6 * H + 20 * M, end_ms: day0 + 7 * H, kind: 'you' }], now_ms: day0 + 15 * H });
+    expect(early).toEqual([day0 + 6 * H, day0 + 18 * H]);
+    const late = stripWindow({ day, segments: [], now_ms: day0 + 23 * H + 30 * M });
+    expect(late[1]).toBe(day0 + 24 * H);
+    expect(late[1] - late[0]).toBe(24 * H);
+  });
+
+  it('fills a cell once a third of it counted, and marks pauses, held work and the time to come', () => {
+    const window: [number, number] = [day0 + 9 * H, day0 + 21 * H];
+    const lanes = cells(
+      {
+        segments: [
+          { start_ms: day0 + 9 * H, end_ms: day0 + 9 * H + 10 * M, kind: 'you' },
+          { start_ms: day0 + 9 * H + 30 * M, end_ms: day0 + 9 * H + 35 * M, kind: 'with_agent' },
+          { start_ms: day0 + 10 * H, end_ms: day0 + 10 * H + 30 * M, kind: 'with_agent' },
+          { start_ms: day0 + 10 * H + 30 * M, end_ms: day0 + 11 * H, kind: 'agent_alone' },
+        ],
+        now_ms: day0 + 13 * H,
+        paused: { since_ms: day0 + 12 * H, until_ms: null },
+        held: { from_ms: day0 + 12 * H + 10 * M, to_ms: day0 + 12 * H + 20 * M, counted_ms: 10 * M, project: 'tandem', agent: null },
+      },
+      window,
+    );
+    expect(lanes.you.slice(0, 4)).toEqual(['you', '', 'you', '']);
+    expect(lanes.agent.slice(0, 4)).toEqual(['', '', 'ag', '']);
+    // 12:00 to 12:30 holds the found work; the agent lane has none, so it shows the pause.
+    expect(lanes.you[6]).toBe('found');
+    expect(lanes.agent[6]).toBe('paused');
+    expect(lanes.you[7]).toBe('paused');
+    expect(lanes.you[8]).toBe('later');
+  });
+});

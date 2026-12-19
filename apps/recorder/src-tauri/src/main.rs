@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Tandem's tray widget. It shows what `tandem widget` reports, and pauses and resumes through the `tandem` command,
+//! so the recorder stays the only program that touches its journal.
+//!
+//! When the recorder holds work done while paused, the panel opens by itself and asks whether to add it. Started
+//! with `--hidden`, as at login, it waits in the tray.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, WebviewWindow, WindowEvent};
+
+const EVERY: Duration = Duration::from_secs(5);
+/// Held work this long or more is worth asking about.
+const ASK_FROM_MS: i64 = 2 * 60_000;
+/// After "keep paused", ask again only once this much more has been held.
+const ASK_AGAIN_MS: i64 = 10 * 60_000;
+
+const TRAY: &[u8] = include_bytes!("../icons/tray.png");
+const TRAY_PAUSED: &[u8] = include_bytes!("../icons/tray-paused.png");
+const TRAY_ASK: &[u8] = include_bytes!("../icons/tray-ask.png");
+
+#[derive(Default)]
+struct Shared {
+    last: Mutex<Value>,
+    /// The held work's start, and how much was held, when the person chose to keep paused.
+    quiet: Mutex<Option<(i64, i64)>>,
+    asking: Mutex<bool>,
+    icon: Mutex<Option<&'static [u8]>>,
+}
+
+/// The `tandem` command: named by TANDEM_BIN, beside this program, where the installer puts it, or on the PATH.
+fn tandem() -> PathBuf {
+    if let Some(path) = std::env::var_os("TANDEM_BIN") {
+        return path.into();
+    }
+    let name = if cfg!(windows) {
+        "tandem.exe"
+    } else {
+        "tandem"
+    };
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join(name)));
+    let installed = std::env::home_dir().map(|home| home.join(".local").join("bin").join(name));
+    beside
+        .into_iter()
+        .chain(installed)
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| name.into())
+}
+
+fn command(args: &[&str]) -> Command {
+    let mut command = Command::new(tandem());
+    command.args(args).stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // No console window flashes up for each call.
+        command.creation_flags(0x0800_0000);
+    }
+    command
+}
+
+fn run(args: &[&str]) -> Result<String, String> {
+    let out = command(args)
+        .output()
+        .map_err(|e| format!("Couldn't run the tandem command: {e}"))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let said = said.trim();
+    Err(said.strip_prefix("tandem: ").unwrap_or(said).to_owned())
+}
+
+/// Whether the held work is worth asking about now.
+fn worth_asking(state: &Value, quiet: Option<(i64, i64)>) -> bool {
+    let (Some(from), Some(counted)) = (
+        state["held"]["from_ms"].as_i64(),
+        state["held"]["counted_ms"].as_i64(),
+    ) else {
+        return false;
+    };
+    counted >= ASK_FROM_MS
+        && !quiet.is_some_and(|(kept, at)| kept == from && counted < at + ASK_AGAIN_MS)
+}
+
+/// Reads the recorder, updates the tray, opens the panel when there is something to ask, and tells the panel.
+fn refresh(app: &AppHandle) -> Value {
+    let shared = app.state::<Shared>();
+    let mut state = run(&["widget"])
+        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()))
+        .unwrap_or_else(|error| json!({ "v": 1, "error": error }));
+    let ask = worth_asking(&state, *shared.quiet.lock().unwrap());
+    state["ask"] = ask.into();
+
+    let paused = !state["paused"].is_null();
+    let icon = match (ask, paused) {
+        (true, _) => TRAY_ASK,
+        (_, true) => TRAY_PAUSED,
+        _ => TRAY,
+    };
+    if let Some(tray) = app.tray_by_id("main") {
+        let tip = match state["day"]["counted_ms"].as_i64() {
+            _ if state["error"].is_string() => "Tandem: the recorder isn't answering".to_owned(),
+            _ if paused => "Tandem: paused".to_owned(),
+            Some(ms) => format!("Tandem: {} today", hours(ms)),
+            None => "Tandem".to_owned(),
+        };
+        let _ = tray.set_tooltip(Some(tip));
+        let mut shown = shared.icon.lock().unwrap();
+        if *shown != Some(icon)
+            && let Ok(image) = Image::from_bytes(icon)
+        {
+            let _ = tray.set_icon(Some(image));
+            *shown = Some(icon);
+        }
+    }
+
+    let newly = {
+        let mut asking = shared.asking.lock().unwrap();
+        let newly = ask && !*asking;
+        *asking = ask;
+        newly
+    };
+    let _ = app.emit_to("panel", "state", &state);
+    *shared.last.lock().unwrap() = state.clone();
+    if newly {
+        show(app, None);
+    }
+    state
+}
+
+fn hours(ms: i64) -> String {
+    let minutes = ms / 60_000;
+    match minutes {
+        ..60 => format!("{minutes} min"),
+        _ => format!("{}h {:02}m", minutes / 60, minutes % 60),
+    }
+}
+
+fn panel(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("panel")
+}
+
+/// Shows the panel, next to the tray icon when the desktop says where that is.
+fn show(app: &AppHandle, near: Option<Rect>) {
+    let Some(window) = panel(app) else { return };
+    if let Some(rect) = near {
+        place(&window, rect);
+    }
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
+fn toggle(app: &AppHandle, near: Option<Rect>) {
+    match panel(app) {
+        Some(window) if window.is_visible().unwrap_or(false) => {
+            let _ = window.hide();
+        }
+        _ => show(app, near),
+    }
+}
+
+/// Puts the panel against the tray icon: above it when the icon is low on the screen, below it otherwise.
+fn place(window: &WebviewWindow, rect: Rect) {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let at = rect.position.to_physical::<f64>(scale);
+    let size = rect.size.to_physical::<f64>(scale);
+    let Ok(own) = window.outer_size() else { return };
+    let (w, h) = (f64::from(own.width), f64::from(own.height));
+    let Ok(Some(screen)) = window.current_monitor() else {
+        return;
+    };
+    let (sx, sy) = (
+        f64::from(screen.position().x),
+        f64::from(screen.position().y),
+    );
+    let (sw, sh) = (
+        f64::from(screen.size().width),
+        f64::from(screen.size().height),
+    );
+    let gap = 8.0 * scale;
+    let x = (at.x + size.width / 2.0 - w / 2.0).clamp(sx + gap, sx + sw - w - gap);
+    let y = if at.y > sy + sh / 2.0 {
+        at.y - h - gap
+    } else {
+        at.y + size.height + gap
+    };
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+/// Opens a web page in the person's browser. Only http and https addresses are opened.
+fn open_url(url: &str) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("That isn't a web address.".to_owned());
+    }
+    let mut command = if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else if cfg!(windows) {
+        let mut c = Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else {
+        Command::new("xdg-open")
+    };
+    command
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("Couldn't open the browser: {e}"))
+}
+
+#[tauri::command]
+fn state(app: AppHandle) -> Value {
+    refresh(&app)
+}
+
+#[tauri::command]
+fn pause(app: AppHandle, minutes: Option<u32>) -> Result<Value, String> {
+    match minutes {
+        Some(m) => run(&["pause", "--for", &format!("{m}m")])?,
+        None => run(&["pause"])?,
+    };
+    Ok(refresh(&app))
+}
+
+#[tauri::command]
+fn resume(app: AppHandle, choice: Option<String>) -> Result<Value, String> {
+    match choice.as_deref() {
+        Some("add") => run(&["resume", "--add"])?,
+        Some("drop") => run(&["resume", "--drop"])?,
+        _ => run(&["resume"])?,
+    };
+    *app.state::<Shared>().quiet.lock().unwrap() = None;
+    Ok(refresh(&app))
+}
+
+#[tauri::command]
+fn keep_paused(app: AppHandle) -> Value {
+    let shared = app.state::<Shared>();
+    let held = {
+        let last = shared.last.lock().unwrap();
+        (
+            last["held"]["from_ms"].as_i64(),
+            last["held"]["counted_ms"].as_i64(),
+        )
+    };
+    if let (Some(from), Some(counted)) = held {
+        *shared.quiet.lock().unwrap() = Some((from, counted));
+    }
+    refresh(&app)
+}
+
+#[tauri::command]
+fn open_dashboard(app: AppHandle, path: Option<String>) -> Result<(), String> {
+    let base = app.state::<Shared>().last.lock().unwrap()["dashboard"]
+        .as_str()
+        .unwrap_or("https://app.tandem.fazin.surf")
+        .trim_end_matches('/')
+        .to_owned();
+    let path = path.unwrap_or_default();
+    // Only paths on the dashboard itself.
+    let path = if path.starts_with('/')
+        && path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/-_".contains(c))
+    {
+        path
+    } else {
+        String::new()
+    };
+    open_url(&format!("{base}{path}"))?;
+    if let Some(window) = panel(&app) {
+        let _ = window.hide();
+    }
+    Ok(())
+}
+
+/// Starts pairing in the browser. `tandem login` opens the page and finishes by itself.
+#[tauri::command]
+fn pair() -> Result<(), String> {
+    command(&["login"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("Couldn't run the tandem command: {e}"))
+}
+
+#[tauri::command]
+fn hide(app: AppHandle) {
+    if let Some(window) = panel(&app) {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
+}
+
+fn main() {
+    tauri::Builder::default()
+        // Opening Tandem again shows the panel of the one already running.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app, None)))
+        .manage(Shared::default())
+        .invoke_handler(tauri::generate_handler![
+            state,
+            pause,
+            resume,
+            keep_paused,
+            open_dashboard,
+            pair,
+            hide,
+            quit
+        ])
+        .setup(|app| {
+            // A tray app: no Dock icon.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let show_item = MenuItem::with_id(app, "show", "Show Tandem", true, None::<&str>)?;
+            let dashboard =
+                MenuItem::with_id(app, "dashboard", "Open dashboard", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit Tandem", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &dashboard, &quit_item])?;
+            TrayIconBuilder::with_id("main")
+                .icon(Image::from_bytes(TRAY)?)
+                .tooltip("Tandem")
+                .menu(&menu)
+                // Left click opens the panel where the desktop reports clicks. Linux desktops open the menu instead.
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => show(app, None),
+                    "dashboard" => {
+                        let _ = open_dashboard(app.clone(), None);
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        rect,
+                        ..
+                    } = event
+                    {
+                        toggle(tray.app_handle(), Some(rect));
+                    }
+                })
+                .build(app)?;
+
+            if let Some(window) = panel(app.handle()) {
+                let handle = app.handle().clone();
+                window.on_window_event(move |event| match event {
+                    // Closing hides; the tray keeps running.
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        hide(handle.clone());
+                    }
+                    // A popover goes away when you click elsewhere, unless it is asking something. Linux desktops
+                    // report focus unreliably for a window with no decorations, so there it stays until dismissed.
+                    WindowEvent::Focused(false) if !cfg!(target_os = "linux") => {
+                        if !*handle.state::<Shared>().asking.lock().unwrap() {
+                            hide(handle.clone());
+                        }
+                    }
+                    _ => {}
+                });
+            }
+
+            // Started from the app menu, the panel opens. Started with the session, `--hidden` keeps it in the tray.
+            if !std::env::args().any(|a| a == "--hidden") {
+                show(app.handle(), None);
+            }
+
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                loop {
+                    refresh(&handle);
+                    std::thread::sleep(EVERY);
+                }
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("Tandem's tray could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asks_about_enough_held_work_and_again_only_after_more() {
+        let held = |counted: i64| json!({ "held": { "from_ms": 1000, "counted_ms": counted } });
+        assert!(!worth_asking(&json!({ "held": null }), None));
+        assert!(!worth_asking(&held(60_000), None));
+        assert!(worth_asking(&held(ASK_FROM_MS), None));
+        let kept = Some((1000, 3 * 60_000));
+        assert!(!worth_asking(&held(5 * 60_000), kept));
+        assert!(worth_asking(&held(13 * 60_000), kept));
+        // Work held in a later pause is new work.
+        assert!(worth_asking(
+            &json!({ "held": { "from_ms": 9000, "counted_ms": ASK_FROM_MS } }),
+            kept
+        ));
+    }
+}

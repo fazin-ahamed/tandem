@@ -1,9 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A per-user sign-in entry, added only by `tandem setup`. It uses the Python recorder's names, so setup replaces
-//! that recorder's entry and the two never both start.
+//! Per-user sign-in entries, added only by `tandem setup`: one for the recorder and one for the tray widget. The
+//! recorder's uses the Python recorder's names, so setup replaces that recorder's entry and the two never both start.
 
 use anyhow::{Context, Result, bail};
 use std::path::Path;
+
+/// What an entry is called: the Windows Run value, and the macOS label and Linux desktop file name.
+struct Names {
+    windows: &'static str,
+    label: &'static str,
+}
+
+const RECORDER: Names = Names {
+    windows: "Tandem",
+    label: "org.tandem.recorder",
+};
+const TRAY: Names = Names {
+    windows: "Tandem tray",
+    label: "org.tandem.tray",
+};
 
 pub fn set(home: &Path, program: &Path, state: &Path, enabled: bool) -> Result<()> {
     let command = [
@@ -12,16 +27,34 @@ pub fn set(home: &Path, program: &Path, state: &Path, enabled: bool) -> Result<(
         state.to_string_lossy().into_owned(),
         "daemon".into(),
     ];
+    entry(home, &RECORDER, &command, enabled)
+}
+
+/// The tray widget, started in the tray only.
+pub fn set_tray(home: &Path, tray: &Path, enabled: bool) -> Result<()> {
+    let command = [tray.to_string_lossy().into_owned(), "--hidden".into()];
+    entry(home, &TRAY, &command, enabled)
+}
+
+fn entry(home: &Path, names: &Names, command: &[String], enabled: bool) -> Result<()> {
     if cfg!(windows) {
         let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
         let mut reg = std::process::Command::new("reg");
         if enabled {
-            let line = crate::setup::command_line(&command);
+            let line = crate::setup::command_line(command);
             reg.args([
-                "add", key, "/v", "Tandem", "/t", "REG_SZ", "/d", &line, "/f",
+                "add",
+                key,
+                "/v",
+                names.windows,
+                "/t",
+                "REG_SZ",
+                "/d",
+                &line,
+                "/f",
             ]);
         } else {
-            reg.args(["delete", key, "/v", "Tandem", "/f"]);
+            reg.args(["delete", key, "/v", names.windows, "/f"]);
         }
         let done = reg.output().context("could not run reg")?;
         // Deleting an entry that isn't there is fine.
@@ -44,12 +77,13 @@ pub fn set(home: &Path, program: &Path, state: &Path, enabled: bool) -> Result<(
             .map(|a| format!("<string>{}</string>", escape(a)))
             .collect();
         (
-            home.join("Library/LaunchAgents/org.tandem.recorder.plist"),
+            home.join(format!("Library/LaunchAgents/{}.plist", names.label)),
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
                  \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\
-                 <key>Label</key><string>org.tandem.recorder</string><key>ProgramArguments</key>\
-                 <array>{arguments}</array><key>RunAtLoad</key><true/></dict></plist>\n"
+                 <key>Label</key><string>{label}</string><key>ProgramArguments</key>\
+                 <array>{arguments}</array><key>RunAtLoad</key><true/></dict></plist>\n",
+                label = names.label
             ),
         )
     } else {
@@ -72,7 +106,7 @@ pub fn set(home: &Path, program: &Path, state: &Path, enabled: bool) -> Result<(
             })
             .collect();
         (
-            config.join("autostart/org.tandem.recorder.desktop"),
+            config.join(format!("autostart/{}.desktop", names.label)),
             format!(
                 "[Desktop Entry]\nType=Application\nName=Tandem\nTerminal=false\nExec={}\n",
                 parts.join(" ")
@@ -88,4 +122,41 @@ pub fn set(home: &Path, program: &Path, state: &Path, enabled: bool) -> Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tray_gets_its_own_entry_that_starts_it_hidden() {
+        let home = std::env::temp_dir().join(format!(
+            "tandem-autostart-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".config"));
+        if config.starts_with(&home) {
+            let tray = home.join("bin/tandem-tray");
+            set_tray(&home, &tray, true).unwrap();
+            let entry =
+                std::fs::read_to_string(config.join("autostart/org.tandem.tray.desktop")).unwrap();
+            assert!(
+                entry.contains(&format!("Exec=\"{}\" \"--hidden\"", tray.display())),
+                "{entry}"
+            );
+            assert!(
+                !config
+                    .join("autostart/org.tandem.recorder.desktop")
+                    .exists()
+            );
+            set_tray(&home, &tray, false).unwrap();
+            assert!(!config.join("autostart/org.tandem.tray.desktop").exists());
+            // Removing it again is fine.
+            set_tray(&home, &tray, false).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

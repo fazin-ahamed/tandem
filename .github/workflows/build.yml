@@ -27,6 +27,26 @@ jobs:
           cd build/vscode
           npx --yes @vscode/vsce@3.7.1 package --no-dependencies --allow-missing-repository --out ../../tandem-recorder.vsix
 
+  # The tray widget (apps/recorder): its own Cargo workspace, because it needs WebKitGTK to build.
+  tray-widget:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: rustup toolchain install stable --profile minimal
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - run: npm install --global pnpm@11.7.0
+      - run: pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm build
+        working-directory: apps/recorder
+      - run: cargo test --locked --features tauri/custom-protocol
+        working-directory: apps/recorder/src-tauri
+
   v3:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

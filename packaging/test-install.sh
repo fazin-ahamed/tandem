@@ -43,7 +43,7 @@ asset="tandem-recorder-$target.tar.gz"
 
 # One served folder per scenario.
 serve="$work/serve"
-mkdir -p "$serve/good" "$serve/badsum" "$serve/noarchive" "$serve/nosums" "$serve/badentry" "$serve/badrun"
+mkdir -p "$serve/good" "$serve/withtray" "$serve/badsum" "$serve/noarchive" "$serve/nosums" "$serve/badentry" "$serve/badrun"
 
 # Builds the release archive the same way the release workflow does: flat, four files.
 pack() { # pack STAGE_DIR OUT_ARCHIVE
@@ -57,6 +57,13 @@ cp "$repo/crates/daemon/README.md" "$stage/README.md"
 pack "$stage" "$serve/good/$asset"
 good_hash=$(sha256_of "$serve/good/$asset")
 printf '%s  %s\n' "$good_hash" "$asset" >"$serve/good/SHA256SUMS"
+
+# The release archive with the tray widget beside the recorder, which is installed beside it.
+mkdir -p "$work/tray"
+cp "$stage/tandem" "$stage/LICENSE" "$stage/THIRD_PARTY_NOTICES.md" "$stage/README.md" "$work/tray/"
+printf '#!/bin/sh\nexit 0\n' >"$work/tray/tandem-tray"
+COPYFILE_DISABLE=1 tar -C "$work/tray" -czf "$serve/withtray/$asset" tandem tandem-tray LICENSE THIRD_PARTY_NOTICES.md README.md
+printf '%s  %s\n' "$(sha256_of "$serve/withtray/$asset")" "$asset" >"$serve/withtray/SHA256SUMS"
 
 cp "$serve/good/$asset" "$serve/badsum/$asset"
 printf '%064d  %s\n' 0 "$asset" >"$serve/badsum/SHA256SUMS"
@@ -161,6 +168,14 @@ run_case() {
 base="http://127.0.0.1:$port"
 
 run_case success ok "TANDEM_RELEASE_BASE=$base/good"
+run_case with-tray ok "TANDEM_RELEASE_BASE=$base/withtray"
+if [ -x "$work/home-with-tray/.local/bin/tandem-tray" ] && [ ! -e "$work/home-success/.local/bin/tandem-tray" ]; then
+  passed=$((passed + 1))
+  echo "PASS tray-installed-beside-tandem"
+else
+  failed=$((failed + 1))
+  echo "FAIL tray-installed-beside-tandem"
+fi
 
 MSG='checksum mismatch' run_case wrong-checksum fail "TANDEM_RELEASE_BASE=$base/badsum"
 MSG='could not download' run_case missing-archive fail "TANDEM_RELEASE_BASE=$base/noarchive"

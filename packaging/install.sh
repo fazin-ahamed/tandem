@@ -12,7 +12,8 @@
 # TANDEM_VERSION. The installer says so when "latest" has nothing to offer.
 #
 # It downloads the archive for this system and SHA256SUMS, checks the archive's SHA-256
-# against SHA256SUMS, and only then unpacks it and installs `tandem` into $HOME/.local/bin.
+# against SHA256SUMS, and only then unpacks it and installs `tandem`, and the tray widget
+# `tandem-tray` when the archive has it, into $HOME/.local/bin.
 # It needs no sudo, edits no shell profile and does not run `tandem setup`.
 # The binaries are not code-signed or notarized.
 #
@@ -121,7 +122,7 @@ main() {
   tar -tzf "$work/$asset" >"$work/listing" || fail "the archive could not be read. Nothing was installed."
   while IFS= read -r entry; do
     case "$entry" in
-      tandem | LICENSE | THIRD_PARTY_NOTICES.md | README.md) ;;
+      tandem | tandem-tray | LICENSE | THIRD_PARTY_NOTICES.md | README.md) ;;
       *) fail "the archive has an unexpected entry, $entry. Nothing was installed." ;;
     esac
   done <"$work/listing"
@@ -141,6 +142,12 @@ main() {
   cp "$work/unpack/tandem" "$staging"
   chmod 755 "$staging"
   mv -f "$staging" "$bin_dir/tandem"
+  # The tray widget, which `tandem setup` starts at sign-in on a computer with a desktop.
+  if grep -qx tandem-tray "$work/listing"; then
+    cp "$work/unpack/tandem-tray" "$staging"
+    chmod 755 "$staging"
+    mv -f "$staging" "$bin_dir/tandem-tray"
+  fi
   for file in LICENSE THIRD_PARTY_NOTICES.md README.md; do
     cp "$work/unpack/$file" "$doc_dir/$file"
   done
