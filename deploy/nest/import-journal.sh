@@ -37,7 +37,7 @@ fi
 
 stage=$(mktemp -d /var/lib/tandem/journal.import.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
-install -d -m 750 "$stage/$id"
+install -d -o tandem -g tandem -m 750 "$stage/$id"
 for f in "$src/$id"/*; do
   [ -e "$f" ] || continue
   [ "$(basename "$f")" = started ] && continue
@@ -47,6 +47,7 @@ done
 sync -f "$stage/$id"
 
 rm -rf "$dest"
+chown tandem:tandem "$stage"; chmod 750 "$stage"
 mv "$stage" "$dest"
 trap - EXIT
 sync -f /var/lib/tandem
