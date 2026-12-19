@@ -198,6 +198,9 @@ jobs:
           </plist>
           PLIST
           # No Apple Developer membership, so this is an ad-hoc signature: it says nothing about who built it.
+          # The tray is signed first: the Intel linker leaves binaries unsigned, and a bundle's signature
+          # needs every executable inside it signed.
+          codesign --force --sign - --timestamp=none "$app/Contents/MacOS/tandem-tray"
           codesign --force --sign - --timestamp=none "$app"
           codesign --verify --verbose=2 "$app"
           hdiutil create -quiet -volname Tandem -srcfolder "$app" -ov -format UDZO \
