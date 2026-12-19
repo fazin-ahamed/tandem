@@ -18,6 +18,8 @@ Tandem is a hosted service. The installer only puts the recorder on your machine
 
 Each release has these assets: `tandem-recorder-<target>.tar.gz` (Linux and macOS), `tandem-recorder-<target>.dmg` (the two macOS targets), `tandem-recorder-x86_64-pc-windows-msvc.zip`, `SHA256SUMS`, `install.sh` and `install.ps1`.
 
+Each archive and disk image also holds the tray widget, `tandem-tray` (built from `apps/recorder`). `tandem setup` copies it beside the recorder, starts it, and adds a sign-in entry that starts it in the tray (`tandem-tray --hidden`). It is skipped with `--remote` or where there is no desktop, and `tandem uninstall` removes it. On Linux it needs WebKitGTK 4.1 and libayatana-appindicator; on Windows, the Edge WebView2 runtime.
+
 Linux and macOS. Download the installer from the release, read it, then run it. Don't pipe it into a shell.
 
 ```sh
@@ -44,8 +46,8 @@ What the installer does:
 - Detects the system and CPU. Supported: Linux and macOS on x86_64 and arm64, Windows on x86_64. Anything else is refused.
 - Downloads the matching archive and `SHA256SUMS` over https. Redirects must stay on https.
 - Checks the archive's SHA-256 against `SHA256SUMS`. On a mismatch, or if the archive is missing or malformed, it installs nothing.
-- Checks the archive holds only `tandem` and three documents, and that `tandem --version` runs. Only then does it install.
-- Linux and macOS: copies `tandem` to `~/.local/bin` and the license, notices and README to `~/.local/share/doc/tandem-recorder`. Windows: copies to `%LOCALAPPDATA%\Programs\Tandem\bin` and `...\doc`.
+- Checks the archive holds only `tandem`, the tray widget `tandem-tray` and three documents, and that `tandem --version` runs. Only then does it install.
+- Linux and macOS: copies `tandem` and `tandem-tray` to `~/.local/bin` and the license, notices and README to `~/.local/share/doc/tandem-recorder`. Windows: copies to `%LOCALAPPDATA%\Programs\Tandem\bin` and `...\doc`.
 - Needs no sudo and no administrator rights. Refuses to run as root.
 - Does not edit shell profiles or PATH. If the install folder isn't on PATH, it prints the line to add.
 - Does not run `tandem setup`. It prints the next command: `tandem setup --dry-run`, then `tandem setup`.

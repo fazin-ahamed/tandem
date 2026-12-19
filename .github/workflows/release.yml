@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Builds the Tandem recorder (`tandem`) for Linux, macOS and Windows, and on a tag drafts a
-# GitHub release. Read packaging/README.md for how to cut a release and verify it.
+# Builds the Tandem recorder (`tandem`) and its tray widget (`tandem-tray`, apps/recorder) for
+# Linux, macOS and Windows, and on a tag drafts a GitHub release. The tray widget ships in the
+# same archive, beside `tandem`; `tandem setup` copies it and starts it at sign-in. Read packaging/README.md for how to cut a release and verify it.
 #
 # - A tag matching v3.* builds, writes SHA256SUMS, attests the files and creates a DRAFT release.
 #   Nothing is public until a person publishes the draft. A tag with -beta in it is drafted as a
@@ -17,7 +18,8 @@
 #   A static musl build, which would also run on older systems, has not been tried. The recorder
 #   speaks Wayland in Rust and loads no system Wayland library, so nothing known rules it out.
 #   The build fails if the binary needs a newer glibc symbol or a shared library other than the
-#   C runtime.
+#   C runtime. The tray widget is held to the same glibc floor, but it needs the desktop's
+#   WebKitGTK and GTK libraries, so it runs only where a desktop is installed.
 # - Permissions are per job. No secret is used except the automatic GITHUB_TOKEN.
 # - Each third-party action is pinned to the full commit SHA of its tag (the tag is in the comment).
 #   Tools that are not actions are downloaded at a pinned version and checked against a SHA-256.
@@ -80,6 +82,35 @@ jobs:
           TANDEM_RELEASE_VERSION: "${{ startsWith(github.ref, 'refs/tags/v3.') && github.ref_name || '' }}"
         run: cargo build --release --locked -p tandem-recorder
 
+      - name: Install the tray widget's build libraries (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ubuntu's own mirrors only; the runner's Microsoft repository has made apt fail before.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Build the tray widget (locked)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global pnpm@11.7.0
+          pnpm --dir apps/recorder install --frozen-lockfile
+          pnpm --dir apps/recorder build
+          # custom-protocol builds the page into the program; without it the app looks for a dev server.
+          cargo build --release --locked --features tauri/custom-protocol \
+            --manifest-path apps/recorder/src-tauri/Cargo.toml
+          tray=apps/recorder/src-tauri/target/release/tandem-tray
+          [ "$RUNNER_OS" = Windows ] && tray="$tray.exe"
+          cp "$tray" target/release/
+          ls -l target/release/tandem-tray*
+
       - name: Check the binary runs
         shell: bash
         run: |
@@ -94,12 +125,15 @@ jobs:
         run: |
           set -euo pipefail
           floor=2.35
-          newest=$(objdump -T target/release/tandem | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -1)
-          if [ "$(printf '%s\n' "$floor" "$newest" | sort -V | tail -1)" != "$floor" ]; then
-            echo "::error::the binary needs glibc $newest, above the $floor floor"
-            exit 1
-          fi
-          echo "newest glibc symbol: $newest"
+          for program in tandem tandem-tray; do
+            newest=$(objdump -T "target/release/$program" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -1)
+            if [ "$(printf '%s\n' "$floor" "$newest" | sort -V | tail -1)" != "$floor" ]; then
+              echo "::error::$program needs glibc $newest, above the $floor floor"
+              exit 1
+            fi
+            echo "$program: newest glibc symbol $newest"
+          done
+          echo "tandem-tray links: $(readelf -d target/release/tandem-tray | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ')"
           for lib in $(readelf -d target/release/tandem | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
             case "$lib" in
               libc.so.6 | libm.so.6 | libgcc_s.so.1 | libdl.so.2 | libpthread.so.0 | ld-linux-x86-64.so.2 | ld-linux-aarch64.so.1) ;;
@@ -119,9 +153,10 @@ jobs:
           stage="$RUNNER_TEMP/stage"
           mkdir -p "$stage" dist
           cp target/release/tandem "$stage/tandem"
+          cp target/release/tandem-tray "$stage/tandem-tray"
           cp LICENSE THIRD_PARTY_NOTICES.md "$stage/"
           cp crates/daemon/README.md "$stage/README.md"
-          tar -C "$stage" -czf "dist/tandem-recorder-$TARGET.tar.gz" tandem LICENSE THIRD_PARTY_NOTICES.md README.md
+          tar -C "$stage" -czf "dist/tandem-recorder-$TARGET.tar.gz" tandem tandem-tray LICENSE THIRD_PARTY_NOTICES.md README.md
           tar -tzf "dist/tandem-recorder-$TARGET.tar.gz"
 
       - name: Package the app and the disk image (macOS)
@@ -139,6 +174,9 @@ jobs:
           mkdir -p "$app/Contents/MacOS"
           cp target/release/tandem "$app/Contents/MacOS/tandem"
           chmod 755 "$app/Contents/MacOS/tandem"
+          # The tray widget rides along; setup copies it from beside itself.
+          cp target/release/tandem-tray "$app/Contents/MacOS/tandem-tray"
+          chmod 755 "$app/Contents/MacOS/tandem-tray"
           # LSUIElement: the recorder has no window. A double click runs setup, or prints status once set up.
           cat > "$app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -181,6 +219,7 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'stage'
           New-Item -ItemType Directory -Force -Path $stage, 'dist' | Out-Null
           Copy-Item target/release/tandem.exe (Join-Path $stage 'tandem.exe')
+          Copy-Item target/release/tandem-tray.exe (Join-Path $stage 'tandem-tray.exe')
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md $stage
           Copy-Item crates/daemon/README.md (Join-Path $stage 'README.md')
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath "dist/tandem-recorder-$env:TARGET.zip"
@@ -283,6 +322,8 @@ jobs:
           **The binaries are not code-signed and not notarized.** macOS Gatekeeper and Windows SmartScreen will warn about them. On macOS, open the `.dmg`, start Tandem.app, and if it is refused choose **System Settings, Privacy & Security, Open Anyway**. The recorder has no window: the first run sets the computer up, later runs print how it is going.
 
           Install from a terminal with `sh install.sh` (Linux and macOS) or `install.ps1` (Windows). `tandem setup` then pairs this computer with the hosted service; `tandem setup --offline` skips pairing.
+
+          Each archive also holds the tray widget, `tandem-tray`: today's time, pause and resume, and a question when you work while paused. `tandem setup` starts it at sign-in on a computer with a desktop (not with `--remote`). On Linux it needs WebKitGTK 4.1 and libayatana-appindicator, which most desktops already have; on Windows it uses the Edge WebView2 runtime that Windows 10 and 11 ship.
 
           Verify before you run anything:
 

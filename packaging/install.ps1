@@ -99,7 +99,7 @@ function Install-Tandem {
     } finally {
       $archive.Dispose()
     }
-    $known = @('tandem.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md')
+    $known = @('tandem.exe', 'tandem-tray.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md')
     foreach ($name in $names) {
       if ($known -notcontains $name) { throw "The archive has an unexpected entry, $name. Nothing was installed." }
     }
@@ -114,6 +114,12 @@ function Install-Tandem {
     if (Test-Path -LiteralPath $target) { Write-Host "Replacing the existing $target" }
     Copy-Item -LiteralPath (Join-Path $unpack 'tandem.exe') -Destination $staging -Force
     Move-Item -LiteralPath $staging -Destination $target -Force
+    # The tray widget, which `tandem setup` starts at sign-in.
+    if ($names -contains 'tandem-tray.exe') {
+      $tray = Join-Path $binDir 'tandem-tray.exe'
+      Copy-Item -LiteralPath (Join-Path $unpack 'tandem-tray.exe') -Destination "$tray.new" -Force
+      Move-Item -LiteralPath "$tray.new" -Destination $tray -Force
+    }
     foreach ($file in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md') {
       Copy-Item -LiteralPath (Join-Path $unpack $file) -Destination (Join-Path $docDir $file) -Force
     }
