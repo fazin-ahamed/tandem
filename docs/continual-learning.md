@@ -47,14 +47,17 @@ python3 research/continual.py "$folder"
 
 The report calls the continuously updated candidate `net` and the gated reference `best`. Test support is ordered human, delegated, other. Undefined precision or recall is null. The generation counts training batches, while promotions count reference changes.
 
-Install the user timer with the same Python environment that has NumPy. Copy updated scripts again after editing them.
+Activate the Python environment that has NumPy. The following setup checks the interpreter with the timer's flags and saves its absolute path, including a virtual environment if active. Keep that environment installed. Repeat setup if the interpreter moves or the scripts change.
 
 ```sh
+python_path=$(python3 -EB -c 'import numpy, sys; print(sys.executable)') || exit 1
 install -Dm700 -t ~/.local/share/tandem/learning research/continual.py research/personal.py
+printf 'TANDEM_PYTHON="%s"\n' "$python_path" > ~/.local/share/tandem/learning/python.env
 install -Dm600 -t ~/.config/systemd/user research/systemd/tandem-learn@.*
 systemctl --user daemon-reload
 instance=$(systemd-escape --path "$folder")
-systemctl --user enable --now "tandem-learn@$instance.timer"
+systemctl --user start "tandem-learn@$instance.service" &&
+  systemctl --user enable --now "tandem-learn@$instance.timer"
 ```
 
 The timer checks about twice an hour. It defers when paused, when any events await upload, within five minutes of a recorder event, below 512 MiB of free disk or under sustained CPU, memory or I/O pressure. The thresholds use Linux PSI some averages over 60 seconds of 20%, 5% and 5% respectively. It checks again before saving. Training waits for the following interval and ten extra minutes for late events. Events arriving after the cursor advances are omitted. Scheduling uses the local computer's workload. There is no server traffic or remote training job.
@@ -85,15 +88,15 @@ OPENBLAS_NUM_THREADS=1 python3 research/shared_seed.py "$generated" "$retry" > s
 
 The seed trained on 9,184 generated pairs plus 997 targeted retry pairs. It achieved Brier loss 0.13503 on the original 3,106 generated test pairs versus 0.22219 for training prevalence. On a retry stress set (seed 81949, 60 builders, three days, 70% retries), error fell from 0.15784 to 0.07273. On a fresh general sample (seed 714291, 150 builders, four days, 2,644 test pairs), it rose from 0.14322 to 0.14690 versus a constant 0.23702. These scores measure the simulator. The Rust parity test checks the network against NumPy.
 
-Member ID assigns each participant to exactly one of training, validation or testing. Each group needs ten contributing members, with at least 100, 50 and 50 pairs respectively. A changed training sample triggers 24 full-batch gradient steps from the last checkpoint. Validation loss must improve by more than 0.0001 to keep the new weights. The update number counts evaluations, including rejected candidates. Only the held-out test loss and constant baseline are reported. Repeated measurements may reuse test windows.
+Member ID assigns each participant to exactly one of training, validation or testing. Each group needs ten contributing members, with at least 100, 50 and 50 pairs respectively. Within the training and validation groups, each member belongs to one of four stable partitions. Each partition keeps an independent network. Changed examples trigger 24 full-batch gradient steps for that partition when it has both training and validation windows. Validation loss must improve by more than 0.0001 to keep the new weights. The update number counts evaluations, including rejected candidates. Only the held-out test loss and constant baseline are reported. Repeated measurements may reuse test windows.
 
-The database keeps one checkpoint with aggregate metrics. Withdrawal or account deletion invalidates concurrent training and clears the checkpoint if that participant contributed. Subsequent fits restart from the seed. Ordinary event retention still applies. The shared forecast is an auxiliary research task. It cannot decide whether development was useful, release a signed time model, or change official hours.
+The forecast averages the four predictions. A partition without a checkpoint uses the synthetic seed. Withdrawal or account deletion cancels stale in-flight fits and clears only the partition that used the member for training or validation. Test members never change weights. Aggregate scores are withheld until the next eligible evaluation. Ordinary event retention still applies. The shared forecast is an auxiliary research task. It cannot decide whether development was useful, release a signed time model, or change official hours.
 
 ## Calibrating the time model
 
 The time model learns from a different target than the next-action forecast. Settings → Learning offers members who opt in a choice of up to twelve recent closed ten-minute windows with model credit from the last day. The review form does not display the model prediction. The member reports zero to ten minutes of their own work across projects. Unattended runs do not count. A missing answer has no target.
 
-The server recomputes the prediction from the member's current signed model revision. It refuses fallback estimates, stale choices and duplicate answers. Each account-linked record contains the window start, release, original and adjustable milliseconds, and the answer. The retention worker removes records older than 30 days. Leaving shared learning removes the answers and invalidates their calibration. The next eligible fit uses remaining reviews.
+The server recomputes the prediction from the member's current signed model revision. It refuses fallback estimates, stale choices and duplicate answers. Each account-linked record contains the window start, release, original and adjustable milliseconds, and the answer. The retention worker removes records older than 30 days. Leaving shared learning deletes the answers. Both withdrawal and retention refit affected releases in the same transaction using the remaining reviews. Estimates disappear if the remaining reviews fail the eligibility or accuracy checks.
 
 For each span let H be credited human milliseconds, C total credited milliseconds, and D the duration owned by the span. The adjustable amount is min(H, D − C) for spans from the current release and zero otherwise. The calibrated estimate adds a learned fraction of this amount to H. It can never grant time in excluded intervals, take delegated time or exceed the span. Fully credited intervals stay fixed. Completely missed sessions need recorder fixes.
 

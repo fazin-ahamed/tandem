@@ -6,7 +6,9 @@ ConditionPathExists=%h/.local/share/tandem/state/recorder.sqlite3
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -EB %h/.local/share/tandem/learning/continual.py %f --tick
+Environment=TANDEM_PYTHON=/usr/bin/python3
+EnvironmentFile=-%h/.local/share/tandem/learning/python.env
+ExecStart=/usr/bin/env "${TANDEM_PYTHON}" -EB %h/.local/share/tandem/learning/continual.py %f --tick
 Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 Nice=19
 CPUQuota=15%

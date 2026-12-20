@@ -20,16 +20,19 @@ CREATE TABLE shared_learner (
 INSERT INTO shared_learner DEFAULT VALUES;
 
 -- Withdrawal (including account deletion) also invalidates an in-flight fit.
-CREATE FUNCTION reset_shared_learner() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION forget_learning_member() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NOT OLD.included THEN
         UPDATE shared_learner SET revision = revision + 1;
         RETURN OLD;
     END IF;
-    UPDATE shared_learner SET revision = revision + 1, generation = 0,
-        weights = NULL, evaluated_at = NULL, fingerprint = NULL,
-        training_windows = NULL, test_windows = NULL, brier = NULL, baseline = NULL;
+    -- The low two bits select the cohort. Test members never influence weights.
+    UPDATE shared_learner SET revision = revision + 1,
+        weights = CASE WHEN get_byte(uuid_send(OLD.user_id),0)%4=0 THEN weights
+            ELSE jsonb_set(weights, ARRAY[((get_byte(uuid_send(OLD.user_id),0)/4)%4)::text], 'null') END,
+        evaluated_at = NULL, fingerprint = NULL, training_windows = NULL,
+        test_windows = NULL, brier = NULL, baseline = NULL;
     RETURN OLD;
 END $$;
 CREATE TRIGGER learning_withdrawal AFTER DELETE ON learning_members
-    FOR EACH ROW EXECUTE FUNCTION reset_shared_learner();
+    FOR EACH ROW EXECUTE FUNCTION forget_learning_member();

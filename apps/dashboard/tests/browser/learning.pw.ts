@@ -39,3 +39,26 @@ test('shared learning only enrolls on request and distinguishes missing scores f
   await expect(page.getByText('Waiting for enough activity')).toBeVisible();
   expect(participating).toBe(false);
 });
+
+test('an editor key can be saved and another created without reloading', async ({ page }) => {
+  const labels: string[] = [];
+  await page.route('**/api/v1/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/v1/me') return route.fulfill({json:{id:'1',handle:'ada',display_name:'Ada'}});
+    if (path === '/api/v1/devices/wakatime-keys') {
+      labels.push(route.request().postDataJSON().label);
+      return route.fulfill({json:{device_id:String(labels.length),api_url:'https://example.test',api_key:'fixture'}});
+    }
+    return route.fulfill({json:[]});
+  });
+  await page.goto('/settings?section=devices');
+  await page.getByRole('tab',{name:'Editor plugin'}).click();
+  const create = page.getByRole('button',{name:'Create key'});
+  await create.click();
+  const another = page.getByRole('button',{name:'Set up another key'});
+  await another.click();
+  await page.getByLabel('Key name').fill('Second editor');
+  await create.click();
+  await expect(another).toBeVisible();
+  expect(labels).toEqual(['My editors','Second editor']);
+});

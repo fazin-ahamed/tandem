@@ -18,10 +18,40 @@ CREATE TABLE time_calibration (
     test_windows integer NOT NULL
 );
 
-CREATE FUNCTION invalidate_time_calibration() RETURNS trigger LANGUAGE plpgsql AS $$
+-- The hourly fit covers every release. A removal refits just the affected releases
+-- before commit, so no stale estimate or temporary gap is visible.
+CREATE FUNCTION fit_time_calibration(affected text[]) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
-    DELETE FROM time_calibration WHERE release_digest=OLD.release_digest;
-    RETURN OLD;
+    PERFORM pg_advisory_xact_lock(893231075);
+    DELETE FROM time_calibration WHERE affected IS NULL OR release_digest=ANY(affected);
+    WITH recent AS (
+        SELECT *,row_number() OVER(PARTITION BY release_digest,user_id ORDER BY start_ms DESC) n FROM time_reviews
+        WHERE affected IS NULL OR release_digest=ANY(affected)
+    ), members AS (
+        SELECT release_digest,user_id,k,avg(abs(predicted_ms + adjustable_ms*k/4 - minutes*60000)) err,count(*) windows
+        FROM recent CROSS JOIN generate_series(-4,4) k WHERE n<=24 GROUP BY release_digest,user_id,k
+    ), scores AS (
+        SELECT release_digest,k,least(get_byte(uuid_send(user_id),0)%4,2) cohort,
+            avg(err) mae,sum(windows)::int windows
+        FROM members GROUP BY release_digest,k,cohort HAVING count(*)>=10
+    ), chosen AS (
+        SELECT DISTINCT ON(release_digest) release_digest,k FROM scores WHERE cohort=2 AND windows>=30 ORDER BY release_digest,mae,abs(k),k
+    )
+    INSERT INTO time_calibration
+    SELECT c.release_digest,c.k,t0.mae,t.mae,t.windows FROM chosen c
+    JOIN scores v ON v.release_digest=c.release_digest AND v.k=c.k AND v.cohort=1
+    JOIN scores v0 ON v0.release_digest=c.release_digest AND v0.k=0 AND v0.cohort=1
+    JOIN scores t ON t.release_digest=c.release_digest AND t.k=c.k AND t.cohort=0
+    JOIN scores t0 ON t0.release_digest=c.release_digest AND t0.k=0 AND t0.cohort=0
+    WHERE v.mae+5000<v0.mae AND t.mae+5000<t0.mae AND v.windows>=30 AND t.windows>=30;
+END $$;
+
+CREATE FUNCTION refit_removed_reviews() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM removed) THEN
+        PERFORM fit_time_calibration(ARRAY(SELECT DISTINCT release_digest FROM removed));
+    END IF;
+    RETURN NULL;
 END $$;
 CREATE TRIGGER time_review_removed AFTER DELETE ON time_reviews
-    FOR EACH ROW EXECUTE FUNCTION invalidate_time_calibration();
+    REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION refit_removed_reviews();

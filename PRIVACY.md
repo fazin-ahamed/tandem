@@ -128,7 +128,7 @@ Joining under **Settings → Learning** lets the server use interaction counts a
 
 Time feedback is an additional choice. Each answer stores your account ID, the ten-minute window, the time model release, its estimate and adjustable time, and the minutes you reported. The retention worker deletes reviews older than 30 days. Members see aggregate errors. Your answers are included in your account export.
 
-Leaving deletes your time reviews and invalidates the affected calibration. If you contributed to the activity forecast, the server also clears its shared checkpoint. Leaving does not delete regular activity records. Neither experiment changes official hours or rankings. See [how learning works](docs/continual-learning.md).
+Leaving deletes your time reviews and recomputes affected calibrations from the remaining reviews. The forecast combines four independently trained networks. Leaving clears the network that used your training or validation windows. Test windows affect only reported scores. Leaving does not delete regular activity records. Neither experiment changes official hours or rankings. See [how learning works](docs/continual-learning.md).
 
 ## Research help (optional, off by default)
 

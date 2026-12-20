@@ -14,6 +14,13 @@ const STEP: i64 = 600_000;
 const MIN_MEMBERS: usize = 10;
 type Input = [f64; 6];
 type Sample = (Input, f64);
+type Ensemble = [Option<Shard>; 4];
+
+#[derive(Deserialize, Serialize)]
+struct Shard {
+    net: Net,
+    fingerprint: Vec<u8>,
+}
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -149,7 +156,7 @@ pub async fn train(db: &PgPool, now: i64) -> sqlx::Result<()> {
         .execute(&mut *tx)
         .await?;
     let Some((revision, weights, previous)) =
-        sqlx::query_as::<_, (i64, Option<DbJson<Net>>, Option<Vec<u8>>)>(
+        sqlx::query_as::<_, (i64, Option<DbJson<Ensemble>>, Option<Vec<u8>>)>(
             "SELECT revision,weights,fingerprint FROM shared_learner
          WHERE NOT EXISTS (SELECT FROM dirty_users WHERE due_at<=now())
          AND pg_try_advisory_xact_lock(893231074)",
@@ -179,21 +186,23 @@ pub async fn train(db: &PgPool, now: i64) -> sqlx::Result<()> {
             ORDER BY occurred_at_ms DESC,device_id,event_id,digest LIMIT 3000
         ) e WHERE actor IN ('human','agent') GROUP BY member,slot ORDER BY member,slot")
         .bind(end).fetch_all(&mut *tx).await?;
-    let mut train = Vec::new();
+    let mut train = [const { Vec::new() }; 4];
     let mut test = Vec::new();
-    let mut validation = Vec::new();
+    let mut validation = [const { Vec::new() }; 4];
     let mut members = [0; 3];
     let mut included = Vec::new();
-    let mut hash = Sha256::new();
+    let mut hashes = [(); 5].map(|_| Sha256::new());
     let mut rest = windows.as_slice();
     while let Some(first) = rest.first() {
         let n = rest.partition_point(|w| w.member == first.member);
         // Account-stable splits keep all of one person's windows together.
         let split = (first.member.as_bytes()[0] % 4).min(2);
+        // Keep this assignment in sync with forget_learning_member().
+        let shard = usize::from(first.member.as_bytes()[0] / 4 % 4);
         let rows = match split {
             0 => &mut test,
-            1 => &mut validation,
-            _ => &mut train,
+            1 => &mut validation[shard],
+            _ => &mut train[shard],
         };
         let before = rows.len();
         for pair in rest[..n]
@@ -204,12 +213,11 @@ pub async fn train(db: &PgPool, now: i64) -> sqlx::Result<()> {
         {
             let x = pair[0].input();
             let y = f64::from(pair[1].human > 0);
-            if split == 2 {
-                hash.update(first.member.as_bytes());
-                hash.update(pair[0].slot.to_le_bytes());
-                for v in x.into_iter().chain([y]) {
-                    hash.update(v.to_le_bytes());
-                }
+            let hash = &mut hashes[if split == 0 { 4 } else { shard }];
+            hash.update(first.member.as_bytes());
+            hash.update(pair[0].slot.to_le_bytes());
+            for v in x.into_iter().chain([y]) {
+                hash.update(v.to_le_bytes());
             }
             rows.push((x, y));
         }
@@ -219,41 +227,67 @@ pub async fn train(db: &PgPool, now: i64) -> sqlx::Result<()> {
         }
         rest = &rest[n..];
     }
-    let fingerprint = hash.finalize().to_vec();
+    let fingerprints = hashes.map(|h| h.finalize().to_vec());
+    let fingerprint = Sha256::digest(fingerprints.concat()).to_vec();
+    let n = train.iter().map(Vec::len).sum::<usize>();
     if members.into_iter().any(|n| n < MIN_MEMBERS)
-        || train.len() < 100
-        || validation.len() < 50
+        || n < 100
+        || validation.iter().map(Vec::len).sum::<usize>() < 50
         || test.len() < 50
         || previous.as_ref() == Some(&fingerprint)
     {
         return Ok(());
     }
-    let mean = train.iter().map(|r| r.1).sum::<f64>() / train.len() as f64;
+    let mean = train.iter().flatten().map(|r| r.1).sum::<f64>() / n as f64;
     if mean == 0. || mean == 1. {
         return Ok(());
     }
-    let n = train.len() as i32;
+    let n = n as i32;
     let t = test.len() as i32;
     let (net, brier, baseline) = tokio::task::spawn_blocking(move || {
-        let previous = weights.map_or_else(Net::new, |w| w.0);
-        let mut candidate = previous.clone();
-        candidate.fit(&train);
-        // Never use the reported test cohort to tune or select weights.
-        let loss = |model: &Net, rows: &[Sample]| {
-            rows.iter()
-                .map(|(x, y)| (model.predict(x).1 - y).powi(2))
+        let mut ensemble = weights.map_or_else(Ensemble::default, |w| w.0);
+        for (i, fingerprint) in fingerprints.into_iter().take(4).enumerate() {
+            if train[i].is_empty()
+                || validation[i].is_empty()
+                || ensemble[i]
+                    .as_ref()
+                    .is_some_and(|s| s.fingerprint == fingerprint)
+            {
+                continue;
+            }
+            let previous = ensemble[i].take().map_or_else(Net::new, |s| s.net);
+            let mut candidate = previous.clone();
+            candidate.fit(&train[i]);
+            let loss = |model: &Net| {
+                validation[i]
+                    .iter()
+                    .map(|(x, y)| (model.predict(x).1 - y).powi(2))
+                    .sum::<f64>()
+                    / validation[i].len() as f64
+            };
+            let net = if loss(&candidate) + 0.0001 < loss(&previous) {
+                candidate
+            } else {
+                previous
+            };
+            ensemble[i] = Some(Shard { net, fingerprint });
+        }
+        let seed = Net::new();
+        let predict = |x: &Input| {
+            ensemble
+                .iter()
+                .map(|s| s.as_ref().map_or(&seed, |s| &s.net).predict(x).1)
                 .sum::<f64>()
-                / rows.len() as f64
-        };
-        let net = if loss(&candidate, &validation) + 0.0001 < loss(&previous, &validation) {
-            candidate
-        } else {
-            previous
+                / 4.
         };
         let baseline =
             test.iter().map(|(_, y)| (mean - y).powi(2)).sum::<f64>() / test.len() as f64;
-        let brier = loss(&net, &test);
-        (net, brier, baseline)
+        let brier = test
+            .iter()
+            .map(|(x, y)| (predict(x) - y).powi(2))
+            .sum::<f64>()
+            / test.len() as f64;
+        (ensemble, brier, baseline)
     })
     .await
     .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;

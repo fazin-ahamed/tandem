@@ -39,7 +39,7 @@
   <header class="page-head">
     <div>
       <h1>Leaderboard</h1>
-      <p class="page-context">For fun, no rewards. Complete UTC days only, so today never shows.</p>
+      <p class="page-context">Members’ computers report these hours, so Tandem can’t fully verify them. Complete UTC days only. No rewards.</p>
     </div>
     <Segmented bind:value={period} label="Period" options={[{ value: 'week', label: 'This week' }, { value: 'month', label: 'Last 30 days' }]} />
   </header>

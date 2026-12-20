@@ -75,7 +75,8 @@
   let removing = $state<Schemas['Device'] | null>(null);
   const revoke = createMutation(() => ({
     mutationFn: (id: string) => unwrap(api.DELETE('/api/v1/devices/{id}', { params: { path: { id } } })),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
+      if (editorKey.data?.device_id === id) editorKey.reset();
       removing = null;
       client.invalidateQueries({ queryKey: keys.devices });
       client.invalidateQueries({ queryKey: keys.integrations });
@@ -178,7 +179,8 @@
         <span class="track-light" aria-hidden="true"></span>
         {heard ? 'Got it. Your editor is reporting.' : 'Waiting for the first heartbeat'}
       </p>
-      <p class="rule">This key is shown once. Create a new one if you lose it.</p>
+      <p class="rule">Save this key before continuing. Creating another key leaves this one active until you remove it.</p>
+      <button type="button" class="pill" onclick={() => { editorKey.reset(); editorLabel = ''; }}>Set up another key</button>
     {/if}
   {:else}
     <p>For a computer with no browser: install the recorder there, make a code here and run what it shows.</p>

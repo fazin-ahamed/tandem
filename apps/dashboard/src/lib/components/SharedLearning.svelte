@@ -86,14 +86,14 @@
       <p class="rule">Update {model.generation} · {when(model.evaluated_at)}</p>
       <p>Lower Brier scores mean smaller prediction errors. The constant prediction uses the average rate of human activity in training.</p>
     {:else}
-      <h3>Waiting for enough activity</h3>
+      <h3>{model.generation ? 'Waiting for fresh scores' : 'Waiting for enough activity'}</h3>
       <p class="rule">Training runs during quiet periods. Training, validation and testing each need at least ten different members with consecutive windows.</p>
     {/if}
   </section>
   <section class="card panel" aria-labelledby="participation">
     <h2 id="participation">Your participation</h2>
-    <p>The server uses counts and timing from new activity your recorder already syncs, including human interactions and agent tool calls. Only windows after you join and within the last seven days are used. Learned weights carry forward until a participant leaves. Transcripts, local training labels and personal model weights stay on your device. You choose which time reviews to send.</p>
-    <p>Members see aggregate scores. Turn this off to leave. If your windows were used, Tandem resets the shared model to its simulated starting point. Your recorded history stays intact.</p>
+    <p>The server uses counts and timing from new activity your recorder already syncs, including human interactions and agent tool calls. Only windows after you join and within the last seven days are used. Transcripts, local training labels and personal model weights stay on your device. You choose which time reviews to send.</p>
+    <p>Members see aggregate scores. Turn this off to leave. Tandem deletes your reviews and resets only the part of the forecast trained or validated with your windows. Your recorded history stays intact.</p>
     <Switch label="Include my activity in shared learning" checked={model.participating} disabled={choice.isPending} onchange={(value) => choice.mutate(value)} />
   </section>
 {:else if !status.error}

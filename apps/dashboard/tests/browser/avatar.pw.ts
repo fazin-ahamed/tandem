@@ -41,6 +41,7 @@ test('the picture shows beside the name, and the content policy allows it', asyn
   await expect(rail.locator('img')).toBeVisible();
   expect(await rail.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
   await expect(page.locator('.board img')).toBeVisible();
+  await expect(page.getByText(/can’t fully verify/)).toBeVisible();
   expect(violations, 'nothing was blocked by the content policy').toEqual([]);
 });
 

@@ -83,22 +83,45 @@ async fn shared_training_replays_once_and_forgets_on_deletion(db: PgPool) {
             .unwrap(),
         1
     );
-    sqlx::query("DELETE FROM users WHERE handle='user1'")
+    let weights = || {
+        sqlx::query_scalar::<_, serde_json::Value>("SELECT weights FROM shared_learner")
+            .fetch_one(&db)
+    };
+    let original = weights().await.unwrap();
+    assert!(original.as_array().unwrap().iter().all(|w| !w.is_null()));
+    sqlx::query("DELETE FROM users WHERE handle='user4'")
         .execute(&db)
         .await
         .unwrap();
-    assert!(
-        sqlx::query_scalar::<_, bool>(
-            "SELECT weights IS NULL AND generation=0 FROM shared_learner"
-        )
-        .fetch_one(&db)
+    assert_eq!(
+        weights().await.unwrap(),
+        original,
+        "test accounts never affect weights"
+    );
+    sqlx::query("DELETE FROM users WHERE handle='user2'")
+        .execute(&db)
         .await
-        .unwrap()
+        .unwrap();
+    let mut remaining = original.clone();
+    remaining[0] = serde_json::Value::Null;
+    assert_eq!(weights().await.unwrap(), remaining);
+    train(&db, recent(0)).await.unwrap();
+    let rebuilt = weights().await.unwrap();
+    assert!(!rebuilt[0].is_null());
+    for i in 1..4 {
+        assert_eq!(rebuilt[i], original[i]);
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT generation FROM shared_learner")
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        2
     );
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn calibration_requires_unseen_improvement_and_disappears_on_withdrawal(db: PgPool) {
+async fn calibration_refits_after_withdrawal_and_retention_until_support_is_lost(db: PgPool) {
     sqlx::raw_sql("
     INSERT INTO users(id,handle) SELECT (lpad(to_hex(i),2,'0')||repeat('0',30))::uuid,'user'||i FROM generate_series(1,64) i;
     INSERT INTO learning_members(user_id,joined_at) SELECT id,now()-interval '1 day' FROM users;
@@ -121,7 +144,21 @@ async fn calibration_requires_unseen_improvement_and_disappears_on_withdrawal(db
     tandem_server::time_learning::fit(&db).await.unwrap();
     let row:(i32,f64,f64,i32)=sqlx::query_as("SELECT adjustment,original_error_ms,calibrated_error_ms,test_windows FROM time_calibration").fetch_one(&db).await.unwrap();
     assert_eq!(row, (2, 60000., 0., 64));
-    sqlx::query("DELETE FROM learning_members WHERE user_id=(SELECT id FROM users LIMIT 1)")
+    sqlx::query(
+        "DELETE FROM learning_members WHERE user_id=(SELECT id FROM users WHERE handle='user4')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let support =
+        || sqlx::query_scalar::<_, i32>("SELECT test_windows FROM time_calibration").fetch_one(&db);
+    assert_eq!(support().await.unwrap(), 60);
+    sqlx::query("DELETE FROM time_reviews WHERE start_ms=(SELECT min(start_ms) FROM time_reviews)")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(support().await.unwrap(), 45);
+    sqlx::query("DELETE FROM time_reviews WHERE get_byte(uuid_send(user_id),0)%4=0")
         .execute(&db)
         .await
         .unwrap();
