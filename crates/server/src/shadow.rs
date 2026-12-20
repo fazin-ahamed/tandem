@@ -1310,6 +1310,9 @@ pub struct ShadowFigure {
 /// The same window read under the published policy and under the owner-only shadow policy.
 #[derive(Serialize, ToSchema)]
 pub struct Experimental {
+    /// Separate owner-only calibrated estimate, never official credit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibrated_time: Option<crate::time_learning::CalibratedTime>,
     /// Always `experimental`. The shadow figure is not the official metric, and no program pays from it (7.1).
     pub label: &'static str,
     pub official: bool,
@@ -1701,7 +1704,7 @@ pub async fn lane(db: &sqlx::PgPool) -> crate::error::Result<Option<Lane>> {
 /// not recompute anyone who never asks. A pass the model itself failed is left as it is rather than retried.
 /// Notes that the member opened their experiments. If they had not for a while, the stored one was left behind,
 /// so their history is queued to be replayed in full.
-async fn wake(state: &AppState, user: Uuid) -> sqlx::Result<()> {
+pub(crate) async fn wake(state: &AppState, user: Uuid) -> sqlx::Result<()> {
     let Some(idle) = state.config.experiments_idle_after else {
         return Ok(());
     };
@@ -1767,6 +1770,12 @@ pub async fn experimental_time(
     if let Some(revision) = &stored {
         refresh_stale(&state, user, revision).await?;
     }
+    let calibrated_time = match stored.as_ref() {
+        Some(r) if !r.fallback_used => {
+            crate::time_learning::estimate(&state.db, r, query.project, window).await?
+        }
+        _ => None,
+    };
     let learned = match stored {
         Some(revision) => {
             Some(figure(&revision, query.project, window).map_err(crate::time::internal)?)
@@ -1780,6 +1789,7 @@ pub async fn experimental_time(
         .await
         .map_err(crate::time::internal)?;
     Ok(Json(Experimental {
+        calibrated_time,
         estimate,
         delegated,
         label: LABEL,

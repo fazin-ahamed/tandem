@@ -1748,6 +1748,57 @@
         ]
       }
     },
+    "/api/v1/me/time-feedback": {
+      "get": {
+        "tags": [
+          "research"
+        ],
+        "operationId": "review",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewWindows"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "research"
+        ],
+        "operationId": "answer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MinuteReview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/measurements": {
       "get": {
         "tags": [
@@ -3397,6 +3448,38 @@
         },
         "additionalProperties": false
       },
+      "CalibratedTime": {
+        "type": "object",
+        "required": [
+          "original_ms",
+          "adjusted_ms",
+          "original_error_ms",
+          "calibrated_error_ms",
+          "test_windows"
+        ],
+        "properties": {
+          "adjusted_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "calibrated_error_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "original_error_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "original_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "test_windows": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Candidate": {
         "type": "object",
         "required": [
@@ -4640,6 +4723,17 @@
           "strict"
         ],
         "properties": {
+          "calibrated_time": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalibratedTime",
+                "description": "Separate owner-only calibrated estimate, never official credit."
+              }
+            ]
+          },
           "delegated": {
             "oneOf": [
               {
@@ -5420,6 +5514,28 @@
             "description": "That model learned from made-up data only."
           }
         }
+      },
+      "MinuteReview": {
+        "type": "object",
+        "required": [
+          "start_ms",
+          "release",
+          "minutes"
+        ],
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "release": {
+            "type": "string"
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "NewApp": {
         "type": "object",
@@ -6486,6 +6602,25 @@
             "type": "integer",
             "format": "int64",
             "description": "Refusals that said the sandbox could not be proven, which is the one worth reading first."
+          }
+        }
+      },
+      "ReviewWindows": {
+        "type": "object",
+        "required": [
+          "starts",
+          "release"
+        ],
+        "properties": {
+          "release": {
+            "type": "string"
+          },
+          "starts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         }
       },

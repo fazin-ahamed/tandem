@@ -3,9 +3,18 @@ import { expect, test } from '@playwright/test';
 
 test('shared learning only enrolls on request and distinguishes missing scores from zero', async ({page}) => {
   let participating = false;
+  let sent = false;
   await page.route('**/api/v1/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/v1/me') return route.fulfill({json:{id:'1', handle:'ada', display_name:'Ada'}});
+    if (path === '/api/v1/me/time-feedback') {
+      if (route.request().method() === 'PUT') {
+        expect(route.request().postDataJSON()).toEqual({start_ms:1800000, minutes:0, release:'demo'});
+        sent = true;
+        return route.fulfill({status:204});
+      }
+      return route.fulfill({json:{starts:sent ? [] : [1800000],release:'demo'}});
+    }
     if (path === '/api/v1/me/learning') {
       if (route.request().method() === 'PUT') {
         participating = route.request().postDataJSON().participating;
@@ -21,6 +30,11 @@ test('shared learning only enrolls on request and distinguishes missing scores f
   await expect(page.getByText('Waiting for enough activity')).toBeVisible();
   await toggle.click();
   await expect(page.getByText('0.0000')).toBeVisible();
+  await page.getByLabel('Recent activity').selectOption({index:1});
+  await page.getByLabel('Minutes you worked').fill('0');
+  await page.getByRole('button',{name:'Send time review'}).click();
+  await expect(page.getByText('Review saved.')).toBeVisible();
+  expect(sent).toBe(true);
   await toggle.click();
   await expect(page.getByText('Waiting for enough activity')).toBeVisible();
   expect(participating).toBe(false);

@@ -96,3 +96,40 @@ async fn shared_training_replays_once_and_forgets_on_deletion(db: PgPool) {
         .unwrap()
     );
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn calibration_requires_unseen_improvement_and_disappears_on_withdrawal(db: PgPool) {
+    sqlx::raw_sql("
+    INSERT INTO users(id,handle) SELECT (lpad(to_hex(i),2,'0')||repeat('0',30))::uuid,'user'||i FROM generate_series(1,64) i;
+    INSERT INTO learning_members(user_id,joined_at) SELECT id,now()-interval '1 day' FROM users;
+    INSERT INTO time_reviews SELECT id,floor(extract(epoch FROM now())/600)::bigint*600000-i*600000,
+        'release-a',300000,120000,CASE WHEN get_byte(uuid_send(id),0)%4=0 THEN 5 ELSE 6 END
+        FROM users CROSS JOIN generate_series(4,7) i;
+    ").execute(&db).await.unwrap();
+    tandem_server::time_learning::fit(&db).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM time_calibration")
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        0
+    );
+    sqlx::query("UPDATE time_reviews SET minutes=6")
+        .execute(&db)
+        .await
+        .unwrap();
+    tandem_server::time_learning::fit(&db).await.unwrap();
+    let row:(i32,f64,f64,i32)=sqlx::query_as("SELECT adjustment,original_error_ms,calibrated_error_ms,test_windows FROM time_calibration").fetch_one(&db).await.unwrap();
+    assert_eq!(row, (2, 60000., 0., 64));
+    sqlx::query("DELETE FROM learning_members WHERE user_id=(SELECT id FROM users LIMIT 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM time_calibration")
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        0
+    );
+}

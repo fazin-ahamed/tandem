@@ -751,6 +751,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/time-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["review"];
+        put: operations["answer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/measurements": {
         parameters: {
             query?: never;
@@ -1343,6 +1359,18 @@ export interface components {
             challenge: string;
             label: string;
         };
+        CalibratedTime: {
+            /** Format: int64 */
+            adjusted_ms: number;
+            /** Format: double */
+            calibrated_error_ms: number;
+            /** Format: double */
+            original_error_ms: number;
+            /** Format: int64 */
+            original_ms: number;
+            /** Format: int32 */
+            test_windows: number;
+        };
         Candidate: {
             artifact_digest: string;
             /** @description What the proposer called it, kept beside the truth so a wrong label stays visible. */
@@ -1742,6 +1770,7 @@ export interface components {
         };
         /** @description The same window read under the published policy and under the owner-only shadow policy. */
         Experimental: {
+            calibrated_time?: null | components["schemas"]["CalibratedTime"];
             delegated?: null | components["schemas"]["DelegatedFigure"];
             estimate?: null | components["schemas"]["Estimate"];
             from: string;
@@ -2006,6 +2035,13 @@ export interface components {
             model_estimated: boolean;
             /** @description That model learned from made-up data only. */
             model_synthetic: boolean;
+        };
+        MinuteReview: {
+            /** Format: int32 */
+            minutes: number;
+            release: string;
+            /** Format: int64 */
+            start_ms: number;
         };
         NewApp: {
             /** @description Server apps get a client secret. Native and browser apps rely on PKCE alone. */
@@ -2381,6 +2417,10 @@ export interface components {
              * @description Refusals that said the sandbox could not be proven, which is the one worth reading first.
              */
             sandbox_refusals_last_day: number;
+        };
+        ReviewWindows: {
+            release: string;
+            starts: number[];
         };
         RevokeRequest: {
             /** Format: uuid */
@@ -3775,6 +3815,46 @@ export interface operations {
             };
             /** @description consent_outdated: read the current terms and agree again. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewWindows"];
+                };
+            };
+        };
+    };
+    answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MinuteReview"];
+            };
+        };
+        responses: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };

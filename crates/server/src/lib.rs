@@ -32,6 +32,7 @@ pub mod retention;
 pub mod shadow;
 pub mod stream;
 pub mod time;
+pub mod time_learning;
 pub mod webhooks;
 
 use axum::Router;
@@ -233,6 +234,7 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(access_log::access_log))
         .routes(routes!(integrations::integrations))
         .routes(routes!(learning::status, learning::participate))
+        .routes(routes!(time_learning::review, time_learning::answer))
         .routes(routes!(oauth::apps, oauth::create_app))
         .routes(routes!(oauth::delete_app))
         .routes(routes!(oauth::consent, oauth::decide))

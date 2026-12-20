@@ -73,6 +73,7 @@ recorded all the same: when the extra days of the weakest kind do not help, the 
 
 ## A model from your own sessions
 For low-cost incremental learning on the recorder computer, see [Local neural learning](continual-learning.md).
+For shared corrections to the human-time estimator, see [Calibrating the time model](continual-learning.md#calibrating-the-time-model).
 
 With nobody else's labels, you can still train on your own and keep improving it:
 

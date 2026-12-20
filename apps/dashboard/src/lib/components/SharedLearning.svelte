@@ -17,12 +17,64 @@
     onSuccess: () => status.refetch(),
   }));
   const model = $derived(status.data);
+  let start = $state<number>();
+  let minutes = $state<number>();
+  const reviews = createQuery(() => ({
+    queryKey: ['time-review'],
+    queryFn: () => unwrap(api.GET('/api/v1/me/time-feedback')),
+    enabled: !!model?.participating,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+  }));
+  const submit = createMutation(() => ({
+    mutationFn: (body: { start_ms: number; minutes: number; release: string }) =>
+      unwrap(api.PUT('/api/v1/me/time-feedback', { body })),
+    onSuccess: () => {
+      start = minutes = undefined;
+      return reviews.refetch();
+    },
+  }));
+  const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 </script>
 
 <Problem error={status.error ?? choice.error} />
 {#if model}
   <section class="card panel" aria-labelledby="shared-title">
-    <h2 id="shared-title">Shared model</h2>
+    <h2 id="shared-title">Improve time estimates</h2>
+    <p>How many minutes did you spend actively working, including reading or thinking? Leave out unattended agent runs. Your answer helps calibrate the time model across members. It never edits your hours or ranking.</p>
+    {#if model.participating}
+      <Problem error={reviews.error ?? submit.error} />
+      {#if submit.isSuccess}<p role="status">Review saved.</p>{/if}
+      {#if reviews.isFetching}
+        <Skeleton height="4rem" />
+      {:else if reviews.data?.starts?.length}
+        <form class="stack-form" onsubmit={(e) => {
+          e.preventDefault();
+          if (start != null && minutes != null && reviews.data) submit.mutate({start_ms: start, minutes, release: reviews.data.release});
+        }}>
+          <label class="field">Recent activity
+            <select class="input" required bind:value={start} onchange={() => { minutes = undefined; submit.reset(); }}>
+              <option value={undefined} disabled>Choose a ten-minute window</option>
+              {#each reviews.data.starts as at (at)}
+                <option value={at}>{new Date(at).toLocaleDateString()} · {clock(at)} – {clock(at + 600000)}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="field">Minutes you worked
+            <input class="input" type="number" required min="0" max="10" step="1" placeholder="0–10" bind:value={minutes} />
+          </label>
+          <p class="rule">Only review windows you remember. Tandem links your answer, window and model estimate to your account for up to 30 days. Leaving deletes your reviews.</p>
+          <button class="pill pill--primary" disabled={submit.isPending || start == null || minutes == null}>Send time review</button>
+        </form>
+      {:else if !reviews.error}
+        <p class="rule">No windows to review yet. They appear after the time model processes new activity from the last day.</p>
+      {/if}
+    {:else}
+      <p class="rule">Join shared learning below to review your own ten-minute windows.</p>
+    {/if}
+  </section>
+  <section class="card panel" aria-labelledby="forecast">
+    <h2 id="forecast">Activity forecast</h2>
     <p>When activity continues, will a person interact in the next ten minutes? Tandem learns from patterns across members who opt in. This experiment never changes hours or rankings.</p>
     {#if model.brier != null && model.baseline != null}
       <dl class="figures">
@@ -40,7 +92,7 @@
   </section>
   <section class="card panel" aria-labelledby="participation">
     <h2 id="participation">Your participation</h2>
-    <p>The server uses counts and timing from new activity your recorder already syncs, including human interactions and agent tool calls. Only windows after you join and within the last seven days are used. Learned weights carry forward until a participant leaves. No transcript text, personal labels or local weights are uploaded.</p>
+    <p>The server uses counts and timing from new activity your recorder already syncs, including human interactions and agent tool calls. Only windows after you join and within the last seven days are used. Learned weights carry forward until a participant leaves. Transcripts, local training labels and personal model weights stay on your device. You choose which time reviews to send.</p>
     <p>Members see aggregate scores. Turn this off to leave. If your windows were used, Tandem resets the shared model to its simulated starting point. Your recorded history stays intact.</p>
     <Switch label="Include my activity in shared learning" checked={model.participating} disabled={choice.isPending} onchange={(value) => choice.mutate(value)} />
   </section>

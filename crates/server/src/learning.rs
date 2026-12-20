@@ -286,6 +286,9 @@ pub async fn work(db: PgPool) {
         if let Err(error) = train(&db, Utc::now().timestamp_millis()).await {
             tracing::warn!(%error,"shared learning deferred");
         }
+        if let Err(error) = crate::time_learning::fit(&db).await {
+            tracing::warn!(%error, "time calibration deferred");
+        }
         tokio::time::sleep(Duration::from_secs(3600)).await;
     }
 }

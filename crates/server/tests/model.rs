@@ -243,6 +243,33 @@ async fn a_signed_synthetic_model_decides_the_shadow_figures_and_nothing_officia
     let minutes = delegation["delegated_milliseconds"].as_i64().unwrap() / M;
     assert!((20..=31).contains(&minutes), "{body}");
 
+    let path = "/api/v1/me/time-feedback";
+    assert_eq!(h.get(path, &member).await.status, 403);
+    assert_eq!(h.get(path, &device).await.status, 403);
+    sqlx::query("INSERT INTO learning_members(user_id,joined_at) SELECT id,now()-interval '1 day' FROM users WHERE handle='ada'").execute(&db).await.unwrap();
+    let review = h.get(path, &member).await;
+    let at = review.body["starts"][0]
+        .as_i64()
+        .expect("closed model window");
+    let answer = json!({"start_ms":at,"minutes":4,"release":review.body["release"]}).to_string();
+    assert_eq!(
+        h.send("PUT", path, &member, answer.clone()).await.status,
+        204
+    );
+    assert_eq!(h.send("PUT", path, &member, answer).await.status, 409);
+    sqlx::query("INSERT INTO time_calibration VALUES ($1,-2,60000,30000,40)")
+        .bind(&bundle.release)
+        .execute(&db)
+        .await
+        .unwrap();
+    let calibrated = read(&h, &member, now).await;
+    assert_eq!(calibrated["strict"], body["strict"]);
+    assert_eq!(
+        calibrated["calibrated_time"]["original_ms"],
+        body["learned"]["human_milliseconds"]
+    );
+    assert_eq!(calibrated["calibrated_time"]["test_windows"], 40);
+
     // The official figure is what a server without any model computes, to the millisecond.
     let plain = harness(db.clone(), Models::default());
     let without = read(&plain, &plain.sign_in("ada").await, now).await;
