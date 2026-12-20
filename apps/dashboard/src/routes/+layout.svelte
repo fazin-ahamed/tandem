@@ -8,6 +8,8 @@
   import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
   import { ApiError } from '#lib/api/client.ts';
   import Shell from '#lib/components/Shell.svelte';
+  import { keys } from '#lib/queries.ts';
+  import { signedIn } from '#lib/signedin.ts';
 
   let { children } = $props();
 
@@ -23,7 +25,12 @@
 
   const client = new QueryClient({
     queryCache: new QueryCache({
+      // The landing page reads this to offer the dashboard instead of sign-up (#lib/signedin.ts).
+      onSuccess: (_data, query) => {
+        if (query.queryKey[0] === keys.me[0]) signedIn(true);
+      },
       onError: (error) => {
+        if (error instanceof ApiError && error.status === 401) signedIn(false);
         if (error instanceof ApiError && error.status === 401 && !open(page.url.pathname)) {
           goto(`/login?next=${encodeURIComponent(page.url.pathname + page.url.search)}`, { replaceState: true });
         }

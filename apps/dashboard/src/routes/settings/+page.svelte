@@ -13,6 +13,7 @@
   import { hackClubError, verificationLabel } from '#lib/hackclub.ts';
   import { monthDay, when } from '#lib/format.ts';
   import { needsRecentSignIn, signInAgain } from '#lib/recent.ts';
+  import { signedIn } from '#lib/signedin.ts';
   import { keys, me as meQuery, methods as methodsQuery } from '#lib/queries.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import ResearchHelp from '#lib/components/ResearchHelp.svelte';
@@ -160,6 +161,7 @@
     mutationFn: () => unwrap(api.DELETE('/api/v1/account', { body: { confirm } })),
     onSuccess: () => {
       client.clear();
+      signedIn(false);
       goto('/login', { replaceState: true });
     },
   }));
@@ -167,6 +169,7 @@
     mutationFn: () => unwrap(api.POST('/api/v1/auth/logout')),
     onSuccess: () => {
       client.clear();
+      signedIn(false);
       goto('/login', { replaceState: true });
     },
   }));

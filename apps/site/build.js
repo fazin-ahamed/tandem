@@ -11,9 +11,7 @@ const out = {};   // files to write, path -> contents
 let s = fs.readFileSync(here('page.html'), 'utf8');
 s = s.replace(/url\(f\/([\w.-]+)\)/g, (_, f) => `url(${asset('fonts/' + f)})`);
 
-/* The Tandem mark as one path that can morph. mark(0, 0) is exactly site/assets/mark.svg. `t` pulls the rings
-   apart vertically (the neck just grows longer); `z` squints the two holes shut, like sleepy eyes. Every value has
-   the same commands, so CSS morphs between any two with `d`. */
+// Standard and away favicon variants share the same outline.
 const n2 = v => +v.toFixed(3);
 function mark(t, z = 0) {
   const k = 1.4 * t, ry = n2(2.3 - 1.75 * z);
@@ -23,55 +21,72 @@ function mark(t, z = 0) {
     + `L${B(15, 16.5)}A5.5 5.5 0 0 1 ${B(9.5, 22)}L${B(6.5, 22)}A5.5 5.5 0 0 1 ${B(6.5, 11)}L${B(8, 11)}A1 1 0 0 0 ${B(9, 10)}`
     + `L${A(9, 7.5)}A5.5 5.5 0 0 1 ${A(14.5, 2)}Z` + eye(15.2, 7.5 - k) + eye(4.2, 16.5 + k);
 }
-const M0 = mark(0), M1 = mark(1, 1), MW = mark(.3);
-const MK = cls => `<svg viewBox="0 0 24 24" aria-hidden="true" style="overflow:visible"><path class="mk${cls ? ' ' + cls : ''}" fill-rule="evenodd" d="${M0}"/></svg>`;
+const M0 = mark(0), M1 = mark(1, 1);
+const markSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${M0}"/></svg>`;
 const tileSvg = (bg, d) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="${bg}"/><path transform="translate(3.6 3.6) scale(.7)" fill="#131313" fill-rule="evenodd" d="${d}"/></svg>`;
-const MK_CSS = `.mk{d:path("${M0}");transition:d 680ms cubic-bezier(.3,1.5,.55,1)}
-.away .mk.live{d:path("${M1}");transition:d 1100ms cubic-bezier(.65,0,.25,1)}
-.word .mk{d:path("${M1}")}
-.closing:has(.btn:hover,.btn:focus-visible) .word .mk{d:path("${M0}")}
-@keyframes mkjoin{from{d:path("${M1}")}to{d:path("${M0}")}}
-@keyframes mkwork{from{d:path("${M0}")}to{d:path("${MW}")}}`;
+
+// Clock numerals use the same paths on every platform.
+const letters = {
+  I: [12, 'M0 0H12V.9C8 .9 8 1.6 8 4V26C8 28.6 8 29.1 12 29.1V30H0V29.1C4 29.1 4 28.6 4 26V4C4 1.6 4 .9 0 .9Z'],
+  V: [29, 'M0 0H12V.9Q7.8 .9 9 4L17 24L24 4Q25 .9 21 .9V0H30V.9Q27 .9 25.8 4L15.6 30.5H14.7L4 4Q2.8 .9 0 .9Z'],
+  X: [27, 'M0 0H12V.9Q7.6 .9 9.6 4L14.7 12.1L20.2 4Q22.4 1 18.2 .9V0H27V.9Q24.2 .9 21.9 4.1L15.5 13.5L23.3 25.9Q25 29 28 29.1V30H15V29.1Q19.7 29.1 17.8 26L12.5 17.4L6.5 26Q4.4 29 9.1 29.1V30H0V29.1Q2.2 29 4.7 26L11.7 16.1L4.1 4Q2.4 1 0 .9Z']
+};
+const hours = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'].map((hour, i) => {
+  const glyphs = [...hour].map(letter => letters[letter]);
+  let x = -glyphs.reduce((sum, [width]) => sum + width + 1, 0) / 2;
+  const paths = glyphs.map(([width, d]) => {
+    const at = x;
+    x += width + 1;
+    return `<path transform="translate(${at} -15)" d="${d}"/>`;
+  }).join('');
+  return `<g class="hour" transform="rotate(${i * 30}) translate(0 -216) scale(.91) rotate(${i > 3 && i < 9 ? 180 : 0})">${paths}</g>`;
+}).join('');
+const ticks = Array.from({ length: 60 }, (_, i) => {
+  const tick = i % 15 === 0 ? '<path d="M0-275L3.5-259L0-242L-3.5-259Z"/>' :
+    i % 5 === 0 ? '<path d="M0-266L2.2-257L0-246L-2.2-257Z"/>' :
+    '<path stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity=".55" d="M0 -260v6"/>';
+  return `<g transform="rotate(${i * 6})">${tick}</g>`;
+}).join('');
+const dial = `<svg class="dial" viewBox="-300 -300 600 600" aria-hidden="true" fill="currentColor">
+  <g id="face">
+    <g id="rim">${ticks}</g>
+    <g id="hours">${hours}</g>
+    <g id="moon" transform="translate(0 -112)">
+      <path d="M3-18A18.5 18.5 0 1 0 18 6A17 17 0 0 1 3-18Z"/>
+      <path d="M13-16Q13-9 19-9Q13-9 13-2Q13-9 7-9Q13-9 13-16Z"/>
+      <circle cx="-34" cy="6" r="1.4"/><circle cx="34" cy="6" r="1.4"/>
+    </g>
+  </g>
+  <g id="hands">
+    <g id="short" transform="rotate(-55)"><path fill-rule="evenodd" d="M-2.5 -45L-3 -78L-7 -105L0 -145L7 -105L3 -78L2.5 -45ZM0 -91L-3.5 -105L0 -129L3.5 -105Z"/></g>
+    <g id="long" transform="rotate(55)"><path fill-rule="evenodd" d="M-2 -45L-2 -126L-5 -145L0 -188L5 -145L2 -126L2 -45ZM0 -134L-2.5 -145L0 -171L2.5 -145Z"/></g>
+    <g id="second" transform="rotate(155)" fill="var(--green)"><g>
+      <path d="M-1.5 -45L-.95 -193H.95L1.5 -45Z"/><circle cy="-193" r="3.5"/>
+    </g></g>
+  </g>
+</svg>`;
+
+// A single repeatable tile keeps the stars still while the hands move.
+const stars = Array.from({ length: 123 }, (_, i) => {
+  const x = Math.round(490 + 489 * Math.sin(110 * i + 2)), y = Math.round(405 + 404 * Math.cos(327 * i + 5));
+  return `<circle cx="${x}" cy="${y}" r="${[.45, .6, .5, .9, .7][i % 5]}" opacity="${[.29, .44, .19, .35, .55, .22, .71][i % 7]}"/>`;
+}).join('');
+const sky = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="980" height="810" fill="#f6f3db">${stars}</svg>`).toString('base64');
 
 const ARTDEFS = 'class="art" fill="none" aria-hidden="true"';
 
-/* hero: the mark drawn in hairlines behind everything, and one pen note */
-function heroBg() {
-  return `<svg class="hero-bg" viewBox="0 0 24 24" aria-hidden="true"><path class="mk live" fill-rule="evenodd" d="${M0}"/></svg>`;
-}
-function heroNote() {
-  const p = Pen(11);
-  return `<svg viewBox="0 0 300 175" ${ARTDEFS}><text x="96" y="26" id="note" style="font-size:21px">that’s you. right now.</text><g class="arr">` + p.arrow(112, 40, 28, 158, { bend: .28 }) + `</g></svg>`;
-}
-
-/* the dashboard's timeline for today, with a note in the margin */
-function timeline() {
-  const p = Pen(23), X = m => 90 + m * 2.47, f = n => +n.toFixed(1);
-  const bar = (a, b, y, fill, extra = '') => `<rect x="${f(X(a))}" y="${y}" width="${f(X(b) - X(a) - 2)}" height="24" rx="6" fill="${fill}" ${extra}/>`;
-  let g = `<text class="lbl" x="0" y="55">You</text><text class="lbl" x="0" y="95">Agent</text><g class="bars">`;
-  [[40, 95], [120, 200], [235, 300]].forEach(([a, b]) => g += bar(a, b, 38, '#e7e7e4'));
-  [[60, 95], [140, 190], [250, 300]].forEach(([a, b]) => g += bar(a, b, 78, '#4ade80'));
-  g += `<rect x="${f(X(300) + 1)}" y="79" width="${f(X(339) - X(300) - 4)}" height="22" rx="5.5" stroke="#4ade80" stroke-width="2"/></g>`;
-  g += `<g class="ph" style="--run:${f(X(339) - X(0))}px"><line x1="${f(X(0))}" x2="${f(X(0))}" y1="28" y2="112" stroke="#4ade80" stroke-width="2"/><circle cx="${f(X(0))}" cy="28" r="4" fill="#4ade80"/></g>`;
-  ['7 AM', '8 AM', '9 AM', '10 AM', '11 AM', '12 PM', '1 PM'].forEach((t, i) => g += `<text class="ax" x="${f(X(i * 60))}" y="138" text-anchor="${i === 6 ? 'end' : i ? 'middle' : 'start'}">${t}</text>`);
-  g += p.loop(879, 90, 70, 27, { tilt: -.05 }) + `<text x="842" y="186" text-anchor="end">lunch. it kept going, you didn’t: not counted</text>` + p.arrow(852, 176, 872, 124, { bend: -.3 });
-  return `<svg viewBox="0 0 1000 200" ${ARTDEFS}><style>.lbl,.ax{font:400 14px Allo,system-ui!important;fill:#8f8f8c!important}</style>${g}</svg>`;
-}
-
-/* the week: the dashboard's dot columns, 1 dot = 15 minutes */
+/* the week: the dashboard's dot columns, 1 dot ≈ 15 minutes */
 function week() {
   // minutes: counted, of it with the agent, agent alone
   const days = [['Mon', 150, 60, 30], ['Tue', 225, 90, 15], ['Wed', 120, 45, 150], ['Thu', 285, 135, 0], ['Fri', 195, 75, 30], ['Sat', 200, 70, 39], ['Sun', 0, 0, 0]];
   const dots = m => (m > 0 ? Math.max(1, Math.round(m / 15)) : 0);
   const dur = m => !m ? '' : (m >= 60 ? `${m / 60 | 0}h` + (m % 60 ? ` ${m % 60}m` : '') : `${m}m`);
-  const cols = days.map(([d, c, w, a], i) => {
+  const cols = days.map(([d, c, w, a]) => {
     const counted = dots(c), yours = Math.min(counted, dots(c - w)), hollow = dots(a);
     const kinds = Array.from({ length: 30 }, (_, k) => k < yours ? 'is-you' : k < counted ? 'is-tandem' : k < counted + hollow ? 'is-solo' : '');
-    return `<div class="day${d === 'Sat' ? ' is-today' : ''}" style="--i:${i}"><span class="stack" aria-hidden="true">${kinds.map(k => `<i class="dot ${k}"></i>`).join('')}</span><span class="day-time">${dur(c) || '0m'}</span><span class="day-solo">${dur(a)}</span><span class="day-label">${d}</span></div>`;
+    return `<div class="day${d === 'Sat' ? ' is-today' : ''}"><span class="stack" aria-hidden="true">${kinds.map(k => `<i class="dot ${k}"></i>`).join('')}</span><span class="day-time"><span class="long">${dur(c) || '0m'}</span><span class="short">${Math.floor(c / 60)}:${String(c % 60).padStart(2, '0')}</span></span><span class="day-solo">${dur(a)}</span><span class="day-label">${d}</span></div>`;
   }).join('');
-  const p = Pen(31);
-  const note = `<svg viewBox="0 0 260 110" ${ARTDEFS}><text x="10" y="22" style="font-size:19px">ran all night. not counted.</text>` + p.arrow(18, 34, -40, 72, { bend: -.3, head: 8 }) + `</svg>`;
-  return `<div class="wk"><div class="wk-head"><div><b>Time by day</b><p>Solid counts. Hollow doesn’t.</p></div><div class="legend"><span class="key">Your time</span><span class="key key--with">With your agent</span><span class="key key--alone">Agent without you</span><span>1 dot = 15 min</span></div></div><div class="chart" role="img" aria-label="This week: 19 hours 35 minutes counted, 4 hours 24 minutes of agent time without you, not counted">${cols}<div class="wk-note inked" style="--d:500ms">${note}</div></div></div>`;
+  return `<div class="wk"><div class="wk-head"><div><b>19h 35m counted</b><p>4h 24m of solo agent time</p></div><div class="legend"><span class="key">Your time</span><span class="key key--with">With your agent</span><span class="key key--alone">Agent without you</span><span>1 dot ≈ 15 min</span></div></div><div class="chart" role="img" aria-label="This week: 19 hours 35 minutes counted, 4 hours 24 minutes of agent time without you, not counted">${cols}</div></div>`;
 }
 
 /* three mini timelines, You / Agent / Counted */
@@ -107,7 +122,6 @@ function mini(k) {
   return `<svg viewBox="0 0 360 124" ${ARTDEFS}><style>.lbl{font:400 12px Allo,system-ui!important;fill:#5f615b!important}</style><g style="font-size:15px">${g.replace(/<text x/g, '<text style="font-size:15px" x')}</g></svg>`;
 }
 
-function hop(seed) { const p = Pen(seed); return `<svg viewBox="0 0 120 40" ${ARTDEFS} style="color:#cfcfcb">${p.arrow(8, 24, 110, 18, { bend: .18, head: 10 })}</svg>`; }
 
 /* the logo, sketched: two pills, the overlap hatched */
 function sketch() {
@@ -130,31 +144,31 @@ const logos = { 'Claude Code': 'claude-code', Codex: 'codex', Cursor: 'cursor', 
 const list = Object.keys(logos);
 const rest = ['Qoder', 'Kimi Code', 'Devin', 'Antigravity', 'fx', 'Hermes', 'pi', 'oh-my-pi', 'opencode', 'Amp'];
 const logoSrc = f => asset(`agents/${f}.svg`);
-const agents = list.map(n => `<li class="cell"><img src="${logoSrc(logos[n])}" alt="" width="30" height="30" loading="lazy"><span>${n}</span></li>`).join('')
-  + `<li class="cell plus" title="${rest.join(', ')}"><b>+${rest.length}</b><span>more agents</span></li>`;
-const agentsMore = `Also ${rest.join(', ')}, and any editor with a WakaTime plugin.`;
+const agents = list.map(n => `<li class="cell"><img src="${logoSrc(logos[n])}" alt="" width="30" height="30" loading="lazy"><span>${n}</span></li>`).join('');
+const agentsMore = `Also works with ${rest.join(', ')}, and editors that support WakaTime.`;
 
 const gh = fs.readFileSync(here('github-icon.svg'), 'utf8').replace(/<\?xml[^>]*>/, '').replace('<svg', '<svg aria-hidden="true" fill="currentColor"');
 const hc = `<img src="${asset('hackclub.svg')}" alt="" width="22" height="22">`;
 const release = 'v3.0.0-beta.10';
 const assetBase = `https://github.com/fazin-ahamed/tandem/releases/download/${release}/tandem-recorder-`;
 const downloads = (...files) => files.map(([label, file]) =>
-  `<a class="btn btn-ink" href="${assetBase}${file}">${label}</a>`).join('');
+  `<a id="download-${file.split('.')[0]}" class="btn" href="${assetBase}${file}">${label}</a>`).join('');
 
 const R = {
-  FAV: 'assets/favicon.svg', FAV_JS: '"assets/favicon.svg"', FAV_AWAY_JS: '"assets/favicon-away.svg"',
-  MARK_TILE: MK('live'), MARK_STATIC: MK(''), MARK_WORD: MK('word-mk'), MK_CSS,
-  FAV_FILE: tileSvg('#4ade80', M0),
+  FAV: 'assets/favicon.svg', MARK_STATIC: markSvg, DIAL: dial, STARS: sky,
   GH: gh, HC: hc,
-  GLYPH: MK('live'),
   LINUX: downloads(['Linux x64', 'x86_64-unknown-linux-gnu.tar.gz'], ['Linux ARM64', 'aarch64-unknown-linux-gnu.tar.gz']),
   WIN: downloads(['Download Windows x64 (.exe)', 'x86_64-pc-windows-msvc-setup.exe']),
   MAC: downloads(['Apple silicon', 'aarch64-apple-darwin.dmg'], ['Intel Mac', 'x86_64-apple-darwin.dmg']),
-  ART_BG: heroBg(), ART_NOTE: heroNote(), WEEK: week(), ART_K1: mini(1), ART_K2: mini(2), ART_K3: mini(3),
-  ART_HOP1: hop(5), ART_HOP2: hop(9), ART_SKETCH: sketch(), AGENTS: agents, AGENTS_MORE: agentsMore,
+  WEEK: week(), ART_K1: mini(1), ART_K2: mini(2), ART_K3: mini(3),
+  ART_SKETCH: sketch(), AGENTS: agents, AGENTS_MORE: agentsMore,
 };
 s = s.replace(/\{\{(\w+)\}\}/g, (m, k) => { if (!(k in R)) throw new Error('missing ' + k); return R[k]; });
-s = s.replace('Today</b><span>2h 30m counted', 'Today</b><span>3h 20m counted');
+// The scroll tracker and installer tabs resolve these targets at startup.
+const ids = new Set([...s.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]));
+for (const [, id] of s.matchAll(/\s(?:href="#|aria-controls=")([^"]+)"/g)) {
+  if (!ids.has(id)) throw new Error('Missing landing page target #' + id);
+}
 {
   const SPDX = '/* SPDX-License-Identifier: AGPL-3.0-only */\n';
   const css = s.match(/<style>\n([\s\S]*?)<\/style>/)[1];
@@ -164,7 +178,7 @@ s = s.replace('Today</b><span>2h 30m counted', 'Today</b><span>3h 20m counted');
   const desc = 'Tandem counts the time you build with Claude Code, Codex, Cursor and 16 more agents, and leaves out the runs you walk away from. Free, for Hack Club.';
   const head = `<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tandem: time tracking for building with AI agents</title>
+<title>Tandem · Time tracking for coding with AI</title>
 <meta name="description" content="${desc}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Tandem">
@@ -179,7 +193,7 @@ s = s.replace('Today</b><span>2h 30m counted', 'Today</b><span>3h 20m counted');
 <meta property="og:image:alt" content="Tandem: time tracking for building with AI agents, beside the Tandem mark">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image:alt" content="Tandem: time tracking for building with AI agents, beside the Tandem mark">
-<meta name="theme-color" content="#070707">
+<meta name="theme-color" content="#111311">
 <link rel="canonical" href="https://tandem.fazin.surf/">
 <link rel="icon" href="favicon.ico" sizes="48x48">
 <link id="fav" rel="icon" href="assets/favicon.svg" type="image/svg+xml">

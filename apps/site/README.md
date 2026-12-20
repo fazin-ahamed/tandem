@@ -11,12 +11,12 @@ It writes `site/index.html`, `site/styles.css`, `site/app.js`, `site/assets/favi
 
 | File | Holds |
 | --- | --- |
-| `page.html` | The page, its CSS and its script, with `{{NAME}}` slots that `build.js` fills |
-| `build.js` | The slots: the Tandem mark and its morph (`mark(t, z)`), the week chart, the counting charts, the pen notes |
+| `page.html` | Page markup, styles, clock motion, floating navigation and installer tabs |
+| `build.js` | Fills the `{{NAME}}` slots with the clock face, stars, Tandem mark, charts, agent logos and downloads |
 | `pen.js` | A seeded ballpoint pen: the hand-drawn strokes stay the same on every build |
-| `github-icon.svg` | Inlined into the nav and footer |
+| `github-icon.svg` | Inlined into the top GitHub link |
 
-Fonts, agent logos and the Hack Club mark are read from `site/assets/` and not rewritten. `favicon.ico`,
+Fonts, agent logos, the Hack Club mark are read from `site/assets/` and not rewritten. `favicon.ico`,
 `apple-touch-icon.png`, `assets/icon-192.png`, `assets/icon-512.png` and `share.jpg` are rendered from
 `site/assets/favicon.svg` and the page fonts; redo them by hand if the mark changes.
 

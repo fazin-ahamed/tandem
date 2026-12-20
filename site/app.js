@@ -1,120 +1,170 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 (() => {
-const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = selector => document.querySelector(selector);
 
-/* pen notes draw in once, as they reach the screen */
-if (!reduce && 'IntersectionObserver' in window) {
-  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('drawn'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -15% 0px' });
-  $$('.inked').forEach(el => { el.classList.add('armed'); io.observe(el); });
-}
-
-/* step away and the mark stretches apart; come back and it springs together */
-let last = performance.now(), away = false;
-const FAV = { here: "assets/favicon.svg", away: "assets/favicon-away.svg" };
-['pointermove','pointerdown','keydown','scroll','touchstart','wheel'].forEach(e => addEventListener(e, () => { last = performance.now(); if (away) set(false); }, { passive: true }));
-function set(a) { away = a; document.body.classList.toggle('away', a); $('#fav').href = a ? FAV.away : FAV.here; }
-setInterval(() => { if (!away && performance.now() - last > 3000) set(true); }, 250);
-
-
-/* the hero card: this tab is tracked like a real session */
-const JOBS = [
-  { done: 'fixed. probably.' },
-  { done: 'renamed 412 things' },
-  { done: 'bigger. happy?', fx: () => { const t = $('.live-tile'); t.classList.add('big'); setTimeout(() => t.classList.toggle('big', false), 2200); } },
-];
-const STREAKS = [[30e3, 'on a roll'], [60e3, '1 min streak. hydrate.'], [120e3, '2 minutes. go outside.'], [300e3, '5 min?! just install it.']];
-const RUN = 9000, IDLE = 3000, SLEEP = 30000, WIN = 90000, TITLE = document.title;
-let ct = 0, al = 0, al0 = 0, st = 0, nextStreak = 0, job = null, jobEnd = 0, asleep = false, tick = performance.now();
-const queue = [], lanes = { you: [], ag: [] };
-const note = $('#note');
-const fmt = ms => { const s = ms / 1000 | 0; return (s / 60 | 0) + ':' + String(s % 60).padStart(2, '0'); };
-const say = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
-const tell = (...lines) => { queue.length = 0; const now = performance.now(); lines.forEach((t, i) => queue.push([t, now + i * 3000, now + (i + 1) * 3000])); };
-const press = b => $$('.job').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-const grow = (lane, k, now) => { if (!k) return; const a = lanes[lane], l = a[a.length - 1]; if (l && l.k === k && now - l.e < 400) l.e = now; else a.push({ k, s: now, e: now }); };
-const draw = (lane, now) => {
-  const a = lanes[lane] = lanes[lane].filter(x => x.e > now - WIN);
-  $('#lane-' + lane).innerHTML = a.map(x => `<i class="seg seg--${x.k}" style="left:${Math.max(0, (x.s - now + WIN) / WIN * 100).toFixed(2)}%;width:${((Math.min(x.e, now) - Math.max(x.s, now - WIN)) / WIN * 100).toFixed(2)}%"></i>`).join('');
-};
-$$('.job').forEach(b => b.addEventListener('click', () => {
-  press(null); void b.offsetWidth; press(b);
-  al0 = al; job = +b.dataset.job; jobEnd = performance.now() + RUN; queue.length = 0;
-  document.body.classList.toggle('working', true);
-}));
-if ($('#lane-you')) { $('#lane-you').innerHTML = $('#lane-ag').innerHTML = ''; }
-setInterval(() => {
-  const now = performance.now(), dt = now - tick; tick = now;
-  const active = !document.hidden && now - last < IDLE, running = job !== null && now < jobEnd;
-  if (active) { ct += dt; st += dt; } else { st = 0; nextStreak = 0; if (running) al += dt; }
-  grow('you', active ? (running ? 'with' : 'you') : null, now);
-  grow('ag', running ? (active ? 'with' : 'alone') : null, now);
-  draw('you', now); draw('ag', now);
-  if (job !== null && now >= jobEnd) {
-    const j = JOBS[job], alone = al - al0 > 400; job = null;
-    document.body.classList.toggle('working', false); press(null);
-    j.fx && j.fx();
-    alone ? tell(j.done, 'see? not your time.') : tell(j.done, 'you watched. counted.');
+  // The dashboard leaves a display hint on the parent domain. Cookies can be blocked.
+  let signedIn = false;
+  try { signedIn = /(?:^|;\s*)tandem_signed_in=1(?:;|$)/.test(document.cookie); } catch {}
+  if (signedIn) {
+    $('#nav-signin').href = $('#hero-signup').href = 'https://app.tandem.fazin.surf/';
+    $('#nav-signin').textContent = 'Dashboard';
+    $('#hero-signup').textContent = 'Open your dashboard';
   }
-  if (nextStreak < STREAKS.length && st >= STREAKS[nextStreak][0]) {
-    tell(STREAKS[nextStreak++][1]);
-    const k = $('#streak'); k.classList.toggle('hot', false); void k.offsetWidth; k.classList.toggle('hot', true);
-  }
-  if (!asleep && now - last > SLEEP) { asleep = true; document.body.classList.toggle('asleep', true); document.title = 'you there? · Tandem'; }
-  if (asleep && active) { asleep = false; document.body.classList.toggle('asleep', false); document.title = TITLE; tell('oh hey. welcome back.'); }
-  if (!st) $('#streak').classList.toggle('hot', false);
-  while (queue.length && queue[0][2] < now) queue.shift();
-  const q = queue[0];
-  const line = q && q[1] <= now ? q[0]
-    : asleep ? 'you there?'
-    : running && !active ? 'it kept going alone'
-    : running ? 'now let go of the mouse'
-    : !active ? 'nothing counts now'
-    : 'that’s you. right now.';
-  say(note, line); say($('#note-m'), line);
-  say($('#status'), asleep ? 'Asleep' : active ? 'Recording' : 'Idle');
-  say($('#m-ct'), fmt(ct)); say($('#m-al'), fmt(al)); say($('#m-st'), fmt(st)); say($('#m-tot'), fmt(ct) + ' counted');
-}, 250);
 
-
-/* nav: fold on scroll, a highlight that follows the section you're in */
-const nav = $('#nav'), ind = $('.ind'), navLinks = $$('.links a');
-let navTick = false, current = null, hovering = false;
-const fold = () => { nav.classList.toggle('scrolled', scrollY > 24); navTick = false; };
-addEventListener('scroll', () => { if (!navTick) { navTick = true; requestAnimationFrame(fold); } }, { passive: true }); fold();
-const place = (a, jump) => {
-  if (!a) { ind.classList.toggle('show', false); return; }
-  ind.classList.toggle('jump', !!jump || !ind.classList.contains('show'));
-  ind.style.width = a.offsetWidth + 'px'; ind.style.transform = `translateX(${a.offsetLeft}px)`;
-  void ind.offsetWidth; ind.classList.toggle('jump', false); ind.classList.toggle('show', true);
-};
-const byId = new Map(navLinks.map(a => [a.getAttribute('href').slice(1), a]));
-if ('IntersectionObserver' in window) {
-  const spy = new IntersectionObserver(es => es.forEach(e => {
-    if (!e.isIntersecting) return;
-    current = byId.get(e.target.id) || null;
-    navLinks.forEach(a => a.classList.toggle('on', a === current));
-    if (!hovering) place(current);
-  }), { rootMargin: '-45% 0px -54% 0px' });
-  $$('main>section').forEach(sec => spy.observe(sec));
-}
-if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
-  navLinks.forEach(a => a.addEventListener('pointerenter', () => { hovering = true; navLinks.forEach(x => x.classList.toggle('hot', x === a)); place(a); }));
-  $('.links').addEventListener('pointerleave', () => { hovering = false; navLinks.forEach(x => x.classList.toggle('hot', false)); place(current); });
-}
-const menu = $('.menu');
-const openMenu = o => { nav.classList.toggle('open', o); menu.setAttribute('aria-expanded', String(o)); };
-menu.addEventListener('click', () => openMenu(!nav.classList.contains('open')));
-$$('.sheet a').forEach(a => a.addEventListener('click', () => openMenu(false)));
-addEventListener('keydown', e => { if (e.key === 'Escape') openMenu(false); });
-
-/* tabs: arrow keys move, panels follow */
-$$('[role=tablist]').forEach(list => {
-  const tabs = [...list.querySelectorAll('[role=tab]')];
-  const sel = (t, focus) => { tabs.forEach(x => { const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; $('#' + x.getAttribute('aria-controls')).hidden = !on; }); if (focus) t.focus(); };
-  tabs.forEach((t, i) => { t.addEventListener('click', () => sel(t)); t.addEventListener('keydown', e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) sel(tabs[(i + d + tabs.length) % tabs.length], true); }); });
   const os = /Win/.test(navigator.platform) ? 'win' : /Mac/.test(navigator.platform) ? 'mac' : 'linux';
-  const match = tabs.find(t => t.id.endsWith('-' + os));
-  if (match) sel(match);
-});
+  const platform = $('#tt-' + os);
+  if (!/Android|iPhone|iPad|Mobi/.test(navigator.userAgent) && navigator.maxTouchPoints < 2) {
+    $('#hero-dl span').textContent = 'Download for ' + platform.textContent;
+  }
+  const tabs = [...document.querySelectorAll('[role=tab]')];
+  function selectTab(selected) {
+    for (const tab of tabs) {
+      const on = tab === selected;
+      tab.setAttribute('aria-selected', on);
+      tab.tabIndex = on ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')).hidden = !on;
+    }
+  }
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => selectTab(tab));
+    tab.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+      selectTab(next);
+      next.focus();
+    });
+  });
+  selectTab(platform);
+
+  // Inner SVG elements keep time. Scrolling winds their parent groups independently.
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const hands = [$('#short'), $('#long'), $('#second')];
+  const winding = [30, 360, 540];
+  const sweeps = hands.map((hand, i) => hand.firstElementChild.animate(
+    [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }],
+    { duration: [43200000, 3600000, 60000][i], iterations: Infinity }
+  ));
+  function syncTime() {
+    const now = new Date();
+    const ms = ((now.getHours() * 60 + now.getMinutes()) * 60 + now.getSeconds()) * 1000 + now.getMilliseconds();
+    for (const sweep of sweeps) {
+      if (reduced.matches || document.hidden) sweep.pause();
+      else sweep.play();
+      sweep.currentTime = ms;
+    }
+  }
+
+  const passage = $('#passage'), sky = $('#sky'), art = $('.artwork'), mark = $('#dial-mark');
+  const intro = [$('#intro'), $('#nav'), $('#scroll')];
+  const arrival = $('#arrival'), slot = $('#slot'), actions = $('.act');
+  const copy = [$('#wordmark'), $('#arrival p'), actions];
+  const guide = $('#guide'), home = $('#home'), links = $('.links');
+  const targets = [...links.children].reverse().map(link => [link, $(link.hash)]);
+  const part = (x, a, b) => Math.min(1, Math.max(0, (x - a) / (b - a)));
+  const smooth = t => t * t * (3 - 2 * t);
+  let dx, dy, lift, start, distance, rowY, logoY, logoX, logoScale, linksX, bar;
+  let lastSection, previousY, previous, frame;
+
+  function layout() {
+    document.documentElement.classList.toggle('wind', !reduced.matches);
+    art.style.transform = 'none';
+    const stage = sky.getBoundingClientRect(), origin = art.getBoundingClientRect();
+    dx = stage.width / 2 - origin.left - origin.width / 2;
+    dy = stage.height / 2 - (origin.top - stage.top + origin.height / 2);
+    distance = Math.max(1, passage.offsetHeight - sky.offsetHeight);
+    const space = mark.offsetWidth;
+    lift = stage.height / 2 - $('#wordmark').offsetTop + space * .6;
+    start = reduced.matches ? 1 : origin.width * .12 / space;
+
+    // Align the sticky bar with the link row reserved below Connect.
+    bar = guide.offsetHeight;
+    rowY = slot.offsetTop + (slot.offsetHeight - bar) / 2;
+    guide.style.setProperty('--raise', arrival.offsetHeight - rowY + 'px');
+    logoY = stage.height / 2 - lift - bar / 2;
+    logoX = stage.width / 2 - home.offsetLeft - home.offsetWidth / 2;
+    linksX = stage.width / 2 - links.offsetLeft - links.offsetWidth / 2;
+    logoScale = space * .78 / home.firstElementChild.clientWidth;
+    previousY = previous = -1;
+    paint();
+  }
+
+  function dock(y) {
+    const parked = y >= rowY;
+    const glide = parked ? 1 : part(y, 0, Math.max(86, logoY + 48));
+    const left = 1 - smooth(glide);
+    const align = smooth(part(y / rowY, .36, 1));
+    const top = logoY * (1 - glide) - (rowY - y);
+    mark.style.visibility = y > 0 && !reduced.matches ? 'hidden' : '';
+    home.style.visibility = y > 0 ? '' : 'hidden';
+    home.style.transform = parked ? '' : `translate(${logoX * left}px,${top}px) scale(${1 + (logoScale - 1) * left})`;
+    links.style.transform = parked ? '' : `translateX(${linksX * (1 - align)}px)`;
+    guide.style.setProperty('--tone', align * 100 + '%');
+    guide.style.setProperty('--shade', part(y, rowY - 28, rowY));
+    for (const el of copy) {
+      const opacity = reduced.matches ? 1 : part(el.offsetTop - y, bar * .55, Math.min(el.offsetTop, bar + 48));
+      el.style.opacity = opacity;
+      el.style.pointerEvents = opacity < .1 ? 'none' : '';
+    }
+  }
+
+  function currentSection() {
+    const line = scrollY + bar + innerHeight * .24;
+    const bottom = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+    const section = bottom ? targets[0][0] : targets.find(([, el]) => el.offsetTop <= line)?.[0];
+    if (lastSection === section) return;
+    lastSection?.removeAttribute('aria-current');
+    section?.setAttribute('aria-current', 'location');
+    lastSection = section;
+  }
+
+  function paint() {
+    frame = 0;
+    const p = reduced.matches ? 0 : part(scrollY, 0, distance);
+    const y = reduced.matches ? rowY : Math.min(rowY, Math.max(0, scrollY - arrival.offsetTop));
+    currentSection();
+    if (previousY !== y) {
+      dock(y);
+      previousY = y;
+    }
+    if (previous === p) return;
+    previous = p;
+
+    const wind = part(p, 0, .8), fold = part(p, .36, .8), center = part(p, .03, .57);
+    art.style.transform = `translate(${dx * center}px,${dy * center - lift * part(p, .67, 1)}px)`;
+    for (const el of intro) {
+      el.style.opacity = 1 - part(p, .015, .24);
+      el.style.pointerEvents = p > .23 ? 'none' : '';
+    }
+    $('#intro').style.transform = `translateY(${-36 * part(p, 0, .28)}px)`;
+    $('#stars').style.opacity = 1 - part(p, .36, .98);
+    $('#face').style.transform = $('#hands').style.transform = `scale(${1 - .98 * fold * fold})`;
+    $('#rim').style.opacity = 1 - part(p, .33, .66);
+    $('#face').style.opacity = 1 - part(p, .6, .78);
+    $('#hands').style.opacity = 1 - part(p, .72, .8);
+    hands.forEach((hand, i) => { hand.style.transform = `rotate(${winding[i] * wind}deg)`; });
+    mark.style.transform = `translate(-50%,-50%) scale(${start + (.78 - start) * part(p, .76, .96)})`;
+    const show = reduced.matches ? 1 : part(p, .72, .95);
+    guide.style.opacity = arrival.style.opacity = show;
+    guide.style.visibility = show ? '' : 'hidden';
+    arrival.style.pointerEvents = show < .5 ? 'none' : '';
+  }
+
+  // Tabbing across the transition must expose the focused link immediately.
+  document.addEventListener('focusin', e => {
+    if (reduced.matches) return;
+    if (arrival.contains(e.target) && (previous < .95 || actions.style.opacity < .1)) {
+      arrival.scrollIntoView({ behavior: 'instant' });
+    }
+    if (sky.contains(e.target) && previous > .02) passage.scrollIntoView({ behavior: 'instant' });
+  });
+  addEventListener('scroll', () => {
+    if (!frame) frame = requestAnimationFrame(paint);
+  }, { passive: true });
+  addEventListener('resize', layout);
+  reduced.addEventListener('change', () => { syncTime(); layout(); });
+  document.addEventListener('visibilitychange', syncTime);
+  syncTime();
+  document.fonts.ready.then(layout);
+  layout();
 })();
