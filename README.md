@@ -34,10 +34,8 @@ Open your your agent and approve any requested hooks and work for a few minutes.
 | [Settings](https://tandem.fazin.surf/settings) | Pair your devices, connect editors and agents, manage visibility and choose whether to help improve time estimates by opting in for Data Collection. |
 
 <img width="1852" height="963" alt="image" src="https://github.com/user-attachments/assets/96509d95-447d-4be5-8e08-42508beb42ba" />
-Overview
 
 <img width="1847" height="959" alt="image" src="https://github.com/user-attachments/assets/11325ca7-a68c-43e4-ae2f-a043bdd0b884" />
-Leaderboard
 
 See the [recorder guide](crates/daemon/README.md) for Claude Code, Codex, Cursor, Gemini CLI, VS Code, WakaTime compatible editors and other integrations. [Coverage varies by tool](docs/harness-matrix.md).
 
