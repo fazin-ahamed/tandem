@@ -29,15 +29,15 @@ Open your your agent and approve any requested hooks and work for a few minutes.
 | Page | What you can do |
 | --- | --- |
 | [Overview](https://tandem.fazin.surf/dashboard) | See how your week went, recent sessions and time by project. |
-
-<img width="1852" height="963" alt="image" src="https://github.com/user-attachments/assets/96509d95-447d-4be5-8e08-42508beb42ba" />
-
 | [Agents](https://tandem.fazin.surf/agents) | Compare the total runtime, time you worked alongside each agent and the reported token usage. Optional plan prices stay in your browser. |
 | [Leaderboard](https://tandem.fazin.surf/leaderboard) | Join the rankings |
+| [Settings](https://tandem.fazin.surf/settings) | Pair your devices, connect editors and agents, manage visibility and choose whether to help improve time estimates by opting in for Data Collection. |
+
+<img width="1852" height="963" alt="image" src="https://github.com/user-attachments/assets/96509d95-447d-4be5-8e08-42508beb42ba" />
+Overview
 
 <img width="1847" height="959" alt="image" src="https://github.com/user-attachments/assets/11325ca7-a68c-43e4-ae2f-a043bdd0b884" />
-
-| [Settings](https://tandem.fazin.surf/settings) | Pair your devices, connect editors and agents, manage visibility and choose whether to help improve time estimates by opting in for Data Collection. |
+Leaderboard
 
 See the [recorder guide](crates/daemon/README.md) for Claude Code, Codex, Cursor, Gemini CLI, VS Code, WakaTime compatible editors and other integrations. [Coverage varies by tool](docs/harness-matrix.md).
 
