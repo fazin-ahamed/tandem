@@ -16,9 +16,9 @@ mkdir -p "$state"
 [ -e /etc/tandem/deploy-paused ] && { echo "paused (/etc/tandem/deploy-paused)"; exit 0; }
 
 list=$(curl -fsS -m 30 -H 'Accept: application/vnd.github+json' -H 'User-Agent: tandem-nest-pull' \
-  "https://api.github.com/repos/$repo/releases?per_page=10")
-# The newest published release whose tag starts with nest- and that carries a bundle and its checksum.
-pick=$(printf '%s' "$list" | jq -r '[.[] | select(.draft == false and (.tag_name | startswith("nest-")))][0] // empty |
+  "https://api.github.com/repos/$repo/releases?per_page=100")
+# GitHub can return older tags first. Compare publication times across the server releases.
+pick=$(printf '%s' "$list" | jq -r '[.[] | select(.draft == false and .published_at and (.tag_name | startswith("nest-")))] | max_by([.published_at, .id]) // empty |
   [.tag_name, ((.assets[] | select(.name | test("^tandem-nest-[A-Za-z0-9._-]+\\.tar\\.gz$")) | .browser_download_url) // ""),
    ((.assets[] | select(.name | test("\\.tar\\.gz\\.sha256$")) | .browser_download_url) // "")] | @tsv')
 [ -n "$pick" ] || { echo "no nest-* release published"; exit 0; }
