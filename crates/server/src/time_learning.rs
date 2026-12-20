@@ -210,7 +210,7 @@ pub async fn fit(db: &PgPool) -> sqlx::Result<()> {
             SELECT r.* FROM time_reviews r
             WHERE NOT EXISTS (SELECT FROM time_review_scores s
                 WHERE (s.user_id,s.start_ms)=(r.user_id,r.start_ms))
-            ORDER BY r.start_ms DESC LIMIT 4096 FOR UPDATE OF r SKIP LOCKED
+            ORDER BY r.start_ms LIMIT 4096 FOR UPDATE OF r SKIP LOCKED
         )
         INSERT INTO time_review_scores(user_id,start_ms,release_digest,errors)
         SELECT user_id,start_ms,release_digest,

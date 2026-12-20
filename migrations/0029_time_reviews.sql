@@ -20,7 +20,7 @@ CREATE TABLE time_review_scores (
     PRIMARY KEY (user_id,start_ms),
     FOREIGN KEY (user_id,start_ms) REFERENCES time_reviews ON DELETE CASCADE
 );
-CREATE INDEX time_scores_release ON time_review_scores(release_digest,start_ms DESC,user_id);
+CREATE INDEX time_scores_release ON time_review_scores(release_digest,user_id,start_ms DESC);
 
 -- Filter by release before aggregating. Only the latest 24 scored reviews per
 -- member contribute and no cached aggregate can outlive the source rows.
@@ -28,12 +28,9 @@ CREATE FUNCTION time_calibration_for(wanted text)
 RETURNS TABLE(release_digest text,adjustment integer,original_error_ms float8,
               calibrated_error_ms float8,test_windows integer)
 LANGUAGE sql STABLE AS $$
-    WITH sample AS (
-        SELECT * FROM time_review_scores WHERE release_digest=wanted
-        ORDER BY start_ms DESC,user_id LIMIT 4096
-    ), recent AS (
+    WITH recent AS (
         SELECT s.*,row_number() OVER(PARTITION BY s.user_id ORDER BY s.start_ms DESC) n
-        FROM sample s
+        FROM time_review_scores s WHERE s.release_digest=wanted
     ), members AS (
         SELECT release_digest,user_id,count(*) windows,
             ARRAY[avg(errors[1]),avg(errors[2]),avg(errors[3]),

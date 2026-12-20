@@ -198,20 +198,21 @@ async fn calibration_refits_after_withdrawal_and_retention_until_support_is_lost
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn calibration_limits_the_release_sample_before_grouping(db: PgPool) {
+async fn calibration_weights_members_equally_across_worker_batches(db: PgPool) {
+    // All test members precede 4,992 newer reviews. Half submitted only three answers.
     sqlx::raw_sql("
         INSERT INTO users(id,handle) SELECT (lpad(to_hex(i),2,'0')||repeat('0',30))::uuid,'user'||i FROM generate_series(0,255) i;
         INSERT INTO learning_members(user_id) SELECT id FROM users;
-        INSERT INTO time_reviews SELECT id,i*600000,'release-a',300000,120000,6
-            FROM users CROSS JOIN generate_series(1,17) i;
+        INSERT INTO time_reviews
+        SELECT id,(i + CASE WHEN cohort%4=0 THEN 0 ELSE 26 END)*600000,
+            'release-a',300000,120000,CASE WHEN cohort%8=0 THEN 7 ELSE 6 END
+        FROM (SELECT id,get_byte(uuid_send(id),0) cohort FROM users) members
+        CROSS JOIN generate_series(1,26) i WHERE cohort%8<>0 OR i<=3;
     ").execute(&db).await.unwrap();
-    // Score all 4,352 reviews across two batches. Only the newest 16 windows per user fit.
     tandem_server::time_learning::fit(&db).await.unwrap();
     tandem_server::time_learning::fit(&db).await.unwrap();
-    let windows: i32 =
-        sqlx::query_scalar("SELECT test_windows FROM time_calibration_for('release-a')")
-            .fetch_one(&db)
-            .await
-            .unwrap();
-    assert_eq!(windows, 64 * 16);
+    let row: (i32, f64, f64) = sqlx::query_as(
+        "SELECT test_windows,original_error_ms,calibrated_error_ms FROM time_calibration_for('release-a')",
+    ).fetch_one(&db).await.unwrap();
+    assert_eq!(row, (32 * (3 + 24), 90000., 30000.));
 }
