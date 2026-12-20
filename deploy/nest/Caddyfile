@@ -12,7 +12,10 @@
 	# Loading both hosts during a handoff must not exhaust the API's request budget.
 	handle /_app/immutable/* {
 		root * /opt/tandem/current/dashboard
-		header >Cache-Control "public, max-age=31536000, immutable"
+		header {
+			Cache-Control "public, max-age=31536000, immutable"
+			defer
+		}
 		file_server {
 			precompressed br gzip
 		}
