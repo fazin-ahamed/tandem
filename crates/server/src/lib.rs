@@ -215,7 +215,7 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(research::contribution_schema))
         .routes(routes!(research::preferences, research::choose))
         .routes(routes!(research::contribute))
-        .routes(routes!(ingest::batch))
+        .routes(routes!(ingest::batch, ingest::limits, ingest::set_limits))
         .routes(routes!(time::all_time))
         .routes(routes!(time::all_days))
         .routes(routes!(time::project_time))

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { recentEdges, selection, selectionQuery, streak } from './week.ts';
+import { period, ymd, recentEdges, selection, selectionQuery, streak } from './week.ts';
 
 describe('recent weeks', () => {
   it('gives one ascending edge per day plus the closing Monday', () => {
@@ -35,4 +35,16 @@ describe('the week an address names', () => {
       expect(selection(new URLSearchParams(query), now)).toEqual({ week: 0, day: -1 });
     }
   });
+});
+
+it('uses inclusive calendar days and a final local midnight for each range', () => {
+  const read = (query: string) => period(new URLSearchParams('range=' + query), '2026-02-28T12:00:00', new Date(2026, 2, 10, 12))?.dates.map(ymd);
+  expect(read('today')).toEqual(['2026-03-10', '2026-03-11']);
+  expect(read('yesterday')).toEqual(['2026-03-09', '2026-03-10']);
+  for (const days of [7, 30, 90]) expect(read(String(days))).toHaveLength(days + 1);
+  expect(read('all')?.[0]).toBe('2026-02-28');
+  expect(read('custom&from=2026-03-08&to=2026-03-09')).toEqual(['2026-03-08','2026-03-09','2026-03-10']);
+  expect(read('custom&from=2026-02-30&to=2026-03-08')).toBeUndefined();
+  expect(read('custom&from=2026-03-09&to=2026-03-08')).toBeUndefined();
+  expect(read('custom&from=2026-03-09&to=2026-03-11')).toBeUndefined();
 });

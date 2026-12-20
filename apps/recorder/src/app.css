@@ -208,3 +208,6 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--agent); ou
   .desktop .workspace { grid-template-columns: minmax(0,1fr); }
   .desktop .actions { border-left: none; border-top: 1px solid var(--line2); }
 }
+
+.tool-mark { display: inline-block; width: 14px; height: 14px; background: currentColor; mask: center / contain no-repeat; }
+.desktop .actions .dashboard-title { margin: 8px 0 0; border-top: 1px solid var(--line2); padding-top: 16px; }

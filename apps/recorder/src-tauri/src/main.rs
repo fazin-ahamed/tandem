@@ -6,6 +6,8 @@
 //! with `--hidden`, as at login, it waits in the tray.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod popover;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -138,7 +140,11 @@ fn refresh(app: &AppHandle) -> Value {
         *asking = ask;
         newly
     };
-    let _ = app.emit("state", &state);
+    for label in ["panel", "desktop"] {
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.emit_to(label, "state", &state);
+        }
+    }
     *shared.last.lock().unwrap() = state.clone();
     if newly
         && app
@@ -277,7 +283,7 @@ fn keep_paused(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
-fn open_dashboard(app: AppHandle, path: Option<String>) -> Result<(), String> {
+async fn open_dashboard(app: AppHandle, path: Option<String>) -> Result<(), String> {
     let base = app.state::<Shared>().last.lock().unwrap()["dashboard"]
         .as_str()
         .unwrap_or("https://app.tandem.fazin.surf")
@@ -294,7 +300,29 @@ fn open_dashboard(app: AppHandle, path: Option<String>) -> Result<(), String> {
     } else {
         String::new()
     };
-    open_url(&format!("{base}{path}"))?;
+    let url = format!("{base}{path}");
+    let target = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+    if target.scheme() != "https" {
+        return open_url(&url);
+    }
+    let window = match app.get_webview_window("dashboard") {
+        Some(w) => {
+            w.navigate(target).map_err(|e| e.to_string())?;
+            w
+        }
+        None => {
+            tauri::WebviewWindowBuilder::new(&app, "dashboard", tauri::WebviewUrl::External(target))
+                .title("Tandem · Dashboard")
+                .inner_size(1180., 800.)
+                .min_inner_size(400., 440.)
+                .on_navigation(|url| url.scheme() == "https" || url.as_str() == "about:blank")
+                .build()
+                .map_err(|e| e.to_string())?
+        }
+    };
+    let _ = window.unminimize();
+    window.show().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())?;
     if let Some(window) = panel(&app) {
         let _ = window.hide();
     }
@@ -386,20 +414,25 @@ fn main() {
             }
         }))
         .manage(Shared::default())
-        .invoke_handler(tauri::generate_handler![
-            state,
-            desktop,
-            widget,
-            doctor,
-            sync_now,
-            pause,
-            resume,
-            keep_paused,
-            open_dashboard,
-            pair,
-            hide,
-            quit
-        ])
+        .invoke_handler({
+            let local: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                state,
+                desktop,
+                widget,
+                doctor,
+                sync_now,
+                pause,
+                resume,
+                keep_paused,
+                open_dashboard,
+                pair,
+                hide,
+                quit
+            ];
+            move |invoke| {
+                matches!(invoke.message.webview_ref().label(), "panel" | "desktop") && local(invoke)
+            }
+        })
         .setup(|app| {
             // A tray app: no Dock icon.
             #[cfg(target_os = "macos")]
@@ -421,7 +454,7 @@ fn main() {
                     "desktop" => launch(app),
                     "show" => show(app, None),
                     "dashboard" => {
-                        let _ = open_dashboard(app.clone(), None);
+                        tauri::async_runtime::spawn(open_dashboard(app.clone(), None));
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -440,6 +473,10 @@ fn main() {
                 .build(app)?;
 
             if let Some(window) = panel(app.handle()) {
+                #[cfg(target_os = "linux")]
+                let dismiss = popover::attach(&window).is_some();
+                #[cfg(not(target_os = "linux"))]
+                let dismiss = true;
                 let handle = app.handle().clone();
                 window.on_window_event(move |event| match event {
                     // Closing hides; the tray keeps running.
@@ -449,7 +486,7 @@ fn main() {
                     }
                     // A popover goes away when you click elsewhere, unless it is asking something. Linux desktops
                     // report focus unreliably for a window with no decorations, so there it stays until dismissed.
-                    WindowEvent::Focused(false) if !cfg!(target_os = "linux") => {
+                    WindowEvent::Focused(false) if dismiss => {
                         if !*handle.state::<Shared>().asking.lock().unwrap() {
                             hide(handle.clone());
                         }

@@ -5,8 +5,8 @@ import type { DayTotals } from './dots.ts';
 
 export type ProjectWeek = { id: string; name: string; tone: number; counted: number[]; alone: number[] };
 
-export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Project'][]) {
-  const days: (DayTotals & { direct: number; inferred: number })[] = Array.from({ length: 7 }, () => ({
+export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Project'][], length = 7) {
+  const days: (DayTotals & { direct: number; inferred: number })[] = Array.from({ length }, () => ({
     counted: 0,
     withAgent: 0,
     alone: 0,
@@ -23,14 +23,14 @@ export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Proj
     day.direct += row.direct_seconds;
     day.inferred += row.inferred_seconds;
     let entry = byProject.get(row.project_id);
-    if (!entry) byProject.set(row.project_id, (entry = { counted: Array(7).fill(0), alone: Array(7).fill(0) }));
+    if (!entry) byProject.set(row.project_id, (entry = { counted: Array(length).fill(0), alone: Array(length).fill(0) }));
     entry.counted[row.day] += row.seconds;
     entry.alone[row.day] += row.agent_alone_seconds;
   }
   const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
   // Colours follow the project's place in the full list, so a project keeps its colour from week to week.
   const week: ProjectWeek[] = projects
-    .map((p, i) => ({ id: p.id, name: p.name, tone: i % 5, ...(byProject.get(p.id) ?? { counted: Array(7).fill(0), alone: Array(7).fill(0) }) }))
+    .map((p, i) => ({ id: p.id, name: p.name, tone: i % 5, ...(byProject.get(p.id) ?? { counted: Array(length).fill(0), alone: Array(length).fill(0) }) }))
     .filter((row, i) => !projects[i].archived || total(row.counted) + total(row.alone) > 0)
     .sort((a, b) => total(b.counted) - total(a.counted) || total(b.alone) - total(a.alone) || a.name.localeCompare(b.name));
   return { days, projects: week };

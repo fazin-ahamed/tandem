@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- The tray panel: today on this computer, pause and resume, and the question about work found while paused. -->
 <script lang="ts">
+  import { marks } from '../../dashboard/src/lib/marks.ts';
+  const icons = import.meta.glob<string>('../../dashboard/static/marks/*.svg', { eager:true, query:'?url&no-inline', import:'default' });
   import Kubai from './lib/Kubai.svelte';
   import Activity from './lib/Activity.svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -154,8 +156,11 @@
 
 {#snippet agentLine(id: string, working: boolean)}
   {@const m = markOf(id)}
+  {@const icon = icons['../../dashboard/static/marks/' + marks[agentName(id)] + '.svg']}
   <p class="agent">
-    {#if m}<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill={MARKS[m].color} d={MARKS[m].path} /></svg>{/if}
+    {#if icon}
+      <span class="tool-mark" style:mask-image={"url("+icon+")"} aria-hidden="true"></span>
+    {:else if m}<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill={MARKS[m].color} d={MARKS[m].path} /></svg>{/if}
     {agentName(id)}{working ? ' working' : ''}
     {#if working}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{/if}
   </p>
@@ -325,13 +330,18 @@
       {/if}
       {#if desktop}
         <button class="act" disabled={checking} onclick={check}><Kubai name="circle-check" />{checking ? 'Checking…' : 'Check connections'}</button>
-        <button class="act" onclick={() => open('/sessions')}><Kubai name="history" />Session history</button>
+        <h2 class="dashboard-title">Dashboard</h2>
       {:else}
-        <button class="act" onclick={() => call('desktop')}><Kubai name="layout-dashboard" />Open Tandem</button>
+        <button class="act" onclick={() => call('desktop')}><Kubai name="monitor" />Open Tandem</button>
       {/if}
       <button class="act" onclick={() => open()}>
-        <Kubai name="arrow-up-right" /><span class="grow">Web dashboard</span><span class="kbd">{mac ? '⌘D' : 'Ctrl D'}</span>
+        <Kubai name="layout-dashboard" /><span class="grow">{desktop ? 'Overview' : 'Dashboard overview'}</span><span class="kbd">{mac ? '⌘D' : 'Ctrl D'}</span>
       </button>
+      <button class="act" onclick={() => open('/sessions')}><Kubai name="history" />Sessions</button>
+      {#if desktop}
+        <button class="act" onclick={() => open('/leaderboard')}><Kubai name="activity" />Leaderboard</button>
+        <button class="act" onclick={() => open('/settings')}><Kubai name="settings" />Settings</button>
+      {/if}
     </div>
     </div>
     {@render footer(st)}

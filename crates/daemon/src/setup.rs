@@ -752,6 +752,63 @@ impl Tool {
         Ok((data, text))
     }
 
+    // Keep the user's status command and its options. Claude sends usage only to the status line.
+    fn status_line(&self, data: &mut Json, ctx: Option<&Context>) -> bool {
+        if self.name != "claude" {
+            return false;
+        }
+        let Some(line) = data.get("statusLine") else {
+            if let Some(ctx) = ctx {
+                data.entry(
+                    "statusLine",
+                    Json::object([
+                        ("type", Json::text("command")),
+                        ("command", Json::text(ctx.hook_command("claude-status"))),
+                    ]),
+                );
+            }
+            return false;
+        };
+        if line.get("type").and_then(Json::as_str) != Some("command") {
+            return false;
+        }
+        let Some(cmd) = line.get("command").and_then(Json::as_str) else {
+            return false;
+        };
+        if cmd.ends_with("hook claude-status --managed || exit 0") {
+            if ctx.is_none() {
+                data.remove("statusLine");
+            }
+            return true;
+        }
+        // POSIX pipelines only. A missing recorder must still pass stdin to the original command.
+        if cfg!(windows) {
+            return false;
+        }
+        let replacement = if let Some(ctx) = ctx {
+            let pipe = command_line(&ctx.hook_argv("claude-status-pipe"));
+            let exe = command_line(&[ctx.program().to_string_lossy().into_owned()]);
+            format!("if [ -x {exe} ]; then {pipe}; else cat; fi | (\n{cmd}\n)")
+        } else {
+            let Some((_, suffix)) =
+                cmd.split_once("hook claude-status-pipe --managed; else cat; fi | (\n")
+            else {
+                return false;
+            };
+            let Some(original) = suffix.strip_suffix("\n)") else {
+                return false;
+            };
+            original.to_owned()
+        };
+        if let Some(slot) = data
+            .entry("statusLine", Json::Null)
+            .and_then(|v| v.entry("command", Json::Null))
+        {
+            *slot = Json::text(replacement);
+        }
+        true
+    }
+
     /// Removes only entries that carry our marker. Returns whether there were any.
     fn strip(&self, data: &mut Json) -> bool {
         let marker = marker(self.source);
@@ -761,12 +818,12 @@ impl Tool {
                 .and_then(Json::as_str)
                 .is_some_and(|c| c.contains(&marker))
         };
-        let mut removed = false;
+        let mut removed = self.status_line(data, None);
         let Json::Object(fields) = data else {
-            return false;
+            return removed;
         };
         let Some((_, Json::Object(events))) = fields.iter_mut().find(|f| f.0 == "hooks") else {
-            return false;
+            return removed;
         };
         events.retain_mut(|(_, entries)| {
             let Json::Array(entries) = entries else {
@@ -841,6 +898,9 @@ impl Tool {
         }
         let before = data.clone();
         self.strip(&mut data);
+        if std::env::var_os("TANDEM_NO_LIMITS").is_none() {
+            self.status_line(&mut data, Some(ctx));
+        }
         let command = Json::text(ctx.hook_command(self.source));
         let number = |n: u32| Json::Number(n.into());
         let handler = match style {

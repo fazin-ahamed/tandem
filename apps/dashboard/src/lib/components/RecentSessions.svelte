@@ -10,12 +10,16 @@
   import { edgeParam } from '#lib/week.ts';
   import Icon from './Icon.svelte';
 
-  let { names, href, limit = 5 }: { names: Map<string, string>; href: string; limit?: number } = $props();
+  let { dates, names, href, limit = 5 }: { dates?:Date[]; names: Map<string, string>; href: string; limit?: number } = $props();
 
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);
   const day = (back: number) => new Date(midnight.getFullYear(), midnight.getMonth(), midnight.getDate() - back);
-  const spans = [0, 1, 2].map((back) => [day(back), day(back - 1)]);
+  const spans = $derived.by(() => {
+    if (!dates) return [0, 1, 2].map(back => [day(back), day(back - 1)]);
+    const tail = dates.slice(-4);
+    return tail.slice(1).map((end, i) => [tail[i], end]);
+  });
 
   const reads = createQueries(() => ({
     queries: spans.map((span) => {

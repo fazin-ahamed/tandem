@@ -23,7 +23,11 @@
   const data = weekData();
 
   // The days the list reads: the chosen one, else the week up to today.
+  let older = $state(0);
+  $effect(() => { void data.dates[0].getTime(); older = 0; });
+  const lastDay = $derived(Math.max(0,data.dates.length-2-older));
   const shownDays = $derived.by(() => {
+    if (data.period) return Array.from({length:Math.min(lastDay+1,7)},(_,i)=>lastDay-i);
     if (chosen.day >= 0) return [chosen.day];
     const last = chosen.week === 0 ? (new Date().getDay() + 6) % 7 : 6;
     return Array.from({ length: last + 1 }, (_, i) => i);
@@ -57,8 +61,8 @@
   const selected = $derived(all.find((s) => keyOf(s) === picked) ?? groups[0]?.sessions[0] ?? null);
   // The timeline draws the selected sitting's day.
   const selectedDay = $derived.by(() => {
-    if (!selected) return data.timelineDay;
-    const i = data.dates.findIndex((d, n) => n < 7 && selected.start >= d.getTime() && selected.start < data.dates[n + 1].getTime());
+    if (!selected) return data.period ? lastDay : data.timelineDay;
+    const i = data.dates.findIndex((d, n) => n < data.dates.length-1 && selected.start >= d.getTime() && selected.start < data.dates[n + 1].getTime());
     return i < 0 ? data.timelineDay : i;
   });
 
@@ -88,7 +92,8 @@
   };
   const range = (s: Session) => `${clockTime.format(s.start)} to ${clockTime.format(s.end)}`;
 
-  const edges = $derived(edgeParam(data.dates));
+  const pageDates = $derived(data.period ? data.dates.slice(Math.max(0,lastDay-6),lastDay+2) : data.dates);
+  const edges = $derived(edgeParam(pageDates));
   const problems = createQuery(() => ({
     queryKey: ['overview', 'problems', edges],
     queryFn: () => unwrap(api.GET('/api/v1/problem-loops', { params: { query: { edges } } })),
@@ -134,6 +139,13 @@
     {#if chosen.day >= 0}<button type="button" class="pill pill--small" onclick={() => (chosen.day = -1)}>Show the whole week</button>{/if}
   </WeekHead>
 
+  {#if data.period}
+    <div class="actions">
+      <button class="pill" disabled={lastDay<7} onclick={()=>older+=7}>Earlier</button>
+      <span>{dayLong.format(pageDates[0])} – {dayLong.format(pageDates[pageDates.length-2])}</span>
+      <button class="pill" disabled={!older} onclick={()=>older-=7}>Newer</button>
+    </div>
+  {/if}
   <Problem error={data.overview.error ?? data.projects.error ?? timelineError} retry={() => data.overview.refetch()} />
 
   <div class="layout sessions-layout">
@@ -179,7 +191,7 @@
             </section>
           {/each}
         {:else}
-          <p class="empty">{all.length ? 'No sittings of this kind.' : chosen.day >= 0 ? 'Nothing recorded on this day.' : 'Nothing recorded this week yet.'}</p>
+          <p class="empty">{all.length ? 'No sittings of this kind.' : chosen.day >= 0 ? 'Nothing recorded on this day.' : 'Nothing recorded in this range.'}</p>
         {/if}
       </section>
     </div>
@@ -234,7 +246,7 @@
     <Problem error={problems.error} retry={() => problems.refetch()} />
   {/if}
 
-  <Breakdown dates={data.dates} selected={chosen.day} />
+  <Breakdown dates={pageDates} selected={chosen.day} />
   <RecentWeeks />
 
   <details class="card privacy">

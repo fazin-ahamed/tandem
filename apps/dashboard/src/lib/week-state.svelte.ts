@@ -4,7 +4,9 @@ import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { selection, selectionQuery, type Selection } from './week.ts';
 
-const current = () => selection(page.url.searchParams);
+const ranged = () => ['/', '/sessions', '/projects', '/agents'].includes(page.url.pathname) && page.url.searchParams.has('range');
+const current = () => ranged()
+  ? {week: 0, day: -1} : selection(page.url.searchParams);
 
 function show(next: Selection) {
   goto(page.url.pathname + selectionQuery(next), { reset: false });
@@ -22,6 +24,11 @@ export const chosen = {
   },
   /** For links to the other pages that share the selection. */
   get query() {
+    if (ranged()) {
+      const fields = new URLSearchParams(page.url.search);
+      fields.delete('tool');
+      return '?' + fields;
+    }
     return selectionQuery(current());
   },
 };

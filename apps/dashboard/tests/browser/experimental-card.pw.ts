@@ -41,7 +41,7 @@ const EXPERIMENTAL = (estimate: unknown) => ({
   label: 'experimental',
   official: false,
   usable_for_programs: false,
-  notice: 'This is not Tandem’s official metric, and no program may be paid from it.',
+  notice: 'Your counted time stays the same.',
   from,
   to,
   project_id: PROJECT,
@@ -95,21 +95,21 @@ async function serve(page: Page, estimate: unknown): Promise<string[]> {
 /** The measurement view, with the experiments asked for: they are never read until someone does. */
 async function ask(page: Page) {
   await page.goto(`/projects/${PROJECT}?tab=measurement`);
-  await page.getByRole('button', { name: 'Work them out' }).click();
+  await page.getByRole('button', { name: 'Preview rules' }).click();
 }
 
 test('an experiment shows apart from the counted figure, labelled as one', async ({ page }) => {
   const asked = await serve(page, ESTIMATE);
   await ask(page);
 
-  const card = page.getByRole('region', { name: 'Experimental', exact: true });
+  const card = page.getByRole('region', { name: 'Rule-based estimate', exact: true });
   await expect(card).toBeVisible();
   await expect(card.getByText('1h 15m')).toBeVisible();
   await expect(card.getByText('45m counted', { exact: false })).toBeVisible();
-  await expect(card.getByText('5m of agent work is waiting', { exact: false })).toBeVisible();
-  await expect(card.getByText('hand-set guesses', { exact: false })).toBeVisible();
+  await expect(card.getByText('5m waiting for review', { exact: false })).toBeVisible();
+  await expect(card.getByText('Uses fixed weights', { exact: false })).toBeVisible();
   // The label and the refusal travel with the number, so it cannot be read as the official metric.
-  await expect(card.getByText('not Tandem’s official metric', { exact: false })).toBeVisible();
+  await expect(card.getByText('Your counted time stays the same', { exact: false })).toBeVisible();
   await expect(card.getByText('1h 30m')).toHaveCount(0, 'the counted figure stays out of the experimental card');
 
   const read = asked.find((path) => path.startsWith('/api/v1/experimental/time'));
@@ -120,7 +120,7 @@ test('the card is absent when there is no estimate', async ({ page }) => {
   await serve(page, null);
   await ask(page);
   await expect(page.getByRole('region', { name: 'Why it counts' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Experimental', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Rule-based estimate', exact: true })).toHaveCount(0);
 });
 
 test('a member the route refuses gets no card and no error', async ({ page }) => {
@@ -136,7 +136,7 @@ test('a member the route refuses gets no card and no error', async ({ page }) =>
   });
   await ask(page);
   await expect(page.getByRole('region', { name: 'Why it counts' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Experimental', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Rule-based estimate', exact: true })).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
@@ -144,7 +144,7 @@ test('the card does not widen the page at 360px', async ({ page }) => {
   await serve(page, ESTIMATE);
   await page.setViewportSize({ width: 360, height: 800 });
   await ask(page);
-  await expect(page.getByRole('region', { name: 'Experimental', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rule-based estimate', exact: true })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, 'horizontal overflow with the card open').toBeLessThanOrEqual(1);
 });
@@ -154,7 +154,7 @@ test('opening a project reads no experiment until one is asked for', async ({ pa
   await page.goto(`/projects/${PROJECT}`);
   await expect(page.getByRole('region', { name: 'Counted time' })).toBeVisible();
   await page.getByRole('link', { name: 'Measurement' }).click();
-  await expect(page.getByRole('button', { name: 'Work them out' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Preview rules' })).toBeVisible();
   expect(asked.filter((path) => path.startsWith('/api/v1/experimental'))).toEqual([]);
 });
 
@@ -165,10 +165,24 @@ test('reviewed minutes calibrate only the experimental personal estimate', async
     learned: {release: {learned_model: true}},
     calibrated_time: {original_ms: 2700000, adjusted_ms: 3000000, test_windows: 45, original_error_ms: 60000, calibrated_error_ms: 32000},
   }}));
-  await ask(page);
-  const card = page.getByRole('region', {name:'Experimental time calibration'});
+  await page.route('**/api/v1/me/learning', route => route.fulfill({json:{participating:true}}));
+  await page.goto(`/projects/${PROJECT}?tab=measurement`);
+  const card = page.getByRole('region', {name:'Shared estimate'});
   await expect(card).toContainText('50m');
   await expect(card).toContainText('45m');
   await expect(card).toContainText('60s to 32s');
   await expect(card).not.toContainText('1h 30m');
+});
+
+test('a rules preview never exposes a returned model reading after opt-out', async ({ page }) => {
+  await serve(page, ESTIMATE);
+  await page.route('**/api/v1/me/learning', route => route.fulfill({json:{participating:false}}));
+  await page.route('**/api/v1/experimental/time?*', route => route.fulfill({json:{
+    ...EXPERIMENTAL(ESTIMATE),
+    learned: {release:{learned_model:true},total_milliseconds:2700000},
+    calibrated_time: {adjusted_ms:3000000},
+  }}));
+  await ask(page);
+  await expect(page.getByRole('heading',{name:'Rule-based estimate'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:/Shared estimate|Human time estimate/})).toHaveCount(0);
 });

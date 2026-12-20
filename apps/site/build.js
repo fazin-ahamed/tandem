@@ -136,7 +136,7 @@ const agentsMore = `Also ${rest.join(', ')}, and any editor with a WakaTime plug
 
 const gh = fs.readFileSync(here('github-icon.svg'), 'utf8').replace(/<\?xml[^>]*>/, '').replace('<svg', '<svg aria-hidden="true" fill="currentColor"');
 const hc = `<img src="${asset('hackclub.svg')}" alt="" width="22" height="22">`;
-const release = 'v3.0.0-beta.8';
+const release = 'v3.0.0-beta.9';
 const assetBase = `https://github.com/fazin-ahamed/tandem/releases/download/${release}/tandem-recorder-`;
 const downloads = (...files) => files.map(([label, file]) =>
   `<a class="btn btn-ink" href="${assetBase}${file}">${label}</a>`).join('');

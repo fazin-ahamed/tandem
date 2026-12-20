@@ -23,7 +23,8 @@
     ['manage', 'Manage'],
   ] as const;
   const tab = $derived(TABS.find(([key]) => key === page.url.searchParams.get('tab'))?.[0] ?? 'overview');
-  // Experiments replay a whole history, so they run only when asked for.
+  const learning = createQuery(()=>({queryKey:['shared-learning'],queryFn:()=>unwrap(api.GET('/api/v1/me/learning')),enabled:tab==='measurement',retry:false}));
+  const opted = $derived(learning.data?.participating === true);
   let wanted = $state(false);
   let range = $state<'7' | '30' | '90' | '365'>('30');
   // The window ends now; its start is fixed per range so refetches ask about the same thing.
@@ -42,15 +43,16 @@
   const analytics = createQuery(() => ({ queryKey: ['analytics', id, window], enabled: tab === 'overview' || tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/analytics', { params })) }));
   // Session-only, and a refusal is the normal answer for a member with no shadow pass yet, so a failure hides the
   // card instead of reporting a problem about a figure nobody asked for.
-  const experimental = createQuery(() => ({ queryKey: ['experimental', id, window], retry: false, enabled: wanted && tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/experimental/time', { params: { query: { ...window, project: id } } })) }));
+  const experimental = createQuery(() => ({ queryKey: ['experimental', id, window], retry: false, enabled: (wanted || opted) && tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/experimental/time', { params: { query: { ...window, project: id } } })) }));
   const card = $derived(experimentalCard(experimental.data));
   const learned = $derived(delegatedFigure(experimental.data));
-  const calibrated = $derived.by(() => {
+  const model = $derived.by(() => {
     const read = experimental.data;
     return read?.label === 'experimental' && !read.official && !read.usable_for_programs && read.learned?.release.learned_model
-      ? read.calibrated_time : null;
+      ? read.learned : null;
   });
 
+  const calibrated = $derived(model ? experimental.data?.calibrated_time : null);
   const client = useQueryClient();
   const update = createMutation(() => ({
     mutationFn: (body: Schemas['ProjectPatch']) => unwrap(api.PATCH('/api/v1/projects/{id}', { params: { path: { id } }, body })),
@@ -238,52 +240,47 @@
       </section>
     {/if}
 
-    {#if calibrated}
+    {#if opted && calibrated}
       {@const fit = calibrated}
       <section class="card panel" aria-labelledby="calibrated">
-        <h2 id="calibrated">Experimental time calibration</h2>
-        <p>The shared model estimates <strong>{duration(fit.adjusted_ms / 1000)}</strong> of your work. The original estimate was {duration(fit.original_ms / 1000)}.</p>
-        <p class="rule">Across {fit.test_windows} reviewed windows from held-out members, average error fell from {Math.round(fit.original_error_ms / 1000)}s to {Math.round(fit.calibrated_error_ms / 1000)}s per ten minutes. Your counted time stays the same.</p>
+        <h2 id="calibrated">Shared estimate</h2>
+        <p><strong>{duration(fit.adjusted_ms / 1000)}</strong> after reviews · Original {duration(fit.original_ms / 1000)}.</p>
+        <p class="rule">Average error per 10 min fell from {Math.round(fit.original_error_ms / 1000)}s to {Math.round(fit.calibrated_error_ms / 1000)}s across {fit.test_windows} test windows. Counted time stays the same.</p>
         <a href="/settings?section=learning">Review your time</a>
       </section>
     {/if}
-    {#if learned}
+    {#if opted && model && !calibrated && model.total_milliseconds > 0}
+      <section class="card panel" aria-labelledby="human-model">
+        <h2 id="human-model">Human time estimate</h2>
+        <p><strong>{duration(model.total_milliseconds / 1000)}</strong> · {model.release.synthetic_model ? 'Demo model' : 'Model before shared corrections'}</p>
+        <p class="rule">Your counted time stays the same.</p>
+      </section>
+    {/if}
+    {#if opted && learned}
       <section class="card panel stat--solo" aria-labelledby="model-figure">
-        <h2 id="model-figure">Experimental model</h2>
-        <p>
-          A model reads this range as <strong>{duration(learned.total_milliseconds / 1000)}</strong>:
-          {duration(learned.human_milliseconds / 1000)} of your own work and {duration(learned.delegated_milliseconds / 1000)} of agent
-          work you directed and checked. It reads records since {new Date(learned.covered_from).toLocaleDateString()}.
-          {#if learned.partial}Only the newest records are read, so earlier time is missing.{/if}
-        </p>
-        {#if learned.synthetic_model}<p>This model was trained on made-up data or one person’s own labels. The number shows that the system runs, not how long you worked.</p>{/if}
-        <p class="rule">{experimental.data?.notice}</p>
+        <h2 id="model-figure">Human + delegated estimate</h2>
+        <p><strong>{duration(learned.total_milliseconds / 1000)}</strong> · You {duration(learned.human_milliseconds / 1000)} · Delegated {duration(learned.delegated_milliseconds / 1000)}</p>
+        <p class="rule">{learned.synthetic_model ? 'Demo trained on synthetic or personal data.' : 'Learned from activity patterns.'} {learned.partial ? 'Partial history.' : ''} Excluded from rankings.</p>
       </section>
     {/if}
-
-    {#if card}
+    {#if card && (opted || wanted)}
       <section class="card panel stat--solo" aria-labelledby="experimental">
-        <h2 id="experimental">Experimental</h2>
-        <p>
-          Weighting quiet thinking and checked agent work, this range comes to
-          <strong>{duration(card.total_milliseconds / 1000)}</strong>: {duration(card.counted_milliseconds / 1000)} counted,
-          {duration(card.quiet_milliseconds / 1000)} quiet thinking and {duration(card.delegated_milliseconds / 1000)} of agent work you
-          directed and checked.
-        </p>
-        {#if card.pending_milliseconds}<p>{duration(card.pending_milliseconds / 1000)} of agent work is waiting for you to check it.</p>{/if}
-        <p>The weights are hand-set guesses ({card.method}), not yet tested against anyone’s real work. It reads records since {new Date(card.covered_from).toLocaleDateString()}.{#if card.partial} Only the newest records are read, so earlier time is missing.{/if}</p>
-        <p class="rule">{experimental.data?.notice}</p>
+        <h2 id="experimental">Rule-based estimate</h2>
+        <p><strong>{duration(card.total_milliseconds / 1000)}</strong> · {duration(card.counted_milliseconds / 1000)} counted · {duration(card.quiet_milliseconds / 1000)} thinking · {duration(card.delegated_milliseconds / 1000)} delegated</p>
+        {#if card.pending_milliseconds}<p>{duration(card.pending_milliseconds / 1000)} waiting for review</p>{/if}
+        <p class="rule">Uses fixed weights. {card.partial ? 'Partial history.' : ''} Your counted time stays the same.</p>
       </section>
     {/if}
-    {#if !wanted}
-      <section class="card panel" aria-labelledby="experiments">
-        <h2 id="experiments">Experimental estimates</h2>
-        <p>Other ways of reading the same records, still being tested. They never change your counted time, and no app receives them. Working them out reads your retained history, so it runs only when you ask.</p>
-        <button type="button" class="pill" onclick={() => (wanted = true)}>Work them out</button>
+    {#if !wanted && !opted}
+      <section class="card panel">
+        <h2>Compare estimates</h2>
+        <p>Preview time with quiet thinking and reviewed agent work included.</p>
+        <button type="button" class="pill" onclick={() => (wanted = true)}>Preview rules</button>
+        <a href="/settings?section=learning">Opt in for model estimates</a>
       </section>
     {:else if experimental.isFetching && !experimental.data}
       <Skeleton height="6rem" />
-    {:else if !card && !learned && !calibrated}
+    {:else if !card && (!opted || (!learned && !calibrated && !model?.total_milliseconds))}
       <section class="card panel"><p role="status">There is no experimental estimate for this range.</p></section>
     {/if}
   {:else}

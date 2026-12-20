@@ -334,6 +334,43 @@ fn tool_category(name: &str) -> &'static str {
     }
 }
 
+// Never send a raw extension. It can be a private identifier.
+fn language(path: &Path) -> Option<&'static str> {
+    Some(
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "rs" => "Rust",
+            "ts" | "tsx" | "mts" | "cts" => "TypeScript",
+            "js" | "jsx" | "mjs" | "cjs" => "JavaScript",
+            "py" | "pyw" => "Python",
+            "java" => "Java",
+            "go" => "Go",
+            "c" | "h" => "C",
+            "cc" | "cpp" | "hpp" | "cxx" => "C++",
+            "cs" => "C#",
+            "kt" | "kts" => "Kotlin",
+            "swift" => "Swift",
+            "php" => "PHP",
+            "rb" => "Ruby",
+            "sh" | "bash" | "zsh" => "Shell",
+            "html" => "HTML",
+            "css" | "scss" => "CSS",
+            "sql" => "SQL",
+            "svelte" => "Svelte",
+            "vue" => "Vue",
+            "lua" => "Lua",
+            "dart" => "Dart",
+            "zig" => "Zig",
+            "ex" | "exs" => "Elixir",
+            "scala" => "Scala",
+            "json" => "JSON",
+            "yaml" | "yml" => "YAML",
+            "md" | "mdx" => "Markdown",
+            "toml" => "TOML",
+            _ => return None,
+        },
+    )
+}
+
 fn file_category(inside: &Path) -> &'static str {
     let name = inside
         .file_name()
@@ -1354,6 +1391,9 @@ fn interaction(
         activity
     };
     draft.payload = json!({ "surface": "editor", "activity": activity });
+    if let Some(label) = language(inside) {
+        draft.payload["language"] = json!(label);
+    }
     draft.project = Some(&project.id);
     draft.task = task.as_deref();
     store.append(draft)

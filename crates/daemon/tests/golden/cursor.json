@@ -11,6 +11,7 @@
       "occurred_at_ms": 1795906800000,
       "payload": {
         "activity": "navigate",
+        "language": "Rust",
         "surface": "editor"
       },
       "project_basis": "local_root",
@@ -80,6 +81,7 @@
       "occurred_at_ms": 1795906860000,
       "payload": {
         "activity": "navigate",
+        "language": "Rust",
         "surface": "editor"
       },
       "project_basis": "local_root",
@@ -153,6 +155,7 @@
       "occurred_at_ms": 1795906920000,
       "payload": {
         "activity": "navigate",
+        "language": "Rust",
         "surface": "editor"
       },
       "project_basis": "local_root",
@@ -226,6 +229,7 @@
       "occurred_at_ms": 1795906980000,
       "payload": {
         "activity": "navigate",
+        "language": "Rust",
         "surface": "editor"
       },
       "project_basis": "local_root",
@@ -344,6 +348,7 @@
       "occurred_at_ms": 1795907040000,
       "payload": {
         "activity": "navigate",
+        "language": "Rust",
         "surface": "editor"
       },
       "project_basis": "local_root",
@@ -367,6 +372,7 @@
       "occurred_at_ms": 1795907100000,
       "payload": {
         "activity": "navigate",
+        "language": "Rust",
         "surface": "editor"
       },
       "project_basis": "local_root",
@@ -390,6 +396,7 @@
       "occurred_at_ms": 1795907160000,
       "payload": {
         "activity": "navigate",
+        "language": "Rust",
         "surface": "editor"
       },
       "project_basis": "local_root",
@@ -413,6 +420,7 @@
       "occurred_at_ms": 1795907220000,
       "payload": {
         "activity": "navigate",
+        "language": "Rust",
         "surface": "editor"
       },
       "project_basis": "local_root",
@@ -436,6 +444,7 @@
       "occurred_at_ms": 1795907280000,
       "payload": {
         "activity": "navigate",
+        "language": "Rust",
         "surface": "editor"
       },
       "project_basis": "local_root",
@@ -459,6 +468,7 @@
       "occurred_at_ms": 1795907340000,
       "payload": {
         "activity": "navigate",
+        "language": "Rust",
         "surface": "editor"
       },
       "project_basis": "local_root",

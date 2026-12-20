@@ -18,13 +18,13 @@
   import Problem from '#lib/ui/Problem.svelte';
   import { weekData } from '#lib/week-data.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
-  import { edgeParam, selectionQuery, weekEdges } from '#lib/week.ts';
+  import { edgeParam, selectionQuery, weekEdges, ymd } from '#lib/week.ts';
 
   const data = weekData();
   const { overview, projects } = data;
 
   const loading = $derived(!data.view);
-  const never = $derived(Boolean(overview.data && !overview.data.last_activity_at));
+  const never = $derived(Boolean(overview.data && !overview.data.first_activity_at && !overview.data.last_activity_at));
   const empty = { counted: 0, withAgent: 0, alone: 0, direct: 0, inferred: 0 };
   const shown = $derived.by(() => {
     const days = data.view?.days ?? Array(7).fill(empty);
@@ -43,6 +43,7 @@
 
   // The overview read already holds the week before, so the fourteen columns cost nothing more.
   const fortnight = $derived.by(() => {
+    if (data.period) return data.view?.days ?? data.dates.slice(1).map(()=>empty);
     const out = Array.from({ length: 14 }, () => ({ counted: 0, withAgent: 0, alone: 0 }));
     for (const row of overview.data?.days ?? []) {
       const day = out[row.day];
@@ -53,48 +54,49 @@
     }
     return out;
   });
-  const fortnightDates = $derived([...weekEdges(chosen.week + 1).slice(0, 7), ...data.dates.slice(0, 7)]);
+  const fortnightDates = $derived(data.period ? data.dates.slice(0,-1) : [...weekEdges(chosen.week + 1).slice(0, 7), ...data.dates.slice(0, 7)]);
   function pick(i: number) {
+    if (data.period) return goto('/?day='+ymd(data.dates[i]));
     if (i >= 7) chosen.day = chosen.day === i - 7 ? -1 : i - 7;
     else goto(page.url.pathname + selectionQuery({ week: chosen.week + 1, day: i }));
   }
 
   // Like for like: this week against last week up to the same day.
   const change = $derived.by(() => {
-    if (!data.view) return null;
+    if (!data.view || data.period) return null;
     const through = chosen.week === 0 ? (new Date().getDay() + 6) % 7 : 6;
     const before = chosen.day >= 0 ? data.view.previous[chosen.day] : data.view.previous.slice(0, through + 1).reduce((a, b) => a + b, 0);
     if (!before) return null;
     return Math.round(((shown.counted - before) / before) * 100);
   });
-  const range = $derived(chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : chosen.week === 0 ? 'this week' : 'that week');
+  const range = $derived(data.period?.label ?? (chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : chosen.week === 0 ? 'this week' : 'that week'));
 
   // Today's sittings, from the read the recent list makes too.
   const todayEdges = edgeParam(weekEdges(0).slice((new Date().getDay() + 6) % 7, ((new Date().getDay() + 6) % 7) + 2));
   const today = createQuery(() => ({
     queryKey: ['overview', 'timeline', todayEdges],
     queryFn: () => unwrap(api.GET('/api/v1/timeline', { params: { query: { edges: todayEdges } } })),
-    enabled: chosen.week === 0 && chosen.day < 0,
+    enabled: !data.period && chosen.week === 0 && chosen.day < 0,
   }));
-  const soFar = $derived(chosen.week === 0 && chosen.day < 0 && data.view ? data.view.days[data.timelineDay] : null);
+  const soFar = $derived(!data.period && chosen.week === 0 && chosen.day < 0 && data.view ? data.view.days[data.timelineDay] : null);
   const sittings = $derived(sessions(today.data?.segments ?? []).filter((s) => s.counted).length);
 
   const kinds = $derived({ you: Math.max(0, shown.counted - shown.withAgent), withAgent: shown.withAgent, alone: shown.alone });
 
   // The shown week as a spreadsheet, made here from what's already on screen.
-  const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   function exportWeek() {
     const hours = (s: number) => (s / 3600).toFixed(2);
     const lines = [['date', 'project', 'counted_hours', 'with_agent_hours', 'agent_alone_hours'].join(',')];
     for (const row of overview.data?.days ?? []) {
-      if (row.day < 7) continue;
-      const date = data.dates[row.day - 7];
+      const day = row.day - (data.period ? 0 : 7);
+      if (day < 0 || (chosen.day >= 0 && day !== chosen.day)) continue;
+      const date = data.dates[day];
       const name = (data.names.get(row.project_id) ?? 'Unnamed project').replaceAll('"', '""');
       lines.push([ymd(date), `"${name}"`, hours(row.seconds), hours(row.with_agent_seconds), hours(row.agent_alone_seconds)].join(','));
     }
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }));
-    link.download = `tandem-week-${ymd(data.dates[0])}.csv`;
+    link.download = `tandem-${ymd(data.dates[0])}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
   }
@@ -173,8 +175,8 @@
 
     <div class="layout overview">
       <div class="col-main">
-        <FortnightChart days={fortnight} dates={fortnightDates} selected={chosen.day < 0 ? -1 : chosen.day + 7} {loading} onpick={pick} />
-        <RecentSessions names={data.names} href="/sessions{chosen.query}" />
+        <FortnightChart ranged={!!data.period} days={fortnight} dates={fortnightDates} selected={chosen.day < 0 ? -1 : chosen.day + 7} {loading} onpick={pick} />
+        <RecentSessions dates={data.period?.dates} names={data.names} href="/sessions{chosen.query}" />
         <section class="card panel top-projects" aria-labelledby="top-projects">
           <div class="card-head">
             <h2 id="top-projects">Projects</h2>

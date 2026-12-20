@@ -3556,6 +3556,8 @@ dependencies = [
 name = "tandem-tray"
 version = "0.1.0"
 dependencies = [
+ "gtk",
+ "libloading",
  "serde_json",
  "tauri",
  "tauri-build",

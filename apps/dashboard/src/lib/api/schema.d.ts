@@ -767,6 +767,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/tool-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["limits"];
+        put: operations["set_limits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/measurements": {
         parameters: {
             query?: never;
@@ -2082,6 +2098,7 @@ export interface components {
         Overview: {
             as_of: string;
             days: components["schemas"]["ProjectDay"][];
+            first_activity_at?: string | null;
             /** @description The newest activity ever received, if any. */
             last_activity_at?: string | null;
             policy_id: string;
@@ -2652,6 +2669,19 @@ export interface components {
             grant_type: string;
             redirect_uri?: string | null;
             refresh_token?: string | null;
+        };
+        ToolLimits: {
+            tier?: string | null;
+            tool: string;
+            windows: components["schemas"]["UsageWindow"][];
+        };
+        UsageWindow: {
+            /** Format: int32 */
+            minutes: number;
+            /** Format: int64 */
+            resets_at: number;
+            /** Format: int32 */
+            used_percent: number;
         };
         Webhook: {
             /** Format: date-time */
@@ -3851,6 +3881,46 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["MinuteReview"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolLimits"][];
+                };
+            };
+        };
+    };
+    set_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolLimits"];
             };
         };
         responses: {

@@ -116,7 +116,7 @@
 
 <section class="card devices" aria-labelledby="devices-title">
   <div class="card-head devices-head">
-    <h2 id="devices-title">Computers and editors</h2>
+    <h2 id="devices-title">Devices and tools</h2>
     {#if devices.data?.length}<span class="rule">{devices.data.length} connected</span>{/if}
   </div>
   {#if devices.data}

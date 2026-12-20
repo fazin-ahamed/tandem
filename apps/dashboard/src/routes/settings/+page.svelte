@@ -25,7 +25,7 @@
 
   const SECTIONS = [
     ['profile', 'Profile'],
-    ['devices', 'Computers & editors'],
+    ['devices', 'Devices & tools'],
     ['privacy', 'Privacy & data'],
     ['learning', 'Learning'],
     ['apps', 'Connected apps'],

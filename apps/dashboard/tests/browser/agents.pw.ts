@@ -80,7 +80,7 @@ test('phone overview keeps the week picker beside the title and shows seven sele
   } }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
-  const picker = page.getByRole('combobox', { name: 'Choose week' });
+  const picker = page.getByRole('combobox', { name: 'Choose time range' });
   const chart = page.getByRole('group', { name: 'Pick a day' });
   await expect(chart.getByRole('button')).toHaveCount(7);
   await expect(page.locator('.fortnight .rule')).toContainText('7 days');
@@ -98,4 +98,53 @@ test('phone overview keeps the week picker beside the title and shows seven sele
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(chart.getByRole('button')).toHaveCount(14);
   await expect(page.getByRole('button', { name: 'Previous week' })).toBeVisible();
+});
+
+test('overview opens reported limits and links to tool details without inflating short-session costs', async ({page}) => {
+  await serve(page, [{value:'codex',seconds:1800},{value:'oh-my-pi',seconds:900}], [{value:'codex',seconds:89}]);
+  await page.addInitScript(() => localStorage.setItem('tandem.plans',JSON.stringify({codex:{tier:'Pro',price:100}})));
+  await page.route('**/api/v1/overview?*', route => route.fulfill({json:{last_activity_at:new Date().toISOString(),days:[],sources:[]}}));
+  await page.route('**/api/v1/me/tool-limits', route => route.fulfill({json:[{tool:'codex',tier:'prolite',windows:[{minutes:10080,used_percent:12,resets_at:Math.floor(Date.now()/1000)+3600}]}]}));
+  await page.goto('/');
+  const tool = page.getByRole('button',{name:'Codex',exact:true});
+  await expect(tool).toContainText('Pro Lite');
+  await tool.hover();
+  await expect(page.getByText('88% left')).toBeVisible();
+  await page.getByRole('link',{name:/More details/}).click();
+  await expect(page).toHaveURL(/agents\?tool=codex/);
+  await expect(page.getByText('After 1h')).toBeVisible();
+  await expect(page.getByText('Add plan')).toHaveCount(0);
+});
+
+test('90 days split at the API boundary, then a custom day opens on mobile', async ({page}) => {
+  await serve(page, [], []);
+  const sizes:number[] = [];
+  await page.route('**/api/v1/overview?*', route => {
+    const size = new URL(route.request().url()).searchParams.get('edges')!.split(',').length - 1;
+    sizes.push(size);
+    return route.fulfill({json:{last_activity_at:new Date().toISOString(),sources:[],days:[]}});
+  });
+  await page.setViewportSize({width:360,height:800});
+  await page.goto('/');
+  const picker = page.getByRole('combobox',{name:'Choose time range'});
+  await picker.selectOption('90');
+  await expect(page.locator('.fortnight .rule')).toContainText('90 days');
+  await expect.poll(()=>sizes).toEqual(expect.arrayContaining([62,28]));
+  await page.getByRole('button',{name:'Earlier days'}).click();
+  await expect(page.getByRole('button',{name:'Newer days'})).toBeEnabled();
+  await picker.selectOption('custom');
+  await page.getByLabel('From',{exact:true}).fill('2025-10-01');
+  await page.getByLabel('Through').fill('2025-10-01');
+  await page.getByRole('button',{name:'Apply'}).click();
+  await expect(page.getByRole('group',{name:'Pick a day'}).getByRole('button')).toHaveCount(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+});
+
+test('other tools show activity only, even with a previously saved price', async ({ page }) => {
+  await serve(page, ['cursor', 'gemini-cli', 'omp', 'copilot'].map(value => ({ value, seconds: H })), []);
+  await page.addInitScript(() => localStorage.setItem('tandem.plans', JSON.stringify({ cursor: { tier: 'Pro', price: 80 } })));
+  await page.goto('/agents');
+  await expect(page.getByRole('heading', { name: 'Cursor' })).toBeVisible();
+  await expect(page.locator('.plan-edit, .quota')).toHaveCount(0);
+  await expect(page.getByText(/monthly fee|\$80|monthly prices/i)).toHaveCount(0);
 });

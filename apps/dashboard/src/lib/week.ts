@@ -53,3 +53,25 @@ export function selectionQuery({ week, day }: Selection, now = new Date()): stri
   if (day >= 0) return `?day=${ymd(dates[day])}`;
   return week > 0 ? `?week=${ymd(dates[0])}` : '';
 }
+
+export const presets = { today: 'Today', yesterday: 'Yesterday', '7': 'Last 7 days', '30': 'Last 30 days', '90': 'Last 90 days', all: 'All time', custom: 'Custom range' };
+export { ymd };
+
+export function period(params: Pick<URLSearchParams, 'get'>, earliest?: string | null, now = new Date()) {
+  const key = params.get('range') as keyof typeof presets;
+  if (!Object.hasOwn(presets, key)) return null;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const offset = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  let end = offset(today, key === 'yesterday' ? -1 : 0);
+  let start = offset(end, ['7','30','90'].includes(key) ? 1 - Number(key) : 0);
+  if (key === 'all' && earliest) start = offset(new Date(earliest), 0);
+  if (key === 'custom') {
+    const from = params.get('from'), to = params.get('to');
+    start = new Date(from + 'T00:00:00');
+    end = new Date(to + 'T00:00:00');
+    if (ymd(start) !== from || ymd(end) !== to || start.getFullYear() < 1970) return null;
+  }
+  if (!(start <= end && end <= today)) return null;
+  const length = Math.round((+end - +start) / 86400000) + 1;
+  return { key, label: key === 'custom' ? ymd(start) + ' – ' + ymd(end) : presets[key], dates: Array.from({length:length+1}, (_,i)=>offset(start,i)) };
+}

@@ -2,6 +2,8 @@
 
 Open Tandem for today’s hourly breakdown, the current session, sync controls and a connection report. Use the widget for a quick glance, timed pauses and reviewing work held during a pause.
 
+Overview, Sessions, Leaderboard and Settings open in a separate dashboard window. Sign in there once. Local HTTP dashboards open in the browser. On Hyprland, install GTK3 layer shell for a top-right popup below the bar. Without it, the normal widget window opens.
+
 It reads `tandem widget` every 5 seconds and pauses and resumes through `tandem pause` and `tandem resume`, so the
 recorder stays the only program that touches its journal. It finds `tandem` through `TANDEM_BIN`, beside its own
 executable, in `~/.local/bin`, or on the `PATH`.

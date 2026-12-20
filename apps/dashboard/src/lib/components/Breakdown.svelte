@@ -14,7 +14,7 @@
   let { dates, selected }: { dates: Date[]; selected: number } = $props();
   let open = $state(false);
   const from = $derived(selected < 0 ? dates[0] : dates[selected]);
-  const to = $derived(selected < 0 ? dates[7] : dates[selected + 1]);
+  const to = $derived(selected < 0 ? dates[dates.length-1] : dates[selected + 1]);
 
   const breakdown = createQuery(() => ({
     queryKey: ['breakdown', from.getTime(), to.getTime()],
@@ -37,7 +37,7 @@
 {/snippet}
 
 <details class="card breakdown" ontoggle={(event) => (open = event.currentTarget.open)}>
-  <summary>Breakdown by editor, language, system and agent</summary>
+  <summary>Tools, languages and systems</summary>
   <p class="breakdown-note">Each part adds up to your counted time for this range. “Not reported” means the recorder didn’t say, so nothing is guessed.</p>
   <Problem error={breakdown.error} retry={() => breakdown.refetch()} />
   {#if breakdown.data}

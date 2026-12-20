@@ -247,6 +247,7 @@ async fn agent_runs_that_overlap_are_counted_once_and_never_added_to_counted_tim
         sequence: 0,
     };
     let mut typed = vec![a.typing(recent(60), 20 * M, project)];
+    typed[0]["payload"]["language"] = json!("Rust");
     // The first run is 25 minutes, and a second one on another computer runs inside it.
     typed.extend(a.run(
         recent(50),
@@ -294,6 +295,10 @@ async fn agent_runs_that_overlap_are_counted_once_and_never_added_to_counted_tim
     );
     // The counted total is the typing alone: agent runtime isn't added to it.
     assert_eq!(body["total_seconds"], 20 * 60, "{body}");
+    assert_eq!(
+        seconds_of(dimension(&body, "language"), "reported", Some("Rust")),
+        20 * 60
+    );
     // The run started halfway through the typing. It gets the rest, and two minutes before it for its prompt.
     let tool = dimension(&body, "harness");
     assert_eq!(parts_sum(tool), 20 * 60, "{body}");
@@ -358,6 +363,19 @@ async fn moments_whose_raw_events_were_deleted_are_shown_as_detail_expired(db: P
     let later = chrono::Utc::now().timestamp_millis() + 29 * DAY;
     let summary = retention::expire(&h.state, later).await.unwrap();
     assert!(summary.events_deleted >= 20, "{summary:?}");
+    let overview = h
+        .get(
+            &format!("/api/v1/overview?edges={},{}", recent(60), recent(0)),
+            &member,
+        )
+        .await;
+    let first =
+        chrono::DateTime::parse_from_rfc3339(overview.body["first_activity_at"].as_str().unwrap())
+            .unwrap();
+    assert!(
+        first.timestamp_millis() < recent(9 * 24 * 60),
+        "retained credit must stay inside All time"
+    );
     let after = assert_adds_up(&h, &member, &query).await;
     assert_eq!(
         after["total_seconds"], total,
@@ -561,4 +579,26 @@ async fn reported_lines_and_tokens_are_summed_and_missing_ones_stay_null(db: PgP
     assert_eq!(produced["runs_ended"], 2);
     assert_eq!(produced["runs_with_tokens"], 1);
     assert_eq!(produced["detail_expired"], false);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn limits_are_device_written_and_visible_only_to_the_signed_in_owner(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("quota-owner").await;
+    let other = h.sign_in("quota-other").await;
+    let (device, _) = h.pair(&member).await;
+    let path = "/api/v1/me/tool-limits";
+    let mut limits = json!({"tool":"codex","tier":"prolite","windows":[{"minutes":10080,"used_percent":12,"resets_at":chrono::Utc::now().timestamp()+3600}]});
+    let put = h.send("PUT", path, &device, limits.to_string()).await;
+    assert_eq!(put.status, 204, "{}", put.body);
+    assert_eq!(h.get(path, &member).await.body, json!([limits]));
+    assert_eq!(h.get(path, &device).await.status, 403);
+    assert_eq!(h.get(path, &other).await.body, json!([]));
+    limits["windows"][0]["used_percent"] = json!(101);
+    assert_eq!(
+        h.send("PUT", path, &device, limits.to_string())
+            .await
+            .status,
+        400
+    );
 }

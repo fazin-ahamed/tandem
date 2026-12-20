@@ -49,3 +49,11 @@ export function refreshCounted(client: QueryClient) {
   // An experiment reads a whole history, so it is only marked old and runs again when someone asks.
   client.invalidateQueries({ queryKey: ['experimental'], refetchType: 'none' });
 }
+
+export const toolLimits = () => ({
+  queryKey: ['tool-limits'],
+  queryFn: () => unwrap(api.GET('/api/v1/me/tool-limits')),
+  staleTime: 60_000,
+  refetchInterval: 300_000,
+  retry: false,
+});

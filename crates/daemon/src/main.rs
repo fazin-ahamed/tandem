@@ -425,6 +425,12 @@ fn hook(state: Option<PathBuf>, source: &str) {
         std::io::stdin()
             .take(MAX_HOOK_INPUT + 1)
             .read_to_end(&mut raw)?;
+        if source == "claude-status-pipe" {
+            use std::io::Write;
+            let mut output = std::io::stdout().lock();
+            output.write_all(&raw)?;
+            std::io::copy(&mut std::io::stdin().lock(), &mut output)?;
+        }
         if raw.len() as u64 > MAX_HOOK_INPUT {
             bail!("too large");
         }
@@ -435,6 +441,16 @@ fn hook(state: Option<PathBuf>, source: &str) {
         let state = state.unwrap_or_else(|| data_folder(&home).join("state"));
         let store = Store::open(&state, &home)?;
         let now = now_ms();
+        if matches!(source, "claude-status" | "claude-status-pipe") {
+            if !store.paused()? && std::env::var_os("TANDEM_NO_LIMITS").is_none() {
+                let windows = upload::claude_windows(&payload, now / 1000);
+                let value = serde_json::to_string(&windows)?;
+                if !windows.is_empty() && store.meta("claude_windows")?.as_deref() != Some(&value) {
+                    store.set_meta("claude_windows", Some(&value))?;
+                }
+            }
+            return Ok(());
+        }
         let Some((from, payload)) = harness::canonical(&store, &home, source, payload)? else {
             return Ok(());
         };

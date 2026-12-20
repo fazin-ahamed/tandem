@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Projects: the week day by day, then the ones with nothing this week. -->
 <script lang="ts">
+  import { duration } from '#lib/format.ts';
   import ProjectGrid from '#lib/components/ProjectGrid.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
   import Problem from '#lib/ui/Problem.svelte';
@@ -38,19 +39,30 @@
   </div>
 
   <section class="card projects" aria-labelledby="week-projects">
-    <h2 id="week-projects">Day by day</h2>
+    <h2 id="week-projects">{data.period?.label ?? 'Day by day'}</h2>
     {#if !data.view && !projects.error}
       <div class="mt-3 grid gap-2">{#each [0, 1, 2] as i (i)}<Skeleton height="3.1rem" index={i} />{/each}</div>
+    {:else if rows.length && data.period}
+      <ul class="rows">
+        {#each rows as row (row.id)}
+          <li>
+            <a href="/projects/{row.id}">{row.name}</a>
+            <span>{duration(row.counted.reduce((a,b)=>a+b,0))} counted
+              <small>{duration(row.alone.reduce((a,b)=>a+b,0))} agent alone</small>
+            </span>
+          </li>
+        {/each}
+      </ul>
     {:else if rows.length}
       <ProjectGrid {rows} dates={data.dates} selected={chosen.day} />
     {:else}
-      <p class="empty">{find ? 'No project with time this week matches.' : 'No recorded time for this week.'}</p>
+      <p class="empty">{find ? 'No project with time in this range matches.' : 'No recorded time for this range.'}</p>
     {/if}
   </section>
 
   {#if quiet.length}
     <section class="card panel" aria-labelledby="quiet-projects">
-      <h2 id="quiet-projects">Nothing this week</h2>
+      <h2 id="quiet-projects">No activity in this range</h2>
       <ul class="rows">
         {#each quiet as project (project.id)}
           <li>

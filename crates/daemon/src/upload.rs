@@ -668,6 +668,8 @@ pub async fn once(store: &Mutex<Store>, client: &Client) -> Result<Sent> {
             });
         }
     }
+    let mut codex = false;
+    let mut claude = false;
     let outgoing = {
         let store = lock(store);
         let known = mapped(&store)?;
@@ -682,15 +684,13 @@ pub async fn once(store: &Mutex<Store>, client: &Client) -> Result<Sent> {
                 },
                 None => None,
             };
-            let text = serde_json::to_string(&Store::envelope(
-                &item.body,
-                item.seq,
-                server.device,
-                project,
-            )?)?;
+            let envelope = Store::envelope(&item.body, item.seq, server.device, project)?;
+            let text = serde_json::to_string(&envelope)?;
             if !outgoing.is_empty() && size + text.len() > MAX_BODY {
                 break;
             }
+            codex |= envelope.source_id.as_str() == "codex";
+            claude |= matches!(envelope.source_id.as_str(), "claude" | "claude-code");
             size += text.len();
             outgoing.push(Outgoing {
                 seq: item.seq,
@@ -703,7 +703,74 @@ pub async fn once(store: &Mutex<Store>, client: &Client) -> Result<Sent> {
     if outgoing.is_empty() {
         return Ok(Sent::default());
     }
-    send(store, client, &server, outgoing).await
+    let sent = send(store, client, &server, outgoing).await?;
+    // Limits are optional. Never retry an accepted event because the provider is offline.
+    for (active, tool) in [(codex, "codex"), (claude, "claude-code")] {
+        if !active || sent.answered == 0 || std::env::var_os("TANDEM_NO_LIMITS").is_some() {
+            continue;
+        }
+        let key = format!("limits_checked_{tool}");
+        let now = crate::now_ms();
+        let last = lock(store)
+            .meta(&key)
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        if now.saturating_sub(last) >= 300_000 {
+            let _ = lock(store).set_meta(&key, Some(&now.to_string()));
+            let _ = tokio::time::timeout(Duration::from_secs(4), async {
+                let read = if tool == "codex" {
+                    crate::codex::limits().await
+                } else {
+                    claude_limits(store, now / 1000).await
+                };
+                if let Ok(mut snapshot) = read {
+                    snapshot["tool"] = json!(tool);
+                    let _ = request(client, &server, Method::PUT, "/api/v1/me/tool-limits")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(snapshot.to_string())
+                        .send()
+                        .await;
+                }
+            })
+            .await;
+        }
+    }
+    Ok(sent)
+}
+
+/// Only these counters may leave the Claude status line. Never store its paths or transcript.
+pub fn claude_windows(payload: &Value, now: i64) -> Vec<Value> {
+    [("five_hour", 300), ("seven_day", 10080)]
+        .into_iter()
+        .filter_map(|(key, minutes)| {
+            let w = &payload["rate_limits"][key];
+            let used = w["used_percentage"].as_f64()?;
+            let resets = w["resets_at"].as_i64()?;
+            ((0.0..=100.0).contains(&used) && resets > now && resets <= now + 8 * 86400).then(
+                || json!({"minutes":minutes,"used_percent":used.round() as u8,"resets_at":resets}),
+            )
+        })
+        .collect()
+}
+
+async fn claude_limits(store: &Mutex<Store>, now: i64) -> Result<Value> {
+    let raw = lock(store).meta("claude_windows")?.unwrap_or_default();
+    let mut windows: Vec<Value> = serde_json::from_str(&raw).unwrap_or_default();
+    windows.retain(|w| w["resets_at"].as_i64().is_some_and(|at| at > now));
+    let status = tokio::process::Command::new("claude")
+        .args(["auth", "status", "--json"])
+        .current_dir(crate::user_home()?)
+        .kill_on_drop(true)
+        .output()
+        .await?;
+    let account: Value = serde_json::from_slice(&status.stdout)?;
+    anyhow::ensure!(status.status.success() && account["loggedIn"] == true);
+    let tier = account["subscriptionType"]
+        .as_str()
+        .filter(|s| matches!(*s, "free" | "pro" | "max" | "team" | "enterprise"));
+    Ok(json!({"tier":tier,"windows":windows}))
 }
 
 /// Sends a round's events. A batch the server refuses as a whole is halved, down to a single event. Settling a

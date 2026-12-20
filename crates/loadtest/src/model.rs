@@ -629,6 +629,7 @@ impl Generator {
         for at in self.spread(start, span, get("human.activity.span"), 4_000) {
             let duration = 15_000 + self.rng.random_range(0..45_000) as u64;
             let body = HumanSpan {
+                language: None,
                 surface: Surface::Editor,
                 activity: Activity::Edit,
             };

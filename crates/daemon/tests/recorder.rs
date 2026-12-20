@@ -488,6 +488,11 @@ fn http(
 
 const SETTINGS: &str = r#"{
   "theme": "dark",
+  "statusLine": {
+    "type": "command",
+    "command": "cat",
+    "padding": 1
+  },
   "hooks": {
     "Stop": [
       {
@@ -707,6 +712,30 @@ fn setup_connects_tools_serves_editors_and_uninstall_puts_everything_back() {
 
     // The installed command line works as a harness would run it.
     let config: Value = serde_json::from_str(&installed).unwrap();
+    let status = config["statusLine"]["command"].as_str().unwrap();
+    assert_eq!(
+        status.matches("hook claude-status-pipe --managed").count(),
+        1
+    );
+    let mut process = Command::new("/bin/sh")
+        .env_clear()
+        .env("HOME", &machine.home)
+        .env("TANDEM_HOME", machine.home.join(".local/share/tandem"))
+        .args(["-c", status])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = json!({"rate_limits":{"five_hour":{"used_percentage":12.3,"resets_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()+300}},"private":"never-save"}).to_string();
+    process
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = process.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, input.as_bytes());
     let line = config["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();

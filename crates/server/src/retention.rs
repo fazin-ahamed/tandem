@@ -79,6 +79,7 @@ pub async fn expire(state: &AppState, now_ms: i64) -> anyhow::Result<Summary> {
         summary.members += 1;
     }
     for sql in [
+        "DELETE FROM tool_limits l USING devices d WHERE d.id=l.device_id AND (d.revoked_at IS NOT NULL OR l.updated_at <= now()-interval '24 hours')",
         "DELETE FROM login_codes WHERE expires_at < now()",
         "DELETE FROM sessions WHERE expires_at < now()",
         "DELETE FROM pairing_codes WHERE expires_at < now()",

@@ -1799,6 +1799,60 @@
         ]
       }
     },
+    "/api/v1/me/tool-limits": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "operationId": "limits",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ToolLimits"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "devices"
+        ],
+        "operationId": "set_limits",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolLimits"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ]
+      }
+    },
     "/api/v1/measurements": {
       "get": {
         "tags": [
@@ -5677,6 +5731,12 @@
               "$ref": "#/components/schemas/ProjectDay"
             }
           },
+          "first_activity_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "last_activity_at": {
             "type": [
               "string",
@@ -7264,6 +7324,56 @@
               "string",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ToolLimits": {
+        "type": "object",
+        "required": [
+          "tool",
+          "windows"
+        ],
+        "properties": {
+          "tier": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool": {
+            "type": "string"
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageWindow"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "UsageWindow": {
+        "type": "object",
+        "required": [
+          "minutes",
+          "used_percent",
+          "resets_at"
+        ],
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "resets_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "used_percent": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         },
         "additionalProperties": false

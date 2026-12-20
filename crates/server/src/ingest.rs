@@ -253,3 +253,91 @@ pub async fn batch(
     tx.commit().await?;
     Ok((StatusCode::ACCEPTED, Json(BatchResult { results })))
 }
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UsageWindow {
+    pub minutes: u32,
+    pub used_percent: u8,
+    pub resets_at: i64,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolLimits {
+    pub tool: String,
+    pub tier: Option<String>,
+    pub windows: Vec<UsageWindow>,
+}
+
+#[utoipa::path(put, path="/api/v1/me/tool-limits",tag="devices", request_body=ToolLimits,
+ responses((status=204)),security(("device"=[])))]
+pub async fn set_limits(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(limits): Json<ToolLimits>,
+) -> Result<StatusCode> {
+    let Credential::Device { id } = caller.credential else {
+        return Err(Problem::forbidden("Requires a paired recorder."));
+    };
+    let now = chrono::Utc::now().timestamp();
+    if !matches!(limits.tool.as_str(), "codex" | "claude-code")
+        || limits.tier.as_ref().is_some_and(|s| {
+            !matches!(
+                s.as_str(),
+                "free"
+                    | "go"
+                    | "plus"
+                    | "pro"
+                    | "prolite"
+                    | "max"
+                    | "team"
+                    | "business"
+                    | "enterprise"
+                    | "edu"
+            )
+        })
+        || limits.windows.len() > 2
+        || limits
+            .windows
+            .windows(2)
+            .any(|pair| pair[0].minutes == pair[1].minutes)
+        || limits.windows.iter().any(|w| {
+            !matches!(w.minutes, 300 | 10080)
+                || w.used_percent > 100
+                || w.resets_at <= now
+                || w.resets_at > now + 8 * 86400
+        })
+    {
+        return Err(Problem::bad_request("Invalid usage snapshot."));
+    }
+    sqlx::query(
+        "INSERT INTO tool_limits(device_id,tool,snapshot)
+         SELECT id,$1,$2 FROM devices WHERE id=$3 AND user_id=$4 AND revoked_at IS NULL
+         ON CONFLICT (device_id,tool) DO UPDATE SET snapshot=excluded.snapshot,updated_at=now()",
+    )
+    .bind(&limits.tool)
+    .bind(sqlx::types::Json(&limits))
+    .bind(id)
+    .bind(caller.user)
+    .execute(&state.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(get, path="/api/v1/me/tool-limits",tag="devices",
+ responses((status=200,body=[ToolLimits])),security(("session"=[])))]
+pub async fn limits(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<Json<Vec<ToolLimits>>> {
+    let rows: Vec<sqlx::types::Json<ToolLimits>> = sqlx::query_scalar(
+        "SELECT DISTINCT ON (tool) snapshot FROM tool_limits l JOIN devices d ON d.id=l.device_id
+         WHERE d.user_id=$1 AND d.revoked_at IS NULL AND l.updated_at>now()-interval '24 hours'
+         ORDER BY tool,l.updated_at DESC",
+    )
+    .bind(caller.member()?)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(rows.into_iter().map(|r| r.0).collect()))
+}

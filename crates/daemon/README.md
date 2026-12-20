@@ -100,6 +100,10 @@ If you work on a machine from another one, over SSH or a remote desktop, run `ta
 
 An event carries a time, a type, a project, and a few short labels such as `claude-code`, `edit` or `cargo test`. The server gets each project's folder name. Prompts, replies, commands, file contents, file paths, web addresses and page titles are never written to the journal or sent. Files, tool calls and check targets are told apart by hashes keyed with a secret that stays on your computer. For an agent's final reply, only the number of words is kept.
 
+VS Code interactions include a language label inferred from known extensions. Unknown extensions are omitted. This adds no extra time.
+
+After sending activity, the recorder checks the active tool at most once every five minutes. Codex reports its plan and limits through its app server. Claude Code reports its plan through `claude auth status` and its five-hour or weekly limits through the status line. Setup passes the original input through to an existing status command on Linux and macOS. Existing Windows status commands are left untouched. Uninstall restores the original command. Only the tier, window length, percentage used and reset time sync. The dashboard reads the latest snapshot for 24 hours. Set `TANDEM_NO_LIMITS=1` in the recorder environment to disable this. Prices stay in the browser.
+
 Folder paths are kept in the local journal, in the `projects` table, so activity can be matched to a project.
 
 ## Repository links

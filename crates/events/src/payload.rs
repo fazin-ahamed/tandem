@@ -145,6 +145,7 @@ body!(Heartbeat {
     #[serde(default)] write: bool,
 });
 body!(HumanSpan {
+    #[serde(default, skip_serializing_if = "Option::is_none")] language: Option<Label>,
     surface: Surface,
     activity: Activity
 });

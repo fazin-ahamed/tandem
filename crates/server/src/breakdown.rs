@@ -253,7 +253,7 @@ fn owners(mut runs: Vec<(Span, Uuid, &str, &str)>) -> Vec<(Span, String)> {
 
 /// The tool changes inside one credited span: each run that is going there, and each editor heartbeat outside every
 /// run, which says the work moved on without one.
-fn harness_beats(owned: &[(Span, String)], editor: &[Beat], span: Span) -> Vec<Beat<1>> {
+fn harness_beats(owned: &[(Span, String)], editor: &[i64], span: Span) -> Vec<Beat<1>> {
     let first = owned.partition_point(|(run, _)| run.end <= span.start);
     let mut beats: Vec<Beat<1>> = owned[first..]
         .iter()
@@ -263,14 +263,11 @@ fn harness_beats(owned: &[(Span, String)], editor: &[Beat], span: Span) -> Vec<B
             values: [Some(harness.clone())],
         })
         .collect();
-    let from = editor.partition_point(|b| b.at < span.start);
-    for beat in editor[from..].iter().take_while(|b| b.at < span.end) {
-        let after = owned.partition_point(|(run, _)| run.end <= beat.at);
-        if owned.get(after).is_none_or(|(run, _)| run.start > beat.at) {
-            beats.push(Beat {
-                at: beat.at,
-                values: [None],
-            });
+    let from = editor.partition_point(|&at| at < span.start);
+    for &at in editor[from..].iter().take_while(|&&at| at < span.end) {
+        let after = owned.partition_point(|(run, _)| run.end <= at);
+        if owned.get(after).is_none_or(|(run, _)| run.start > at) {
+            beats.push(Beat { at, values: [None] });
         }
     }
     beats.sort_by_key(|b| b.at);
@@ -297,9 +294,17 @@ fn harness_beats(owned: &[(Span, String)], editor: &[Beat], span: Span) -> Vec<B
 /// lookup below arrives earlier than those, and the caller sorts it back into place.
 fn push_beat(
     beats: &mut BTreeMap<Uuid, Vec<Beat>>,
+    heartbeats: &mut BTreeMap<Uuid, Vec<i64>>,
     row: &sqlx::postgres::PgRow,
     platforms: &HashMap<Uuid, Option<String>>,
 ) {
+    // Editor spans add language evidence without changing which agent owns a minute.
+    if row.get::<bool, _>("heartbeat") {
+        heartbeats
+            .entry(row.get("project_id"))
+            .or_default()
+            .push(row.get("occurred_at_ms"));
+    }
     let device: Uuid = row.get("device_id");
     let os = platforms.get(&device).cloned().flatten();
     beats.entry(row.get("project_id")).or_default().push(Beat {
@@ -428,15 +433,16 @@ pub async fn breakdown(
         })
         .collect();
         let mut beats: BTreeMap<Uuid, Vec<Beat>> = BTreeMap::new();
+        let mut heartbeats = BTreeMap::new();
         // Only heartbeats inside the requested range can change a counted moment, plus the last one before the
         // range inside a credited span that straddles its start (below): heartbeats after the range end never
         // count, and neither do heartbeats in gaps between credited spans, because `attribute` only walks beats
         // inside each span.
         for row in sqlx::query(
-            "SELECT e.project_id, e.occurred_at_ms, e.device_id,
-                    e.envelope->'payload'->>'editor' AS editor, e.envelope->'payload'->>'language' AS language
+            "SELECT e.project_id, e.occurred_at_ms, e.device_id, e.event_type='editor.heartbeat' AS heartbeat,
+                    CASE WHEN e.event_type='human.activity.span' THEN 'vscode' ELSE e.envelope->'payload'->>'editor' END AS editor, e.envelope->'payload'->>'language' AS language
              FROM events e
-             WHERE e.user_id = $1 AND e.event_type = 'editor.heartbeat' AND e.project_id = ANY($2)
+             WHERE e.user_id = $1 AND (e.event_type = 'editor.heartbeat' OR (e.event_type='human.activity.span' AND e.source_id='vscode')) AND e.project_id = ANY($2)
                AND e.occurred_at_ms >= $3 AND e.occurred_at_ms < $4
              ORDER BY e.project_id, e.occurred_at_ms",
         )
@@ -447,7 +453,7 @@ pub async fn breakdown(
         .fetch_all(&state.db)
         .await?
         {
-            push_beat(&mut beats, &row, &platforms);
+            push_beat(&mut beats, &mut heartbeats, &row, &platforms);
         }
         // A credited span that starts before the range but ends inside it keeps the value its last heartbeat
         // before the range reported, so fetch just that instant per such project rather than every heartbeat
@@ -464,14 +470,14 @@ pub async fn breakdown(
         }
         for (project, since) in straddling {
             let rows = sqlx::query(
-                "SELECT e.project_id, e.occurred_at_ms, e.device_id,
-                        e.envelope->'payload'->>'editor' AS editor, e.envelope->'payload'->>'language' AS language
+                "SELECT e.project_id, e.occurred_at_ms, e.device_id, e.event_type='editor.heartbeat' AS heartbeat,
+                        CASE WHEN e.event_type='human.activity.span' THEN 'vscode' ELSE e.envelope->'payload'->>'editor' END AS editor, e.envelope->'payload'->>'language' AS language
                  FROM events e
-                 WHERE e.user_id = $1 AND e.event_type = 'editor.heartbeat' AND e.project_id = $2
+                 WHERE e.user_id = $1 AND (e.event_type = 'editor.heartbeat' OR (e.event_type='human.activity.span' AND e.source_id='vscode')) AND e.project_id = $2
                    AND e.occurred_at_ms >= $3 AND e.occurred_at_ms < $4
                    AND e.occurred_at_ms = (
                      SELECT max(e2.occurred_at_ms) FROM events e2
-                     WHERE e2.user_id = $1 AND e2.event_type = 'editor.heartbeat' AND e2.project_id = $2
+                     WHERE e2.user_id = $1 AND e2.event_type=e.event_type AND (e2.event_type='editor.heartbeat' OR e2.source_id='vscode') AND e2.project_id = $2
                        AND e2.occurred_at_ms >= $3 AND e2.occurred_at_ms < $4
                    )
                  ORDER BY e.occurred_at_ms",
@@ -483,7 +489,10 @@ pub async fn breakdown(
             .fetch_all(&state.db)
             .await?;
             for row in &rows {
-                push_beat(&mut beats, row, &platforms);
+                push_beat(&mut beats, &mut heartbeats, row, &platforms);
+            }
+            if let Some(list) = heartbeats.get_mut(&project) {
+                list.sort_unstable();
             }
             if let Some(list) = beats.get_mut(&project) {
                 list.sort_by_key(|b| b.at);
@@ -529,7 +538,11 @@ pub async fn breakdown(
             if !live.is_empty() {
                 attribute(project_beats, live, (credited, weight), span, &mut sums);
                 let owned = runs.get(&project).map_or(&[][..], Vec::as_slice);
-                let changes = harness_beats(owned, project_beats, live);
+                let changes = harness_beats(
+                    owned,
+                    heartbeats.get(&project).map_or(&[], Vec::as_slice),
+                    live,
+                );
                 attribute(&changes, live, (credited, weight), span, &mut harness);
             }
         }
@@ -633,10 +646,7 @@ mod tests {
             (Span::new(10, 20), device, "a", "claude"),
             (Span::new(15, 30), device, "b", "codex"),
         ]);
-        let editor = [15, 40].map(|at| Beat {
-            at,
-            values: [Some("vim".to_owned()), None, None],
-        });
+        let editor = [15, 40];
         let all = Span::new(0, 50);
         let mut sums: [Sums; 1] = Default::default();
         let beats = harness_beats(&owned, &editor, all);

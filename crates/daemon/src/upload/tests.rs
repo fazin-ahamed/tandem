@@ -1096,3 +1096,15 @@ async fn an_event_held_past_the_limit_is_settled_as_rejected() {
         .unwrap();
     assert!(reason.contains("payload does not match"), "{reason}");
 }
+
+#[test]
+fn claude_status_keeps_only_unexpired_usage_counters() {
+    let input = json!({"transcript_path":"private","rate_limits":{
+        "five_hour":{"used_percentage":18.6,"resets_at":120,"other":"private"},
+        "seven_day":{"used_percentage":100,"resets_at":90}
+    }});
+    assert_eq!(
+        claude_windows(&input, 100),
+        vec![json!({"minutes":300,"used_percent":19,"resets_at":120})]
+    );
+}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// What each agent's plan costs a month. Tandem can't read plans or prices yet, so you type them in and they stay in
+// What each agent's plan costs a month. Manual prices stay in
 // this browser only: nothing here is sent to the server.
 export type Plan = { tier: string; price: number };
 
@@ -26,11 +26,19 @@ export function setPlan(agent: string, plan: Plan | null) {
   }
 }
 
-export const TIERS = ['Free', 'Plus', 'Pro', 'Max', 'Team', 'API'] as const;
+export const TIERS = ['Free', 'Go', 'Plus', 'Pro Lite', 'Pro', 'Max', 'Team', 'Business', 'Enterprise', 'Edu', 'API'] as const;
 
 export const money = (n: number) => `$${n >= 100 || Number.isInteger(n) ? Math.round(n) : n.toFixed(2)}`;
 
 /** Dollars per productive hour, or null when there's no plan or no hour to spread it over. */
 export function perHour(price: number, seconds: number): number | null {
-  return seconds >= 60 ? price / (seconds / 3600) : null;
+  return seconds >= 3600 && Number.isFinite(price) && price >= 0 ? price / (seconds / 3600) : null;
+}
+
+export function supportsPlan(id: string) {
+  return id === 'claude' || id === 'claude-code' || id === 'codex';
+}
+
+export function tierName(tier?:string|null) {
+  return tier === 'prolite' ? 'Pro Lite' : tier ? tier[0].toUpperCase()+tier.slice(1) : '';
 }

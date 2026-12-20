@@ -63,7 +63,13 @@ async fn exchange(
     anyhow::bail!("Codex exited")
 }
 
-async fn session(home: &Path, file: &Path, command: &str, write: bool) -> Result<bool> {
+async fn connect(
+    home: &Path,
+) -> Result<(
+    tokio::process::Child,
+    tokio::process::ChildStdin,
+    tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+)> {
     let mut child = tokio::process::Command::new("codex")
         .arg("app-server")
         .current_dir(home)
@@ -86,6 +92,45 @@ async fn session(home: &Path, file: &Path, command: &str, write: bool) -> Result
     )
     .await?;
     input.write_all(b"{\"method\":\"initialized\"}\n").await?;
+    Ok((child, input, lines))
+}
+
+fn snapshot(limits: &Value) -> Value {
+    let tier = limits["planType"].as_str().filter(|s| {
+        matches!(
+            *s,
+            "free" | "go" | "plus" | "pro" | "prolite" | "team" | "business" | "enterprise" | "edu"
+        )
+    });
+    let windows: Vec<_> = ["primary", "secondary"]
+        .iter()
+        .filter_map(|key| {
+            let w = &limits[*key];
+            let minutes = w["windowDurationMins"].as_u64()?;
+            let used = w["usedPercent"].as_u64()?;
+            let resets = w["resetsAt"].as_i64()?;
+            (matches!(minutes, 300 | 10080) && used <= 100)
+                .then(|| json!({"minutes":minutes,"used_percent":used,"resets_at":resets}))
+        })
+        .collect();
+    json!({"tier":tier,"windows":windows})
+}
+
+pub async fn limits() -> Result<Value> {
+    let (_child, mut input, mut lines) = connect(&crate::user_home()?).await?;
+    let result = exchange(
+        &mut input,
+        &mut lines,
+        json!({"id":2,"method":"account/rateLimits/read","params":{}}),
+    )
+    .await?;
+    let limits = &result["rateLimits"];
+    ensure!(limits.is_object() && (limits["limitId"].is_null() || limits["limitId"] == "codex"));
+    Ok(snapshot(limits))
+}
+
+async fn session(home: &Path, file: &Path, command: &str, write: bool) -> Result<bool> {
+    let (_child, mut input, mut lines) = connect(home).await?;
     let list = exchange(
         &mut input,
         &mut lines,
@@ -129,6 +174,17 @@ pub async fn trusted(home: &Path, file: &Path, command: &str, approve: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weekly_primary_is_not_a_five_hour_window() {
+        let row = snapshot(
+            &json!({"planType":"prolite","email":"excluded","primary":{"windowDurationMins":10080,"usedPercent":12,"resetsAt":500},"secondary":null}),
+        );
+        assert_eq!(
+            row,
+            json!({"tier":"prolite","windows":[{"minutes":10080,"used_percent":12,"resets_at":500}]})
+        );
+    }
 
     #[test]
     fn only_enabled_tandem_commands_in_the_user_file_are_approved() {

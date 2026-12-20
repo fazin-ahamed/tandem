@@ -84,6 +84,7 @@ pub struct Overview {
     pub days: Vec<ProjectDay>,
     /// What reported during these days, newest first.
     pub sources: Vec<Source>,
+    pub first_activity_at: Option<String>,
     /// The newest activity ever received, if any.
     pub last_activity_at: Option<String>,
 }
@@ -343,11 +344,20 @@ pub async fn overview(
         })
     })
     .collect();
-    let last: Option<i64> =
-        sqlx::query_scalar("SELECT max(occurred_at_ms) FROM events WHERE user_id = $1")
-            .bind(user)
-            .fetch_one(&state.db)
-            .await?;
+    let (first, last): (Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT least(min(occurred_at_ms), (
+             SELECT lower(s.span) FROM credit_chunks c JOIN credit_chunk_spans s
+             USING (user_id,policy_id,day,from_revision)
+             WHERE c.user_id=$1 AND c.policy_id=$2 AND c.from_revision <= $3
+             AND (c.to_revision IS NULL OR c.to_revision > $3)
+             ORDER BY c.day,lower(s.span) LIMIT 1
+         )), max(occurred_at_ms) FROM events WHERE user_id = $1",
+    )
+    .bind(user)
+    .bind(&ledger.policy_id)
+    .bind(ledger.revision)
+    .fetch_one(&state.db)
+    .await?;
     let provisional = is_provisional(&state, user).await?;
     Ok(Json(Overview {
         policy_id: ledger.policy_id.clone(),
@@ -356,6 +366,7 @@ pub async fn overview(
         provisional,
         days: rows_for(&ledger, &credit, &days),
         sources,
+        first_activity_at: first.and_then(DateTime::from_timestamp_millis).map(iso),
         last_activity_at: last.and_then(DateTime::from_timestamp_millis).map(iso),
     }))
 }
