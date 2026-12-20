@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      "Coding time": the last fourteen days as square columns, two squares wide. Each column is a button: the shown
-     week's days filter the page, the week before's open that week. -->
+     week's days filter the page. Earlier days open their own week. -->
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
   import { dotColumn, dotUnit, type DayTotals } from '#lib/dots.ts';
@@ -67,7 +67,8 @@
     {#if !loading && tip >= start && tip < end}
       <p class="fn-tip" style:--at={(tip + 0.5) / days.length} style:--at7={(Math.max(0, tip - 7) + 0.5) / 7} aria-hidden="true">
         {label(tip)} <strong>{duration(days[tip].counted)}</strong>
-        {#if days[tip].withAgent}<span>{duration(days[tip].withAgent)} with agent</span>{/if}
+        {#if days[tip].withAgent && (!phone.current || !days[tip].alone)}<span>{duration(days[tip].withAgent)} with agent</span>{/if}
+        {#if days[tip].alone}<span>{duration(days[tip].alone)} agent alone</span>{/if}
       </p>
     {/if}
     <div class="fn-cols" style:grid-template-columns={ranged ? `repeat(${columns.length}, minmax(0,1fr))` : undefined} role="group" aria-label="Pick a day">
@@ -102,7 +103,7 @@
 <style>
 .chart-nav {display:flex;align-items:center;justify-content:center;gap:.65rem;font-size:.8rem;color:var(--muted)}
 .ranged .fn-tip { left:0; translate:none; }
-.fn-col:is(:hover,:focus-visible) .fn-stack { transform: translateY(-4px); filter:brightness(1.25); }
-.fn-stack { transition:transform 160ms ease,filter 160ms ease; }
+.fn-col:is(:hover,:focus-visible) .fn-stack { filter:brightness(1.25); }
+.fn-stack { transition:filter 160ms ease; }
 @media(prefers-reduced-motion:reduce){ .fn-stack {transition:none} }
 </style>

@@ -99,9 +99,9 @@
 
 <style>
 .tank {position:relative;overflow:visible;border-radius:10px}
-.tank-cap {transition:transform .2s ease,box-shadow .2s ease}
-.tank-cap:is(:hover,:focus-visible,[aria-expanded=true]) {transform:translateY(-8px);box-shadow:0 6px 16px #0006,inset 0 1px #fff5}
-.tool-preview {position:absolute;z-index:3;inset:4.2rem .6rem auto;display:grid;gap:.35rem;background:#191a19f7;padding:.9rem 1rem;border:1px solid #ffffff25;border-radius:12px;box-shadow:0 12px 32px #0009;animation:reveal .22s ease-out}
+.tank-cap {transition:box-shadow .2s ease}
+.tank-cap:is(:hover,:focus-visible,[aria-expanded=true]) {box-shadow:inset 0 3px var(--agent)}
+.tool-preview {position:absolute;z-index:3;inset:5rem .6rem auto;display:grid;gap:.35rem;background:#191a19f7;padding:.9rem 1rem;border:1px solid #ffffff25;border-radius:12px;box-shadow:0 12px 32px #0009;animation:reveal .22s ease-out}
 .tool-preview p {font-size:.82rem;color:var(--muted)}
 .tool-preview .pill {justify-self:start;margin-top:.3rem}
 .tool-preview button {font-size:1.3rem;padding:0 .4rem}

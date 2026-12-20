@@ -69,6 +69,35 @@ test('on a phone one agent shows in full, another is picked from the list, and n
   expect(overflow).toBeLessThanOrEqual(1);
 });
 
+test('coding time ends today and shows uncounted agent time on earlier days', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-21T12:00:00Z')); // Monday
+  await serve(page, [], []);
+  await page.route('**/api/v1/overview?*', route => {
+    const edges = new URL(route.request().url()).searchParams.get('edges')!.split(',').map(Number);
+    return route.fulfill({ json: {
+      last_activity_at: new Date().toISOString(),
+      days: edges.slice(0, -1).map((_, day) => ({
+        day, project_id: 'p1', seconds: day === 13 ? H : H / 2, with_agent_seconds: 0,
+        direct_seconds: day === 13 ? H : H / 2, inferred_seconds: 0, agent_alone_seconds: H,
+      })),
+    } });
+  });
+  await page.goto('/dashboard');
+  const days = page.getByRole('group', { name: 'Pick a day' }).getByRole('button');
+  await expect(days).toHaveCount(14);
+  await expect(days.first()).toContainText('Dec 8');
+  await expect(days.last()).toContainText('Today');
+  await expect(page.locator('.stat').first()).toContainText('1h 0m');
+  await expect(page.locator('.stat-change')).toContainText('+100%');
+  const hollow = days.first().locator('.is-solo').first();
+  await expect(hollow).not.toHaveCSS('box-shadow', 'none');
+  await days.first().hover();
+  await expect(page.locator('.fn-tip')).toContainText('1h 0m agent alone');
+  await days.first().click();
+  await expect(page).toHaveURL(/day=2026-12-08$/);
+  await expect(days.nth(8)).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('phone overview keeps the week picker beside the title and shows seven selectable days', async ({ page }) => {
   await serve(page, [{ value: 'claude-code', seconds: 8 * H }, { value: 'codex', seconds: 6 * H }], [{ value: 'claude-code', seconds: 6 * H }]);
   await page.route('**/api/v1/overview?*', (route) => route.fulfill({ json: {
@@ -108,8 +137,12 @@ test('overview opens reported limits and links to tool details without inflating
   await page.goto('/dashboard');
   const tool = page.getByRole('button',{name:'Codex',exact:true});
   await expect(tool).toContainText('Pro Lite');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await tool.hover();
   await expect(page.getByText('88% left')).toBeVisible();
+  const cap = await tool.boundingBox();
+  const rail = await page.locator('.fuel .agent-rail').boundingBox();
+  expect(cap!.y + cap!.height).toBeCloseTo(rail!.y, 0);
   await page.getByRole('link',{name:/More details/}).click();
   await expect(page).toHaveURL(/agents\?tool=codex/);
   await expect(page.getByText('After 1h')).toBeVisible();

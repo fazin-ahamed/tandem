@@ -305,7 +305,7 @@ a { color: var(--brand); text-underline-offset: .2em; }
 
 .timeline { padding: 1.15rem 1.25rem 1rem; }
 .timeline-total { color: var(--muted); font: .82rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
-.track { position: relative; display: grid; grid-template-columns: 3rem minmax(0, 1fr); align-items: center; gap: .4rem .6rem; margin-block: .9rem .75rem; }
+.timeline .track { position: relative; display: grid; grid-template-columns: 3rem minmax(0, 1fr); align-items: center; gap: .4rem .6rem; margin-block: .9rem .75rem; }
 .hours { grid-column: 2; position: relative; height: 1.1rem; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
 .hours span { position: absolute; translate: -50% 0; white-space: nowrap; }
 .hours span:first-child { translate: 0 0; }
@@ -694,13 +694,13 @@ textarea.input { min-height: 5.5rem; resize: vertical; }
 
 .fortnight { padding: 1.15rem 1.25rem 1rem; }
 .fn-plot { position: relative; padding-block-start: 2.4rem; }
-.fn-cols { --sq: clamp(7px, .95vw, 14px); display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: clamp(2px, .4vw, .4rem); }
+.fn-cols { --dot: clamp(7px, .95vw, 14px); display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: clamp(2px, .4vw, .4rem); }
 .fn-col { display: grid; justify-items: center; gap: .5rem; min-width: 0; padding: .5rem 0 .4rem; border: 1px solid transparent; border-radius: 7px; transition: background-color 150ms var(--ease), border-color 150ms var(--ease), opacity 150ms var(--ease); }
 .fn-col:not(:disabled):hover { background: var(--shell); border-color: var(--line); }
 .fn-col[aria-pressed='true'] { background: var(--shell); border-color: var(--line-strong); }
 .fn-cols:has(.fn-col:not(:disabled):hover) .fn-col:not(:hover) { opacity: .55; }
-.fn-stack { display: flex; flex-wrap: wrap-reverse; align-content: flex-start; gap: 3px; width: calc(var(--sq) * 2 + 3px); height: calc(var(--sq) * 13 + 36px); }
-.fn-stack .dot { width: var(--sq); height: var(--sq); border-radius: 2px; }
+.fn-stack { display: flex; flex-wrap: wrap-reverse; align-content: flex-start; gap: 3px; width: calc(var(--dot) * 2 + 3px); height: calc(var(--dot) * 13 + 36px); }
+.fn-stack .dot { border-radius: 2px; }
 .fn-col.is-lit .dot.is-you { background: var(--brand); }
 .fn-col.is-lit .dot.is-tandem { background: var(--agent); box-shadow: 0 0 8px #4ade8066; }
 .fn-col.is-lit .dot.is-solo { box-shadow: inset 0 0 0 1.5px var(--agent); }
@@ -796,7 +796,7 @@ textarea.input { min-height: 5.5rem; resize: vertical; }
   .tank-caps, .tank-tubes, .tank-legend { gap: .4rem; }
   .tank-foot { gap: .5rem; }
   .tank-foot strong { font-size: 1.25rem; }
-  .fn-cols { --sq: clamp(8px, 3.2vw, 14px); grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .fn-cols { --dot: clamp(8px, 3.2vw, 14px); grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .fn-col.is-earlier { display: none; }
   .fn-tip { left: calc(var(--at7) * 100%); translate: calc(var(--at7) * -100%) 0; }
   .recent-table thead, .recent-who, .recent-when { display: none; }
@@ -820,7 +820,7 @@ textarea.input { min-height: 5.5rem; resize: vertical; }
 
 /* Settings › Computers & editors, after Hackatime's setup page: one light that says whether time is arriving. */
 .code:not(.input) { padding: .05rem .35rem; border-radius: 4px; background: var(--shell); color: var(--ink); font: .85em/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.track { display: flex; align-items: flex-start; gap: 1rem; padding: 1.15rem 1.25rem; }
+.card.track { display: flex; align-items: flex-start; gap: 1rem; padding: 1.15rem 1.25rem; }
 .track-light { position: relative; flex: none; width: .75rem; height: .75rem; margin-block-start: .45rem; border-radius: 50%; background: var(--muted); }
 .track[data-state='live'] .track-light, .heartbeat[data-heard='yes'] .track-light { background: var(--agent); box-shadow: 0 0 0 4px #4ade8026, 0 0 12px #4ade8099; }
 .track[data-state='quiet'] .track-light { background: var(--sun-ink); box-shadow: 0 0 0 4px #fcd34d1f; }
@@ -828,7 +828,7 @@ textarea.input { min-height: 5.5rem; resize: vertical; }
 .track-main { display: grid; flex: 1; gap: .35rem; min-width: 0; }
 .track-main h2 { font-size: 1.2rem; }
 .track-main p { color: var(--muted); font-size: .9rem; }
-.track > .pill { flex: none; align-self: center; }
+.card.track > .pill { flex: none; align-self: center; }
 .chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-block-start: .35rem; }
 .chips li { padding: .12rem .55rem; border-radius: 5px; background: var(--shell); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font-size: .78rem; font-weight: 500; }
 .chips li.is-warn { background: var(--sun); box-shadow: none; color: var(--sun-ink); }
@@ -859,8 +859,8 @@ textarea.input { min-height: 5.5rem; resize: vertical; }
   @keyframes listen { 50% { box-shadow: inset 0 0 0 2px var(--agent); } }
 }
 @media (max-width: 47.99rem) {
-  .track { flex-wrap: wrap; }
-  .track > .pill { width: 100%; }
+  .card.track { flex-wrap: wrap; }
+  .card.track > .pill { width: 100%; }
   .device-row { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 1rem; }
   .device-icon { display: none; }
 }

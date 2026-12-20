@@ -58,6 +58,13 @@ test('the week lists its sittings, filters them, and a picked one fills the pane
   await expect(today.getByRole('button')).toHaveCount(3);
   await expect(today).toContainText('2h 20m counted');
 
+  const timeline = page.getByRole('region', { name: 'Timeline' });
+  await expect(timeline.getByRole('img')).toHaveCount(2);
+  const hours = await timeline.locator('.hours span').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect()));
+  expect(hours.length).toBeGreaterThan(1);
+  for (let i = 1; i < hours.length; i++) expect(hours[i].left).toBeGreaterThan(hours[i - 1].right);
+  await expect(timeline.locator('.seg--with_agent').first()).toBeVisible();
+
   // The newest sitting is picked first: the agent alone, not counted.
   const panel = page.getByRole('region', { name: 'orchard' });
   await expect(panel).toContainText('Agent alone, not counted');

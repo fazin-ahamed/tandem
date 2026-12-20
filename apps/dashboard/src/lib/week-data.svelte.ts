@@ -10,8 +10,13 @@ import { edgeParam, period, weekEdges } from './week.ts';
 
 export function weekData() {
   const weekDates = $derived(weekEdges(chosen.week));
-  // The week before comes in the same read, so a comparison costs no second request.
-  const edges = $derived(edgeParam([...weekEdges(chosen.week + 1).slice(0, 7), ...weekDates]));
+  // End the chart today for the current week, or on Sunday for a completed week.
+  const fortnight = $derived.by(() => {
+    const end = chosen.week === 0 ? new Date() : weekDates[6];
+    return Array.from({ length: 15 }, (_, i) => new Date(end.getFullYear(), end.getMonth(), end.getDate() - 13 + i));
+  });
+  const weekStart = $derived(fortnight.findIndex(date => +date === +weekDates[0]));
+  const edges = $derived(edgeParam(fortnight));
   // Said out loud: the library otherwise reports only fields already read, and the names are often first read after
   // the list has arrived, which left them empty.
   const projects = createQuery(() => ({ ...projectsQuery(), notifyOnChangeProps: ['data', 'error'] as const }));
@@ -55,8 +60,8 @@ export function weekData() {
     const list = projects.data;
     if (!week || !list) return null;
     if (periodView) return { ...summarise(week.days, list, dates.length-1), previous: [] };
-    const shifted = week.days.map((row) => ({ ...row, day: row.day - 7 }));
-    const previous = Array.from({ length: 7 }, (_, day) => week.days.filter((r) => r.day === day).reduce((a, r) => a + r.seconds, 0));
+    const shifted = week.days.map((row) => ({ ...row, day: row.day - weekStart }));
+    const previous = Array.from({ length: 7 }, (_, day) => week.days.filter((r) => r.day === weekStart - 7 + day).reduce((a, r) => a + r.seconds, 0));
     return { ...summarise(shifted, list), previous };
   });
   const rows = $derived((view?.projects ?? []).filter((p) => p.counted.some(Boolean) || p.alone.some(Boolean)));
@@ -72,6 +77,8 @@ export function weekData() {
 
   return {
     get period(){ return periodView; },
+    get chartDates() { return (periodView?.dates ?? fortnight).slice(0, -1); },
+    get weekStart() { return periodView ? 0 : weekStart; },
     projects,
     overview,
     get dates() {

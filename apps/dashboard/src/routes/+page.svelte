@@ -18,7 +18,7 @@
   import Problem from '#lib/ui/Problem.svelte';
   import { weekData } from '#lib/week-data.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
-  import { edgeParam, selectionQuery, weekEdges, ymd } from '#lib/week.ts';
+  import { edgeParam, weekEdges, ymd } from '#lib/week.ts';
 
   const data = weekData();
   const { overview, projects } = data;
@@ -41,7 +41,7 @@
     );
   });
 
-  // The overview read already holds the week before, so the fourteen columns cost nothing more.
+  // Chart and week totals share one overview read.
   const fortnight = $derived.by(() => {
     if (data.period) return data.view?.days ?? data.dates.slice(1).map(()=>empty);
     const out = Array.from({ length: 14 }, () => ({ counted: 0, withAgent: 0, alone: 0 }));
@@ -54,11 +54,11 @@
     }
     return out;
   });
-  const fortnightDates = $derived(data.period ? data.dates.slice(0,-1) : [...weekEdges(chosen.week + 1).slice(0, 7), ...data.dates.slice(0, 7)]);
+  const fortnightDates = $derived(data.chartDates);
   function pick(i: number) {
-    if (data.period) return goto('/dashboard?day='+ymd(data.dates[i]));
-    if (i >= 7) chosen.day = chosen.day === i - 7 ? -1 : i - 7;
-    else goto(page.url.pathname + selectionQuery({ week: chosen.week + 1, day: i }));
+    const day = i - data.weekStart;
+    if (data.period || day < 0) return goto('/dashboard?day=' + ymd(fortnightDates[i]));
+    chosen.day = chosen.day === day ? -1 : day;
   }
 
   // Like for like: this week against last week up to the same day.
@@ -88,7 +88,7 @@
     const hours = (s: number) => (s / 3600).toFixed(2);
     const lines = [['date', 'project', 'counted_hours', 'with_agent_hours', 'agent_alone_hours'].join(',')];
     for (const row of overview.data?.days ?? []) {
-      const day = row.day - (data.period ? 0 : 7);
+      const day = row.day - data.weekStart;
       if (day < 0 || (chosen.day >= 0 && day !== chosen.day)) continue;
       const date = data.dates[day];
       const name = (data.names.get(row.project_id) ?? 'Unnamed project').replaceAll('"', '""');
@@ -175,7 +175,7 @@
 
     <div class="layout overview">
       <div class="col-main">
-        <FortnightChart ranged={!!data.period} days={fortnight} dates={fortnightDates} selected={chosen.day < 0 ? -1 : chosen.day + 7} {loading} onpick={pick} />
+        <FortnightChart ranged={!!data.period} days={fortnight} dates={fortnightDates} selected={chosen.day < 0 ? -1 : chosen.day + data.weekStart} {loading} onpick={pick} />
         <RecentSessions dates={data.period?.dates} names={data.names} href="/sessions{chosen.query}" />
         <section class="card panel top-projects" aria-labelledby="top-projects">
           <div class="card-head">
