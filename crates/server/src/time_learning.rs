@@ -52,9 +52,23 @@ pub async fn estimate(
     project: Option<Uuid>,
     window: Span,
 ) -> sqlx::Result<Option<CalibratedTime>> {
-    let Some((k,original_error_ms,calibrated_error_ms,test_windows))=sqlx::query_as::<_,(i32,f64,f64,i32)>(
-        "SELECT adjustment,original_error_ms,calibrated_error_ms,test_windows FROM time_calibration_for($1)")
-        .bind(&r.release_digest).fetch_optional(db).await? else {return Ok(None)};
+    let mut tx = db.begin().await?;
+    sqlx::query("SET LOCAL statement_timeout='500ms'")
+        .execute(&mut *tx)
+        .await?;
+    let result = sqlx::query_as::<_, (i32, f64, f64, i32)>(
+        "SELECT adjustment,original_error_ms,calibrated_error_ms,test_windows FROM time_calibration_for($1)",
+    )
+    .bind(&r.release_digest)
+    .fetch_optional(&mut *tx)
+    .await;
+    let (k, original_error_ms, calibrated_error_ms, test_windows) = match result {
+        Ok(Some(row)) => row,
+        Ok(None) => return Ok(None),
+        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("57014") => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    tx.commit().await?;
     let (original_ms, flex) = parts(r, project, window);
     Ok(Some(CalibratedTime {
         original_ms,

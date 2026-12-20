@@ -196,3 +196,22 @@ async fn calibration_refits_after_withdrawal_and_retention_until_support_is_lost
         0
     );
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn calibration_limits_the_release_sample_before_grouping(db: PgPool) {
+    sqlx::raw_sql("
+        INSERT INTO users(id,handle) SELECT (lpad(to_hex(i),2,'0')||repeat('0',30))::uuid,'user'||i FROM generate_series(0,255) i;
+        INSERT INTO learning_members(user_id) SELECT id FROM users;
+        INSERT INTO time_reviews SELECT id,i*600000,'release-a',300000,120000,6
+            FROM users CROSS JOIN generate_series(1,17) i;
+    ").execute(&db).await.unwrap();
+    // Score all 4,352 reviews across two batches. Only the newest 16 windows per user fit.
+    tandem_server::time_learning::fit(&db).await.unwrap();
+    tandem_server::time_learning::fit(&db).await.unwrap();
+    let windows: i32 =
+        sqlx::query_scalar("SELECT test_windows FROM time_calibration_for('release-a')")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(windows, 64 * 16);
+}

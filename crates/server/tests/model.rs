@@ -276,12 +276,27 @@ async fn a_signed_synthetic_model_decides_the_shadow_figures_and_nothing_officia
         calibrated["calibrated_time"]["original_ms"],
         body["learned"]["human_milliseconds"]
     );
-    assert!(
-        calibrated["calibrated_time"]["test_windows"]
-            .as_i64()
-            .unwrap()
-            >= 40
+    let ada_in_test: bool =
+        sqlx::query_scalar("SELECT get_byte(uuid_send(id),0)%4=0 FROM users WHERE handle='ada'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        calibrated["calibrated_time"]["test_windows"],
+        40 + i32::from(ada_in_test)
     );
+
+    let mut lock = db.begin().await.unwrap();
+    sqlx::query("LOCK time_review_scores IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let delayed = tokio::time::timeout(std::time::Duration::from_secs(5), read(&h, &member, now))
+        .await
+        .expect("calibration lock must not stall the original estimate");
+    lock.rollback().await.unwrap();
+    assert!(delayed["calibrated_time"].is_null());
+    assert_eq!(delayed["learned"], body["learned"]);
 
     // The official figure is what a server without any model computes, to the millisecond.
     let plain = harness(db.clone(), Models::default());
