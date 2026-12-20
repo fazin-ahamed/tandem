@@ -20,7 +20,7 @@ Say you spend 10 minutes editing while two agents run, then leave them working f
 
 [Sign in with Hack Club](https://app.tandem.fazin.surf/login), then run the installer for your computer. It shows the proposed changes and opens your browser to pair the recorder.
 
-[Download Tandem for Windows, macOS or Linux](https://github.com/fazin-ahamed/tandem/releases/tag/v3.0.0-beta.9). On Windows, run the x64 setup EXE and choose to connect your tools. On macOS, open Tandem.app from the disk image. On Linux, extract the archive and run `./tandem setup` from its folder.
+[Download Tandem for Windows, macOS or Linux](https://github.com/fazin-ahamed/tandem/releases/tag/v3.0.0-beta.10). On Windows, run the x64 setup EXE and choose to connect your tools. On macOS, open Tandem.app from the disk image. On Linux, extract the archive and run `./tandem setup` from its folder.
 
 Open your editor, approve any requested hooks and work for a few minutes. Run `tandem doctor` to check which tools reported activity. If the dashboard looks empty, `tandem status` shows pending events and the last upload error. Use `tandem sync` to retry.
 

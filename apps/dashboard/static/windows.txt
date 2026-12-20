@@ -2,7 +2,7 @@
 # Compatibility for earlier Tandem setup links. New installations use the Windows ZIP.
 & {
   $ErrorActionPreference = 'Stop'
-  $env:TANDEM_VERSION = 'v3.0.0-beta.9'
+  $env:TANDEM_VERSION = 'v3.0.0-beta.10'
   $installer = Join-Path $env:TEMP ("tandem-" + [guid]::NewGuid() + ".ps1")
   try {
     Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/fazin-ahamed/tandem/releases/download/$env:TANDEM_VERSION/install.ps1" -OutFile $installer

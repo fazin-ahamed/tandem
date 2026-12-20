@@ -270,8 +270,8 @@ pub struct ToolLimits {
     pub windows: Vec<UsageWindow>,
 }
 
-#[utoipa::path(put, path="/api/v1/me/tool-limits",tag="devices", request_body=ToolLimits,
- responses((status=204)),security(("device"=[])))]
+#[utoipa::path(put, path = "/api/v1/me/tool-limits", tag = "devices", request_body = ToolLimits,
+    responses((status = 204)), security(("device" = [])))]
 pub async fn set_limits(
     State(state): State<AppState>,
     caller: Caller,
@@ -325,8 +325,8 @@ pub async fn set_limits(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[utoipa::path(get, path="/api/v1/me/tool-limits",tag="devices",
- responses((status=200,body=[ToolLimits])),security(("session"=[])))]
+#[utoipa::path(get, path = "/api/v1/me/tool-limits", tag = "devices",
+    responses((status = 200, body = [ToolLimits])), security(("session" = [])))]
 pub async fn limits(
     State(state): State<AppState>,
     caller: Caller,
