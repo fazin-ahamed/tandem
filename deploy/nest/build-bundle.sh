@@ -21,6 +21,8 @@ cp -r "$dash" "$d/dashboard"
 # Local design tools leave hidden files even inside asset directories.
 tar -C "$repo" --exclude='.*' -cf - site | tar -C "$d" -xf -
 mkdir -p "$d/models" && cp -r "$repo/models/synthetic-v1" "$d/models/synthetic-v1"
+cp -r "$repo/models/agent-v1/bundle" "$d/models/synthetic-v1/agent-only"
+jq -s 'add' "$repo/models/synthetic-v1/trust.json" "$repo/models/agent-v1/trust.json" >"$d/models/synthetic-v1/trust.json"
 cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$d/"
 cp "$here/Caddyfile" "$here/verify.sql" "$d/deploy/"
 cp -r "$here/bin" "$d/deploy/bin"

@@ -304,8 +304,13 @@ impl TreeEnsemble {
     /// order. A golden vector records these, since they are sums rather than a float ratio.
     pub fn scores(&self, features: &FeatureVector) -> Vec<f64> {
         let mut scores = self.base.clone();
+        // Resolve each sparse feature once, even when hundreds of splits reuse it.
+        let mut values = [0.0; MAX_FEATURES];
+        for (i, &feature) in self.features.iter().enumerate() {
+            values[i] = features.value(feature).unwrap_or(self.missing_default[i]);
+        }
         for tree in &self.trees {
-            let leaf = route(tree, features, &self.features, &self.missing_default);
+            let leaf = route(tree, &values);
             for (score, value) in scores.iter_mut().zip(leaf) {
                 *score += *value;
             }
@@ -499,23 +504,13 @@ fn check_leaves(leaves: &[Vec<f64>], classes: usize) -> Result<(), TreeError> {
 
 /// The route: `value > threshold` goes right, and a feature the segment did not observe takes the default
 /// the exporter recorded for it.
-fn route<'a>(
-    tree: &'a Tree,
-    features: &FeatureVector,
-    declared: &[Feature],
-    missing_default: &[f64],
-) -> &'a [f64] {
-    let value = |index: usize| -> f64 {
-        features
-            .value(declared[index])
-            .unwrap_or(missing_default[index])
-    };
+fn route<'a>(tree: &'a Tree, values: &[f64; MAX_FEATURES]) -> &'a [f64] {
     match tree {
         Tree::Oblivious { splits, leaves } => {
             let mut slot = 0usize;
             for (feature, threshold) in splits {
                 // Depth 0 is the root, so each level appends its bit on the right.
-                slot = (slot << 1) | (value(*feature) > *threshold) as usize;
+                slot = (slot << 1) | (values[*feature] > *threshold) as usize;
             }
             &leaves[slot]
         }
@@ -530,7 +525,7 @@ fn route<'a>(
                         left,
                         right,
                     } => {
-                        index = if value(*feature) > *threshold {
+                        index = if values[*feature] > *threshold {
                             *right
                         } else {
                             *left

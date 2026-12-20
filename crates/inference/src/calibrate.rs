@@ -222,12 +222,8 @@ fn apply_isotonic(thresholds: &[f64], values: &[f64], p: f64) -> f64 {
         return p;
     }
     // `thresholds[i]` is the right edge of the block whose value is `values[i]`; the last block has none.
-    for (threshold, value) in thresholds.iter().zip(values) {
-        if p <= *threshold {
-            return *value;
-        }
-    }
-    *values.last().expect("non-empty above")
+    let block = thresholds.partition_point(|&edge| edge < p);
+    values[block.min(values.len() - 1)]
 }
 
 fn apply_temperature(scale: f64, p: f64) -> f64 {
@@ -800,6 +796,15 @@ mod tests {
 
     fn window(start: i64, end: i64) -> Interval {
         Interval::new(start, end).expect("a test window")
+    }
+
+    #[test]
+    fn isotonic_includes_the_right_edge_of_each_block() {
+        let edges = [0.2, 0.6];
+        let values = [0.1, 0.4, 0.9];
+        for (p, expected) in [(0., 0.1), (0.2, 0.1), (0.21, 0.4), (0.6, 0.4), (1., 0.9)] {
+            assert_eq!(apply_isotonic(&edges, &values, p), expected);
+        }
     }
 
     #[test]

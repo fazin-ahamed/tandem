@@ -40,6 +40,10 @@ impl Bundle {
 
 /// Any `evidence` but synthetic only relabels the synthetic rows, to reach the checks such a model would meet.
 fn trained(evidence: Evidence) -> Bundle {
+    trained_for(evidence, vec![Mode::Strict, Mode::DelegationInclusive])
+}
+
+fn trained_for(evidence: Evidence, modes: Vec<Mode>) -> Bundle {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     synthetic::write(&data, 7, 10, 2).unwrap();
@@ -70,7 +74,7 @@ fn trained(evidence: Evidence) -> Bundle {
         include_bytes!("../testdata/synthetic-tree.json"),
         &Release {
             name: "synthetic-test",
-            modes: vec![Mode::Strict, Mode::DelegationInclusive],
+            modes,
             expires_at_ms: now + 24 * HOUR,
             created_at_ms: now,
         },
@@ -209,6 +213,49 @@ async fn read(h: &Harness, member: &Auth, now: i64) -> Value {
         .await;
     assert_eq!(reply.status, 200, "{}", reply.body);
     reply.body
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn agent_history_uses_a_verified_strict_specialist_until_revoked(db: PgPool) {
+    let primary = trained(Evidence::Synthetic);
+    let agent = trained_for(Evidence::Synthetic, vec![Mode::Strict]);
+    assert_ne!(primary.release, agent.release);
+    let path = primary.root.path().join("agent-only");
+    std::fs::rename(agent.source(true).dir, &path).unwrap();
+    let models = Models::from_source(primary.source(true));
+    models.refresh(&db).await.unwrap();
+    let h = harness(db.clone(), models.clone());
+    let member = h.sign_in("ada").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Orchard").await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let mut batch = delegated(&mut events, project, now - 3 * HOUR, "task-1");
+    batch.retain(|e| e["actor"] == "agent" || e["event_type"] == "human.prompt.submit");
+    send(&h, &device, batch).await;
+    let body = read(&h, &member, now).await;
+    assert_eq!(
+        body["learned"]["release"]["release_digest"],
+        json!(agent.release)
+    );
+    assert_eq!(body["delegated"]["release_digest"], json!(primary.release));
+    let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM dirty_users")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(waiting, 0);
+    std::fs::write(path.join("model.json"), b"{}").unwrap();
+    models.refresh(&db).await.unwrap();
+    read(&h, &member, now).await;
+    h.drain().await;
+    let body = read(&h, &member, now).await;
+    assert_eq!(
+        body["learned"]["release"]["release_digest"],
+        json!(primary.release)
+    );
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

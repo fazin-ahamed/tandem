@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one model release a server holds, shared by every pass.
+//! Verified releases shared by reconciliation passes.
 //!
 //! A refresh loads a complete bundle off to the side and swaps it in, so a pass that already holds the old
 //! release finishes with it. Anything that fails to verify leaves no model, and every pass then uses the named
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use tandem_manifest::TrustStore;
 use tandem_manifest::sign::TrustedKey;
-use tandem_research::bundle::{self, VerifiedBundle};
+use tandem_research::bundle::{self, Mode, VerifiedBundle};
 use uuid::Uuid;
 
 #[derive(Clone, Debug)]
@@ -28,9 +28,15 @@ pub struct Source {
     pub members: Vec<Uuid>,
 }
 
+#[derive(Clone)]
+pub(crate) struct Releases {
+    pub primary: Arc<VerifiedBundle>,
+    pub agent_only: Option<Arc<VerifiedBundle>>,
+}
+
 #[derive(Clone, Default)]
 pub struct Models {
-    current: Arc<RwLock<Option<Arc<VerifiedBundle>>>>,
+    current: Arc<RwLock<Option<Releases>>>,
     source: Option<Arc<Source>>,
 }
 
@@ -48,23 +54,35 @@ impl Models {
 
     /// The release that may decide this member's experimental figures.
     pub fn serving(&self, member: Uuid) -> Option<Arc<VerifiedBundle>> {
+        Some(self.releases(member)?.primary)
+    }
+
+    pub(crate) fn releases(&self, member: Uuid) -> Option<Releases> {
         let source = self.source.as_ref()?;
         if !source.members.is_empty() && !source.members.contains(&member) {
             return None;
         }
-        self.current()
+        self.active()
     }
 
     /// The release to use for one whole pass. An expired one is no release.
     pub fn current(&self) -> Option<Arc<VerifiedBundle>> {
-        self.current
+        Some(self.active()?.primary)
+    }
+
+    fn active(&self) -> Option<Releases> {
+        let now = Utc::now().timestamp_millis();
+        let mut releases = self
+            .current
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
-            .filter(|bundle| !bundle.expired(Utc::now().timestamp_millis()))
+            .filter(|r| !r.primary.expired(now))?;
+        releases.agent_only = releases.agent_only.filter(|b| !b.expired(now));
+        Some(releases)
     }
 
-    fn swap(&self, next: Option<Arc<VerifiedBundle>>) {
+    fn swap(&self, next: Option<Releases>) {
         *self
             .current
             .write()
@@ -79,8 +97,16 @@ impl Models {
         };
         match load(db, source).await {
             Ok(bundle) => {
-                let digest = bundle.manifest_digest.clone();
-                self.swap(Some(Arc::new(bundle)));
+                let digest = bundle.primary.manifest_digest.clone();
+                if let Some(agent) = &bundle.agent_only
+                    && self
+                        .active()
+                        .and_then(|r| r.agent_only)
+                        .is_none_or(|old| old.manifest_digest != agent.manifest_digest)
+                {
+                    tracing::info!(digest = %agent.manifest_digest, "agent-only shadow model loaded");
+                }
+                self.swap(Some(bundle));
                 Ok(Some(digest))
             }
             Err(error) => {
@@ -99,12 +125,30 @@ pub fn trusted(path: &std::path::Path) -> Result<TrustStore> {
     Ok(TrustStore::from_keys(listed)?)
 }
 
-async fn load(db: &PgPool, source: Arc<Source>) -> Result<VerifiedBundle> {
+async fn load(db: &PgPool, source: Arc<Source>) -> Result<Releases> {
     let allow_synthetic = source.allow_synthetic;
     let scoped = !source.members.is_empty();
-    let bundle = tokio::task::spawn_blocking(move || -> Result<VerifiedBundle> {
+    let (bundle, agent_only) = tokio::task::spawn_blocking(move || -> Result<_> {
         let store = trusted(&source.trust)?;
-        bundle::load(&source.dir, &store, Utc::now().timestamp_millis())
+        let now = Utc::now().timestamp_millis();
+        let primary = bundle::load(&source.dir, &store, now)?;
+        let path = source.dir.with_file_name("agent-only");
+        let agent = if allow_synthetic
+            && primary.synthetic()
+            && primary.allows(Mode::Strict)
+            && path.is_dir()
+        {
+            match bundle::load(&path, &store, now) {
+                Ok(b) if b.synthetic() && b.policy.modes == [Mode::Strict] => Some(Arc::new(b)),
+                _ => {
+                    tracing::warn!("agent-only shadow model failed verification or policy check");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Ok((primary, agent))
     })
     .await??;
     ensure!(
@@ -125,5 +169,8 @@ async fn load(db: &PgPool, source: Arc<Source>) -> Result<VerifiedBundle> {
             "the release registry does not point at this model"
         );
     }
-    Ok(bundle)
+    Ok(Releases {
+        primary: Arc::new(bundle),
+        agent_only,
+    })
 }

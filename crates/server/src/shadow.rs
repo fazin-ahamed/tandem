@@ -9,12 +9,8 @@
 //!
 //! ## What decides the numbers today
 //!
-//! Only one inference release exists in this repository: [`tandem_inference::BaselineModel`], the approved
-//! fallback. No model has been trained on a real builder's data and no signed release pointer exists, so
-//! [`select_release`] returns the baseline for every pass and `fallback_used` is true in every stored revision.
-//! Under the baseline's strict table the shadow figure equals the published one *by construction* for the same
-//! events. That is a property of the fallback, not evidence that a learned model would agree: the mechanism is
-//! real and the learning is absent.
+//! The strict shadow pass can use a signed synthetic specialist for agent-only histories.
+//! Mixed histories and delegation use the primary release. Missing releases fall back to the baseline.
 //!
 //! ## Order independence
 //!
@@ -39,7 +35,7 @@ use tandem_engine::weighted::{
     WeightedSpan, WeightedTotals,
 };
 use tandem_engine::{DAY_MS, Reason, Span, allocate};
-use tandem_events::Event;
+use tandem_events::{Actor, Event};
 use tandem_features::{Graph, GraphOptions, SegmentOptions, Trace};
 use tandem_inference::segment::{FeatureSchema, FeatureValue};
 use tandem_inference::{
@@ -496,8 +492,35 @@ pub fn compiled(
     delegation: Option<&tandem_engine::Policy>,
 ) -> Compiled {
     let mut trace = Trace::new(events);
-    // Nothing at or after the cutoff may shape a segment, an objective or a feature.
-    trace.observations.retain(|o| o.occurred_at_ms < cutoff);
+    // A repeated ping can shift segment boundaries. Execution still uses the raw log.
+    static STRICT: std::sync::LazyLock<tandem_engine::Policy> =
+        std::sync::LazyLock::new(tandem_engine::Policy::strict);
+    let tolerance = delegation.unwrap_or(&STRICT).evidence.liveness_tolerance_ms;
+    let mut pings = HashMap::new();
+    trace.observations.retain(|o| {
+        if o.occurred_at_ms >= cutoff {
+            return false;
+        }
+        if o.kind == tandem_features::ObsKind::Liveness
+            && let Some(run) = &o.run_id
+        {
+            let key = (
+                o.device_id,
+                o.source_id.clone(),
+                o.project_id,
+                o.root_task_id.clone(),
+                run.clone(),
+            );
+            if pings
+                .get(&key)
+                .is_some_and(|last| o.occurred_at_ms - last <= tolerance)
+            {
+                return false;
+            }
+            pings.insert(key, o.occurred_at_ms);
+        }
+        true
+    });
     let reconstructed = delegation.map(|rules| tandem_engine::compute(events, rules, cutoff));
     let runs = reconstructed.as_ref().map_or(&[][..], |l| &l.runs);
     let segments = tandem_features::segment_finalized(&trace, &SegmentOptions::default());
@@ -1152,6 +1175,30 @@ fn hex(bytes: [u8; 32]) -> String {
     })
 }
 
+fn agent_only(events: &[Event], cutoff: i64) -> bool {
+    let (mut prompt, mut run) = (false, false);
+    for e in events
+        .iter()
+        .map(|e| &e.envelope)
+        .filter(|e| e.occurred_at_ms < cutoff)
+    {
+        match (e.actor, e.event_type.as_str()) {
+            (Actor::Human, "human.prompt.submit") => prompt = true,
+            (Actor::Agent, "agent.run.start") => run = true,
+            (_, "source.health" | "feature.record")
+            | (Actor::Human, "human.intervention")
+            | (
+                Actor::Agent,
+                "agent.run.end" | "agent.run.liveness" | "agent.tool.start" | "agent.tool.end"
+                | "agent.wait.start" | "agent.wait.end" | "artifact.change" | "test.result"
+                | "build.result",
+            ) => {}
+            _ => return false,
+        }
+    }
+    prompt && run
+}
+
 /// Runs the shadow pass for a member whose published ledger `tx` just wrote, and stores it in the same
 /// transaction. Called by `reconcile` after the published ledger, with its error dropped: an unavailable
 /// shadow figure is a missing experimental number, never a failed publish (13.3).
@@ -1164,8 +1211,13 @@ pub async fn record(
     boundary: i64,
     inputs: &str,
 ) -> anyhow::Result<i64> {
-    let bundle = serving(state, user, Mode::Strict);
+    let releases = state.models.releases(user);
     let pass = tokio::task::spawn_blocking(move || -> anyhow::Result<ShadowPass> {
+        let bundle = releases.and_then(|r| {
+            r.agent_only
+                .filter(|_| agent_only(&events, cutoff))
+                .or_else(|| r.primary.allows(Mode::Strict).then_some(r.primary))
+        });
         let model = bundle
             .as_ref()
             .map(|b| b.model.as_ref() as &dyn InferenceModel);
@@ -1732,11 +1784,20 @@ pub(crate) async fn wake(state: &AppState, user: Uuid) -> sqlx::Result<()> {
 }
 
 async fn refresh_stale(state: &AppState, user: Uuid, revision: &Revision) -> sqlx::Result<()> {
-    let Some(bundle) = serving(state, user, Mode::Strict) else {
+    let Some(releases) = state
+        .models
+        .releases(user)
+        .filter(|r| r.primary.allows(Mode::Strict))
+    else {
         return Ok(());
     };
     let outdated = match revision.fallback_reason.as_deref() {
-        None => revision.release_digest != bundle.release.fingerprint().to_string(),
+        None => {
+            revision.release_digest != releases.primary.release.fingerprint().to_string()
+                && releases
+                    .agent_only
+                    .is_none_or(|b| revision.release_digest != b.release.fingerprint().to_string())
+        }
         Some(reason) => reason == FallbackReason::NoRelease.as_str(),
     };
     if outdated {
@@ -2068,6 +2129,51 @@ mod tests {
         for piece in &compiled.quiet {
             assert_eq!(piece.coverage.observed_ppm, 0);
             assert_eq!(piece.admissible_ppm, 1_000_000);
+        }
+    }
+
+    #[test]
+    fn agent_only_requires_both_actors_and_excludes_other_observations_before_cutoff() {
+        let mut events = run(100, T0, 3, "a");
+        assert!(!agent_only(&events[1..], T0 + M));
+        assert!(!agent_only(&events, T0 + 1000));
+        events.push(event(
+            150,
+            1,
+            T0 + 2 * M,
+            "agent.wait.end",
+            "agent",
+            serde_json::json!({}),
+            serde_json::json!({"run_id":"run-a","root_task_id":"a"}),
+        ));
+        events.push(typing(200, T0 + 4 * M, serde_json::json!({})));
+        assert!(agent_only(&events, T0 + 4 * M));
+        assert!(!agent_only(&events, T0 + 5 * M));
+    }
+
+    #[test]
+    fn repeated_pings_do_not_reshape_the_model_trace() {
+        let mut events = run(100, T0, 3, "a");
+        let repeat = |id, delay, task| {
+            event(
+                id,
+                1,
+                T0 + M + delay,
+                "agent.run.liveness",
+                "agent",
+                serde_json::json!({}),
+                serde_json::json!({"root_task_id": task, "run_id": format!("run-{task}")}),
+            )
+        };
+        events.push(repeat(200, 100, "b"));
+        events.push(repeat(201, 6000, "a"));
+        let expected = compiled(&events, T0 + 4 * M, None);
+        assert_eq!(expected.trace.observations.len(), events.len());
+        events.push(repeat(202, 200, "a"));
+        events.reverse();
+        for policy in [None, Some(&tandem_engine::Policy::strict())] {
+            let pass = compiled(&events, T0 + 4 * M, policy);
+            assert_eq!(pass.trace.observations, expected.trace.observations);
         }
     }
 
