@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://tandem.fazin.surf/login"><strong>Open Tandem</strong></a> ·
+  <a href="https://tandem.fazin.surf"><strong>Open Tandem</strong></a> ·
   <a href="#install">Install</a> ·
   <a href="https://github.com/fazin-ahamed/tandem/releases">Releases</a> ·
   <a href="PRIVACY.md">Privacy</a> ·
@@ -12,38 +12,43 @@
 
 # Tandem
 
-Tandem tracks the time you spend building software alongside AI agents. A recorder on your computer connects to your editor and coding tools. The dashboard shows when you worked, when agents ran, and where those intervals overlapped.
+Tandem tracks the total time you spent building software alongside your agents. A recorder on your computer connects to your editor and coding agents. The dashboard shows when you worked. when your agents worked and where these intervals overlap.
 
-Say you spend 10 minutes editing while two agents run, then leave them working for 20 minutes. With continuous editing evidence, Tandem counts **10 minutes of your time**. You can still see the agents’ runtime separately.
+Say you spend roughly 10 minutes editing while two agents run, then leave them working for about 20 minutes. With continuous tool calls and edits, Tandem counts **10 minutes of your time**. You can still see the agent's runtime as a seperate metric. (This is something that will be changed and improved once the calculation model matures)
 
-## Install
+## How to install
 
-[Sign in with Hack Club](https://tandem.fazin.surf/login), then run the installer for your computer. It shows the proposed changes and opens your browser to pair the recorder.
+[Sign in with Hack Club Auth](https://tandem.fazin.surf/login), then run the installer for your operating system or use case. It shows the proposed changes that will be done and opens your browser to pair your account.
 
-[Download Tandem for Windows, macOS or Linux](https://github.com/fazin-ahamed/tandem/releases/tag/v3.0.0-beta.10). On Windows, run the x64 setup EXE and choose to connect your tools. On macOS, open Tandem.app from the disk image. On Linux, extract the archive and run `./tandem setup` from its folder.
+[Download Tandem for Windows, macOS or Linux](https://github.com/fazin-ahamed/tandem/releases/tag/v3.0.0-beta.10). On Windows, run the x64 setup .exe and choose to connect your tools, On macOS, open Tandem.app from the disk image and On Linux, extract the archive and run `./tandem setup` from that folder.
 
-Open your editor, approve any requested hooks and work for a few minutes. Run `tandem doctor` to check which tools reported activity. If the dashboard looks empty, `tandem status` shows pending events and the last upload error. Use `tandem sync` to retry.
+Open your your agent and approve any requested hooks and work for a few minutes. Run `tandem doctor` to check which tools reported activity. If the dashboard looks empty, `tandem status` shows pending events and the last upload error. Use `tandem sync` to retry if error occurs.
 
 ## Your dashboard
 
 | Page | What you can do |
 | --- | --- |
-| [Overview](https://tandem.fazin.surf/dashboard) | See your week, recent sessions and time by project. |
-| [Agents](https://tandem.fazin.surf/agents) | Compare runtime, time you worked alongside each agent and reported token usage. Optional plan prices stay in your browser. |
-| [Leaderboard](https://tandem.fazin.surf/leaderboard) | Join the weekly ranking or leave at any time. |
-| [Settings](https://tandem.fazin.surf/settings) | Pair computers, connect editors, manage visibility and choose whether to help improve time estimates. |
+| [Overview](https://tandem.fazin.surf/dashboard) | See how your week went, recent sessions and time by project. |
+| [Agents](https://tandem.fazin.surf/agents) | Compare the total runtime, time you worked alongside each agent and the reported token usage. Optional plan prices stay in your browser. |
+| [Leaderboard](https://tandem.fazin.surf/leaderboard) | Join the rankings |
 
-See the [recorder guide](crates/daemon/README.md) for Claude Code, Codex, Cursor, Gemini CLI, VS Code, WakaTime-compatible editors and other integrations. [Coverage varies by tool](docs/harness-matrix.md).
+<img width="1847" height="959" alt="image" src="https://github.com/user-attachments/assets/11325ca7-a68c-43e4-ae2f-a043bdd0b884" />
+
+| [Settings](https://tandem.fazin.surf/settings) | Pair your devices, connect editors and agents, manage visibility and choose whether to help improve time estimates by opting in for Data Collection. |
+
+<img width="1852" height="963" alt="image" src="https://github.com/user-attachments/assets/96509d95-447d-4be5-8e08-42508beb42ba" />
+
+See the [recorder guide](crates/daemon/README.md) for Claude Code, Codex, Cursor, Gemini CLI, VS Code, WakaTime compatible editors and other integrations. [Coverage varies by tool](docs/harness-matrix.md).
 
 ## How time counts
 
-The default [counting rules](docs/productive-struggle.md) combine overlapping activity into one timeline. A prompt, commit or test result alone earns no time. Unattended agent runs stay out of your total.
+The default [counting rules](docs/productive-struggle.md) combine overlapping activity into one timeline. A prompt, a commit or a test result alone earns no time. Unattended agent execution time stay out of your total.
 
-In **Settings → Learning**, you can tell Tandem how many minutes you worked in a recent ten-minute window. The server tests corrections against reviews from other members. When a correction passes, **Projects → Measurement → Experimental estimates** shows it alongside the original. These experiments leave counted hours and rankings unchanged. [How the model learns](docs/continual-learning.md#calibrating-the-time-model).
+In **Settings → Learning**, you can tell Tandem how many minutes you worked in a recent ten-minute window. The server tests corrections against reviews from other members. When a correction passes, **Projects → Measurement → Experimental estimates** shows it alongside the original. These experiments leave your counted hours and rankings unchanged. [How the model learns](docs/continual-learning.md#calibrating-the-time-model).
 
 ## Privacy
 
-The recorder keeps a local journal and syncs activity metadata, including timestamps, tool names and project names. It excludes prompt text, replies, commands and file contents. A WakaTime plugin connected directly to the server sends a path that the server discards. Shared learning is optional.
+The recorder keeps a local journal and syncs activity metadata, including timestamps, tool names and project names. It excludes prompt text, replies, commands and file contents. A WakaTime plugin connected directly to the server sends a path that the server discards. Shared learning is optional but is deeply appreciated early on in Tandem's release.
 
 [Data collection and deletion](PRIVACY.md) · [Report a security issue](SECURITY.md)
 
@@ -59,6 +64,6 @@ The recorder keeps a local journal and syncs activity metadata, including timest
 
 [Local development](CONTRIBUTING.md#run-the-checks) · [Self-hosting](deploy/README.md) · [Nest releases](deploy/nest/README.md#releasing) · [Model pipeline](docs/model-pipeline.md)
 
-Built for Hack Club’s AI time tracking bounty. Tandem is independent of Hackatime.
+Built for zrl's AI time tracking bounty. Tandem is independent of Hackatime.
 
 [AGPL-3.0-only](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
