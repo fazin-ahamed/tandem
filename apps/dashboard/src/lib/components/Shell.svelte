@@ -7,6 +7,7 @@
   import { toasts } from '#lib/ui/toast.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
   import Avatar from './Avatar.svelte';
+  import Icon from './Icon.svelte';
   import Brand from './Brand.svelte';
 
   let { children }: { children: Snippet } = $props();
@@ -28,21 +29,21 @@
     return () => stream.close();
   });
 
-  type Item = { href: string; label: string; active: boolean };
+  type Item = { icon: 'overview' | 'terminal' | 'podium' | 'settings'; href: string; label: string; active: boolean };
   // Four places. Projects and sessions open from Overview; computers, apps and the API live in Settings. The chosen
   // week travels between the pages that show it.
   const items = $derived<Item[]>([
-    { href: `/${chosen.query}`, label: 'Overview', active: path === '/' || path.startsWith('/projects') || path === '/sessions' },
-    { href: `/agents${chosen.query}`, label: 'Agents', active: path === '/agents' },
-    { href: '/leaderboard', label: 'Leaderboard', active: path === '/leaderboard' },
-    { href: '/settings', label: 'Settings', active: path === '/settings' || path === '/developers' || path === '/ops' },
+    { href: `/${chosen.query}`, label: 'Overview', icon: 'overview', active: path === '/' || path.startsWith('/projects') || path === '/sessions' },
+    { href: `/agents${chosen.query}`, label: 'Agents', icon: 'terminal', active: path === '/agents' },
+    { href: '/leaderboard', label: 'Leaderboard', icon: 'podium', active: path === '/leaderboard' },
+    { href: '/settings', label: 'Settings', icon: 'settings', active: path === '/settings' || path === '/developers' || path === '/ops' },
   ]);
 </script>
 
 {#snippet links(items: Item[])}
   <ul>
     {#each items as item (item.label)}
-      <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}>{item.label}</a></li>
+      <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}><Icon name={item.icon} size={19} />{item.label}</a></li>
     {/each}
   </ul>
 {/snippet}
@@ -56,7 +57,7 @@
         <nav class="tabs" aria-label="Main">{@render links(items)}</nav>
         {#if member.data}
           <div class="rail-who">
-            <a class="who-link" href="/settings"><Avatar name={member.data.display_name} url={member.data.avatar_url} size={28} />{member.data.display_name}</a>
+            <a class="who-link" href="/settings"><Avatar name={member.data.display_name} url={member.data.avatar_url} size={28} /><span class="who-name">{member.data.display_name}</span></a>
           </div>
         {/if}
       {/if}

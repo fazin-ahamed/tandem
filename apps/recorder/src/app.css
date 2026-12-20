@@ -149,3 +149,62 @@ p { margin: 0; }
   .dots i { opacity: .8; }
   .act, .act:active { transition: none; transform: none; }
 }
+
+/* Shared recorder controls */
+:root { --dim: #999995; --muted: #aaa9a5; }
+.tools, .quiet, .foot button, .date, h2 { display: flex; align-items: center; gap: 8px; }
+.tools { gap: 2px; }
+.status { gap: 6px; }
+.status span { font-size: 11px; color: var(--muted); font-weight: 500; }
+.status .dot { width: 6px; height: 6px; margin-left: 3px; }
+.quiet { color: var(--muted); font-size: 12px; }
+svg { flex: none; }
+.act svg, .quiet svg, .date svg, h2 svg { color: var(--agent); }
+.act-primary svg { color: inherit; }
+.act { min-height: 38px; height: auto; }
+.act:disabled { cursor: wait; }
+.length { color: var(--ink2); border-color: var(--line2); background: var(--panel); }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--agent); outline-offset: -2px; }
+.feedback, .problem { padding: 8px; color: var(--ink2); font-size: 12px; overflow-wrap: anywhere; }
+.problem { padding-inline: 0; color: var(--amber-ink); }
+.foot button { min-height: 24px; }
+.foot { padding-block: 6px; }
+.panel { overflow-y: auto; }
+.panel > * { flex-shrink: 0; }
+
+/* The full app opens separately and leaves the widget compact. */
+.desktop { height: 100vh; background: #0c0d0d; border: none; }
+.desktop .head { padding: 15px 24px; }
+.desktop .logo { width: 34px; height: 34px; border-radius: 10px; }
+.desktop .status { font-size: 16px; }
+.desktop .status span, .desktop .sub { font-size: 12px; }
+.desktop .icon-btn { width: 36px; height: 36px; border: 1px solid var(--line2); color: var(--ink2); }
+.desktop .tools { gap: 8px; }
+.desktop .workspace { display: grid; flex: 1 0 auto; grid-template-columns: minmax(0,1fr) 274px; }
+.desktop .body, .diagnostics { padding: 20px 28px; min-width: 0; background: radial-gradient(ellipse at top left, #142119, transparent 52%); }
+.date { color: var(--ink2); }
+.desktop .big { margin: 6px 0 16px; font-size: 43px; letter-spacing: -.045em; }
+.desktop .big span { font-size: 14px; letter-spacing: 0; font-weight: 400; color: var(--muted); }
+.metrics { display: grid; grid-template-columns: repeat(3,1fr); border-block: 1px solid var(--line2); padding-block: 16px; margin-bottom: 22px; }
+.metrics div { font-size: 12px; color: var(--muted); }
+.metrics div::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--you); margin-right: 6px; }
+.metrics div:nth-child(2)::before { background: var(--agent); }
+.metrics div:last-child::before { background: #76767c; }
+.metrics b { display: block; margin-top: 4px; color: var(--ink); font-size: 19px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.desktop .card { margin-top: 22px; padding: 15px; }
+.desktop .actions { padding: 26px 16px; margin: 0; border: 0; border-left: 1px solid var(--line2); background: #111212; gap: 6px; }
+.desktop h2 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+.desktop .actions h2 { padding-inline: 10px; }
+.device { margin: 0 0 8px; padding: 14px 10px; border-block: 1px solid var(--line2); overflow-wrap: anywhere; }
+.device p { margin-top: 3px; }
+.desktop .pause-row { flex-wrap: wrap; padding-bottom: 8px; border-bottom: 1px solid var(--line2); }
+.desktop .pause-row .act { flex-basis: 100%; }
+.desktop .length { width: 100%; padding: 4px 10px; height: 34px; }
+.desktop .foot { padding-inline: 24px; }
+.desktop.is-ask { padding: 24px max(24px, calc((100vw - 480px)/2)); justify-content: center; }
+.diagnostics button { margin-left: auto; }
+.diagnostics pre { user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.7 ui-monospace, monospace; color: var(--ink2); }
+@media (max-width: 720px) {
+  .desktop .workspace { grid-template-columns: minmax(0,1fr); }
+  .desktop .actions { border-left: none; border-top: 1px solid var(--line2); }
+}

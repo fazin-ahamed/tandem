@@ -77,6 +77,14 @@ fn run(args: &[&str]) -> Result<String, String> {
     }
     let said = String::from_utf8_lossy(&out.stderr);
     let said = said.trim();
+    if said.is_empty() {
+        let report = String::from_utf8_lossy(&out.stdout);
+        return Err(if report.trim().is_empty() {
+            format!("Recorder command failed ({})", out.status)
+        } else {
+            report.trim().to_owned()
+        });
+    }
     Err(said.strip_prefix("tandem: ").unwrap_or(said).to_owned())
 }
 
@@ -130,9 +138,13 @@ fn refresh(app: &AppHandle) -> Value {
         *asking = ask;
         newly
     };
-    let _ = app.emit_to("panel", "state", &state);
+    let _ = app.emit("state", &state);
     *shared.last.lock().unwrap() = state.clone();
-    if newly {
+    if newly
+        && app
+            .get_webview_window("desktop")
+            .is_none_or(|w| !w.is_focused().unwrap_or(false))
+    {
         show(app, None);
     }
     state
@@ -189,12 +201,13 @@ fn place(window: &WebviewWindow, rect: Rect) {
         f64::from(screen.size().height),
     );
     let gap = 8.0 * scale;
-    let x = (at.x + size.width / 2.0 - w / 2.0).clamp(sx + gap, sx + sw - w - gap);
+    let x = (at.x + size.width / 2.0 - w / 2.0).clamp(sx + gap, (sx + sw - w - gap).max(sx + gap));
     let y = if at.y > sy + sh / 2.0 {
         at.y - h - gap
     } else {
         at.y + size.height + gap
     };
+    let y = y.clamp(sy + gap, (sy + sh - h - gap).max(sy + gap));
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
@@ -311,13 +324,74 @@ fn quit(app: AppHandle) {
     app.exit(0);
 }
 
+// Build the desktop webview only when requested. Closing it releases the webview.
+#[tauri::command]
+async fn desktop(app: AppHandle) -> Result<(), String> {
+    let window = match app.get_webview_window("desktop") {
+        Some(window) => window,
+        None => tauri::WebviewWindowBuilder::new(&app, "desktop", tauri::WebviewUrl::default())
+            .title("Tandem")
+            .inner_size(860., 680.)
+            .min_inner_size(540., 440.)
+            .center()
+            .build()
+            .map_err(|e| e.to_string())?,
+    };
+    let _ = window.unminimize();
+    window.show().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())?;
+    hide(app);
+    Ok(())
+}
+
+fn launch(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if desktop(app.clone()).await.is_err() {
+            show(&app, None);
+        }
+    });
+}
+
+#[tauri::command]
+fn widget(app: AppHandle) {
+    show(&app, None);
+}
+
+#[tauri::command]
+async fn doctor() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| run(&["doctor"]))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn sync_now(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run(&["sync"])?;
+        Ok(refresh(&app))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn main() {
     tauri::Builder::default()
         // Opening Tandem again shows the panel of the one already running.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app, None)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.iter().any(|a| a == "--widget") {
+                show(app, None);
+            } else if !args.iter().any(|a| a == "--hidden") {
+                launch(app);
+            }
+        }))
         .manage(Shared::default())
         .invoke_handler(tauri::generate_handler![
             state,
+            desktop,
+            widget,
+            doctor,
+            sync_now,
             pause,
             resume,
             keep_paused,
@@ -330,11 +404,13 @@ fn main() {
             // A tray app: no Dock icon.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            let show_item = MenuItem::with_id(app, "show", "Show Tandem", true, None::<&str>)?;
+            let desktop_item =
+                MenuItem::with_id(app, "desktop", "Open Tandem", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "Show widget", true, None::<&str>)?;
             let dashboard =
                 MenuItem::with_id(app, "dashboard", "Open dashboard", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Tandem", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &dashboard, &quit_item])?;
+            let menu = Menu::with_items(app, &[&desktop_item, &show_item, &dashboard, &quit_item])?;
             TrayIconBuilder::with_id("main")
                 .icon(Image::from_bytes(TRAY)?)
                 .tooltip("Tandem")
@@ -342,6 +418,7 @@ fn main() {
                 // Left click opens the panel where the desktop reports clicks. Linux desktops open the menu instead.
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
+                    "desktop" => launch(app),
                     "show" => show(app, None),
                     "dashboard" => {
                         let _ = open_dashboard(app.clone(), None);
@@ -381,9 +458,10 @@ fn main() {
                 });
             }
 
-            // Started from the app menu, the panel opens. Started with the session, `--hidden` keeps it in the tray.
-            if !std::env::args().any(|a| a == "--hidden") {
+            if std::env::args().any(|a| a == "--widget") {
                 show(app.handle(), None);
+            } else if !std::env::args().any(|a| a == "--hidden") {
+                launch(app.handle());
             }
 
             let handle = app.handle().clone();

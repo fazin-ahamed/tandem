@@ -7,7 +7,7 @@
 
 & {
   $ErrorActionPreference = 'Stop'
-  $env:TANDEM_VERSION = 'v3.0.0-beta.6'
+  $env:TANDEM_VERSION = 'v3.0.0-beta.7'
   Invoke-RestMethod "https://raw.githubusercontent.com/fazin-ahamed/tandem/$env:TANDEM_VERSION/packaging/install.ps1" | Invoke-Expression
   & "$env:LOCALAPPDATA\Programs\Tandem\bin\tandem.exe" setup
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { agentName, cells, dur, markOf, span, stripWindow, ticks } from './widget.ts';
+import { hourly, agentName, cells, dur, markOf, span, stripWindow, ticks } from './widget.ts';
 
 const H = 3_600_000;
 const M = 60_000;
@@ -57,4 +57,14 @@ describe('the day strip', () => {
     expect(lanes.you[7]).toBe('paused');
     expect(lanes.you[8]).toBe('later');
   });
+});
+
+it('splits work across hours without counting unattended runs as collaboration', () => {
+  const hours = hourly({ day: { ...day, end_ms: day0 + 25 * H }, segments: [
+    { start_ms: day0 + 45 * M, end_ms: day0 + 70 * M, kind: 'with_agent' },
+    { start_ms: day0 + 70 * M, end_ms: day0 + 80 * M, kind: 'agent_alone' },
+  ] });
+  expect(hours).toHaveLength(25);
+  expect(hours[0].with_agent).toBe(15 * M);
+  expect(hours[1]).toMatchObject({ with_agent: 10 * M, agent_alone: 10 * M, you: 0 });
 });

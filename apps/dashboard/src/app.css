@@ -68,6 +68,7 @@ a { color: var(--brand); text-underline-offset: .2em; }
 .beta { align-self: center; padding: .05rem .4rem; border-radius: 4px; border: 1px solid var(--line-strong); color: var(--muted); font-size: .62rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .tabs { display: flex; align-self: stretch; gap: 1.35rem; }
 .tabs ul, .tabs li { display: contents; }
+.rail-link .icon, .week-picker { display: none; }
 .rail-link { display: flex; align-items: center; min-height: 36px; border-block-end: 2px solid transparent; color: var(--muted); font-size: .9rem; font-weight: 500; text-decoration: none; transition: color 150ms var(--ease), border-color 150ms var(--ease); }
 .tabs .rail-link { margin-block-end: -1px; }
 .rail-link:hover { color: var(--ink); }
@@ -432,15 +433,16 @@ a { color: var(--brand); text-underline-offset: .2em; }
 }
 @media (max-width: 63.99rem) {
   /* No blur here: it would make the header the frame of the fixed tab bar below. */
-  .rail { height: 3.25rem; background: var(--ground); backdrop-filter: none; }
-  .rail-who { display: none; }
+  .rail { height: 3.5rem; background: var(--ground); backdrop-filter: none; }
+  .rail-who .who-link { min-width: 44px; min-height: 44px; justify-content: end; }
+  .who-link .who-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   /* The four destinations sit under the thumb, out of the way of the hours. */
   .tabs { position: fixed; z-index: 30; inset: auto 0 0; display: flex; gap: 0; padding: .25rem .25rem max(.25rem, env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--card) 92%, transparent); backdrop-filter: blur(12px); border-block-start: 1px solid var(--line); }
   .tabs ul, .tabs li { display: contents; }
-  .tabs .rail-link { flex: 1 1 0; justify-content: center; min-width: 0; min-height: 48px; padding-inline: .1rem; font-size: .8rem; }
-  .tabs .rail-link { margin: 0; border-block-end: 0; border-block-start: 2px solid transparent; }
-  .tabs .rail-link[aria-current="page"] { border-color: var(--accent); }
-  .app-main { width: 100%; padding-block: 1rem 5rem; }
+  .tabs .rail-link { flex: 1 1 0; flex-direction: column; justify-content: center; gap: .3rem; min-width: 0; min-height: 54px; margin: 0; border: 0; font-size: .7rem; }
+  .tabs .rail-link .icon { display: block; }
+  .tabs .rail-link[aria-current="page"] .icon { color: var(--agent); }
+  .app-main { width: 100%; padding-block: 1rem calc(5rem + env(safe-area-inset-bottom)); }
   .toast { bottom: 4.75rem; }
   .summary { grid-template-columns: minmax(0, 1fr); }
   .overview { grid-template-columns: minmax(0, 1fr); }
@@ -772,7 +774,28 @@ textarea.input { min-height: 5.5rem; resize: vertical; }
   .head-actions { width: 100%; }
   .week-nav { flex: 1; }
   .week-nav .date { flex: 1; justify-content: center; }
+  .compact.page-head { align-items: center; gap: .5rem; padding: 0; }
+  .compact h1 { font-size: 1.5rem; }
+  .compact .page-context, .compact .week-nav { display: none; }
+  .compact .head-actions { width: auto; }
+  .week-picker { position: relative; display: flex; align-items: center; }
+  .week-picker .icon { position: absolute; left: .7rem; pointer-events: none; }
+  .week-picker select { max-width: 52vw; width: 100%; min-height: 2.5rem; padding: 0 .35rem 0 2rem; border: 1px solid var(--line-strong); border-radius: .45rem; background: var(--card); color: var(--ink); font: inherit; font-size: .78rem; }
+  .stats .stat { padding: 1rem; gap: .75rem; }
+  .stats .stat-icon { width: 2.25rem; height: 2.25rem; }
+  .stats .strip-label, .stats .stat-line, .overview .rule { font-size: .75rem; }
+  .stats .strip-big { font-size: 1.15rem; line-height: 1.2; }
+  .stats .stat:first-child .strip-big { font-size: 1.7rem; }
   .fortnight, .fuel { padding: 1rem; }
+  .overview h2 { font-size: .95rem; }
+  .fortnight .legend { flex-direction: column; align-items: end; gap: .25rem; font-size: .7rem; }
+  .fortnight .card-head { margin-block-end: .8rem; }
+  .fn-plot { padding-block-start: 1.8rem; }
+  .fn-tip { font-size: .68rem; }
+  .fuel .pill { min-height: 2.5rem; font-size: .78rem; }
+  .tank-caps, .tank-tubes, .tank-legend { gap: .4rem; }
+  .tank-foot { gap: .5rem; }
+  .tank-foot strong { font-size: 1.25rem; }
   .fn-cols { --sq: clamp(8px, 3.2vw, 14px); grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .fn-col.is-earlier { display: none; }
   .fn-tip { left: calc(var(--at7) * 100%); translate: calc(var(--at7) * -100%) 0; }

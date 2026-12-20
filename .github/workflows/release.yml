@@ -320,15 +320,27 @@ jobs:
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Tandem recorder, first build for this tag. This is a DRAFT: check the assets, then publish.
+          ## Tandem for desktop
 
-          **The binaries are not code-signed and not notarized.** macOS Gatekeeper and Windows SmartScreen will warn about them. On macOS, open the `.dmg`, start Tandem.app, and if it is refused choose **System Settings, Privacy & Security, Open Anyway**. The recorder has no window: the first run sets the computer up, later runs print how it is going.
+          Quit any running Tandem widget before updating. Choose the file for your computer from Assets. Keep the recorder and tray app together when extracting an archive.
 
-          Install from a terminal with `sh install.sh` (Linux and macOS) or `install.ps1` (Windows). `tandem setup` then pairs this computer with the hosted service; `tandem setup --offline` skips pairing.
+          | System | File ending | First launch |
+          | --- | --- | --- |
+          | Windows x64 | `x86_64-pc-windows-msvc.zip` | Extract and open `tandem.exe` |
+          | Mac with Apple silicon | `aarch64-apple-darwin.dmg` | Open Tandem.app |
+          | Intel Mac | `x86_64-apple-darwin.dmg` | Open Tandem.app |
+          | Linux x64 | `x86_64-unknown-linux-gnu.tar.gz` | Extract and run `./tandem setup` |
+          | Linux ARM64 | `aarch64-unknown-linux-gnu.tar.gz` | Extract and run `./tandem setup` |
 
-          Each archive also holds the tray widget, `tandem-tray`: today's time, pause and resume, and a question when you work while paused. `tandem setup` starts it at sign-in on a computer with a desktop (not with `--remote`). On Linux it needs WebKitGTK 4.1 and libayatana-appindicator, which most desktops already have; on Windows it uses the Edge WebView2 runtime that Windows 10 and 11 ship.
+          Review the integrations, approve this computer in your browser and restart open agent sessions. Setup can approve Tandem’s Codex activity hooks with your confirmation. If prompted, use `/hooks` in Codex. Run `tandem doctor` to check reporting.
 
-          Verify before you run anything:
+          Open Tandem for hourly activity and connection checks. Choose **Show widget** in the tray menu for quick pause and resume controls. Linux needs WebKitGTK 4.1 and libayatana-appindicator. Windows needs Edge WebView2. For remote machines use `tandem setup --remote`. For local recording without pairing use `tandem setup --offline`.
+
+          **Windows builds are unsigned and Mac builds are not notarized.** SmartScreen or Gatekeeper may warn you.
+
+          If using the installer scripts below, set `TANDEM_VERSION` to this release’s tag before running the script, then run `tandem setup`. GitHub skips betas when looking for the latest release.
+
+          Verify before you run anything
 
           - `sha256sum -c SHA256SUMS` (or `Get-FileHash` on Windows) against the archive you downloaded.
           - `gh attestation verify <archive> --repo fazin-ahamed/tandem` proves which workflow built it.
@@ -343,5 +355,5 @@ jobs:
           esac
           echo "Release flags: ${flags[*]}"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
-            --title "Tandem recorder $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+            --title "Tandem for desktop $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
             dist/tandem-recorder-* dist/SHA256SUMS dist/install.sh dist/install.ps1

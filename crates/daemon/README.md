@@ -49,6 +49,7 @@ Grok Build, Devin and fx also run the hooks in Claude Code's settings. The recor
 
 Three tools need a word:
 
+- **Codex and T3 Code** use seven activity hooks. Interactive setup lists their approval before you confirm. Unattended setup needs `--yes --approve-codex-hooks` to grant trust. Background auto-connect never grants trust. If Codex cannot verify the hooks, approve Tandem in `/hooks`. Restart open sessions and check `tandem doctor`.
 - **DeepSeek Harness** runs hooks only through its `@deepseek-ai/dsh-hooks-claude-code` bridge, which is experimental. Setup writes `~/.dsh/tandem-hooks.json` and prints the few lines to add to your patch file; it doesn't edit that file.
 - **Grok Build** runs your own hooks only in folders you trust (`/hooks-trust`).
 - **Zed**'s own agent has no hooks, so its turns aren't counted. Agents you run inside Zed (Claude Code, Codex, Gemini CLI) report through their own hooks, and Zed's editing through its WakaTime extension.

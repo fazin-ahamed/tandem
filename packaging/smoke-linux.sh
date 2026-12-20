@@ -6,7 +6,7 @@
 # agent session reported through the same hook an agent runs. It never touches a server.
 #
 #   docker run --rm -v "$PWD/packaging:/p:ro" ubuntu:24.04 sh /p/smoke-linux.sh
-#   TANDEM_VERSION=v3.0.0-beta.6 docker run ... (pass -e TANDEM_VERSION=...)
+#   TANDEM_VERSION=v3.0.0-beta.7 docker run ... (pass -e TANDEM_VERSION=...)
 #
 # As root (a container) it first installs the two things the installer asks for, as a plain user would have to, then
 # runs the member steps as a new user without sudo. As a plain user it runs the member steps in a throwaway HOME.
@@ -15,7 +15,7 @@
 set -eu
 
 now() { date +%s%N; }
-VERSION=${TANDEM_VERSION:-v3.0.0-beta.6}
+VERSION=${TANDEM_VERSION:-v3.0.0-beta.7}
 
 step_done() { # name start
   end=$(now)

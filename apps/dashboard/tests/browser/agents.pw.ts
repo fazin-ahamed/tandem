@@ -68,3 +68,34 @@ test('on a phone one agent shows in full, another is picked from the list, and n
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
 });
+
+test('phone overview keeps the week picker beside the title and shows seven selectable days', async ({ page }) => {
+  await serve(page, [{ value: 'claude-code', seconds: 8 * H }, { value: 'codex', seconds: 6 * H }], [{ value: 'claude-code', seconds: 6 * H }]);
+  await page.route('**/api/v1/overview?*', (route) => route.fulfill({ json: {
+    last_activity_at: new Date().toISOString(),
+    days: Array.from({ length: 14 }, (_, day) => ({
+      day, project_id: 'p1', seconds: (day % 5 + 2) * H, with_agent_seconds: (day % 5 + 1) * H / 2,
+      direct_seconds: (day % 5 + 2) * H, inferred_seconds: 0, agent_alone_seconds: 0,
+    })),
+  } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  const picker = page.getByRole('combobox', { name: 'Choose week' });
+  const chart = page.getByRole('group', { name: 'Pick a day' });
+  await expect(chart.getByRole('button')).toHaveCount(7);
+  await expect(page.locator('.fortnight .rule')).toContainText('7 days');
+  await picker.selectOption('Last week');
+  await expect(page).toHaveURL(/week=/);
+  await chart.getByRole('button').first().click();
+  await expect(page).toHaveURL(/day=/);
+  for (const width of [320, 360, 430]) {
+    await page.setViewportSize({ width, height: 800 });
+    const title = await page.getByRole('heading', { name: 'Overview' }).boundingBox();
+    const control = await picker.boundingBox();
+    expect(Math.abs(title!.y - control!.y)).toBeLessThan(12);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(chart.getByRole('button')).toHaveCount(14);
+  await expect(page.getByRole('button', { name: 'Previous week' })).toBeVisible();
+});

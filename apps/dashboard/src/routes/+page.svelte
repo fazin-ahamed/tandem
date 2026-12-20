@@ -103,7 +103,7 @@
 <svelte:head><title>Overview · Tandem</title></svelte:head>
 
 <main class="view" id="main" tabindex="-1">
-  <WeekHead title="Overview" dates={data.dates} nav={!never}>
+  <WeekHead compact title="Overview" dates={data.dates} nav={!never}>
     <p>Your coding time, and the share you spent building with agents.</p>
     {#snippet actions()}
       {#if !never}
@@ -145,7 +145,7 @@
           <p class="strip-label">With your agents</p>
           <p class="stat-line">
             <strong class="strip-big">{loading ? '–' : duration(shown.withAgent)}</strong>
-            {#if shown.counted}{Math.round((shown.withAgent / shown.counted) * 100)}% of it{/if}
+            {#if shown.counted}{Math.round((shown.withAgent / shown.counted) * 100)}%{/if}
           </p>
         </div>
       </div>

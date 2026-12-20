@@ -2,7 +2,7 @@
 //! `tandem setup`: put the recorder somewhere stable, start it, and connect every supported tool found here.
 //!
 //! It only adds entries it can later recognise and remove, backs up a file before the first change, never
-//! rewrites a file it cannot parse, and never approves its own hooks in a harness that asks you to trust them.
+//! rewrites a file it cannot parse, and scopes Codex approval to confirmed setup.
 
 use crate::autostart;
 use crate::browser;
@@ -1413,13 +1413,13 @@ const TRAY_NAME: &str = if cfg!(windows) {
 };
 
 /// The tray widget that came with this program: beside it, or in the same app bundle.
-fn bundled_tray() -> Option<PathBuf> {
+pub fn bundled_tray() -> Option<PathBuf> {
     let tray = std::env::current_exe().ok()?.parent()?.join(TRAY_NAME);
     tray.is_file().then_some(tray)
 }
 
 /// Whether there is a desktop to show the tray on.
-fn desktop() -> bool {
+pub fn desktop() -> bool {
     cfg!(any(windows, target_os = "macos"))
         || ["WAYLAND_DISPLAY", "DISPLAY"]
             .iter()
@@ -1443,15 +1443,17 @@ fn install_tray(ctx: &Context) -> Result<Option<PathBuf>> {
     Ok(Some(target))
 }
 
-/// Starts the tray widget now, in the tray only. It carries on after setup ends, and a second copy only shows the
-/// first one's panel.
-fn start_tray(tray: &Path) {
-    let _ = std::process::Command::new(tray)
-        .arg("--hidden")
+fn start_tray(tray: &Path, show: bool) -> Result<()> {
+    let mut command = std::process::Command::new(tray);
+    if !show {
+        command.arg("--hidden");
+    }
+    command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn();
+        .spawn()?;
+    Ok(())
 }
 
 /// A `tandem` command in `~/.local/bin`, when that folder is on PATH and nothing else owns the name.
@@ -1473,6 +1475,8 @@ fn launcher(ctx: &Context) -> Option<PathBuf> {
 
 pub struct Options {
     pub yes: bool,
+    pub show_app: bool,
+    pub approve_codex_hooks: bool,
     pub dry_run: bool,
     pub only: Vec<String>,
     pub skip: Vec<String>,
@@ -1605,6 +1609,11 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     println!("\nFound on this computer:");
     for tool in &found {
         println!("  {:40} {}", tool.label, tool.describe(ctx));
+        if tool.name == "codex" && options.approve_codex_hooks {
+            println!(
+                "  Approve Tandem’s seven Codex activity hooks for this user. Use --skip codex to opt out."
+            );
+        }
     }
     if options.dry_run {
         println!("\nDry run: nothing was changed.");
@@ -1676,7 +1685,22 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
             Err(error) => println!("  [failed]  {}: {error:#}", tool.label),
             Ok(note) => {
                 println!("  [ok]      {}", tool.label);
-                if !note.is_empty() {
+                if tool.name == "codex"
+                    && options.approve_codex_hooks
+                    && crate::codex::trusted(
+                        &ctx.home,
+                        &tool.files(ctx)[0],
+                        &ctx.hook_command(tool.source),
+                        true,
+                    )
+                    .await
+                    .unwrap_or(false)
+                {
+                    next_steps.push(
+                        "Codex: Tandem hooks approved. Restart open sessions to begin tracking."
+                            .into(),
+                    );
+                } else if !note.is_empty() {
                     next_steps.push(format!("{}: {note}", tool.label));
                 }
             }
@@ -1696,12 +1720,13 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
         println!("  [failed]  start at sign-in: {error:#}");
     }
     // The tray widget, when it came with this program and there is a desktop to show it on.
+    let mut app = None;
     match install_tray(ctx) {
         Ok(Some(tray)) if options.idle_check && desktop() => {
             match autostart::set_tray(&ctx.home, &tray, true) {
                 Ok(()) => {
-                    start_tray(&tray);
-                    println!("  [ok]      tray widget, started now and at sign-in");
+                    app = Some(tray);
+                    println!("  [ok]      desktop app, widget at sign-in");
                 }
                 Err(error) => println!("  [failed]  tray widget at sign-in: {error:#}"),
             }
@@ -1772,6 +1797,11 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
         None => {}
     }
     println!("Check connections any time with: tandem doctor");
+    if let Some(tray) = app
+        && let Err(error) = start_tray(&tray, options.show_app)
+    {
+        println!("  [failed]  desktop app: {error:#}");
+    }
     Ok(paired)
 }
 
@@ -2048,9 +2078,21 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
         let installed = tool.installed(ctx);
         let last = match last {
             Some(at) => format!("last report {}", report::ago(at, now_ms())),
-            None if installed && tool.name == "codex" => {
-                "no reports yet. Check /hooks in Codex and approve the Tandem hooks".to_owned()
+            None if installed && tool.name == "codex" => match crate::codex::trusted(
+                &ctx.home,
+                &tool.files(ctx)[0],
+                &ctx.hook_command(tool.source),
+                false,
+            )
+            .await
+            {
+                Ok(true) => "hooks trusted, no reports yet. Restart open Codex sessions",
+                Ok(false) => {
+                    "approval pending. Run tandem setup --only codex or use /hooks in Codex"
+                }
+                Err(_) => "no reports yet. Check /hooks in Codex for Tandem",
             }
+            .to_owned(),
             None => "no reports yet".to_owned(),
         };
         let by_itself = store

@@ -6,6 +6,7 @@ mod attribution;
 mod autostart;
 mod browser;
 mod checks;
+mod codex;
 mod features;
 mod harness;
 mod idle;
@@ -70,6 +71,9 @@ enum Do {
         /// Don't ask before changing anything.
         #[arg(long)]
         yes: bool,
+        /// Also approve Tandem’s own Codex hooks during unattended setup.
+        #[arg(long)]
+        approve_codex_hooks: bool,
         /// Show what would change.
         #[arg(long)]
         dry_run: bool,
@@ -471,7 +475,10 @@ fn from_double_click() -> Result<bool> {
     let data = data_folder(&home);
     let state = std::env::var_os("TANDEM_STATE").map_or_else(|| data.join("state"), PathBuf::from);
     let mut context = setup::Context::new(home.clone(), data.clone(), state.clone());
-    if !set_up(&context) {
+    // Older releases installed only the recorder. A new desktop download needs setup once.
+    let missing_app =
+        setup::desktop() && !context.tray().is_file() && setup::bundled_tray().is_some();
+    if !set_up(&context) || missing_app {
         // There may be no terminal to read an answer from, so the questions setup would print aren't asked.
         // Changing other programs' settings still needs a yes, so that one is asked in a window, and without
         // an answer no tool is touched, then or later.
@@ -486,6 +493,8 @@ fn from_double_click() -> Result<bool> {
             &mut context,
             setup::Options {
                 yes: !asked,
+                show_app: true,
+                approve_codex_hooks: !declined,
                 dry_run: false,
                 only: Vec::new(),
                 skip,
@@ -497,6 +506,10 @@ fn from_double_click() -> Result<bool> {
                 auto_connect: declined.then_some(false),
             },
         ));
+    }
+    if context.tray().is_file() && setup::desktop() {
+        std::process::Command::new(context.tray()).spawn()?;
+        return Ok(true);
     }
     let store = Store::open(&state, &home)?;
     print_status(&store)?;
@@ -513,7 +526,7 @@ fn from_double_click() -> Result<bool> {
 fn allowed_in_a_window() -> bool {
     const QUESTION: &str = r#"display dialog "Connect Tandem to the editors and coding agents on this Mac?
 
-This adds Tandem to their settings and keeps a backup of each file. Running tandem uninstall removes it." with title "Tandem" buttons {"Not now", "Connect"} default button "Not now""#;
+This installs Tandem’s integrations and approves its activity hooks in Codex if installed. Running tandem uninstall removes it." with title "Tandem" buttons {"Not now", "Connect"} default button "Not now""#;
     std::process::Command::new("/usr/bin/osascript")
         .args(["-e", QUESTION])
         .output()
@@ -553,6 +566,7 @@ fn run(cli: Cli) -> Result<bool> {
     match cli.command {
         Do::Setup {
             yes,
+            approve_codex_hooks,
             dry_run,
             only,
             skip,
@@ -569,6 +583,8 @@ fn run(cli: Cli) -> Result<bool> {
             context.also_wakatime = also_wakatime;
             let options = setup::Options {
                 yes,
+                show_app: !yes,
+                approve_codex_hooks: approve_codex_hooks || !yes,
                 dry_run,
                 only,
                 skip,

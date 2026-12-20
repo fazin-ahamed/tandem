@@ -175,3 +175,14 @@ export const MARKS: Record<Mark, { color: string; path: string }> = {
 /** The Tandem mark, two linked rounded halves. */
 export const TANDEM_MARK =
   'M14.5 2h3a5.5 5.5 0 0 1 0 11H16a1 1 0 0 0-1 1v2.5a5.5 5.5 0 0 1-5.5 5.5h-3a5.5 5.5 0 0 1 0-11H8a1 1 0 0 0 1-1V7.5A5.5 5.5 0 0 1 14.5 2Zm.7 5.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Zm-11 9a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z';
+
+/** Elapsed hours, including the extra or missing hour when clocks change. */
+export function hourly({ day, segments }: Pick<State, 'day' | 'segments'>) {
+  return Array.from({ length: Math.ceil((day.end_ms - day.start_ms) / HOUR) }, (_, i) => {
+    const start = day.start_ms + i * HOUR;
+    const end = Math.min(start + HOUR, day.end_ms);
+    const ms = { you: 0, with_agent: 0, agent_alone: 0 };
+    for (const s of segments) ms[s.kind] += overlap(start, end, s.start_ms, s.end_ms);
+    return { start, end, ...ms };
+  });
+}

@@ -2,6 +2,9 @@
      The few line icons the pages use, drawn on one 24px grid. -->
 <script lang="ts">
   const PATHS = {
+    overview: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+    podium: 'M3 20v-9h6v9m0 0V4h6v16m0 0v-6h6v6H3',
+    settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm6 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
     clock: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
     pair: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7 0a3 3 0 1 0 0-6M3 19c.6-3 3-4.5 6-4.5s5.4 1.5 6 4.5m1-4.4c2.3.3 4.3 1.6 5 4.4',
     sunrise: 'M12 3v3m-7.8 1.2 2.1 2.1m11.4 0 2.1-2.1M3 17h18M7 17a5 5 0 0 1 10 0M5 21h14',

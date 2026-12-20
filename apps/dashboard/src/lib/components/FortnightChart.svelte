@@ -2,8 +2,9 @@
      "Coding time": the last fourteen days as square columns, two squares wide. Each column is a button: the shown
      week's days filter the page, the week before's open that week. -->
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity';
   import { dotColumn, dotUnit, type DayTotals } from '#lib/dots.ts';
-  import { dayLong, duration, monthDay, spokenDuration } from '#lib/format.ts';
+  import { dayLong, weekdayShort, duration, monthDay, spokenDuration } from '#lib/format.ts';
 
   const SQUARES = 26;
 
@@ -15,9 +16,11 @@
     onpick,
   }: { days: DayTotals[]; dates: Date[]; selected?: number; loading?: boolean; onpick: (i: number) => void } = $props();
 
-  const unit = $derived(dotUnit(days, SQUARES));
+  const phone = new MediaQuery('(max-width: 47.99rem)');
+  const visibleDays = $derived(phone.current ? days.slice(7) : days);
+  const unit = $derived(dotUnit(visibleDays, SQUARES));
   const today = $derived(dates.findIndex((d) => d.toDateString() === new Date().toDateString()));
-  const anyAlone = $derived(days.some((d) => d.alone));
+  const anyAlone = $derived(visibleDays.some((d) => d.alone));
   let hover = $state(-1);
   // The tip shows the hovered day, else the picked one, else today.
   const tip = $derived(hover >= 0 ? hover : selected >= 0 ? selected : today);
@@ -36,13 +39,13 @@
   <div class="card-head">
     <div>
       <h2 id="fortnight-title">Coding time</h2>
-      <p class="rule">Last 14 days, you and your agents</p>
+      <p class="rule">{phone.current ? '7 days' : 'Last 14 days, you and your agents'}{#if phone.current && !loading} · 1 square = {unit} min{/if}</p>
     </div>
     <div class="legend">
       <span class="key">You</span>
       <span class="key key--tandem">With your agent</span>
       {#if anyAlone}<span class="key key--solo">Agent alone</span>{/if}
-      {#if !loading}<span>1 square = {unit} min</span>{/if}
+      {#if !phone.current && !loading}<span>1 square = {unit} min</span>{/if}
     </div>
   </div>
   <div class="fn-plot">
@@ -73,7 +76,7 @@
               <i class="dot {kind}"></i>
             {/each}
           </span>
-          <span class="fn-label">{i === today ? 'Today' : monthDay.format(dates[i])}</span>
+          <span class="fn-label">{i === today ? 'Today' : phone.current ? weekdayShort.format(dates[i]) : monthDay.format(dates[i])}</span>
         </button>
       {/each}
     </div>

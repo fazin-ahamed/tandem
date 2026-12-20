@@ -8,7 +8,7 @@ Tandem's own code is released under the [GNU AGPLv3](LICENSE). The files below c
 | Allo, bundled into the dashboard from the `allo-font` package and in `site/assets/fonts/` | [Allo](https://github.com/joshpuckett/allo) | [SIL OFL 1.1](apps/dashboard/static/licenses/Allo-OFL.txt) |
 | Agent logos in `site/assets/agents/` | [gilbarbara/logos](https://github.com/gilbarbara/logos), listed in `credits.json` | CC0 1.0. The marks are their makers' trademarks |
 | `site/assets/hackclub.svg` | [Hack Club](https://hackclub.com/brand/) | Hack Club's mark, shown to say Tandem is built for Hack Club |
-| `apps/dashboard/src/lib/ui/icons/` | [Kubai Icons](https://github.com/kubai087/kubai-icons) line set ([icons.kubai.design](https://icons.kubai.design/)), path data from `icons-line/` | MIT, full text below |
+| `apps/dashboard/src/lib/ui/icons/`, `apps/recorder/src/lib/Kubai.svelte` | [Kubai Icons](https://github.com/kubai087/kubai-icons) line set ([icons.kubai.design](https://icons.kubai.design/)), path data from `icons-line/` | MIT, full text below |
 | Dialog and skeleton behaviour in `apps/dashboard/src/lib/ui/` | Adapted from [BoardUI](https://github.com/BoardUI/boardui) by way of the team's `@fsquare/ui` library | MIT, full text below |
 
 The dashboard also builds with these packages, each under its own license: Svelte and SvelteKit (MIT), [Bits UI](https://github.com/huntabyte/bits-ui) (MIT, Hunter Johnston), [TanStack Query](https://tanstack.com/query) (MIT), [openapi-fetch](https://github.com/openapi-ts/openapi-typescript) (MIT) and [Tailwind CSS](https://tailwindcss.com) (MIT).
@@ -21,7 +21,7 @@ The server checks Hack Club sign-in tokens with [jsonwebtoken](https://github.co
 
 ## Kubai Icons (MIT)
 
-The path data in `apps/dashboard/src/lib/ui/icons/icons.ts` is the outline variant of the Kubai line
+The path data in `apps/dashboard/src/lib/ui/icons/icons.ts` and `apps/recorder/src/lib/Kubai.svelte` is the outline variant of the Kubai line
 icons at stroke width 2, copied from `icons-line/*.json` in the [Kubai Icons
 repository](https://github.com/kubai087/kubai-icons). The hover motion in `Icon.svelte` is this
 project's own CSS; no file from the Kubai skill is bundled.

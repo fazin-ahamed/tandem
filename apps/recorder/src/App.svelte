@@ -1,15 +1,34 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- The tray panel: today on this computer, pause and resume, and the question about work found while paused. -->
 <script lang="ts">
+  import Kubai from './lib/Kubai.svelte';
+  import Activity from './lib/Activity.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import { MARKS, TANDEM_MARK, agentName, ago, cells, clock, dur, markOf, nowAt, span, stripWindow, ticks, type State } from './lib/widget.ts';
 
   // Outside Tauri (a plain browser, for render checks) the state comes from the page and actions do nothing.
   const tauri = '__TAURI_INTERNALS__' in window;
   const mock = (window as unknown as { __widget?: State }).__widget ?? null;
+
+  const desktop = tauri ? getCurrentWindow().label === 'desktop' : location.search.includes('desktop');
+  let diagnostics = $state('');
+  let checking = $state(false);
+  let message = $state('');
+  let pairing = $state(false);
+  async function check() {
+    if (!tauri || checking) return;
+    checking = true;
+    try {
+      diagnostics = await invoke<string>('doctor');
+    } catch (e) {
+      diagnostics = String(e);
+    } finally {
+      checking = false;
+    }
+  }
 
   let st = $state<State | null>(mock);
   let busy = $state(false);
@@ -17,7 +36,7 @@
   /** Resume was pressed with held work, so the question shows even before the tray asks. */
   let choosing = $state(false);
   let length = $state('30');
-  let now = $state(Date.now());
+  const now = $derived(st?.now_ms ?? Date.now());
   let root = $state<HTMLElement>();
 
   const mac = navigator.userAgent.includes('Mac');
@@ -29,16 +48,20 @@
     return st.paused ? 'paused' : 'recording';
   });
   const window_ = $derived(st && !st.error ? stripWindow(st) : null);
-  const lanes = $derived(st && window_ ? cells({ ...st, now_ms: now }, window_) : null);
+  const lanes = $derived(st && window_ ? cells(st, window_) : null);
   const nowPos = $derived(window_ ? nowAt(window_, now) : null);
 
   async function call(command: string, args: Record<string, unknown> = {}) {
     if (!tauri) return;
     busy = true;
+    message = '';
+    pairing = false;
     failed = null;
     try {
       const next = await invoke<State | null>(command, args);
       if (next) st = next;
+      if (command === 'pair') pairing = true;
+      if (command === 'sync_now') message = next?.problem ? 'Check your connection.' : 'Sync complete.';
     } catch (e) {
       failed = String(e);
     } finally {
@@ -63,19 +86,19 @@
 
   // The window takes the panel's height.
   $effect(() => {
-    void view;
-    void st;
-    void failed;
-    if (!tauri || !root) return;
-    tick().then(() => {
-      if (root) getCurrentWindow().setSize(new LogicalSize(348, Math.ceil(root.getBoundingClientRect().height)));
+    if (!tauri || desktop || !root) return;
+    const panel = root;
+    panel.style.maxHeight = Math.max(200, screen.availHeight - 32) + 'px';
+    const observer = new ResizeObserver(() => {
+      getCurrentWindow().setSize(new LogicalSize(348, Math.ceil(panel.getBoundingClientRect().height)));
     });
+    observer.observe(panel);
+    return () => observer.disconnect();
   });
 
   onMount(() => {
-    const clockTimer = setInterval(() => (now = Date.now()), 1000);
     const keys = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') call('hide');
+      if (e.key === 'Escape' && !desktop) call('hide');
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         open();
@@ -88,7 +111,6 @@
       call('state');
     }
     return () => {
-      clearInterval(clockTimer);
       window.removeEventListener('keydown', keys);
       unlisten?.();
     };
@@ -142,11 +164,11 @@
 {#snippet footer(s: State)}
   <div class="foot">
     <span class="mono">{s.version.startsWith('v') ? s.version : `v${s.version}`}</span>
-    <button onclick={() => call('quit')}>Quit Tandem</button>
+    <button onclick={() => call('quit')} title="Close the app and widget. Recording continues."><Kubai name="power" size={13} /> Quit app</button>
   </div>
 {/snippet}
 
-<div class="panel" class:is-ask={view === 'ask'} bind:this={root}>
+<div class="panel" class:desktop class:is-ask={view === 'ask'} bind:this={root}>
   {#if view === 'loading'}
     <div class="down"><p>Reading the recorder…</p></div>
   {:else if view === 'down' && st}
@@ -192,26 +214,50 @@
         </div>
       {/if}
     </div>
-    <p class="ask-note">If you don't add it, these {amount} are discarded.</p>
+    <p class="ask-note">Only {st.paused ? '“Resume without it”' : '“Discard it”'} deletes this work.</p>
   {:else if st}
     {@const paused = view === 'paused'}
     <div class="head">
       <div class="brand">
         <span class="logo" class:is-paused={paused}>{@render mark(paused ? '#2a1702' : '#06210f')}</span>
         <div style="min-width:0">
-          <p class="status"><i class="dot" class:is-paused={paused} class:is-live={!paused}></i>{paused ? 'Paused' : 'Recording'}</p>
-          <p class="sub">{where(st)}</p>
+          <p class="status">Tandem <i class="dot" class:is-paused={paused || !!st.problem} class:is-live={!paused && !!st.current}></i>
+            <span>{paused ? 'Paused' : st.problem ? 'Sync issue' : st.current ? 'Active' : 'Waiting for activity'}</span>
+          </p>
+          <p class="sub">{desktop ? "Today’s activity on this computer" : where(st)}</p>
         </div>
       </div>
-      <button class="icon-btn" aria-label="Settings" onclick={() => open('/settings')}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33a1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" /></svg>
-      </button>
+      <div class="tools">
+        {#if desktop}
+          <button class="icon-btn" aria-label="Show widget" title="Show widget" onclick={() => call('widget')}><Kubai name="panel-right" /></button>
+        {/if}
+        <button class="icon-btn" aria-label="Settings" title="Settings" onclick={() => open('/settings')}><Kubai name="settings" /></button>
+        {#if !desktop}<button class="icon-btn" aria-label="Hide widget" title="Hide widget" onclick={() => call('hide')}><Kubai name="x" /></button>{/if}
+      </div>
     </div>
+    <div class="workspace">
+    {#if desktop && diagnostics}
+      <section class="diagnostics">
+        <h2><Kubai name="activity" />Connection report<button class="icon-btn" aria-label="Dismiss report" onclick={() => diagnostics = ''}><Kubai name="x" /></button></h2>
+        <pre aria-live="polite">{diagnostics.trim()}</pre>
+      </section>
+    {:else}
     <div class="body">
-      {@render today(st)}
+      {#if desktop}
+        <div class="date"><Kubai name="clock" size={15} />Today · {new Date(st.now_ms).toLocaleDateString(undefined, { weekday:'long', month:'short', day:'numeric' })}</div>
+        <h1 class="big num">{dur(st.day.counted_ms)} <span>counted</span></h1>
+        <div class="metrics">
+          <div>You alone<b>{dur(st.day.you_ms)}</b></div>
+          <div>With agent<b>{dur(st.day.with_agent_ms)}</b></div>
+          <div title="Excluded from counted time">Agent alone<b>{dur(st.day.agent_alone_ms)}</b></div>
+        </div>
+        <Activity state={st} />
+      {:else}
+        {@render today(st)}
+      {/if}
       {#if paused && st.paused}
         <div class="card is-paused">
-          <span class="pause-icon"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="1" width="3" height="10" rx="1" fill="currentColor" /><rect x="7" y="1" width="3" height="10" rx="1" fill="currentColor" /></svg></span>
+          <span class="pause-icon"><Kubai name="pause" /></span>
           <div>
             <strong>Recording is paused</strong>
             <p>
@@ -222,15 +268,17 @@
         </div>
       {:else if st.current}
         <div class="card">
-          <div class="card-top"><span>Now</span><span class="num">since {clock(st.current.since_ms)}</span></div>
+          <div class="card-top"><span>Current session</span><span class="num">since {clock(st.current.since_ms)}</span></div>
           <div class="card-row">
             <div style="min-width:0">
-              <p class="project">{st.current.project ?? 'A project'} <span>project</span></p>
+              <p class="project">{st.current.project ?? 'A project'}</p>
               {#if st.current.agent}{@render agentLine(st.current.agent, true)}{/if}
             </div>
             <p class="mid num">{dur(st.current.counted_ms)}</p>
           </div>
         </div>
+      {:else}
+        <div class="card quiet"><Kubai name="activity" /><span>{st.paired ? 'No current session. Start working in a connected tool.' : 'Activity stays on this computer until you pair it.'}</span></div>
       {/if}
       {#if st.held && !paused}
         <button class="notice" onclick={() => (choosing = true)}>
@@ -238,16 +286,33 @@
         </button>
       {/if}
     </div>
-    {#if failed}<p class="error" style="margin-top:12px">{failed}</p>{/if}
+    {/if}
     <div class="actions">
+      {#if desktop}
+        <h2><Kubai name="monitor" />This computer</h2>
+        <div class="device">
+          <strong>{st.computer || 'Local recorder'}</strong>
+          <p class="muted">{synced(st)}</p>
+          {#if st.problem}<p class="problem">{st.problem}</p>{/if}
+        </div>
+      {/if}
+      {#if !st.paired || st.problem}
+        <button class="act act-primary" disabled={busy} onclick={() => call('pair')}><Kubai name="plug" />{st.paired ? 'Pair again' : 'Pair this computer'}</button>
+      {/if}
+      {#if st.paired && (desktop || st.problem)}
+        <button class="act" disabled={busy} onclick={() => call('sync_now')}><Kubai name="sync" />Sync now</button>
+      {/if}
+      {#if failed}<p class="error" role="alert">{failed}</p>{/if}
+      {#if pairing && (!st.paired || st.problem)}<p class="feedback" role="status">Approve this computer in your browser.</p>{/if}
+      {#if message}<p class="feedback" role="status">{message}</p>{/if}
       {#if paused}
         <button class="act act-primary" disabled={busy} onclick={resumeNow}>
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1.5v9l8-4.5z" fill="currentColor" /></svg>Resume now
+          <Kubai name="play" />Resume now
         </button>
       {:else}
         <div class="pause-row">
           <button class="act" disabled={busy} onclick={pause}>
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="1" width="3" height="10" rx="1" fill="currentColor" /><rect x="7" y="1" width="3" height="10" rx="1" fill="currentColor" /></svg>
+            <Kubai name="pause" />
             Pause recording
           </button>
           <select class="length" aria-label="Pause for" bind:value={length}>
@@ -258,16 +323,16 @@
           </select>
         </div>
       {/if}
-      <button class="act" onclick={() => open()}>
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1" y="1" width="4" height="4" rx="1" /><rect x="7" y="1" width="4" height="4" rx="1" /><rect x="1" y="7" width="4" height="4" rx="1" /><rect x="7" y="7" width="4" height="4" rx="1" /></svg>
-        <span class="grow">Open dashboard</span><span class="kbd">{mac ? '⌘D' : 'Ctrl D'}</span>
-      </button>
-      {#if !st.paired}
-        <button class="act" onclick={() => call('pair')}>
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2" width="9" height="6" rx="1" /><path d="M.5 10.5h11" /></svg>
-          Add this computer
-        </button>
+      {#if desktop}
+        <button class="act" disabled={checking} onclick={check}><Kubai name="circle-check" />{checking ? 'Checking…' : 'Check connections'}</button>
+        <button class="act" onclick={() => open('/sessions')}><Kubai name="history" />Session history</button>
+      {:else}
+        <button class="act" onclick={() => call('desktop')}><Kubai name="layout-dashboard" />Open Tandem</button>
       {/if}
+      <button class="act" onclick={() => open()}>
+        <Kubai name="arrow-up-right" /><span class="grow">Web dashboard</span><span class="kbd">{mac ? '⌘D' : 'Ctrl D'}</span>
+      </button>
+    </div>
     </div>
     {@render footer(st)}
   {/if}

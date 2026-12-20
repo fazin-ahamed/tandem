@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "The panel listens for state and sizes itself to its content.",
-  "windows": ["panel"],
+  "windows": ["panel", "desktop"],
   "permissions": ["core:event:default", "core:window:allow-set-size"]
 }
