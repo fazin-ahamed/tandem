@@ -16,7 +16,9 @@ The binaries are **not code-signed and not notarized**. macOS and Windows will w
 
 Tandem is a hosted service. The installer only puts the recorder on your machine; `tandem setup` then pairs it with the Tandem service in your browser. You do not run a server.
 
-Each release has these assets: `tandem-recorder-<target>.tar.gz` (Linux and macOS), `tandem-recorder-<target>.dmg` (the two macOS targets), `tandem-recorder-x86_64-pc-windows-msvc.zip`, `SHA256SUMS`, `install.sh` and `install.ps1`.
+Windows users can run `tandem-recorder-x86_64-pc-windows-msvc-setup.exe` without administrator access. The Start menu includes Tandem and Tandem Setup. Uninstall removes integrations and pairing but keeps local history.
+
+Other release assets include `tandem-recorder-<target>.tar.gz` (Linux and macOS), `tandem-recorder-<target>.dmg` (the two macOS targets), `tandem-recorder-x86_64-pc-windows-msvc.zip`, `SHA256SUMS`, `install.sh` and `install.ps1`.
 
 Each archive and disk image also holds the tray widget, `tandem-tray` (built from `apps/recorder`). `tandem setup` copies it beside the recorder, starts it, and adds a sign-in entry that starts it in the tray (`tandem-tray --hidden`). It is skipped with `--remote` or where there is no desktop, and `tandem uninstall` removes it. On Linux it needs WebKitGTK 4.1 and libayatana-appindicator; on Windows, the Edge WebView2 runtime.
 
@@ -125,7 +127,7 @@ The Linux archives don't need a Wayland or X11 library at install time. The idle
 
    Don't reuse a tag that has a published release. Pick a new one. A tag with `-beta` in it, such as `v3.0.0-beta.2`, is drafted as a pre-release, so it never becomes "latest".
 3. Wait for the **Release** workflow in the Actions tab. All five build jobs must pass, then the `release` job. Each build gets the tag as `TANDEM_RELEASE_VERSION`, which is what `tandem --version` prints.
-4. Open the draft under Releases. Check that it has exactly ten assets: five archives, two macOS disk images, `SHA256SUMS`, `install.sh` and `install.ps1`. The draft is not public, and the installers can't see it.
+4. Open the draft under Releases. Check that it has exactly eleven assets: the Windows installer, five archives, two macOS disk images, `SHA256SUMS`, `install.sh` and `install.ps1`. The draft is not public, and the installers can't see it.
 5. Download `SHA256SUMS` and one archive, run the checksum command above, and run `gh attestation verify` on both.
 6. Install from the draft on a machine you can throw away, with `TANDEM_VERSION=v3.1.0 sh install.sh`. Run `tandem --version`. Don't run `tandem setup` on your own machine just to test.
 7. Edit the notes if needed and publish. Publishing makes the unpinned installer (`latest`) use this release.
@@ -143,7 +145,7 @@ sh packaging/test-install.sh
 
 ## Not done, and why
 
-- **`.deb` and `.rpm` packages.** Not built. The release uses no packaging tool, so there's nothing small and pinned to add. Use the archive, or build from source.
+- **`.deb` and `.rpm` packages.** Not built. Use the archive, or build from source.
 - **Code signing and notarization.** Needs certificates and an account that the project doesn't have yet. Without them, the first run on macOS and Windows gives a warning. The macOS disk images carry an ad-hoc signature, which says nothing about who built them.
 - **A Homebrew formula, WinGet manifest or other package manager entry.** None exists.
 - **Reproducible builds.** The archives are not byte-for-byte reproducible across runs. The attestation records what was built and from which commit.

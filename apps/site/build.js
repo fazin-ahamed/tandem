@@ -148,7 +148,7 @@ const R = {
   GH: gh, HC: hc,
   GLYPH: MK('live'),
   LINUX: downloads(['Linux x64', 'x86_64-unknown-linux-gnu.tar.gz'], ['Linux ARM64', 'aarch64-unknown-linux-gnu.tar.gz']),
-  WIN: downloads(['Download Windows x64 (.zip)', 'x86_64-pc-windows-msvc.zip']),
+  WIN: downloads(['Download Windows x64 (.exe)', 'x86_64-pc-windows-msvc-setup.exe']),
   MAC: downloads(['Apple silicon', 'aarch64-apple-darwin.dmg'], ['Intel Mac', 'x86_64-apple-darwin.dmg']),
   ART_BG: heroBg(), ART_NOTE: heroNote(), WEEK: week(), ART_K1: mini(1), ART_K2: mini(2), ART_K3: mini(3),
   ART_HOP1: hop(5), ART_HOP2: hop(9), ART_SKETCH: sketch(), AGENTS: agents, AGENTS_MORE: agentsMore,

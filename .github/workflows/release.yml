@@ -251,6 +251,40 @@ jobs:
             Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
           }
 
+      - name: Build and test the per-user Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (./target/release/tandem.exe --version).Split(' ')[1]
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$version" packaging\tandem.iss
+          if ($LASTEXITCODE) { throw 'Installer compilation failed' }
+          $exe = Get-Item dist/*-setup.exe
+          $dest = Join-Path $env:RUNNER_TEMP 'setup-smoke'
+          $result = Start-Process $exe.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dest`"" -Wait -PassThru
+          if ($result.ExitCode) { throw "Install failed $($result.ExitCode)" }
+          foreach ($name in 'tandem.exe','tandem-tray.exe') {
+            if ((Get-FileHash "$dest\bin\$name").Hash -ne (Get-FileHash "target\release\$name").Hash) {
+              throw "Setup installed the wrong $name"
+            }
+          }
+          $result = Start-Process "$dest\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($result.ExitCode -or (Test-Path "$dest\bin\tandem.exe")) { throw 'Uninstall failed' }
+
+      - name: Attest the Windows installer
+        if: startsWith(github.ref, 'refs/tags/v3.') && runner.os == 'Windows'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*-setup.exe
+
+      - name: Upload the Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tandem-recorder-windows-setup
+          path: dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Attest the archive
         if: startsWith(github.ref, 'refs/tags/v3.')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -308,8 +342,8 @@ jobs:
           set -euo pipefail
           cp ../packaging/install.sh ../packaging/install.ps1 .
           set -- tandem-recorder-*
-          # Five archives, plus a disk image for each of the two macOS targets.
-          if [ "$#" -ne 7 ]; then echo "::error::expected 7 release files, found $#"; exit 1; fi
+          # Five archives, two disk images and the Windows installer.
+          if [ "$#" -ne 8 ]; then echo "::error::expected 8 release files, found $#"; exit 1; fi
           sha256sum tandem-recorder-* install.sh install.ps1 > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
@@ -350,7 +384,8 @@ jobs:
 
           | System | File ending | First launch |
           | --- | --- | --- |
-          | Windows x64 | `x86_64-pc-windows-msvc.zip` | Extract and open `tandem.exe` |
+          | Windows x64 | `-setup.exe` | Open the installer and follow the prompts |
+          | Windows x64 archive | `x86_64-pc-windows-msvc.zip` | Extract and open `tandem.exe` |
           | Mac with Apple silicon | `aarch64-apple-darwin.dmg` | Open Tandem.app |
           | Intel Mac | `x86_64-apple-darwin.dmg` | Open Tandem.app |
           | Linux x64 | `x86_64-unknown-linux-gnu.tar.gz` | Extract and run `./tandem setup` |

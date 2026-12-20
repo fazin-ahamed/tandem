@@ -11,8 +11,8 @@ describe('setup', () => {
     expect(detect('Mozilla/5.0 (X11; Linux x86_64)')).toBe('linux');
   });
 
-  it('links directly to the Windows archive for this release', () => {
-    const file = 'tandem-recorder-x86_64-pc-windows-msvc.zip';
+  it('links directly to the Windows installer for this release', () => {
+    const file = 'tandem-recorder-x86_64-pc-windows-msvc-setup.exe';
     expect(download(file)).toBe(`https://github.com/fazin-ahamed/tandem/releases/download/${RELEASE}/${file}`);
   });
 

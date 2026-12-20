@@ -122,8 +122,9 @@
           <a class="pill" href={download('tandem-recorder-aarch64-unknown-linux-gnu.tar.gz')}>Linux ARM64</a>
         </div>
       {:else if system === 'windows'}
-        <p>Extract the entire ZIP, then open <span class="code">tandem.exe</span>. Keep <span class="code">tandem-tray.exe</span> beside it.</p>
-        <a class="pill pill--primary" href={download('tandem-recorder-x86_64-pc-windows-msvc.zip')}>Download Windows x64 (.zip)</a>
+        <p>Run the installer and choose to connect your tools. You can also open Tandem Setup from the Start menu.</p>
+        <a class="pill pill--primary" href={download('tandem-recorder-x86_64-pc-windows-msvc-setup.exe')}>Download Windows x64 (.exe)</a>
+        <p><a href={download('tandem-recorder-x86_64-pc-windows-msvc.zip')}>Download the ZIP instead</a></p>
         <p class="notice">This beta is unsigned. Windows may show a warning.</p>
       {:else}
         <p>Download the disk image for your Mac, open it and double-click <span class="code">Tandem</span>.</p>
