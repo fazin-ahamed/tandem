@@ -651,7 +651,7 @@ async fn hackatime_and_wakatime_addresses_reach_the_same_routes(db: PgPool) {
                 "POST",
                 &format!("{base}/users/current/heartbeats"),
                 &Auth::default(),
-                json!({"time": midday(0), "project": "orchard", "type": "file"}).to_string(),
+                json!({"time": midday(2), "project": "orchard", "type": "file"}).to_string(),
                 &[("authorization", &auth), ("user-agent", AGENT)],
             )
             .await;
