@@ -227,6 +227,30 @@ jobs:
           Copy-Item crates/daemon/README.md (Join-Path $stage 'README.md')
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath "dist/tandem-recorder-$env:TARGET.zip"
 
+      - name: Install the Windows archive with Windows PowerShell
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-Item dist/*.zip
+          "$((Get-FileHash $zip.FullName).Hash)  $($zip.Name)" | Set-Content dist/SHA256SUMS -Encoding ascii
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'install-test'
+          $env:TANDEM_RELEASE_BASE = 'http://127.0.0.1:8765'
+          $server = Start-Process python -ArgumentList '-m http.server 8765 --bind 127.0.0.1 --directory dist' -PassThru
+          try {
+            curl.exe --retry 5 --retry-connrefused -fsS "$env:TANDEM_RELEASE_BASE/SHA256SUMS"
+            if ($LASTEXITCODE) { throw 'Test server unavailable' }
+            & ./packaging/install.ps1
+            $bin = Join-Path $env:LOCALAPPDATA 'Programs\Tandem\bin'
+            foreach ($name in 'tandem.exe','tandem-tray.exe') {
+              if ((Get-FileHash "$bin\$name").Hash -ne (Get-FileHash "target\release\$name").Hash) {
+                throw "Installed file differs from build $name"
+              }
+            }
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+          }
+
       - name: Attest the archive
         if: startsWith(github.ref, 'refs/tags/v3.')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

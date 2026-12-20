@@ -2,7 +2,7 @@
 #
 # Installs the Tandem recorder, tandem.exe, for the current user on Windows (x86_64).
 #
-#   powershell -ExecutionPolicy Bypass -File install.ps1
+#   .\install.ps1
 #   $env:TANDEM_VERSION = 'v3.1.0'            # pin a release (default: the latest release)
 #   $env:TANDEM_RELEASE_BASE = 'http://127.0.0.1:8000'   # read from here instead (https, or http on
 #                                                        # localhost or 127.0.0.1 only; for tests)
@@ -88,7 +88,7 @@ function Install-Tandem {
     Get-TandemFile "$base/$asset" $zip
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
     if ($actual -ne $expected[0]) {
-      throw "Checksum mismatch for $asset: expected $($expected[0]), got $actual. Nothing was installed."
+      throw "Checksum mismatch for ${asset}: expected $($expected[0]), got $actual. Nothing was installed."
     }
     Write-Host 'Checksum OK'
 

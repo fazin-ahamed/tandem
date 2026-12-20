@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import shell from '../../static/install.sh?raw';
 import windows from '../../static/windows.txt?raw';
-import { attempt, detect, editorCommand, HOSTED, installCommand, RELEASE } from './setup.ts';
+import { attempt, detect, editorCommand, download, RELEASE } from './setup.ts';
 
 describe('setup', () => {
   it('picks the system from the browser', () => {
@@ -11,14 +11,9 @@ describe('setup', () => {
     expect(detect('Mozilla/5.0 (X11; Linux x86_64)')).toBe('linux');
   });
 
-  it('is one short paste on the hosted site', () => {
-    expect(installCommand('linux', HOSTED)).toBe(`curl -fsSL ${HOSTED}/install.sh | sh`);
-    expect(installCommand('windows', HOSTED)).toBe(`irm ${HOSTED}/windows.txt | iex`);
-  });
-
-  it('pairs with another server when that one serves the page', () => {
-    expect(installCommand('mac', 'https://tandem.example')).toContain('TANDEM_SERVER=https://tandem.example sh');
-    expect(installCommand('windows', 'https://tandem.example')).toContain('$env:TANDEM_SERVER="https://tandem.example"');
+  it('links directly to the Windows archive for this release', () => {
+    const file = 'tandem-recorder-x86_64-pc-windows-msvc.zip';
+    expect(download(file)).toBe(`https://github.com/fazin-ahamed/tandem/releases/download/${RELEASE}/${file}`);
   });
 
   it('serves scripts that pin the release the page names', () => {

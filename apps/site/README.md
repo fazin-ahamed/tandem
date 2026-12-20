@@ -20,5 +20,5 @@ Fonts, agent logos and the Hack Club mark are read from `site/assets/` and not r
 `apple-touch-icon.png`, `assets/icon-192.png`, `assets/icon-512.png` and `share.jpg` are rendered from
 `site/assets/favicon.svg` and the page fonts; redo them by hand if the mark changes.
 
-The macOS download links name a release (`v3.0.0-beta.7`). When a release bumps them, change `page.html` and rebuild;
+The Desktop download links name a release (`v3.0.0-beta.8`). When a release bumps them, change `build.js` and rebuild;
 a `sed` on `site/index.html` alone is lost on the next build.

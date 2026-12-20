@@ -2,7 +2,6 @@
 (() => {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const CMD = { unix: "curl -fsSL https://app.tandem.fazin.surf/install.sh | sh", win: "irm https://app.tandem.fazin.surf/windows.txt | iex", prompt: "Install the Tandem time tracker for me. Run: curl -fsSL https://app.tandem.fazin.surf/install.sh | sh (on Windows: irm https://app.tandem.fazin.surf/windows.txt | iex). Show me the changes it lists. If I agree, run the installed tandem with setup --yes, and I’ll approve this computer in my browser." };
 
 /* pen notes draw in once, as they reach the screen */
 if (!reduce && 'IntersectionObserver' in window) {
@@ -109,18 +108,13 @@ menu.addEventListener('click', () => openMenu(!nav.classList.contains('open')));
 $$('.sheet a').forEach(a => a.addEventListener('click', () => openMenu(false)));
 addEventListener('keydown', e => { if (e.key === 'Escape') openMenu(false); });
 
-/* copy */
-$$('[data-copy]').forEach(b => b.addEventListener('click', () => {
-  navigator.clipboard?.writeText(CMD[b.dataset.copy]);
-  b.classList.add('done'); b.querySelector('span').textContent = 'Copied';
-  clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove('done'); b.querySelector('span').textContent = 'Copy'; }, 1600);
-}));
-
 /* tabs: arrow keys move, panels follow */
 $$('[role=tablist]').forEach(list => {
   const tabs = [...list.querySelectorAll('[role=tab]')];
   const sel = (t, focus) => { tabs.forEach(x => { const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; $('#' + x.getAttribute('aria-controls')).hidden = !on; }); if (focus) t.focus(); };
   tabs.forEach((t, i) => { t.addEventListener('click', () => sel(t)); t.addEventListener('keydown', e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) sel(tabs[(i + d + tabs.length) % tabs.length], true); }); });
-  if (list.id === '' && /Win/.test(navigator.platform)) sel(tabs.find(t => /win/.test(t.id)) || tabs[0]);
+  const os = /Win/.test(navigator.platform) ? 'win' : /Mac/.test(navigator.platform) ? 'mac' : 'linux';
+  const match = tabs.find(t => t.id.endsWith('-' + os));
+  if (match) sel(match);
 });
 })();

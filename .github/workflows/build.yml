@@ -98,6 +98,15 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - run: rustup toolchain install stable --profile minimal
+      - name: Check Windows installer syntax and hosted checksum
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          foreach ($file in 'packaging/install.ps1','apps/dashboard/static/windows.txt') {
+            [void][scriptblock]::Create((Get-Content -Raw $file))
+          }
+          $digest = (Get-FileHash packaging/install.ps1).Hash
+          if ((Get-Content -Raw apps/dashboard/static/windows.txt) -notmatch $digest) { throw 'Stale installer hash' }
       - run: cargo build --locked -p tandem-recorder
       - run: cargo test --locked -p tandem-recorder --bin tandem
 

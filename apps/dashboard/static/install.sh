@@ -9,7 +9,7 @@
 
 main() {
   set -eu
-  version=v3.0.0-beta.7
+  version=v3.0.0-beta.8
   installer=$(curl --proto '=https' --tlsv1.2 -fsSL \
     "https://raw.githubusercontent.com/fazin-ahamed/tandem/$version/packaging/install.sh")
   printf '%s\n' "$installer" | TANDEM_VERSION=$version sh

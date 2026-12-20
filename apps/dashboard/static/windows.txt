@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-#
-#   irm https://app.tandem.fazin.surf/windows.txt | iex
-#
-# Installs the Tandem beta recorder for your user and pairs this computer. The release's own installer does the
-# download and checks its SHA-256. $env:TANDEM_SERVER, if set, names another server to pair with.
-
+# Compatibility for earlier Tandem setup links. New installations use the Windows ZIP.
 & {
   $ErrorActionPreference = 'Stop'
-  $env:TANDEM_VERSION = 'v3.0.0-beta.7'
-  Invoke-RestMethod "https://raw.githubusercontent.com/fazin-ahamed/tandem/$env:TANDEM_VERSION/packaging/install.ps1" | Invoke-Expression
-  & "$env:LOCALAPPDATA\Programs\Tandem\bin\tandem.exe" setup
+  $env:TANDEM_VERSION = 'v3.0.0-beta.8'
+  $installer = Join-Path $env:TEMP ("tandem-" + [guid]::NewGuid() + ".ps1")
+  try {
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/fazin-ahamed/tandem/releases/download/$env:TANDEM_VERSION/install.ps1" -OutFile $installer
+    if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne 'e69aa9721620f8881948c749483b387f2908e23aa61d57f5e1763dce3471512b') {
+      throw 'Installer checksum mismatch. Nothing was installed.'
+    }
+    & $installer
+    & "$env:LOCALAPPDATA\Programs\Tandem\bin\tandem.exe" setup
+  } finally {
+    Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+  }
 }

@@ -8,7 +8,7 @@
   import TandemBike from '#lib/components/TandemBike.svelte';
   import { route, signUpFirst } from '#lib/onboard.ts';
   import { keys, me as meQuery } from '#lib/queries.ts';
-  import { attempt, detect, download, editorCommand, installCommand, releasePage, RELEASE, systems, type System } from '#lib/setup.ts';
+  import { attempt, detect, download, editorCommand, HOSTED, releasePage, RELEASE, systems, type System } from '#lib/setup.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import Problem from '#lib/ui/Problem.svelte';
 
@@ -112,28 +112,26 @@
     <li class="card panel">
       <span class="step-number" aria-hidden="true">1</span>
       <h2>Install the recorder</h2>
-      {#if system === 'linux'}
-        <p>Paste this into a terminal. It installs <span class="code">tandem</span> for your user, without sudo, then opens your browser to approve it. <a href="/install.sh" data-sveltekit-reload>Download the script to check it</a></p>
-        <Copy label="install command" text={installCommand('linux', location.origin)} />
+      {#if location.origin !== HOSTED}
+        <p>Extract the archive for your computer and run <span class="code">{system === 'windows' ? '.\\tandem.exe' : './tandem'} setup --server {location.origin}</span> from that folder to pair with this server.</p>
+        <a href={releasePage}>Download an archive</a>
+      {:else if system === 'linux'}
+        <p>Extract both programs into one folder. Run <span class="code">./tandem setup</span> there.</p>
+        <div class="actions" style="justify-content: flex-start">
+          <a class="pill pill--primary" href={download('tandem-recorder-x86_64-unknown-linux-gnu.tar.gz')}>Linux x64</a>
+          <a class="pill" href={download('tandem-recorder-aarch64-unknown-linux-gnu.tar.gz')}>Linux ARM64</a>
+        </div>
       {:else if system === 'windows'}
-        <p>Paste this into PowerShell. It installs Tandem for your user, then opens your browser to approve it. <a href="/windows.txt" data-sveltekit-reload>Download the script to check it</a></p>
-        <Copy label="install command" text={installCommand('windows', location.origin)} />
-        <details>
-          <summary>Prefer a download?</summary>
-          <p><a href={download('tandem-recorder-x86_64-pc-windows-msvc.zip')}>Download the zip</a>, extract it and double-click <span class="code">tandem.exe</span>.</p>
-          <p class="notice">The beta isn’t code-signed. If Windows shows a blue warning, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
-        </details>
+        <p>Extract the entire ZIP, then open <span class="code">tandem.exe</span>. Keep <span class="code">tandem-tray.exe</span> beside it.</p>
+        <a class="pill pill--primary" href={download('tandem-recorder-x86_64-pc-windows-msvc.zip')}>Download Windows x64 (.zip)</a>
+        <p class="notice">This beta is unsigned. Windows may show a warning.</p>
       {:else}
         <p>Download the disk image for your Mac, open it and double-click <span class="code">Tandem</span>.</p>
         <div class="actions" style="justify-content: flex-start">
           <a class="pill pill--primary" href={download('tandem-recorder-aarch64-apple-darwin.dmg')}>Apple silicon (.dmg)</a>
           <a class="pill" href={download('tandem-recorder-x86_64-apple-darwin.dmg')}>Intel (.dmg)</a>
         </div>
-        <p class="notice">The beta isn’t signed with Apple. The first time, macOS blocks it: open <strong>System Settings</strong>, <strong>Privacy &amp; Security</strong>, then choose <strong>Open Anyway</strong>.</p>
-        <details>
-          <summary>Prefer a terminal?</summary>
-          <div class="mt-2"><Copy label="install command" text={installCommand('mac', location.origin)} /></div>
-        </details>
+        <p class="notice">This beta isn’t notarized. macOS may show a warning.</p>
       {/if}
       <p class="text-muted">Version {RELEASE}. <a href={releasePage} rel="noreferrer">Checksums and other downloads</a></p>
     </li>

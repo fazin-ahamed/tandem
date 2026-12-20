@@ -3,7 +3,7 @@
 import type { Schemas } from './api/client.ts';
 
 /** The release the install steps fetch. GitHub never calls a beta "latest", so it is named here. */
-export const RELEASE = 'v3.0.0-beta.7';
+export const RELEASE = 'v3.0.0-beta.8';
 const repo = 'fazin-ahamed/tandem';
 export const releasePage = `https://github.com/${repo}/releases/tag/${RELEASE}`;
 export const download = (file: string) => `https://github.com/${repo}/releases/download/${RELEASE}/${file}`;
@@ -22,14 +22,6 @@ export function detect(agent: string): System {
 }
 
 export const HOSTED = 'https://app.tandem.fazin.surf';
-
-/** One paste that installs the recorder and pairs it. The scripts it fetches are in static/ and pin RELEASE. */
-export function installCommand(system: System, origin: string): string {
-  // The recorder pairs with the hosted site unless told otherwise.
-  const other = origin !== HOSTED;
-  if (system === 'windows') return `${other ? `$env:TANDEM_SERVER="${origin}"; ` : ''}irm ${origin}/windows.txt | iex`;
-  return `curl -fsSL ${origin}/install.sh | ${other ? `TANDEM_SERVER=${origin} ` : ''}sh`;
-}
 
 /** One paste that points every WakaTime plugin at this site, keeping a copy of the old settings. */
 export function editorCommand(system: System, apiUrl: string, apiKey: string): string {

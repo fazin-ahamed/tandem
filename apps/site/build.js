@@ -136,13 +136,10 @@ const agentsMore = `Also ${rest.join(', ')}, and any editor with a WakaTime plug
 
 const gh = fs.readFileSync(here('github-icon.svg'), 'utf8').replace(/<\?xml[^>]*>/, '').replace('<svg', '<svg aria-hidden="true" fill="currentColor"');
 const hc = `<img src="${asset('hackclub.svg')}" alt="" width="22" height="22">`;
-const icon = (c, d) => `<svg class="${c}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-
-const unix = 'curl -fsSL https://app.tandem.fazin.surf/install.sh | sh';
-const win = 'irm https://app.tandem.fazin.surf/windows.txt | iex';
-const prompt = `Install the Tandem time tracker for me. Run: ${unix} (on Windows: ${win}). Show me the changes it lists. If I agree, run the installed tandem with setup --yes, and I’ll approve this computer in my browser.`;
-const safe = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-const js = JSON.stringify;
+const release = 'v3.0.0-beta.8';
+const assetBase = `https://github.com/fazin-ahamed/tandem/releases/download/${release}/tandem-recorder-`;
+const downloads = (...files) => files.map(([label, file]) =>
+  `<a class="btn btn-ink" href="${assetBase}${file}">${label}</a>`).join('');
 
 const R = {
   FAV: 'assets/favicon.svg', FAV_JS: '"assets/favicon.svg"', FAV_AWAY_JS: '"assets/favicon-away.svg"',
@@ -150,15 +147,13 @@ const R = {
   FAV_FILE: tileSvg('#4ade80', M0),
   GH: gh, HC: hc,
   GLYPH: MK('live'),
-  I_COPY: icon('cp', '<rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/>'),
-  I_OK: icon('ok', '<path d="m3 8.5 3 3 7-7"/>'),
-  CMD_UNIX: safe(unix), CMD_WIN: safe(win), CMD_UNIX_JS: js(unix), CMD_WIN_JS: js(win), PROMPT_JS: js(prompt),
+  LINUX: downloads(['Linux x64', 'x86_64-unknown-linux-gnu.tar.gz'], ['Linux ARM64', 'aarch64-unknown-linux-gnu.tar.gz']),
+  WIN: downloads(['Download Windows x64 (.zip)', 'x86_64-pc-windows-msvc.zip']),
+  MAC: downloads(['Apple silicon', 'aarch64-apple-darwin.dmg'], ['Intel Mac', 'x86_64-apple-darwin.dmg']),
   ART_BG: heroBg(), ART_NOTE: heroNote(), WEEK: week(), ART_K1: mini(1), ART_K2: mini(2), ART_K3: mini(3),
   ART_HOP1: hop(5), ART_HOP2: hop(9), ART_SKETCH: sketch(), AGENTS: agents, AGENTS_MORE: agentsMore,
 };
 s = s.replace(/\{\{(\w+)\}\}/g, (m, k) => { if (!(k in R)) throw new Error('missing ' + k); return R[k]; });
-// the prompt tab shows the real prompt
-s = s.replace(/(<div class="cmdbox" id="ip-prompt"[^>]*><code>)[\s\S]*?(<\/code>)/, (_, a, b) => a + safe(prompt) + b);
 s = s.replace('Today</b><span>2h 30m counted', 'Today</b><span>3h 20m counted');
 {
   const SPDX = '/* SPDX-License-Identifier: AGPL-3.0-only */\n';
