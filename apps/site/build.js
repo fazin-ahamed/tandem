@@ -3,6 +3,7 @@
 //   node apps/site/build.js [outDir]      (outDir defaults to site/)
 // Fonts, agent logos and the Hack Club mark are read in place from site/assets/ and are not rewritten.
 const fs = require('fs'), path = require('path');
+const { createHash } = require('node:crypto');
 const Pen = require('./pen.js');
 const here = p => path.join(__dirname, p);
 const siteDir = path.resolve(process.argv[2] || here('../../site'));
@@ -171,10 +172,16 @@ for (const [, id] of s.matchAll(/\s(?:href="#|aria-controls=")([^"]+)"/g)) {
 }
 {
   const SPDX = '/* SPDX-License-Identifier: AGPL-3.0-only */\n';
+  // Never pair new markup with a browser's cached CSS or JS from an older release.
+  function versioned(file, content) {
+    out[file] = SPDX + content;
+    const version = createHash('sha256').update(out[file]).digest('hex').slice(0, 12);
+    return `${file}?v=${version}`;
+  }
   const css = s.match(/<style>\n([\s\S]*?)<\/style>/)[1];
   const js = s.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/)[1];
-  s = s.replace(/<style>\n[\s\S]*?<\/style>/, '<link rel="stylesheet" href="styles.css">');
-  s = s.replace(/<script>\n?[\s\S]*?<\/script>(\s*<\/body>)/, '<script src="app.js" defer></script>$1');
+  s = s.replace(/<style>\n[\s\S]*?<\/style>/, `<link rel="stylesheet" href="${versioned('styles.css', css)}">`);
+  s = s.replace(/<script>\n?[\s\S]*?<\/script>(\s*<\/body>)/, `<script src="${versioned('app.js', js)}" defer></script>$1`);
   const desc = 'Tandem counts the time you build with Claude Code, Codex, Cursor and 16 more agents, and leaves out the runs you walk away from. Free, for Hack Club.';
   const head = `<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -202,7 +209,7 @@ for (const [, id] of s.matchAll(/\s(?:href="#|aria-controls=")([^"]+)"/g)) {
 <link rel="preload" href="assets/fonts/allo.woff2" as="font" type="font/woff2" crossorigin>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Tandem","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"${desc}","url":"https://tandem.fazin.surf/","image":"https://tandem.fazin.surf/share.jpg","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","sameAs":"https://github.com/fazin-ahamed/tandem"}</script>`;
   s = s.replace(/<head>\n[\s\S]*?<link id="fav" rel="icon" href="[^"]*">/, `<head>\n${head}`);
-  out['index.html'] = s; out['styles.css'] = SPDX + css; out['app.js'] = SPDX + js;
+  out['index.html'] = s;
   out['assets/favicon.svg'] = tileSvg('#4ade80', M0) + '\n';
   out['assets/favicon-away.svg'] = tileSvg('#8f8f8c', M1) + '\n';
   out['assets/mark.svg'] = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><title>Tandem</title><path fill="#131313" fill-rule="evenodd" d="${M0}"/></svg>\n`;

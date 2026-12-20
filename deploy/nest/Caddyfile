@@ -8,6 +8,8 @@
 :8081 {
 	root * /opt/tandem/current/site
 	encode zstd gzip
+	@page path / /index.html
+	header @page Cache-Control "no-cache"
 	file_server
 	header {
 		X-Content-Type-Options nosniff
