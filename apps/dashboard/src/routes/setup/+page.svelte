@@ -83,11 +83,11 @@
       <p>There’s no timer to start. Work as usual and your time appears on your dashboard.</p>
       <TandemBike riders="both" moving />
     </section>
-    <p><a class="pill pill--primary" href="/">Open dashboard</a></p>
+    <p><a class="pill pill--primary" href="/dashboard">Open dashboard</a></p>
   {:else}
   <div class="onboard-head">
     <h1>Add this computer</h1>
-    <p>{#if who.data}Signed in as <strong>{who.data.display_name}</strong>.{/if} <a href="/">Go to your dashboard</a></p>
+    <p>{#if who.data}Signed in as <strong>{who.data.display_name}</strong>.{/if} <a href="/dashboard">Go to your dashboard</a></p>
   </div>
 
   <section class="card arrival" data-state={progress.state} aria-live="polite">
@@ -112,7 +112,7 @@
     <li class="card panel">
       <span class="step-number" aria-hidden="true">1</span>
       <h2>Install the recorder</h2>
-      {#if location.origin !== HOSTED}
+      {#if !HOSTED.includes(location.origin)}
         <p>Extract the archive for your computer and run <span class="code">{system === 'windows' ? '.\\tandem.exe' : './tandem'} setup --server {location.origin}</span> from that folder to pair with this server.</p>
         <a href={releasePage}>Download an archive</a>
       {:else if system === 'linux'}

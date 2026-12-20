@@ -286,12 +286,14 @@ fn keep_paused(app: AppHandle) -> Value {
 async fn open_dashboard(app: AppHandle, path: Option<String>) -> Result<(), String> {
     let base = app.state::<Shared>().last.lock().unwrap()["dashboard"]
         .as_str()
-        .unwrap_or("https://app.tandem.fazin.surf")
+        .unwrap_or("https://tandem.fazin.surf")
         .trim_end_matches('/')
         .to_owned();
     let path = path.unwrap_or_default();
     // Only paths on the dashboard itself.
-    let path = if path.starts_with('/')
+    let path = if (path.is_empty() || path == "/") && base == "https://tandem.fazin.surf" {
+        "/dashboard".to_owned()
+    } else if path.starts_with('/')
         && path
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "/-_".contains(c))

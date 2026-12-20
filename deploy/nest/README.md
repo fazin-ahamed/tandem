@@ -157,6 +157,13 @@ Rehearse as often as you like: steps 1 to 4 change nothing in production.
 **Rollback** before Nest took new events: unfreeze Cloud Run (`--ingress=all`) and point the CNAMEs back; Neon was never written.
 After Nest accepts writes, freeze new writes before moving back. Restore a fresh Nest dump into a new database, reconcile the deletion journal and compare both databases with `verify.sql` before switching traffic. Pointing traffic at an old snapshot would lose new activity.
 
-**Verify** after the move: `curl -fsS https://app.tandem.fazin.surf/health`; sign in with Hack Club; the same member sees the same
+Keep `TANDEM_ORIGIN=https://app.tandem.fazin.surf` and the registered Hack Club callback on that host.
+Caddy serves the landing page and hashed dashboard assets at `https://tandem.fazin.surf/`.
+It proxies dashboard routes, API requests and the installer to port 8080.
+The original host keeps serving installed recorders and existing sessions. New sign-ins return through its registered
+callback to the main site, which checks the browser binding and sets its own session cookie.
+
+**Verify** after the move with `curl -fsS https://tandem.fazin.surf/health` and `curl -fsS https://app.tandem.fazin.surf/health`.
+Sign in with Hack Club at `https://tandem.fazin.surf/login` and check that the same member sees the same
 hours as before (`verify.sql` already proved the totals); an old recorder (v3.0.0-beta.5) runs `tandem sync` without errors; and
 `python3 scripts/compat_matrix.py` against the new address shows every row OK.

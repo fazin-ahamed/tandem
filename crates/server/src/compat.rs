@@ -85,7 +85,7 @@ pub async fn create_key(
         .bind(auth::digest(&api_key))
         .execute(&state.db)
         .await?;
-    let api_url = format!("{}{BASE}", state.config.origin);
+    let api_url = format!("{}{BASE}", state.config.public_origin());
     Ok((
         StatusCode::CREATED,
         Json(Key {

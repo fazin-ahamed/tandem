@@ -47,7 +47,7 @@ function day(value: Day, name: string): Day {
  * time. Apps that read other people's hours use `Tandem` with the OAuth flow instead, because a key is yours alone.
  *
  * ```ts
- * const tandem = new TandemKey({ baseUrl: 'https://app.tandem.fazin.surf', apiKey });
+ * const tandem = new TandemKey({ baseUrl: 'https://tandem.fazin.surf', apiKey });
  * const { seconds, text } = await tandem.today();
  * ```
  */

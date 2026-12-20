@@ -6,7 +6,7 @@
   let signedIn = false;
   try { signedIn = /(?:^|;\s*)tandem_signed_in=1(?:;|$)/.test(document.cookie); } catch {}
   if (signedIn) {
-    $('#nav-signin').href = $('#hero-signup').href = 'https://app.tandem.fazin.surf/';
+    $('#nav-signin').href = $('#hero-signup').href = '/dashboard';
     $('#nav-signin').textContent = 'Dashboard';
     $('#hero-signup').textContent = 'Open your dashboard';
   }

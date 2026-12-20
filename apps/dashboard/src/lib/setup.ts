@@ -21,7 +21,7 @@ export function detect(agent: string): System {
   return 'linux';
 }
 
-export const HOSTED = 'https://app.tandem.fazin.surf';
+export const HOSTED = ['https://tandem.fazin.surf', 'https://app.tandem.fazin.surf'];
 
 /** One paste that points every WakaTime plugin at this site, keeping a copy of the old settings. */
 export function editorCommand(system: System, apiUrl: string, apiKey: string): string {

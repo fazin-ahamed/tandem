@@ -37,7 +37,7 @@ pub mod webhooks;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderName, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
@@ -53,6 +53,10 @@ use utoipa_axum::routes;
 
 /// The migrations in the repository's `migrations/` folder, embedded in the binary.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+
+// Nest keeps the original host for installed clients and the registered Hack Club callback.
+const NEST_APP: &str = "https://app.tandem.fazin.surf";
+const NEST_SITE: &str = "https://tandem.fazin.surf";
 
 #[derive(Debug)]
 pub struct Config {
@@ -138,6 +142,22 @@ impl Config {
 
     pub fn host(&self) -> &str {
         self.origin.split_once("://").map_or("", |(_, host)| host)
+    }
+
+    fn public_origin(&self) -> &str {
+        if self.origin == NEST_APP {
+            NEST_SITE
+        } else {
+            &self.origin
+        }
+    }
+
+    fn request_origin(&self, headers: &HeaderMap) -> Option<&str> {
+        match headers.get(header::HOST)?.to_str().ok()? {
+            host if host == self.host() => Some(&self.origin),
+            "tandem.fazin.surf" if self.origin == NEST_APP => Some(NEST_SITE),
+            _ => None,
+        }
     }
 }
 
@@ -365,14 +385,16 @@ async fn health(State(state): State<AppState>) -> Response {
     }
 }
 
-/// Answers only for its own host, and sends safe headers with every response.
-async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let host = request
-        .headers()
-        .get(header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .or_else(|| request.uri().authority().map(|a| a.as_str()));
-    if host != Some(state.config.host()) && !is_health(request.uri().path()) {
+/// Use the same host for routing, session origin checks and sign-in callbacks.
+async fn guard(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    if !request.headers().contains_key(header::HOST)
+        && let Some(authority) = request.uri().authority()
+        && let Ok(host) = HeaderValue::from_str(authority.as_str())
+    {
+        request.headers_mut().insert(header::HOST, host);
+    }
+    if state.config.request_origin(request.headers()).is_none() && !is_health(request.uri().path())
+    {
         return error::Problem::bad_request("Unrecognized host.").into_response();
     }
     let mut response = next.run(request).await;

@@ -65,6 +65,7 @@ fn now() -> i64 {
 /// The mock provider's state: the next ID token to hand out, and the keys it publishes.
 #[derive(Default)]
 struct Served {
+    redirect: &'static str,
     next_token: Option<String>,
     keys: Vec<Value>,
 }
@@ -138,7 +139,8 @@ async fn token(State(mock): State<Mock>, headers: HeaderMap, body: String) -> Re
     {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    if field("grant_type") != Some("authorization_code") || field("redirect_uri") != Some(REDIRECT)
+    if field("grant_type") != Some("authorization_code")
+        || field("redirect_uri") != Some(mock.served.lock().unwrap().redirect)
     {
         return StatusCode::BAD_REQUEST.into_response();
     }
@@ -158,6 +160,7 @@ async fn start_mock() -> Mock {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let served = Arc::new(Mutex::new(Served {
+        redirect: REDIRECT,
         next_token: None,
         keys: vec![jwk(KID, key())],
     }));
@@ -263,10 +266,14 @@ impl Harness {
     }
 
     async fn send(&self, method: &str, path: &str, req: Req) -> Reply {
+        self.send_to("tandem.test", method, path, req).await
+    }
+
+    async fn send_to(&self, host: &str, method: &str, path: &str, req: Req) -> Reply {
         let mut builder = Request::builder()
             .method(method)
             .uri(path)
-            .header(header::HOST, "tandem.test");
+            .header(header::HOST, host);
         if let Some(cookie) = &req.cookie {
             builder = builder.header(header::COOKIE, cookie);
         }
@@ -404,6 +411,73 @@ impl Harness {
         let reply = self.complete(&attempt, token, None).await;
         let session = cookie_named(&reply.headers, "tandem_session");
         (reply, session)
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn nest_returns_to_the_host_that_started_sign_in(db: PgPool) {
+    let site = "tandem.fazin.surf";
+    let app = "app.tandem.fazin.surf";
+    let registered = "https://app.tandem.fazin.surf/api/v1/auth/hackclub/callback";
+    let h = Harness::setup(db, |mock, config| {
+        config.origin = format!("https://{app}");
+        mock.served.lock().unwrap().redirect = registered;
+    })
+    .await;
+    let start = h
+        .send_to(site, "GET", "/api/v1/auth/hackclub/start", Req::default())
+        .await;
+    let binding = cookie_named(&start.headers, "tandem_hackclub").unwrap();
+    let target = Url::parse(&location(&start)).unwrap();
+    let params: std::collections::HashMap<_, _> = target.query_pairs().collect();
+    assert_eq!(params["redirect_uri"], registered);
+    let path = format!(
+        "/api/v1/auth/hackclub/callback?code=abc&state={}",
+        params["state"]
+    );
+    let relay = h.send_to(app, "GET", &path, Req::default()).await;
+    assert_eq!(location(&relay), format!("https://{site}{path}"));
+    assert!(!relay.headers.contains_key(header::SET_COOKIE));
+    let token = id_token(&h.mock, &params["nonce"], |_| {});
+    h.mock.served.lock().unwrap().next_token = Some(token);
+    let reply = h
+        .send_to(
+            site,
+            "GET",
+            &path,
+            Req {
+                cookie: Some(format!("tandem_hackclub={binding}")),
+                ..Req::default()
+            },
+        )
+        .await;
+    assert_eq!(location(&reply), "/dashboard");
+    assert!(cookie_named(&reply.headers, "tandem_session").is_some());
+    for cookie in reply.headers.get_all(header::SET_COOKIE) {
+        assert!(!cookie.to_str().unwrap().to_lowercase().contains("domain="));
+    }
+    assert_refused(
+        &h.send_to(site, "GET", &path, Req::default()).await,
+        "/login?error=state",
+    );
+    for host in [site, app] {
+        for origin in [site, app] {
+            let request = Request::post("/api/v1/auth/login")
+                .header(header::HOST, host)
+                .header(header::ORIGIN, format!("https://{origin}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"code":"invalid"}"#))
+                .unwrap();
+            let result = h.app.clone().oneshot(request).await.unwrap();
+            assert_eq!(
+                result.status(),
+                if host == origin {
+                    StatusCode::UNAUTHORIZED
+                } else {
+                    StatusCode::FORBIDDEN
+                }
+            );
+        }
     }
 }
 

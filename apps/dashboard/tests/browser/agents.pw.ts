@@ -79,7 +79,7 @@ test('phone overview keeps the week picker beside the title and shows seven sele
     })),
   } }));
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await page.goto('/dashboard');
   const picker = page.getByRole('combobox', { name: 'Choose time range' });
   const chart = page.getByRole('group', { name: 'Pick a day' });
   await expect(chart.getByRole('button')).toHaveCount(7);
@@ -105,7 +105,7 @@ test('overview opens reported limits and links to tool details without inflating
   await page.addInitScript(() => localStorage.setItem('tandem.plans',JSON.stringify({codex:{tier:'Pro',price:100}})));
   await page.route('**/api/v1/overview?*', route => route.fulfill({json:{last_activity_at:new Date().toISOString(),days:[],sources:[]}}));
   await page.route('**/api/v1/me/tool-limits', route => route.fulfill({json:[{tool:'codex',tier:'prolite',windows:[{minutes:10080,used_percent:12,resets_at:Math.floor(Date.now()/1000)+3600}]}]}));
-  await page.goto('/');
+  await page.goto('/dashboard');
   const tool = page.getByRole('button',{name:'Codex',exact:true});
   await expect(tool).toContainText('Pro Lite');
   await tool.hover();
@@ -125,7 +125,7 @@ test('90 days split at the API boundary, then a custom day opens on mobile', asy
     return route.fulfill({json:{last_activity_at:new Date().toISOString(),sources:[],days:[]}});
   });
   await page.setViewportSize({width:360,height:800});
-  await page.goto('/');
+  await page.goto('/dashboard');
   const picker = page.getByRole('combobox',{name:'Choose time range'});
   await picker.selectOption('90');
   await expect(page.locator('.fortnight .rule')).toContainText('90 days');

@@ -358,7 +358,7 @@ main>section+section{border-top:1px solid var(--line)}
     <div id="stars" aria-hidden="true"></div>
     <nav id="nav" aria-label="Main">
       <a id="nav-gh" href="https://github.com/fazin-ahamed/tandem" aria-label="Tandem on GitHub">{{GH}}<span>GitHub</span></a>
-      <a id="nav-signin" href="https://app.tandem.fazin.surf/login">Sign in <span aria-hidden="true">↗</span></a>
+      <a id="nav-signin" href="/login">Sign in <span aria-hidden="true">↗</span></a>
     </nav>
     <div class="composition">
       <div class="artwork" aria-hidden="true">
@@ -375,7 +375,7 @@ main>section+section{border-top:1px solid var(--line)}
   <h2 id="wordmark">tandem</h2>
   <p>Tandem tracks the time you spend coding on your own and with an agent.</p>
   <div class="act">
-    <a id="hero-signup" class="btn" href="https://app.tandem.fazin.surf/api/v1/auth/hackclub/start?next=%2Fsetup">{{HC}}Connect with Hack Club</a>
+    <a id="hero-signup" class="btn" href="/api/v1/auth/hackclub/start?next=%2Fsetup">{{HC}}Connect with Hack Club</a>
     <a id="hero-dl" href="#install"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span>Download for desktop</span></a>
   </div>
   <div id="slot" aria-hidden="true"></div>
@@ -468,7 +468,7 @@ main>section+section{border-top:1px solid var(--line)}
       <div class="tpane" id="tp-waka" role="tabpanel" aria-labelledby="tt-waka" hidden>
         <p>Already on WakaTime or Hackatime? Change one line.</p>
         <div class="code"><div class="file">~/.wakatime.cfg</div><pre>[settings]
-<span class="hl2"><span class="k">api_url</span> = <span class="s">https://app.tandem.fazin.surf/api/hackatime/v1</span></span>
+<span class="hl2"><span class="k">api_url</span> = <span class="s">https://tandem.fazin.surf/api/hackatime/v1</span></span>
 <span class="k">api_key</span> = <span class="c">your Tandem key</span></pre></div>
       </div>
     </div>
@@ -493,7 +493,7 @@ main>section+section{border-top:1px solid var(--line)}
 <footer class="closing" aria-labelledby="close-h">
   <div class="col">
     <h2 id="close-h"><span class="tile">{{MARK_STATIC}}</span>tandem</h2>
-    <div class="foot"><nav aria-label="Footer"><a id="f-dash" href="https://app.tandem.fazin.surf/login">Dashboard</a><a id="f-count" href="#counting">How it works</a><a id="f-install" href="#install">Install</a><a id="f-faq" href="#questions">FAQ</a><a id="f-gh" href="https://github.com/fazin-ahamed/tandem">GitHub</a><a id="f-lic" href="https://github.com/fazin-ahamed/tandem/blob/main/LICENSE">License</a></nav><span class="r">Built for <a id="hackclub" href="https://hackclub.com">Hack Club</a> · Open source</span></div>
+    <div class="foot"><nav aria-label="Footer"><a id="f-dash" href="/dashboard">Dashboard</a><a id="f-count" href="#counting">How it works</a><a id="f-install" href="#install">Install</a><a id="f-faq" href="#questions">FAQ</a><a id="f-gh" href="https://github.com/fazin-ahamed/tandem">GitHub</a><a id="f-lic" href="https://github.com/fazin-ahamed/tandem/blob/main/LICENSE">License</a></nav><span class="r">Built for <a id="hackclub" href="https://hackclub.com">Hack Club</a> · Open source</span></div>
   </div>
 </footer>
 </div>
@@ -506,7 +506,7 @@ main>section+section{border-top:1px solid var(--line)}
   let signedIn = false;
   try { signedIn = /(?:^|;\s*)tandem_signed_in=1(?:;|$)/.test(document.cookie); } catch {}
   if (signedIn) {
-    $('#nav-signin').href = $('#hero-signup').href = 'https://app.tandem.fazin.surf/';
+    $('#nav-signin').href = $('#hero-signup').href = '/dashboard';
     $('#nav-signin').textContent = 'Dashboard';
     $('#hero-signup').textContent = 'Open your dashboard';
   }

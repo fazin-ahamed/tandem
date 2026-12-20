@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-#   curl -fsSL https://app.tandem.fazin.surf/install.sh | sh
+#   curl -fsSL https://tandem.fazin.surf/install.sh | sh
 #
 # Installs the Tandem beta recorder for your user and pairs this computer. The release's own installer does the
 # download and checks its SHA-256. TANDEM_SERVER, if set, names another server to pair with.

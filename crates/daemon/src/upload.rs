@@ -133,7 +133,7 @@ pub fn origin(raw: &str) -> Result<String> {
 /// `TANDEM_DEFAULT_SERVER` at build time for another address.
 pub const HOSTED: &str = match option_env!("TANDEM_DEFAULT_SERVER") {
     Some(server) => server,
-    None => "https://app.tandem.fazin.surf",
+    None => "https://tandem.fazin.surf",
 };
 
 /// The address to pair with when nothing was given and none was remembered: `TANDEM_SERVER`, then

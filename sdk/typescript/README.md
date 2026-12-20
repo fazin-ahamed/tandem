@@ -18,7 +18,7 @@ instead", then:
 ```ts
 import { TandemKey } from '@tandem/sdk';
 
-const tandem = new TandemKey({ baseUrl: 'https://app.tandem.fazin.surf', apiKey: process.env.TANDEM_KEY! });
+const tandem = new TandemKey({ baseUrl: 'https://tandem.fazin.surf', apiKey: process.env.TANDEM_KEY! });
 const { seconds, text } = await tandem.today(); // counted time so far today, "1 hr 30 mins"
 const week = await tandem.summaries({ from: '2026-11-01', to: '2026-11-07' });
 await tandem.heartbeats([{ time: Date.now() / 1000, project: 'orchard' }]);

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://app.tandem.fazin.surf/login"><strong>Open Tandem</strong></a> ·
+  <a href="https://tandem.fazin.surf/login"><strong>Open Tandem</strong></a> ·
   <a href="#install">Install</a> ·
   <a href="https://github.com/fazin-ahamed/tandem/releases">Releases</a> ·
   <a href="PRIVACY.md">Privacy</a> ·
@@ -18,7 +18,7 @@ Say you spend 10 minutes editing while two agents run, then leave them working f
 
 ## Install
 
-[Sign in with Hack Club](https://app.tandem.fazin.surf/login), then run the installer for your computer. It shows the proposed changes and opens your browser to pair the recorder.
+[Sign in with Hack Club](https://tandem.fazin.surf/login), then run the installer for your computer. It shows the proposed changes and opens your browser to pair the recorder.
 
 [Download Tandem for Windows, macOS or Linux](https://github.com/fazin-ahamed/tandem/releases/tag/v3.0.0-beta.10). On Windows, run the x64 setup EXE and choose to connect your tools. On macOS, open Tandem.app from the disk image. On Linux, extract the archive and run `./tandem setup` from its folder.
 
@@ -28,10 +28,10 @@ Open your editor, approve any requested hooks and work for a few minutes. Run `t
 
 | Page | What you can do |
 | --- | --- |
-| [Overview](https://app.tandem.fazin.surf/) | See your week, recent sessions and time by project. |
-| [Agents](https://app.tandem.fazin.surf/agents) | Compare runtime, time you worked alongside each agent and reported token usage. Optional plan prices stay in your browser. |
-| [Leaderboard](https://app.tandem.fazin.surf/leaderboard) | Join the weekly ranking or leave at any time. |
-| [Settings](https://app.tandem.fazin.surf/settings) | Pair computers, connect editors, manage visibility and choose whether to help improve time estimates. |
+| [Overview](https://tandem.fazin.surf/dashboard) | See your week, recent sessions and time by project. |
+| [Agents](https://tandem.fazin.surf/agents) | Compare runtime, time you worked alongside each agent and reported token usage. Optional plan prices stay in your browser. |
+| [Leaderboard](https://tandem.fazin.surf/leaderboard) | Join the weekly ranking or leave at any time. |
+| [Settings](https://tandem.fazin.surf/settings) | Pair computers, connect editors, manage visibility and choose whether to help improve time estimates. |
 
 See the [recorder guide](crates/daemon/README.md) for Claude Code, Codex, Cursor, Gemini CLI, VS Code, WakaTime-compatible editors and other integrations. [Coverage varies by tool](docs/harness-matrix.md).
 

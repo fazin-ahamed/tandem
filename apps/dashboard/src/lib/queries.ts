@@ -38,7 +38,7 @@ export const methods = () => ({ queryKey: keys.methods, queryFn: () => unwrap(ap
 
 /** Only a path on this site, so a crafted link can't send a signed-in member elsewhere. */
 export function safeNext(next: string | null): string {
-  return next && /^\/(?![/\\])/.test(next) ? next : '/';
+  return next && next !== '/' && /^\/(?![/\\])/.test(next) ? next : '/dashboard';
 }
 
 /** What a new revision of the count can change. Everything else keeps what it has. */

@@ -230,7 +230,7 @@ impl FromRequestParts<AppState> for Caller {
 
 pub fn require_same_origin(headers: &HeaderMap, state: &AppState) -> Result<()> {
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-    if origin != Some(state.config.origin.as_str()) {
+    if origin.is_none() || origin != state.config.request_origin(headers) {
         return Err(Problem::forbidden("The request didn't come from Tandem."));
     }
     Ok(())

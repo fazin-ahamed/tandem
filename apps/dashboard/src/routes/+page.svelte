@@ -56,7 +56,7 @@
   });
   const fortnightDates = $derived(data.period ? data.dates.slice(0,-1) : [...weekEdges(chosen.week + 1).slice(0, 7), ...data.dates.slice(0, 7)]);
   function pick(i: number) {
-    if (data.period) return goto('/?day='+ymd(data.dates[i]));
+    if (data.period) return goto('/dashboard?day='+ymd(data.dates[i]));
     if (i >= 7) chosen.day = chosen.day === i - 7 ? -1 : i - 7;
     else goto(page.url.pathname + selectionQuery({ week: chosen.week + 1, day: i }));
   }

@@ -2,7 +2,7 @@
 
 Tandem counts how much time you spend building on each project. This page says what it collects, what leaves your computer, what it keeps and for how long, who can see it, and how to turn things off.
 
-> **Status.** Tandem is in beta. The hosted service at app.tandem.fazin.surf runs this version.
+> **Status.** Tandem is in beta. The hosted service at tandem.fazin.surf runs this version.
 
 ## The short version
 

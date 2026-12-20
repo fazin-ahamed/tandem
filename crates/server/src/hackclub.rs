@@ -12,7 +12,7 @@ use crate::AppState;
 use crate::accounts;
 use crate::auth::{self, Caller, Prefix};
 use crate::error::{Problem, Result};
-use axum::extract::{Query, State};
+use axum::extract::{OriginalUri, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
@@ -38,6 +38,7 @@ const NAME_LENGTH: usize = 27;
 const SHOWN_LENGTH: usize = 80;
 const BINDING: &str = "tandem_hackclub";
 const BINDING_PATH: &str = "/api/v1/auth/hackclub";
+const SITE_FLOW: &str = "site.";
 const LOGIN: &str = "/login";
 const SETTINGS: &str = "/settings";
 const STATUSES: [&str; 4] = ["needs_submission", "pending", "verified", "ineligible"];
@@ -546,7 +547,7 @@ fn binding_cookie(state: &AppState, value: &str, max_age: i64) -> String {
     )
 }
 
-/// A redirect that also sets cookies. Locations are always paths on this site or Hack Club's authorize endpoint.
+/// A redirect that also sets cookies.
 fn redirect(location: &str, cookies: &[String]) -> Response {
     let mut response = (
         StatusCode::SEE_OTHER,
@@ -644,7 +645,7 @@ pub async fn start(
         }
     };
     let back = if user.is_some() { SETTINGS } else { LOGIN };
-    match begin(&state, &provider, next, user, false).await {
+    match begin(&state, &provider, &headers, next, user, false).await {
         Ok((location, binding)) => redirect(&location, &[binding]),
         Err(code) => redirect(&format!("{back}?error={code}"), &[]),
     }
@@ -667,7 +668,7 @@ async fn reauthenticate(
         }
     };
     let next = safe_next(next, &state.config.origin).unwrap_or_else(|| SETTINGS.to_owned());
-    match begin(state, provider, next, Some(user), true).await {
+    match begin(state, provider, headers, next, Some(user), true).await {
         Ok((location, binding)) => redirect(&location, &[binding]),
         Err(code) => redirect(&format!("{SETTINGS}?error={code}"), &[]),
     }
@@ -676,12 +677,24 @@ async fn reauthenticate(
 async fn begin(
     state: &AppState,
     provider: &Provider,
+    headers: &HeaderMap,
     next: String,
     user: Option<Uuid>,
     reauth: bool,
 ) -> Outcome<(String, String)> {
     let mut url = provider.endpoints().await?.authorize.clone();
-    let secret = auth::new_secret(Prefix::SignIn);
+    let mut secret = auth::new_secret(Prefix::SignIn);
+    // Include the return host marker in the stored digest. Both cookies stay host-only.
+    let next = if state.config.request_origin(headers) != Some(&state.config.origin) {
+        secret.insert_str(0, SITE_FLOW);
+        if next == "/" {
+            "/dashboard".to_owned()
+        } else {
+            next
+        }
+    } else {
+        next
+    };
     let binding = auth::new_secret(Prefix::SignIn);
     let nonce = auth::new_secret(Prefix::SignIn);
     sqlx::query(
@@ -716,12 +729,28 @@ async fn begin(
         (status = 404, description = "Sign in with Hack Club is off.")))]
 pub async fn callback(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
     Query(query): Query<Callback>,
 ) -> Response {
     let Some(provider) = state.hackclub.clone() else {
         return Problem::not_found().into_response();
     };
+    // Hack Club returns to the registered app host. Finish on the initiating host so the
+    // browser supplies its binding and session there, including for linking and reauth.
+    if state.config.origin == crate::NEST_APP
+        && state.config.request_origin(&headers) == Some(crate::NEST_APP)
+        && query
+            .state
+            .as_deref()
+            .is_some_and(|s| s.starts_with(SITE_FLOW))
+    {
+        let query = uri.query().unwrap_or_default();
+        return redirect(
+            &format!("{}{BINDING_PATH}/callback?{query}", crate::NEST_SITE),
+            &[],
+        );
+    }
     let (back, outcome) = match take_flow(&state, &headers, query.state.as_deref()).await {
         Ok(flow) => {
             let back = if flow.user.is_some() { SETTINGS } else { LOGIN };

@@ -1,5 +1,4 @@
-# The landing page, served from the release that is current. Only static files: the API and dashboard are served by
-# tandem-server itself. Caddy runs as a plain service on :8081 and Nest's proxy sends tandem.fazin.surf to it.
+# Nest routes tandem.fazin.surf here. The legacy app host still reaches :8080 directly.
 {
 	admin off
 	auto_https off
@@ -10,10 +9,27 @@
 	encode zstd gzip
 	@page path / /index.html
 	header @page Cache-Control "no-cache"
-	file_server
+	# Loading both hosts during a handoff must not exhaust the API's request budget.
+	handle /_app/immutable/* {
+		root * /opt/tandem/current/dashboard
+		header >Cache-Control "public, max-age=31536000, immutable"
+		file_server {
+			precompressed br gzip
+		}
+	}
+	@site file {path} {path}/index.html
+	handle @site {
+		file_server
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8080 {
+			# Nest appends the client IP last. Keep it for the server's rate limiter.
+			header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+		}
+	}
 	header {
 		X-Content-Type-Options nosniff
-		Referrer-Policy strict-origin-when-cross-origin
+		?Referrer-Policy strict-origin-when-cross-origin
 		-Server
 	}
 	log {

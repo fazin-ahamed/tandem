@@ -33,7 +33,7 @@
   // Four places. Projects and sessions open from Overview; computers, apps and the API live in Settings. The chosen
   // week travels between the pages that show it.
   const items = $derived<Item[]>([
-    { href: `/${chosen.query}`, label: 'Overview', icon: 'overview', active: path === '/' || path.startsWith('/projects') || path === '/agents' },
+    { href: `/dashboard${chosen.query}`, label: 'Overview', icon: 'overview', active: path === '/' || path === '/dashboard' || path.startsWith('/projects') || path === '/agents' },
     { href: `/sessions${chosen.query}`, label: 'Sessions', icon: 'clock', active: path === '/sessions' },
     { href: '/leaderboard', label: 'Leaderboard', icon: 'podium', active: path === '/leaderboard' },
     { href: '/settings', label: 'Settings', icon: 'settings', active: path === '/settings' || path === '/developers' || path === '/ops' },

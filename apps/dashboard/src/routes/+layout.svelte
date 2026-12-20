@@ -23,15 +23,24 @@
     window.scrollTo(0, 0);
   });
 
+  let switchingHost = false;
   const client = new QueryClient({
     queryCache: new QueryCache({
-      // The landing page reads this to offer the dashboard instead of sign-up (#lib/signedin.ts).
+      // The landing page uses this hint to offer the dashboard to returning members.
       onSuccess: (_data, query) => {
         if (query.queryKey[0] === keys.me[0]) signedIn(true);
       },
       onError: (error) => {
         if (error instanceof ApiError && error.status === 401) signedIn(false);
         if (error instanceof ApiError && error.status === 401 && !open(page.url.pathname)) {
+          // Old recorders still open /pair on app. Try the main site's session before asking again.
+          if (location.origin === 'https://app.tandem.fazin.surf') {
+            if (switchingHost) return;
+            switchingHost = true;
+            const path = page.url.pathname === '/' ? '/dashboard' : page.url.pathname;
+            location.replace('https://tandem.fazin.surf' + path + page.url.search + page.url.hash);
+            return;
+          }
           goto(`/login?next=${encodeURIComponent(page.url.pathname + page.url.search)}`, { replaceState: true });
         }
       },

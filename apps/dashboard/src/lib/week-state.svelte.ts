@@ -4,7 +4,7 @@ import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { selection, selectionQuery, type Selection } from './week.ts';
 
-const ranged = () => ['/', '/sessions', '/projects', '/agents'].includes(page.url.pathname) && page.url.searchParams.has('range');
+const ranged = () => ['/', '/dashboard', '/sessions', '/projects', '/agents'].includes(page.url.pathname) && page.url.searchParams.has('range');
 const current = () => ranged()
   ? {week: 0, day: -1} : selection(page.url.searchParams);
 
