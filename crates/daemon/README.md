@@ -1,10 +1,10 @@
 # Tandem recorder (Rust)
 
-The recorder for the [v3 server](../../docs/v3-build.md). It's one program, `tandem`, that follows your editors and coding agents, keeps a local journal and sends it to the server you pair with.
+The `tandem` recorder follows your editors and coding agents, keeps a local journal and sends it to the server you pair with.
 
 ## Set up
 
-Tandem is a hosted service, so there's no server to run. [The installer](../../packaging/README.md) puts `tandem` on your machine, and `tandem setup` pairs it with the hosted service in your browser. There's no v3 release yet; until there is, build it with Rust 1.90 or later:
+Tandem is a hosted service, so there's no server to run. [The installer](../../packaging/README.md) puts `tandem` on your machine, and `tandem setup` pairs it with the hosted service in your browser. To build from source with Rust 1.90 or later, run these commands from the repository root.
 
 ```sh
 cargo install --path crates/daemon
@@ -83,7 +83,7 @@ Setup and `tandem login` remember the server once paired. `tandem login` and `ta
 | `tandem status` | Today's time on this computer, what's waiting and how old the oldest is, the last successful send and problem, and what the server rejected or the recorder had to drop |
 | `tandem sync` | Sends everything waiting now, and says what is still waiting and why |
 | `tandem login [--server URL]` | Pairs this computer through your browser. Without `--server`, uses the server it was last paired with, or Tandem's hosted service |
-| `tandem pair CODE [--server URL]` | Pairs with a code from Connections, for a computer with no browser, such as one you reach over SSH. The server is chosen as above |
+| `tandem pair CODE [--server URL]` | Pairs with a code from Settings → Computers & editors, for a computer with no browser, such as one you reach over SSH. The server is chosen as above |
 | `tandem auto-connect on`, `tandem auto-connect off` | Connects tools installed later by themselves, about once an hour, or stops doing so. See [tools installed later](#tools-installed-later) |
 | `tandem disconnect TOOL` | Removes one tool's connection, and keeps Tandem from connecting it by itself again |
 | `tandem repo-links on`, `tandem repo-links off` | Sends or stops sending each project's repository link |
@@ -181,7 +181,7 @@ Folder paths stay in the local journal. Prompts, replies, commands, file content
 
 ## Known limits
 
-- **Short waits can still count.** Typed prompts, previews and research slices bridge to the same project's next observation across up to 120 seconds, so some waiting for an agent can count as your time. Approvals, rejections and interruptions never fill that gap: each counts for its own moment only. See [docs/v3-build.md](../../docs/v3-build.md).
+- **Short waits can still count.** Typed prompts, previews and research slices bridge to the same project's next observation across up to 120 seconds, so some waiting for an agent can count as your time. Approvals, rejections and interruptions never fill that gap: each counts for its own moment only.
 - **Approvals rest on the hooks reference, read in parts.** `PermissionRequest` carries `tool_name` and `tool_input` but no `tool_use_id`, so a prompt is matched to its tool by name and input. The field list gives `permission_mode`, and a prompt without it records nothing. Rejections have no hook signal, so none are recorded. No real Claude Code session has been run through this path.
 - **Browser testing doesn't unlock delegated time yet.** A preview counts as your own time, but nothing strong links a tab to one task, so it can't be the check that a delegated run needs.
 - **Browser host, tested in Chromium only.** The extension and this host were run together in a throwaway Chromium, with the desktop's idle time stood in. Edge, Brave and Firefox haven't run, and their manifest folders follow the browsers' usual locations. Firefox's argument order (manifest path, then ID) comes from its documentation.

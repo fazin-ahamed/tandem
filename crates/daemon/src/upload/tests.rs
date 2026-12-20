@@ -256,6 +256,17 @@ async fn a_closed_journal_keeps_its_events_and_its_key_for_the_next_run() {
 }
 
 #[tokio::test]
+async fn project_lookup_reports_a_refused_device_key() {
+    let response = reqwest::Response::from(
+        axum::http::Response::builder()
+            .status(401)
+            .body("")
+            .unwrap(),
+    );
+    assert!(upload_detail(response).await.contains("tandem login"));
+}
+
+#[tokio::test]
 async fn a_key_the_server_refuses_pauses_sending_and_says_so() {
     let folder = Folder::new("refused-key");
     let server = Standin::start();

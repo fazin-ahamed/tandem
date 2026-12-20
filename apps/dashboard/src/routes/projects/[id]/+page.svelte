@@ -45,6 +45,11 @@
   const experimental = createQuery(() => ({ queryKey: ['experimental', id, window], retry: false, enabled: wanted && tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/experimental/time', { params: { query: { ...window, project: id } } })) }));
   const card = $derived(experimentalCard(experimental.data));
   const learned = $derived(delegatedFigure(experimental.data));
+  const calibrated = $derived.by(() => {
+    const read = experimental.data;
+    return read?.label === 'experimental' && !read.official && !read.usable_for_programs && read.learned?.release.learned_model
+      ? read.calibrated_time : null;
+  });
 
   const client = useQueryClient();
   const update = createMutation(() => ({
@@ -233,6 +238,15 @@
       </section>
     {/if}
 
+    {#if calibrated}
+      {@const fit = calibrated}
+      <section class="card panel" aria-labelledby="calibrated">
+        <h2 id="calibrated">Experimental time calibration</h2>
+        <p>The shared model estimates <strong>{duration(fit.adjusted_ms / 1000)}</strong> of your work. The original estimate was {duration(fit.original_ms / 1000)}.</p>
+        <p class="rule">Across {fit.test_windows} reviewed windows from held-out members, average error fell from {Math.round(fit.original_error_ms / 1000)}s to {Math.round(fit.calibrated_error_ms / 1000)}s per ten minutes. Your counted time stays the same.</p>
+        <a href="/settings?section=learning">Review your time</a>
+      </section>
+    {/if}
     {#if learned}
       <section class="card panel stat--solo" aria-labelledby="model-figure">
         <h2 id="model-figure">Experimental model</h2>
@@ -269,7 +283,7 @@
       </section>
     {:else if experimental.isFetching && !experimental.data}
       <Skeleton height="6rem" />
-    {:else if !card && !learned}
+    {:else if !card && !learned && !calibrated}
       <section class="card panel"><p role="status">There is no experimental estimate for this range.</p></section>
     {/if}
   {:else}

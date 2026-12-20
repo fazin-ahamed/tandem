@@ -195,6 +195,8 @@ mod os {
             .map_err(text)?;
             let path: OwnedObjectPath = manager
                 .call("GetSessionByPID", &std::process::id())
+                // A systemd user service has no session of its own. Ask logind for this user's display.
+                .or_else(|_| manager.call("GetSession", &"auto"))
                 .map_err(|e| {
                     format!(
                         "systemd-logind has no session for this process ({})",

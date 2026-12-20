@@ -1,8 +1,6 @@
 # Tandem on Hack Club Nest
 
-Start with [docs/nest-migration.md](../../docs/nest-migration.md) for the current deployment, checks and remaining approvals.
-The original install, backup and rollback flows were rehearsed against real Nest or a matching systemd container. The shared-host
-resource limits described below are source-only and are not active on Nest; the production database and domains are not cut over.
+For a normal deployment, follow [Releasing](#releasing). Use [first setup](#first-setup-of-a-container) only for a new host. The [capacity measurements](../../docs/nest-capacity.md) come from an emulation.
 
 | File | Does |
 | --- | --- |
@@ -157,7 +155,7 @@ Rehearse as often as you like: steps 1 to 4 change nothing in production.
 12. Keep Cloud Run frozen, not deleted. Delete nothing until you decide.
 
 **Rollback** before Nest took new events: unfreeze Cloud Run (`--ingress=all`) and point the CNAMEs back; Neon was never written.
-After: see docs/nest-migration.md, section 4.8.
+After Nest accepts writes, freeze new writes before moving back. Restore a fresh Nest dump into a new database, reconcile the deletion journal and compare both databases with `verify.sql` before switching traffic. Pointing traffic at an old snapshot would lose new activity.
 
 **Verify** after the move: `curl -fsS https://app.tandem.fazin.surf/health`; sign in with Hack Club; the same member sees the same
 hours as before (`verify.sql` already proved the totals); an old recorder (v3.0.0-beta.5) runs `tandem sync` without errors; and

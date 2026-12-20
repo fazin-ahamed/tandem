@@ -24,6 +24,16 @@ export const keys = {
 
 export const me = () => ({ queryKey: keys.me, queryFn: () => unwrap(api.GET('/api/v1/me')) });
 export const projects = () => ({ queryKey: keys.projects, queryFn: () => unwrap(api.GET('/api/v1/projects')) });
+/** This calendar month so far, which plan prices are spread over. The Overview's fuel tank and the Agents page share it. */
+export function monthBreakdown(now = new Date()) {
+  const from = new Date(now.getFullYear(), now.getMonth(), 1);
+  const to = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  return {
+    queryKey: ['breakdown', from.getTime(), to.getTime()],
+    queryFn: () => unwrap(api.GET('/api/v1/breakdown', { params: { query: { from: from.toISOString(), to: to.toISOString() } } })),
+    staleTime: 60_000,
+  };
+}
 export const methods = () => ({ queryKey: keys.methods, queryFn: () => unwrap(api.GET('/api/v1/auth/methods')) });
 
 /** Only a path on this site, so a crafted link can't send a signed-in member elsewhere. */

@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Settings, one section at a time, so each reads only what it shows. Computers live under Connections. -->
+     Settings, one section at a time, so each reads only what it shows. -->
 <script lang="ts">
   import Avatar from '#lib/components/Avatar.svelte';
+  import DevicesSettings from '#lib/components/DevicesSettings.svelte';
+  import SharedLearning from '#lib/components/SharedLearning.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
@@ -23,7 +25,9 @@
 
   const SECTIONS = [
     ['profile', 'Profile'],
+    ['devices', 'Computers & editors'],
     ['privacy', 'Privacy & data'],
+    ['learning', 'Learning'],
     ['apps', 'Connected apps'],
     ['developer', 'Developer'],
   ] as const;
@@ -31,9 +35,9 @@
   const MOVED: Record<string, string> = {
     '#account': '/settings',
     '#hackclub': '/settings',
-    '#editors': '/connections',
-    '#devices': '/connections',
-    '#sources': '/connections',
+    '#editors': '/settings?section=devices',
+    '#devices': '/settings?section=devices',
+    '#sources': '/settings?section=devices',
     '#apps': '/settings?section=apps',
     '#evidence': '/settings?section=privacy',
     '#access': '/settings?section=privacy',
@@ -186,7 +190,11 @@
 {/snippet}
 
 <main class="page" id="main" tabindex="-1">
-  <h1>Settings</h1>
+  <div class="title-row">
+    <h1>Settings</h1>
+    <button type="button" class="pill pill--small" onclick={() => signOut.mutate()} disabled={signOut.isPending}>Sign out</button>
+  </div>
+  <Problem error={signOut.error} />
   <Problem error={member.error} />
   <nav class="tab-row" aria-label="Settings sections">
     {#each SECTIONS as [key, name] (key)}
@@ -238,6 +246,9 @@
     </section>
   {/if}
 
+  {:else if section === 'devices'}
+  <DevicesSettings />
+
   {:else if section === 'apps'}
   <section class="card panel" id="apps" aria-labelledby="apps-title">
     <h2 id="apps-title">Apps with access</h2>
@@ -258,6 +269,9 @@
       <Skeleton height="3rem" />
     {/if}
   </section>
+
+  {:else if section === 'learning'}
+    <SharedLearning />
 
   {:else if section === 'privacy'}
   <section class="card panel" id="visibility" aria-labelledby="visibility-title">
@@ -370,10 +384,8 @@
     <ul class="rows">
       <li><span><b><a href="/developers">Developer apps</a></b><small>Register a program that reads hours with its owner’s permission.</small></span></li>
       <li><span><b><a href="/docs">API</a></b><small>Every route, and what each one needs.</small></span></li>
-      <li><span><b><a href="/leaderboard">Leaderboard</a></b><small>Counted hours among members who joined.</small></span></li>
+      {#if member.data?.operator}<li><span><b><a href="/ops">Operations</a></b><small>How the server is doing. Only operators see this.</small></span></li>{/if}
     </ul>
-    <p><button type="button" class="pill" onclick={() => signOut.mutate()} disabled={signOut.isPending}>Sign out</button></p>
-    <Problem error={signOut.error} />
   </section>
   {/if}
 </main>

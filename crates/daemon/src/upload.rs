@@ -29,7 +29,8 @@ const LINK_EVERY_MS: i64 = 3_600_000;
 const HOLD_RETRY_MS: i64 = 30 * 60 * 1000;
 /// An event the server still cannot read after this long is settled as rejected, so a malformed one is not kept forever.
 const HOLD_LIMIT_MS: i64 = 14 * 24 * 3_600_000;
-const REFUSED_KEY: &str = "The server no longer accepts this computer's key. Pair it again.";
+const REFUSED_KEY: &str =
+    "The server no longer accepts this computer's key. Pair it again with `tandem login`.";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Sent {
@@ -173,6 +174,13 @@ fn reach(error: &reqwest::Error) -> &'static str {
         "could not connect to the server"
     } else {
         "the connection to the server broke"
+    }
+}
+
+async fn upload_detail(response: Response) -> String {
+    match response.status() {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => REFUSED_KEY.to_owned(),
+        _ => detail(response).await,
     }
 }
 
@@ -395,7 +403,7 @@ async fn map_projects(
         return Ok(Some(retry_after(&response)));
     }
     if !response.status().is_success() {
-        return Err(trouble(store, detail(response).await));
+        return Err(trouble(store, upload_detail(response).await));
     }
     let mut remote: Vec<Remote> = serde_json::from_slice(
         &response
@@ -475,7 +483,7 @@ async fn map_projects(
                     return Ok(Some(retry_after(&response)));
                 }
                 if response.status() != StatusCode::CREATED {
-                    return Err(trouble(store, detail(response).await));
+                    return Err(trouble(store, upload_detail(response).await));
                 }
                 let created: Remote = serde_json::from_slice(
                     &response
@@ -628,7 +636,7 @@ pub async fn once(store: &Mutex<Store>, client: &Client) -> Result<Sent> {
         Ok(None) => {
             return Err(trouble(
                 store,
-                "this computer's key is missing. Pair it again.",
+                "this computer's key is missing. Pair it again with `tandem login`.",
             ));
         }
         Err(why) => return Err(trouble(store, why)),
@@ -776,9 +784,6 @@ async fn post(
             Reply::Answered(settled, remapped)
         }
         StatusCode::TOO_MANY_REQUESTS => Reply::Wait(retry_after(&response)),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            return Err(trouble(store, REFUSED_KEY));
-        }
         StatusCode::BAD_REQUEST
         | StatusCode::PAYLOAD_TOO_LARGE
         | StatusCode::UNPROCESSABLE_ENTITY => {
@@ -788,7 +793,7 @@ async fn post(
                 Reply::Refused(format!("the server refused it (HTTP {})", status.as_u16()))
             }
         }
-        _ => return Err(trouble(store, detail(response).await)),
+        _ => return Err(trouble(store, upload_detail(response).await)),
     })
 }
 

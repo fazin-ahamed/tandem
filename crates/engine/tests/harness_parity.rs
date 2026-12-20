@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The same typed events earn the same credit whatever harness reported them (docs/v3-build.md 12.1: delegated-v2
-//! keys on the events, not on the tool's name).
+//! The same typed events earn the same credit regardless of which harness reported them.
 
 use serde_json::{Value, json};
 use std::collections::BTreeSet;

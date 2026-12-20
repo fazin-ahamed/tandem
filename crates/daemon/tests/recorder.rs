@@ -40,6 +40,10 @@ impl Machine {
         // Nothing from the real environment, so no real tool is found or changed.
         command
             .env_clear()
+            .env(
+                "DBUS_SYSTEM_BUS_ADDRESS",
+                "unix:path=/nonexistent/tandem-test-bus",
+            )
             .env("HOME", &self.home)
             .env("TANDEM_HOME", self.home.join(".local/share/tandem"))
             .env("PATH", self.root.join("bin"))
@@ -635,6 +639,14 @@ fn codex_and_cursor_keep_their_own_hooks_and_lose_only_ours() {
             "{event}"
         );
     }
+    let doctor = machine.ok(&["doctor"]);
+    assert!(doctor.contains("/hooks in Codex"), "{doctor}");
+    let misplaced = r#"{"SessionStart":[],"hooks":{}}"#;
+    std::fs::write(&codex, misplaced).unwrap();
+    let refused = machine.ok(&["setup", "--yes", "--offline", "--only", "codex"]);
+    assert!(refused.contains("inside `hooks`"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&codex).unwrap(), misplaced);
+
     // A file we cannot parse is left exactly as it was, and said so.
     std::fs::write(&codex, UNPARSABLE).unwrap();
     let refused = machine.ok(&["setup", "--yes", "--offline", "--only", "codex"]);

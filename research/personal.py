@@ -7,8 +7,8 @@
     python3 research/personal.py train ~/tandem-traces                  # train, sign and score
 
 The model is marked personal: it learned from one person, so it is served only where unrepresentative models are
-allowed, and its scores say nothing about anyone else. `label` picks stretches at random from the last week, some from
-every split, so the ones held out for scoring are a fair sample of your own work.
+allowed, and its scores say nothing about anyone else. `label` samples across the last week, spreading evaluation
+questions across available days and prioritizing unattended work in training.
 
 Two kinds of label go into training. Yours are the truth. A few rules also label what they can: the two minutes
 before a prompt you typed are your work if the agent was silent then, and a long stretch where only the agent did anything is time away. Those
@@ -91,8 +91,8 @@ def describe(start, found, typed, names):
     kinds = collections.Counter(e["event_type"] for e in found)
     tools = collections.Counter(e["payload"].get("tool", "other") for e in found if e["event_type"] == "agent.tool.start")
     projects = sorted({names.get(e.get("project_id"), "unnamed project") for e in found})
-    earlier = [t for t in typed if t < start]
-    later = [t for t in typed if t >= start + STRETCH_MS]
+    before = bisect.bisect_left(typed, start)
+    after = bisect.bisect_left(typed, start + STRETCH_MS)
     inside = [clock(e["occurred_at_ms"]) for e in found if e["actor"] == "human"]
     lines = [
         f"{clock(start, '%a %d %b %H:%M')} to {clock(start + STRETCH_MS)}   {', '.join(projects)}",
@@ -100,8 +100,8 @@ def describe(start, found, typed, names):
         f"  agent: {sum(tools.values())} tool calls"
         + (f" ({', '.join(f'{k} {v}' for k, v in tools.most_common(4))})" if tools else "")
         + (f", {kinds['artifact.change']} file edits" if kinds["artifact.change"] else ""),
-        "  your last input before: " + (clock(earlier[-1], "%a %H:%M") if earlier else "none recorded")
-        + "   next after: " + (clock(later[0], "%a %H:%M") if later else "none recorded"),
+        "  your last input before: " + (clock(typed[before - 1], "%a %H:%M") if before else "none recorded")
+        + "   next after: " + (clock(typed[after], "%a %H:%M") if after < len(typed) else "none recorded"),
     ]
     return "\n".join(lines)
 
@@ -112,24 +112,29 @@ def unattended(found):
 
 
 def choose(pool, count):
-    """Which stretches to ask about, at random within each split, so that scoring gets its answers: three in ten
-    from the days held out for it and two from the days the model is calibrated on. A third go to unattended agent
-    stretches first, because those are where wrong answers hide and where real negatives are missing."""
-    quiet = [at for at in sorted(pool) if unattended(pool[at])]
-    chosen = random.sample(quiet, min(count // 3, len(quiet)))
-    pool = {at: found for at, found in pool.items() if at not in set(chosen)}
-    total, count = count, count - len(chosen)
+    """Spread evaluation across days. Target unattended work only in training to avoid biasing scores."""
     by_split = collections.defaultdict(list)
     for at in sorted(pool):
         by_split[split_of(day_of(at))].append(at)
+    chosen = []
     for split, share in (("test", 0.3), ("calibration", 0.2)):
-        chosen += random.sample(by_split[split], min(round(count * share), len(by_split[split])))
-    rest = sorted(set(pool) - set(chosen))
-    # Anything left over comes from the training days first.
-    train = [at for at in rest if split_of(day_of(at)) == "train"]
-    chosen += random.sample(train, min(total - len(chosen), len(train)))
-    others = sorted(set(rest) - set(train))
-    chosen += random.sample(others, min(total - len(chosen), len(others)))
+        days = collections.defaultdict(list)
+        for at in by_split[split]:
+            days[day_of(at)].append(at)
+        remaining = round(count * share)
+        while days and remaining:
+            for day in random.sample(list(days), min(len(days), remaining)):
+                slots = days[day]
+                chosen.append(slots.pop(random.randrange(len(slots))))
+                remaining -= 1
+                if not slots:
+                    del days[day]
+    quiet = [at for at in by_split["train"] if unattended(pool[at])]
+    chosen += random.sample(quiet, min(count // 3, len(quiet), count - len(chosen)))
+    rest = sorted(set(by_split["train"]) - set(chosen))
+    chosen += random.sample(rest, min(count - len(chosen), len(rest)))
+    others = sorted(set(pool) - set(chosen))
+    chosen += random.sample(others, min(count - len(chosen), len(others)))
     random.shuffle(chosen)
     return chosen
 
@@ -212,7 +217,7 @@ def label(folder, count, days):
 
 def forget(folder, confirmed):
     """Delete your answers and what was built from them. The traces stay: `local_traces.py` owns those."""
-    names = ["labels.json", "skipped.json", "consent.json", "rows.jsonl", "tree.json", "parity.json", "report.json", "dataset", "bundle"]
+    names = ["labels.json", "skipped.json", "consent.json", "rows.jsonl", "tree.json", "parity.json", "report.json", "dataset", "bundle", "neural.npz", "neural.part"]
     found = [folder / n for n in names if (folder / n).exists()]
     if not found:
         print("nothing to forget")
@@ -227,8 +232,22 @@ def forget(folder, confirmed):
         except EOFError:
             print("kept")
             return
-    for path in found:
-        shutil.rmtree(path) if path.is_dir() else path.unlink()
+    if (folder / ".neural.lock").exists():
+        import fcntl
+        lock = (folder / ".neural.lock").open("a")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    else:
+        lock = None
+    try:
+        for name in names:
+            path = folder / name
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+    finally:
+        if lock:
+            lock.close()
     print(f"deleted {len(found)} items, which withdraws your consent; your signing key and traces were not touched")
 
 
@@ -368,8 +387,14 @@ def train(folder, bin_dir, name):
     report = json.loads((folder / "report.json").read_text())
     print(json.dumps(report, indent=2))
     print(f"\nyour answers: {len(answered)}; held out for scoring: {held['test']}")
-    print("scores are on your held-out days" if scored_on_you else
-          f"scores are still on MADE-UP days: {ENOUGH_HELD_OUT} held-out answers are needed to score on yours")
+    if scored_on_you:
+        test = [l for l in answered if split_of(day_of(l["from_ms"])) == "test"]
+        days = len({day_of(l["from_ms"]) for l in test})
+        print(f"scored on {days} held-out day(s)")
+        if all(l["class"] in ("eligible_human", "eligible_delegated") for l in test):
+            print("No negative examples in this test. It cannot measure false credit for unrelated or absent time.")
+    else:
+        print(f"scores are still on MADE-UP days: {ENOUGH_HELD_OUT} held-out answers are needed to score on yours")
     replay = run(server, "replay", folder / "events.jsonl", "--model-dir", bundle, "--model-trust", keys / "trust.json")
     print(replay.strip())
     print(f"\nTo see it in your own dashboard, start the server with:\n  TANDEM_MODEL_DIR={bundle}\n"
@@ -396,6 +421,8 @@ def main():
     if any((parent / ".git").exists() for parent in [folder, *folder.parents]):
         sys.exit("keep this outside any repository: it is a record of your own work")
     if args.command == "label":
+        if args.count <= 0 or args.days <= 0:
+            parser.error("--count and --days must be positive")
         label(folder, args.count, args.days)
     elif args.command == "forget":
         forget(folder, args.yes)

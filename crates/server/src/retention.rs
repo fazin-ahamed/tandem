@@ -98,6 +98,10 @@ pub async fn expire(state: &AppState, now_ms: i64) -> anyhow::Result<Summary> {
     ] {
         sqlx::query(sql).execute(&state.db).await?;
     }
+    sqlx::query("DELETE FROM time_reviews WHERE start_ms < $1")
+        .bind(now_ms - 30 * DAY_MS)
+        .execute(&state.db)
+        .await?;
     sqlx::query("DELETE FROM research_contributions WHERE received_on < current_date - $1")
         .bind(crate::research::KEPT_DAYS)
         .execute(&state.db)

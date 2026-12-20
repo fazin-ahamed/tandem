@@ -19,3 +19,9 @@ improvement on `synthetic-v1` on the same made-up days:
 The new model counts more time that was not work (lower precision), so the shipped one stays.
 
 [How bundles are trained, checked and served](../docs/model-pipeline.md).
+
+## December 20 evaluation
+
+A new synthetic cycle used 180 builders over four days and two additional hands-on rounds. Selection F1 for the delegated lane was 0.7948, 0.7938 and 0.7942 respectively. Neither focused round cleared the 0.005 improvement threshold. On the 24 reserved days the first candidate reduced person-only daily error from 52.1 to 47.5 minutes and improved recall from 0.516 to 0.547, but precision fell from 0.832 to 0.805. Delegated precision also fell from 0.898 to 0.868. We retained the signed bundle.
+
+The [shared neural experiment](../docs/continual-learning.md#shared-learning-on-nest) predicts subsequent human activity separately. Its checkpoint has no authority to change counted time.

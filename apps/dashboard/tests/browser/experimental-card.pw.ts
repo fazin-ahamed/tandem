@@ -157,3 +157,18 @@ test('opening a project reads no experiment until one is asked for', async ({ pa
   await expect(page.getByRole('button', { name: 'Work them out' })).toBeVisible();
   expect(asked.filter((path) => path.startsWith('/api/v1/experimental'))).toEqual([]);
 });
+
+test('reviewed minutes calibrate only the experimental personal estimate', async ({ page }) => {
+  await serve(page, null);
+  await page.route('**/api/v1/experimental/time?*', route => route.fulfill({json:{
+    ...EXPERIMENTAL(null),
+    learned: {release: {learned_model: true}},
+    calibrated_time: {original_ms: 2700000, adjusted_ms: 3000000, test_windows: 45, original_error_ms: 60000, calibrated_error_ms: 32000},
+  }}));
+  await ask(page);
+  const card = page.getByRole('region', {name:'Experimental time calibration'});
+  await expect(card).toContainText('50m');
+  await expect(card).toContainText('45m');
+  await expect(card).toContainText('60s to 32s');
+  await expect(card).not.toContainText('1h 30m');
+});

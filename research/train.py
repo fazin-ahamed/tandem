@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Offline trainer: duration-weighted multiclass gradient boosting over oblivious trees.
 
-Standard library only, so a run needs nothing installed and is reproducible from the rows file and these
-arguments. It reads feature rows written by `tandem-server export-features` and writes a
+Uses NumPy when installed for faster histograms, with a standard-library fallback.
+It reads feature rows written by `tandem-server export-features` and writes a
 `tandem.tree-ensemble.v1` file for the Rust runtime. It never sees events, so it cannot read them differently
 from the server. Nothing here runs in production.
 
@@ -14,6 +14,11 @@ import bisect
 import json
 import math
 import sys
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 MISSING = -1.0  # every observed feature is a count, a flag or a duration, so none is negative
 MAX_BINS = 16
@@ -51,6 +56,11 @@ def softmax(scores):
     return [e / total for e in exps]
 
 
+def probabilities(scores):
+    exps = np.exp(scores - scores.max(axis=1, keepdims=True))
+    return exps / exps.sum(axis=1, keepdims=True)
+
+
 def group_weights(rows, shares=None):
     """Labelled time, scaled so one builder with a very long day does not outvote the others. `shares` gives a named
     builder that fraction of the whole; the rest split what is left equally."""
@@ -68,7 +78,11 @@ def group_weights(rows, shares=None):
 
 def fit_tree(bins, cuts, grad, hess, depth, classes, l2):
     n = len(grad)
-    leaf = [0] * n
+    if np is not None:
+        leaf = np.zeros(n, dtype=np.intp)
+        columns = np.ascontiguousarray(np.concatenate((grad, hess), axis=1).T)
+    else:
+        leaf = [0] * n
     splits = []
     for level in range(depth):
         leaves = 1 << level
@@ -77,16 +91,22 @@ def fit_tree(bins, cuts, grad, hess, depth, classes, l2):
             if not points:
                 continue
             width = len(points) + 1
-            g = [[0.0] * (width * classes) for _ in range(leaves)]
-            h = [[0.0] * (width * classes) for _ in range(leaves)]
             column = bins[feature]
-            for i in range(n):
-                gl, hl = g[leaf[i]], h[leaf[i]]
-                at = column[i] * classes
-                gi, hi = grad[i], hess[i]
-                for k in range(classes):
-                    gl[at + k] += gi[k]
-                    hl[at + k] += hi[k]
+            if np is not None:
+                # Flatten (leaf, bin) so each class needs only one histogram, in row order.
+                index = leaf * width + column
+                hist = np.stack([np.bincount(index, c, minlength=leaves * width) for c in columns])
+                g, h = hist.T.reshape(leaves, width, 2, classes).transpose(2, 0, 1, 3).reshape(2, leaves, -1).tolist()
+            else:
+                g = [[0.0] * (width * classes) for _ in range(leaves)]
+                h = [[0.0] * (width * classes) for _ in range(leaves)]
+                for i in range(n):
+                    gl, hl = g[leaf[i]], h[leaf[i]]
+                    at = column[i] * classes
+                    gi, hi = grad[i], hess[i]
+                    for k in range(classes):
+                        gl[at + k] += gi[k]
+                        hl[at + k] += hi[k]
             gain = [0.0] * len(points)
             for gl, hl in zip(g, h):
                 total_g = [sum(gl[k::classes]) for k in range(classes)]
@@ -108,9 +128,15 @@ def fit_tree(bins, cuts, grad, hess, depth, classes, l2):
             break
         _, feature, cut = best
         splits.append((feature, cut))
-        for i in range(n):
-            leaf[i] = (leaf[i] << 1) | (1 if bins[feature][i] > cut else 0)
+        if np is not None:
+            leaf = (leaf << 1) | (bins[feature] > cut)
+        else:
+            for i in range(n):
+                leaf[i] = (leaf[i] << 1) | (1 if bins[feature][i] > cut else 0)
     count = 1 << len(splits)
+    if np is not None:
+        g, h = np.stack([np.bincount(leaf, c, minlength=count) for c in columns]).reshape(2, classes, count)
+        return splits, (-g.T / (h.T + l2)).tolist(), leaf
     g = [[0.0] * classes for _ in range(count)]
     h = [[0.0] * classes for _ in range(count)]
     for i in range(n):
@@ -163,6 +189,8 @@ def train(header, rows, rounds, depth, rate, l2, shares=None, patience=0):
 
     targets = [[r["y"][k] for k in present] for r in train_rows]
     bins, totals, sums = gather(binned(filled), targets, group_weights(train_rows, shares))
+    if np is not None:
+        bins = np.asarray(bins, dtype=np.intp)
     # The calibration builders say when another tree stops helping people the trees never saw.
     held = None
     if check_rows and patience:
@@ -173,20 +201,35 @@ def train(header, rows, rounds, depth, rate, l2, shares=None, patience=0):
     base = [math.log(max(s / sum(share), 1e-6)) for s in share]
     scores = [list(base) for _ in totals]
     held_scores = [list(base) for _ in held[1]] if held else []
+    if np is not None:
+        scores = np.array(scores)
+        totals = np.asarray(totals)[:, None]
+        sums = np.asarray(sums)
+        if held:
+            held_scores = np.array(held_scores)
+            held_bins, held_weights, held_sums = map(np.asarray, held)
     trees, best = [], (math.inf, 0)
     for _ in range(rounds):
-        grad, hess = [], []
-        for s, t, w in zip(scores, sums, totals):
-            p = softmax(s)
-            grad.append([w * p[k] - t[k] for k in range(classes)])
-            hess.append([w * max(p[k] * (1 - p[k]), 1e-6) for k in range(classes)])
+        if np is not None:
+            p = probabilities(scores)
+            grad = totals * p - sums
+            hess = totals * np.maximum(p * (1 - p), 1e-6)
+        else:
+            grad, hess = [], []
+            for s, t, w in zip(scores, sums, totals):
+                p = softmax(s)
+                grad.append([w * p[k] - t[k] for k in range(classes)])
+                hess.append([w * max(p[k] * (1 - p[k]), 1e-6) for k in range(classes)])
         splits, values, leaf = fit_tree(bins, cuts, grad, hess, depth, classes, l2)
         if not splits:
             break
         values = [[round(v * rate, 6) for v in row] for row in values]
-        for s, a in zip(scores, leaf):
-            for k in range(classes):
-                s[k] += values[a][k]
+        if np is not None:
+            scores += np.asarray(values)[leaf]
+        else:
+            for s, a in zip(scores, leaf):
+                for k in range(classes):
+                    s[k] += values[a][k]
         trees.append(
             {
                 "kind": "oblivious",
@@ -195,13 +238,21 @@ def train(header, rows, rounds, depth, rate, l2, shares=None, patience=0):
             }
         )
         if held:
-            for i, s in enumerate(held_scores):
-                a = 0
+            if np is not None:
+                indices = np.zeros(len(held_scores), dtype=np.intp)
                 for f, c in splits:
-                    a = (a << 1) | (1 if held[0][f][i] > c else 0)
-                for k in range(classes):
-                    s[k] += values[a][k]
-            loss = log_loss(held_scores, held[2], held[1])
+                    indices = (indices << 1) | (held_bins[f] > c)
+                held_scores += np.asarray(values)[indices]
+                loss = float(-(held_sums * np.log(np.maximum(probabilities(held_scores), 1e-12))).sum()
+                             / max(held_weights.sum(), 1e-12))
+            else:
+                for i, s in enumerate(held_scores):
+                    a = 0
+                    for f, c in splits:
+                        a = (a << 1) | (1 if held[0][f][i] > c else 0)
+                    for k in range(classes):
+                        s[k] += values[a][k]
+                loss = log_loss(held_scores, held[2], held[1])
             if loss < best[0] - 1e-5:
                 best = (loss, len(trees))
             elif len(trees) - best[1] >= patience:

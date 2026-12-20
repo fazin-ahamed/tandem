@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-Tandem's plan defines productive struggle as the time a builder personally spends making progress on a project problem: implementing, investigating, deciding or checking. A failed attempt counts. A beginner and an expert get the same rule.
+Tandem defines productive struggle as the time a builder personally spends making progress on a project problem: implementing, investigating, deciding or checking. A failed attempt counts. A beginner and an expert get the same rule.
 
 A tracker can't see someone think. It can see a problem get worked through: a check fails, something changes, the check runs again. Tandem records that, and calls it a problem loop.
 
@@ -18,11 +18,11 @@ A tracker can't see someone think. It can see a problem get worked through: a ch
 | Left open | The check didn't run again for 30 minutes. It still shows, and it can still count in review |
 | Time on a problem | Your counted time, on that project, from the first failure to the last run. Loops that overlap share it |
 
-A problem loop adds no time and changes no credit rate. It's context for time Tandem already counted: what you were working out, what you tried, and whether you or the agent did it. The reviewer still decides.
+A problem loop adds no time and changes no credit rate. It's context for time Tandem already counted: what you were working out, what you tried, and whether you or the agent did it.
 
 ## What counts as a check
 
-Tandem recognises common tools by name, such as pytest, Jest, Vitest, `go test`, `cargo test`, `npm test`, `npm run build`, TypeScript, ESLint, Ruff, Gradle, Maven and Make. [The full list](../poc/checks.py) is short on purpose. A command that only mentions a tool, such as a commit message, doesn't count.
+Tandem recognises common tools by name, such as pytest, Jest, Vitest, `go test`, `cargo test`, `npm test`, `npm run build`, TypeScript, ESLint, Ruff, Gradle, Maven and Make. [The full list](../crates/daemon/src/checks.rs) is short on purpose. A command that only mentions a tool, such as a commit message, doesn't count.
 
 An exit status only shows a result when it belongs to the check. In `npm test | tail` the status is from `tail`, so Tandem records that the check ran, with no result. With `set -o pipefail`, it believes the result. A shell that couldn't start the command, or one you interrupted, also gives no result.
 
@@ -38,7 +38,7 @@ Hand edits come from the VS Code extension: a keystroke that changed the file yo
 
 ## Privacy
 
-The command is read in the process that saw it, either the hook or your local recorder. Tandem keeps the tool's name from its list, a hash that tells targets apart (made with a key only your device has), pass, fail or ran, and the time. It stores no command text or output. When you send loops to a claim, they hold tool names, times, results, who ran each check and what changed in between. Your recorder shows them to you first, and ordinary sync never sends them.
+The command is read in the process that saw it, either the hook or your local recorder. Tandem keeps the tool's name from its list, a hash that tells targets apart (made with a key only your device has), pass, fail or ran, and the time. It stores no command text or output. The server uses synced check results to show problem loops to their owner.
 
 ## What it misses
 
@@ -47,19 +47,6 @@ The command is read in the process that saw it, either the hook or your local re
 - Commands run in the background, or piped without `pipefail`.
 - Whether an attempt was a good idea. A loop shows activity around a failure, not its quality.
 - Proof. The builder's own computer reports these results, and a changed recorder could fake them. Reviewers should weigh them with the project itself.
-
-## How this differs from other trackers
-
-Notes from reading their public code in November 2026. They change fast, so check before you compare.
-
-| Tracker | How it decides what counts |
-| --- | --- |
-| [Kairos](https://github.com/hackclub/kairos) | Detailed timing: typing and reading time estimated from text length, the window in front, and testing a local app in the browser. We found no check pass or fail tracking |
-| [Steer](https://github.com/some-du6e/steer) | The gap before your next prompt, fading with length. It gives more when a prompt reports a result and less for repeated short prompts |
-| [HackAI](https://github.com/crabby605/hackai) | Counts tool calls that returned an error as struggle episodes on its server |
-| Tandem | Elapsed time from editor, input and agent turn signals. Problem loops show how failures were worked through, split between you and the agent |
-
-Kairos models reading and typing in more detail than Tandem does. Tandem's difference is the problem loop.
 
 ## Before anyone relies on it
 

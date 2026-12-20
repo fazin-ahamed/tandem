@@ -14,7 +14,7 @@ This uses GitHub's private vulnerability reporting. The repository owner has to 
 Please:
 
 - Describe the problem, the file or endpoint involved, and the steps to reproduce it.
-- Test only against your own copy of Tandem (see `deploy/` and `docs/development.md`) or against accounts you own. Do not test other people's accounts, and do not run load or denial-of-service tests against any hosted service.
+- Test only against your own copy of Tandem (see `deploy/` and `CONTRIBUTING.md`) or against accounts you own. Do not test other people's accounts, and do not run load or denial-of-service tests against any hosted service.
 - Leave out real personal data. Use test handles and test events.
 
 ## Supported versions

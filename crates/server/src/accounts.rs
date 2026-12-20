@@ -856,6 +856,8 @@ pub async fn export(
         "grants": one("SELECT jsonb_agg(to_jsonb(g)) FROM (SELECT g.id, a.name AS app, g.scopes, g.project_ids, g.created_at, g.revoked_at FROM grants g JOIN oauth_apps a ON a.id = g.app_id WHERE g.user_id = $1) g").await?,
         "access_log": one("SELECT jsonb_agg(to_jsonb(l)) FROM (SELECT grant_id, action, project_id, at FROM access_log WHERE user_id = $1) l").await?,
         // The choice and which examples were answered. The answers themselves carry no account.
+        "shared_learning": one("SELECT jsonb_agg(joined_at) FROM learning_members WHERE user_id = $1").await?,
+        "time_reviews": one("SELECT jsonb_agg(to_jsonb(r)) FROM (SELECT start_ms, release_digest, predicted_ms, adjustable_ms, minutes FROM time_reviews WHERE user_id=$1) r").await?,
         "research_preferences": one("SELECT jsonb_agg(to_jsonb(r)) FROM (SELECT consent_version, participating, dismissed, answered FROM research_preferences WHERE user_id = $1) r").await?,
         "identities": one("SELECT jsonb_agg(to_jsonb(i)) FROM (SELECT issuer, subject, verification_status, ysws_eligible, linked_at, checked_at FROM identities WHERE user_id = $1) i").await?,
         // The owner-only shadow ledger is Tandem holding data about this person too, so a subject access request

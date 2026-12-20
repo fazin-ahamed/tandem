@@ -243,6 +243,61 @@ async fn a_signed_synthetic_model_decides_the_shadow_figures_and_nothing_officia
     let minutes = delegation["delegated_milliseconds"].as_i64().unwrap() / M;
     assert!((20..=31).contains(&minutes), "{body}");
 
+    let path = "/api/v1/me/time-feedback";
+    assert_eq!(h.get(path, &member).await.status, 403);
+    assert_eq!(h.get(path, &device).await.status, 403);
+    sqlx::query("INSERT INTO learning_members(user_id,joined_at) SELECT id,now()-interval '1 day' FROM users WHERE handle='ada'").execute(&db).await.unwrap();
+    let review = h.get(path, &member).await;
+    let at = review.body["starts"][0]
+        .as_i64()
+        .expect("closed model window");
+    let answer = json!({"start_ms":at,"minutes":4,"release":review.body["release"]}).to_string();
+    assert_eq!(
+        h.send("PUT", path, &member, answer.clone()).await.status,
+        204
+    );
+    assert_eq!(h.send("PUT", path, &member, answer).await.status, 409);
+    sqlx::raw_sql("INSERT INTO users(id,handle)
+            SELECT (lpad(to_hex(i),2,'0')||repeat('0',30))::uuid,'fixture'||i FROM generate_series(1,40) i;
+        INSERT INTO learning_members(user_id) SELECT id FROM users WHERE handle LIKE 'fixture%';")
+        .execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO time_reviews SELECT id, i*600000,$1,300000,120000,4
+        FROM users CROSS JOIN generate_series(1,4) i WHERE handle LIKE 'fixture%'",
+    )
+    .bind(&bundle.release)
+    .execute(&db)
+    .await
+    .unwrap();
+    tandem_server::time_learning::fit(&db).await.unwrap();
+    let calibrated = read(&h, &member, now).await;
+    assert_eq!(calibrated["strict"], body["strict"]);
+    assert_eq!(
+        calibrated["calibrated_time"]["original_ms"],
+        body["learned"]["human_milliseconds"]
+    );
+    let ada_in_test: bool =
+        sqlx::query_scalar("SELECT get_byte(uuid_send(id),0)%4=0 FROM users WHERE handle='ada'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        calibrated["calibrated_time"]["test_windows"],
+        40 + i32::from(ada_in_test)
+    );
+
+    let mut lock = db.begin().await.unwrap();
+    sqlx::query("LOCK time_review_scores IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let delayed = tokio::time::timeout(std::time::Duration::from_secs(5), read(&h, &member, now))
+        .await
+        .expect("calibration lock must not stall the original estimate");
+    lock.rollback().await.unwrap();
+    assert!(delayed["calibrated_time"].is_null());
+    assert_eq!(delayed["learned"], body["learned"]);
+
     // The official figure is what a server without any model computes, to the millisecond.
     let plain = harness(db.clone(), Models::default());
     let without = read(&plain, &plain.sign_in("ada").await, now).await;
