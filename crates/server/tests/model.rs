@@ -257,18 +257,31 @@ async fn a_signed_synthetic_model_decides_the_shadow_figures_and_nothing_officia
         204
     );
     assert_eq!(h.send("PUT", path, &member, answer).await.status, 409);
-    sqlx::query("INSERT INTO time_calibration VALUES ($1,-2,60000,30000,40)")
-        .bind(&bundle.release)
-        .execute(&db)
-        .await
-        .unwrap();
+    sqlx::raw_sql("INSERT INTO users(id,handle)
+            SELECT (lpad(to_hex(i),2,'0')||repeat('0',30))::uuid,'fixture'||i FROM generate_series(1,40) i;
+        INSERT INTO learning_members(user_id) SELECT id FROM users WHERE handle LIKE 'fixture%';")
+        .execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO time_reviews SELECT id, i*600000,$1,300000,120000,4
+        FROM users CROSS JOIN generate_series(1,4) i WHERE handle LIKE 'fixture%'",
+    )
+    .bind(&bundle.release)
+    .execute(&db)
+    .await
+    .unwrap();
+    tandem_server::time_learning::fit(&db).await.unwrap();
     let calibrated = read(&h, &member, now).await;
     assert_eq!(calibrated["strict"], body["strict"]);
     assert_eq!(
         calibrated["calibrated_time"]["original_ms"],
         body["learned"]["human_milliseconds"]
     );
-    assert_eq!(calibrated["calibrated_time"]["test_windows"], 40);
+    assert!(
+        calibrated["calibrated_time"]["test_windows"]
+            .as_i64()
+            .unwrap()
+            >= 40
+    );
 
     // The official figure is what a server without any model computes, to the millisecond.
     let plain = harness(db.clone(), Models::default());

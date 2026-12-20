@@ -27,6 +27,7 @@ test('shared learning only enrolls on request and distinguishes missing scores f
   await page.goto('/settings?section=learning');
   const toggle = page.getByRole('switch', {name:'Include my activity in shared learning'});
   await expect(toggle).not.toBeChecked();
+  await expect(page.getByText(/scores disappear for everyone until the next evaluation/)).toBeVisible();
   await expect(page.getByText('Waiting for enough activity')).toBeVisible();
   await toggle.click();
   await expect(page.getByText('0.0000')).toBeVisible();

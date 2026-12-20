@@ -93,7 +93,7 @@
   <section class="card panel" aria-labelledby="participation">
     <h2 id="participation">Your participation</h2>
     <p>The server uses counts and timing from new activity your recorder already syncs, including human interactions and agent tool calls. Only windows after you join and within the last seven days are used. Transcripts, local training labels and personal model weights stay on your device. You choose which time reviews to send.</p>
-    <p>Members see aggregate scores. Turn this off to leave. Tandem deletes your reviews and resets only the part of the forecast trained or validated with your windows. Your recorded history stays intact.</p>
+    <p>Leaving deletes your time reviews and keeps your recorded history. If the forecast used your activity, scores disappear for everyone until the next evaluation. Tandem resets the network that used your activity for training or validation. Testing alone leaves the networks unchanged.</p>
     <Switch label="Include my activity in shared learning" checked={model.participating} disabled={choice.isPending} onchange={(value) => choice.mutate(value)} />
   </section>
 {:else if !status.error}

@@ -98,6 +98,14 @@ async fn shared_training_replays_once_and_forgets_on_deletion(db: PgPool) {
         original,
         "test accounts never affect weights"
     );
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT brier IS NULL AND baseline IS NULL AND evaluated_at IS NULL FROM shared_learner"
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap()
+    );
     sqlx::query("DELETE FROM users WHERE handle='user2'")
         .execute(&db)
         .await
@@ -131,27 +139,45 @@ async fn calibration_refits_after_withdrawal_and_retention_until_support_is_lost
     ").execute(&db).await.unwrap();
     tandem_server::time_learning::fit(&db).await.unwrap();
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM time_calibration")
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM time_calibration_for('release-a')")
             .fetch_one(&db)
             .await
             .unwrap(),
         0
     );
-    sqlx::query("UPDATE time_reviews SET minutes=6")
+    sqlx::query("WITH discarded AS (DELETE FROM time_reviews RETURNING *)
+        INSERT INTO time_reviews SELECT user_id,start_ms,release_digest,predicted_ms,adjustable_ms,6 FROM discarded")
         .execute(&db)
         .await
         .unwrap();
     tandem_server::time_learning::fit(&db).await.unwrap();
-    let row:(i32,f64,f64,i32)=sqlx::query_as("SELECT adjustment,original_error_ms,calibrated_error_ms,test_windows FROM time_calibration").fetch_one(&db).await.unwrap();
+    let row:(i32,f64,f64,i32)=sqlx::query_as("SELECT adjustment,original_error_ms,calibrated_error_ms,test_windows FROM time_calibration_for('release-a')").fetch_one(&db).await.unwrap();
     assert_eq!(row, (2, 60000., 0., 64));
+    // Withdrawal must not require the former fit lock or rewrite another member’s scores.
+    let mut worker = db.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(893231075)")
+        .execute(&mut *worker)
+        .await
+        .unwrap();
+    sqlx::query("SELECT * FROM time_review_scores WHERE user_id=(SELECT id FROM users WHERE handle='user8') FOR UPDATE")
+        .fetch_all(&mut *worker).await.unwrap();
+    let mut leaving = db.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout='500ms'")
+        .execute(&mut *leaving)
+        .await
+        .unwrap();
     sqlx::query(
         "DELETE FROM learning_members WHERE user_id=(SELECT id FROM users WHERE handle='user4')",
     )
-    .execute(&db)
+    .execute(&mut *leaving)
     .await
     .unwrap();
-    let support =
-        || sqlx::query_scalar::<_, i32>("SELECT test_windows FROM time_calibration").fetch_one(&db);
+    leaving.commit().await.unwrap();
+    worker.rollback().await.unwrap();
+    let support = || {
+        sqlx::query_scalar::<_, i32>("SELECT test_windows FROM time_calibration_for('release-a')")
+            .fetch_one(&db)
+    };
     assert_eq!(support().await.unwrap(), 60);
     sqlx::query("DELETE FROM time_reviews WHERE start_ms=(SELECT min(start_ms) FROM time_reviews)")
         .execute(&db)
@@ -163,7 +189,7 @@ async fn calibration_refits_after_withdrawal_and_retention_until_support_is_lost
         .await
         .unwrap();
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM time_calibration")
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM time_calibration_for('release-a')")
             .fetch_one(&db)
             .await
             .unwrap(),

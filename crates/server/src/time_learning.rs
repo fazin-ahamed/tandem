@@ -53,7 +53,7 @@ pub async fn estimate(
     window: Span,
 ) -> sqlx::Result<Option<CalibratedTime>> {
     let Some((k,original_error_ms,calibrated_error_ms,test_windows))=sqlx::query_as::<_,(i32,f64,f64,i32)>(
-        "SELECT adjustment,original_error_ms,calibrated_error_ms,test_windows FROM time_calibration WHERE release_digest=$1")
+        "SELECT adjustment,original_error_ms,calibrated_error_ms,test_windows FROM time_calibration_for($1)")
         .bind(&r.release_digest).fetch_optional(db).await? else {return Ok(None)};
     let (original_ms, flex) = parts(r, project, window);
     Ok(Some(CalibratedTime {
@@ -190,8 +190,21 @@ pub async fn fit(db: &PgPool) -> sqlx::Result<()> {
     {
         return Ok(());
     }
-    sqlx::query("SELECT fit_time_calibration(NULL)")
-        .execute(&mut *tx)
-        .await?;
+    // No global fit lock. Keep batches short and skip reviews being deleted.
+    sqlx::query(
+        "WITH pending AS (
+            SELECT r.* FROM time_reviews r
+            WHERE NOT EXISTS (SELECT FROM time_review_scores s
+                WHERE (s.user_id,s.start_ms)=(r.user_id,r.start_ms))
+            ORDER BY r.start_ms DESC LIMIT 4096 FOR UPDATE OF r SKIP LOCKED
+        )
+        INSERT INTO time_review_scores(user_id,start_ms,release_digest,errors)
+        SELECT user_id,start_ms,release_digest,
+            ARRAY(SELECT abs(predicted_ms + adjustable_ms*k/4 - minutes*60000)
+                  FROM generate_series(-4,4) k ORDER BY k)
+        FROM pending ON CONFLICT DO NOTHING",
+    )
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await
 }
