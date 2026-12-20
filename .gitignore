@@ -24,3 +24,9 @@
 /deploy/cloudrun-v3/
 /deploy/nest/.deploy.env
 /.superdesign/tmp/
+
+# Python caches and local Nest migration records
+__pycache__/
+*.py[cod]
+/journal-download/
+/nest-verified.txt

@@ -7,5 +7,4 @@
 !site/
 # not parts of the page: hidden tool folders and design notes
 site/**/.*
-site/names.json
 deploy/.env

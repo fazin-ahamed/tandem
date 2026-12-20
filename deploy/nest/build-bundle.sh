@@ -18,7 +18,8 @@ d=$stage/tandem-$name
 mkdir -p "$d/bin" "$d/deploy" "$out"
 install -m 755 "$bin" "$d/bin/tandem-server"
 cp -r "$dash" "$d/dashboard"
-cp -r "$repo/site" "$d/site"
+# Local design tools leave hidden files even inside asset directories.
+tar -C "$repo" --exclude='.*' -cf - site | tar -C "$d" -xf -
 mkdir -p "$d/models" && cp -r "$repo/models/synthetic-v1" "$d/models/synthetic-v1"
 cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$d/"
 cp "$here/Caddyfile" "$here/verify.sql" "$d/deploy/"

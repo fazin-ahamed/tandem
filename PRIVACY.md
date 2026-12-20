@@ -1,4 +1,4 @@
-# Privacy in Tandem v3
+# Privacy in Tandem
 
 Tandem counts how much time you spend building on each project. This page says what it collects, what leaves your computer, what it keeps and for how long, who can see it, and how to turn things off.
 
@@ -40,7 +40,7 @@ A record holds labels from fixed lists, for example what kind of request it was 
 - **Sent:** the records are sent to the server like other events, and kept and deleted like other events.
 - **Used for:** only the experimental estimate that you alone can see. It does not change your counted time.
 - **Turn off:** `tandem features off` stops new records at once. Records already sent stay until they age out, or you delete your account.
-- **Research:** turning this on does not let anyone use your records to train a model. That needs a separate agreement, and nothing in this version asks for one or collects training data.
+- **Research:** turning this on does not let anyone use your records to train a model. Shared learning requires a separate choice in Settings.
 
 `tandem features status` shows whether it is on and when you agreed.
 
@@ -58,7 +58,7 @@ The extension is for VS Code (and VS Code Insiders), VSCodium, Cursor's editor, 
 There are two ways to connect a WakaTime plugin, and they behave differently:
 
 1. **Through `tandem setup` (the default path).** The plugin reports to your own computer, at 127.0.0.1. File paths stay there.
-2. **Through the dashboard** (Connections, "Use a WakaTime editor plugin", "Create key"). The plugin reports straight to the server. Each heartbeat carries the file path. The server reads the request, throws the path away, and never stores it. Until then the path does travel to the server over the connection. What is kept: the last part of the project folder name, the language, the time, whether it was a write, the editor name and the category.
+2. **Through the dashboard** (Settings → Computers & editors, "Use a WakaTime editor plugin", "Create key"). The plugin reports straight to the server. Each heartbeat carries the file path. The server reads the request, throws the path away, and never stores it. Until then the path does travel to the server over the connection. What is kept: the last part of the project folder name, the language, the time, whether it was a write, the editor name and the category.
 
 ### Browser extension
 
@@ -121,6 +121,14 @@ Only event records. Each record holds:
 - a small payload made of category names, pass or fail, counts, and hashes.
 
 The recorder also sends your project names and repo links, the device name you gave it, its platform (for example `linux-x86_64`), and the device key that proves the computer is yours.
+
+## Shared learning (optional, off by default)
+
+Joining under **Settings → Learning** lets the server use interaction counts and timing from activity synced after you join. The activity forecast uses up to seven days of recent records. The server keeps enrollment, the current shared weights and aggregate evaluation results. It does not upload local training answers, transcripts or local model weights.
+
+Time feedback is an additional choice. Each answer stores your account ID, the ten-minute window, the time model release, its estimate and adjustable time, and the minutes you reported. The retention worker deletes reviews older than 30 days. Members see aggregate errors. Your answers are included in your account export.
+
+Leaving deletes your time reviews and invalidates the affected calibration. If you contributed to the activity forecast, the server also clears its shared checkpoint. Leaving does not delete regular activity records. Neither experiment changes official hours or rankings. See [how learning works](docs/continual-learning.md).
 
 ## Research help (optional, off by default)
 
@@ -187,6 +195,7 @@ These are the periods the code applies today. The periods are enforced by the se
 | Counted time per project and day | While your account exists | Older versions of the ledger are removed unless a saved measurement points to them. |
 | Saved measurements (figures an app saved) | 90 days | Then removed. |
 | Access log (which app read what) | 90 days | Included in your data export. |
+| Time feedback | 30 days from the window | Deleted sooner if you leave shared learning or delete your account. |
 | Research answers about made-up examples | 365 days | Carry no account. Only if you chose to take part. |
 | Browser sign-in session | 30 days | Sign out removes it at once. |
 | Access tokens for apps | 30 minutes | |
@@ -221,7 +230,7 @@ The data export is made when you ask for it and is not stored by the server.
 |---|---|
 | Pause all recording on this computer | `tandem pause`, or `tandem pause --for 30m`. Activity seen while paused is held on this computer and never sent unless you add it when you resume (`tandem resume --add`); `tandem resume --drop` deletes it. No text is read for features while paused. The pause itself is recorded as a presence change, and that record is sent. |
 | Pause only the browser | Click the Tandem icon, then **Pause in this browser**. |
-| Keep recording here, but stop sending | `tandem unpair`. Then remove the key in the dashboard: **Connections, Remove**. |
+| Keep recording here, but stop sending | `tandem unpair`. Then remove the key in the dashboard: **Settings → Computers & editors, Remove**. |
 | Stop sending repo links | `tandem repo-links off`. Turn back on with `tandem repo-links on`. |
 | Forget one folder | `tandem ignore <folder>`. It deletes what was recorded there on this computer. Events already sent stay on the server. |
 | Record only folders I add | `tandem setup --no-auto-projects`, then add folders with `tandem add <folder>`. |
@@ -234,9 +243,10 @@ The data export is made when you ask for it and is not stored by the server.
 | Hide your total hours | **Settings, Privacy & data, Show total hours** (off). |
 | Hide a project from your public profile | Open the project, then turn off **Show on your public profile**. |
 | Leave the leaderboard | **Leaderboard, Leave the leaderboard**, or **Settings, Privacy & data, Leaderboard** (off). |
-| Remove a computer | **Connections, Remove**. Its key stops working at once. |
+| Remove a computer | **Settings → Computers & editors, Remove**. Its key stops working at once. |
 | Remove an app's access | **Settings, Connected apps, Revoke**. |
 | See which apps read my data | **Settings, Privacy & data, Access log**. |
+| Join or leave shared learning | **Settings → Learning**. |
 | Start or stop research help | **Settings, Privacy & data, Help improve Tandem**. |
 | Disconnect Hack Club | **Settings, Profile, Disconnect Hack Club**. |
 | Download my data | **Settings, Privacy & data, Download my data**. The file is `tandem-export.json`. |
@@ -247,7 +257,7 @@ The data export is made when you ask for it and is not stored by the server.
 When Hack Club sign-in is enabled and you have linked your account, disconnecting it, downloading your data or deleting your account requires a sign-in within the last 10 minutes.
 | Sign out | **Sign out**, at the bottom of the side menu, or under **Settings, Developer** on a phone. |
 
-`tandem uninstall` and `tandem unpair` do not remove the device on the server. Remove it yourself under **Connections**.
+`tandem uninstall` and `tandem unpair` do not remove the device on the server. Remove it yourself under **Settings → Computers & editors**.
 
 Deleting one project from the server is not possible in v3. Deleting your account removes everything. **Archived** on a project hides it from quiet weeks, but its time still counts.
 

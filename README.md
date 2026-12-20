@@ -1,107 +1,76 @@
 <p align="center">
-  <img src="docs/images/banner.webp" alt="Tandem: time tracking for building with AI agents" width="100%">
+  <a href="https://tandem.fazin.surf"><img src="site/share.jpg" width="820" alt="Tandem — time tracking for building with AI agents"></a>
 </p>
 
 <p align="center">
-  Tandem tracks the time you spend building with AI agents. It follows your editor and your agent's runs on your own computer.<br>
-  The minutes you were there count. A run your agent does alone is recorded, but adds nothing to your time.
-</p>
-
-<p align="center">
-  <a href="https://github.com/fazin-ahamed/tandem/actions/workflows/build.yml"><img src="https://github.com/fazin-ahamed/tandem/actions/workflows/build.yml/badge.svg?branch=main" alt="Checks"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-1b46d6" alt="License: AGPL-3.0"></a>
-  <img src="https://img.shields.io/badge/status-beta-ffc53d" alt="Status: beta">
-</p>
-
-<p align="center">
+  <a href="https://app.tandem.fazin.surf/login"><strong>Open Tandem</strong></a> ·
   <a href="#install">Install</a> ·
-  <a href="#what-counts-as-your-time">What counts</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#privacy">Privacy</a> ·
-  <a href="#repository">Repository</a> ·
-  <a href="#documentation">Docs</a>
+  <a href="https://github.com/fazin-ahamed/tandem/releases">Releases</a> ·
+  <a href="PRIVACY.md">Privacy</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-Tandem is built for Hack Club's AI time tracking bounty. It is a separate project and isn't part of Hackatime.
+# Tandem
 
-> [!NOTE]
-> Tandem is free. The hosted service at [app.tandem.fazin.surf](https://app.tandem.fazin.surf) is in beta: sign in with Hack Club, no invite needed. Expect rough edges.
+Tandem tracks the time you spend building software alongside AI agents. A recorder on your computer connects to your editor and coding tools. The dashboard shows when you worked, when agents ran, and where those intervals overlapped.
+
+Say you spend 10 minutes editing while two agents run, then leave them working for 20 minutes. With continuous editing evidence, Tandem counts **10 minutes of your time**. You can still see the agents’ runtime separately.
 
 ## Install
 
-Paste one command. It installs the recorder for your user, lists the changes it wants to make and pairs this computer in your browser.
+[Sign in with Hack Club](https://app.tandem.fazin.surf/login), then run the installer for your computer. It shows the proposed changes and opens your browser to pair the recorder.
+
+**macOS and Linux**
 
 ```sh
-curl -fsSL https://app.tandem.fazin.surf/install.sh | sh     # Linux and macOS
+curl -fsSL https://app.tandem.fazin.surf/install.sh | sh
 ```
+
+**Windows PowerShell**
 
 ```powershell
-irm https://app.tandem.fazin.surf/windows.txt | iex          # Windows
+irm https://app.tandem.fazin.surf/windows.txt | iex
 ```
 
-Unsigned macOS disk images and checksums are on the [releases page](https://github.com/fazin-ahamed/tandem/releases). Nothing is code-signed yet, so macOS and Windows warn on first run. See [packaging](packaging/README.md) and the [recorder guide](crates/daemon/README.md).
+Review the [shell installer](apps/dashboard/static/install.sh) or [PowerShell installer](apps/dashboard/static/windows.txt), or download a [release](https://github.com/fazin-ahamed/tandem/releases).
 
-## What counts as your time
+Open your editor, approve any requested hooks and work for a few minutes. Run `tandem doctor` to check which tools reported activity. If the dashboard looks empty, `tandem status` shows pending events and the last upload error. Use `tandem sync` to retry.
 
-Tandem keeps one total per project. The policy decides what goes into it, and the policy is named on every number.
+## Your dashboard
 
-| Policy | What it counts |
+| Page | What you can do |
 | --- | --- |
-| `strict-v1` | Time with supported evidence that you were there. This is the canonical default |
-| `attended-v1` | Strict, plus the waiting you attend to |
-| `delegated-v2` | Attended, plus a capped allowance for a run you reviewed, linked to a task. It is a proposal for Hack Club to approve, so it is not published as an official total |
+| [Overview](https://app.tandem.fazin.surf/) | See your week, recent sessions and time by project. |
+| [Agents](https://app.tandem.fazin.surf/agents) | Compare runtime, time you worked alongside each agent and reported token usage. Optional plan prices stay in your browser. |
+| [Leaderboard](https://app.tandem.fazin.surf/leaderboard) | Join the weekly ranking or leave at any time. |
+| [Settings](https://app.tandem.fazin.surf/settings) | Pair computers, connect editors, manage visibility and choose whether to help improve time estimates. |
 
-An agent running with nobody there is always recorded, and never counted under `strict-v1`. A single prompt, test result or commit adds no time by itself. How Tandem defines and detects productive struggle: [docs/productive-struggle.md](docs/productive-struggle.md). The exact rules are the [policy files](policies/) and the [engine](crates/engine).
+See the [recorder guide](crates/daemon/README.md) for Claude Code, Codex, Cursor, Gemini CLI, VS Code, WakaTime-compatible editors and other integrations. [Coverage varies by tool](docs/harness-matrix.md).
 
-## How it works
+## How time counts
 
-```text
-tandem (recorder, your computer) -> tandem-server (Axum, PostgreSQL) -> dashboard, API, SDK, webhooks
-```
+The default [counting rules](docs/productive-struggle.md) combine overlapping activity into one timeline. A prompt, commit or test result alone earns no time. Unattended agent runs stay out of your total.
 
-- The **recorder** (`crates/daemon`) follows Claude Code and other agent hooks, the VS Code extension and a WakaTime-compatible endpoint. It keeps a private local journal and uploads batches to the server you pair with.
-- The **engine** (`crates/engine`) turns events into one conserved ledger. The same code runs on your computer and on the server.
-- The **server** (`crates/server`) stores observations and the ledger, serves the dashboard and the API, and signs you in with Hack Club.
-- The **dashboard** (`apps/dashboard`) shows your week, projects, leaderboard and settings.
-- The **SDK** (`sdk/typescript`) reads one total and its policy and revision for a program.
-
-The full build record, with what is tested and what is not, is [docs/v3-build.md](docs/v3-build.md).
+In **Settings → Learning**, you can tell Tandem how many minutes you worked in a recent ten-minute window. The server tests corrections against reviews from other members. When a correction passes, **Projects → Measurement → Experimental estimates** shows it alongside the original. These experiments leave counted hours and rankings unchanged. [How the model learns](docs/continual-learning.md#calibrating-the-time-model).
 
 ## Privacy
 
-Tandem records when and where you worked, never what you typed. No prompt, command, reply, file content or path leaves your computer. The VS Code extension sends file paths only to the recorder on your computer, which uses a path to find the project and then drops it. Read [PRIVACY.md](PRIVACY.md) for the full list, who can see what, how long it is kept and how to delete everything. Security notes are in [SECURITY.md](SECURITY.md).
+The recorder keeps a local journal and syncs activity metadata, including timestamps, tool names and project names. It excludes prompt text, replies, commands and file contents. A WakaTime plugin connected directly to the server sends a path that the server discards. Shared learning is optional.
+
+[Data collection and deletion](PRIVACY.md) · [Report a security issue](SECURITY.md)
 
 ## Repository
 
-| Path | What it is |
+| Component | Source |
 | --- | --- |
-| `crates/engine`, `crates/events` | The time engine and the event format |
-| `crates/server` | The hosted service |
-| `crates/daemon` | The recorder, `tandem` |
-| `crates/research`, `crates/research-jobs` | Scenario generation and the research job runner |
-| `apps/dashboard` | The web app |
-| `apps/vscode-extension`, `apps/browser-extension`, `apps/adapters` | Editor, browser and agent plugin integrations |
-| `sdk/typescript` | The TypeScript SDK |
-| `migrations`, `policies` | Database schema and the crediting policies |
-| `site` | The landing page |
-| `deploy` | Docker deployment |
-| `crates/loadtest` | The capacity driver, its workload model and the cost model |
-| `packaging` | Installers |
+| Recorder and tray | [Rust daemon](crates/daemon/) · [Desktop app](apps/recorder/) · [Installers](packaging/) |
+| Integrations | [VS Code](apps/vscode-extension/) · [Browser](apps/browser-extension/) · [Agent adapters](apps/adapters/) |
+| Time accounting | [Events](crates/events/) · [Engine](crates/engine/) · [Policies](policies/) · [Models](models/) |
+| Service | [Rust API](crates/server/) · [PostgreSQL migrations](migrations/) · [TypeScript SDK](sdk/typescript/) |
+| Web | [Dashboard](apps/dashboard/) · [Landing page source](apps/site/) · [Published site](site/) |
 
-## Documentation
+[Local development](CONTRIBUTING.md#run-the-checks) · [Self-hosting](deploy/README.md) · [Nest releases](deploy/nest/README.md#releasing) · [Model pipeline](docs/model-pipeline.md)
 
-- [Build record and status](docs/v3-build.md)
-- [Capacity and cost](docs/capacity.md)
-- [Training, serving and replaying a model](docs/model-pipeline.md)
-- [Development](docs/development.md)
-- [Hosting](deploy/README.md)
-- [Launch plan](docs/launch-plan.md)
-- [Productive struggle](docs/productive-struggle.md)
+Built for Hack Club’s AI time tracking bounty. Tandem is independent of Hackatime.
 
-## Contributing
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Run the checks in [docs/development.md](docs/development.md) before you open a pull request.
-
-## License
-
-[GNU AGPLv3](LICENSE). Third-party files keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[AGPL-3.0-only](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

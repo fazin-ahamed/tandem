@@ -30,8 +30,7 @@ backlog, reconciliation lag, stats query latency, CPU/RAM/IOPS/disk growth, tran
 <=250 ms for a normal batch, stats <=300 ms hot, visible <=30 s online. Availability 99.5%, RPO <=24 h, RTO <=4 h
 (`:924`).
 
-`docs/v3-build.md` lists load tests and real invoices among the things not done. This page closes the benchmark
-half of that, at small scale, and says which halves are still open.
+These small-scale benchmarks do not establish the cost of a production workload.
 
 ## The workload model
 

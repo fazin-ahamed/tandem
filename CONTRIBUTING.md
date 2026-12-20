@@ -8,15 +8,29 @@ Open an issue with your operating system, the tool you were using, what you expe
 
 ## Run the checks
 
-You need Rust 1.90 or later, Node.js 22 and pnpm.
+Use Rust 1.90 or later, Node.js 22 and pnpm 11. CI checks formatting with Rust 1.99.1. Point both database variables at a disposable PostgreSQL instance where the test user can create databases.
 
 ```sh
-cargo test --locked                           # engine, recorder, server, research
-node --test apps/vscode-extension/test_extension.cjs   # VS Code extension
-(cd apps/dashboard && pnpm check && pnpm test)         # dashboard
+docker run -d --rm --name tandem-test -e POSTGRES_PASSWORD=test -p 127.0.0.1:55439:5432 postgres:17-alpine
+export DATABASE_URL=postgres://postgres:test@127.0.0.1:55439/postgres
+export TANDEM_TEST_DATABASE_URL="$DATABASE_URL?sslmode=disable"
+cargo +1.99.1 fmt --all --check
+cargo test --locked
+python3 -m unittest discover -s research
+docker stop tandem-test
 ```
 
-The server tests run only when `TANDEM_TEST_DATABASE_URL` points to a disposable PostgreSQL database. [Development](docs/development.md) has the rest.
+To run the API, keep the database running and use `cargo run -p tandem-server -- serve`. See [hosting](deploy/README.md) for sign-in and configuration.
+
+| Change | Checks |
+| --- | --- |
+| Dashboard | In `apps/dashboard`, run `pnpm install --frozen-lockfile`, then `pnpm check && pnpm test && pnpm build && pnpm test:browser`. Install Chromium with `pnpm exec playwright install chromium` if needed. |
+| API | Run `pnpm api` in `apps/dashboard` and commit both generated files. Run `pnpm install && pnpm test` in `sdk/typescript`. |
+| Landing page | Run `node apps/site/build.js` and commit the [source and generated site](apps/site/README.md). |
+| Browser extension | In `apps/browser-extension`, run `pnpm install && pnpm typecheck && pnpm test && pnpm build`. |
+| VS Code | Run `node --test apps/vscode-extension/test_extension.cjs`. When `extension.cjs` changes, run `npx @vscode/vsce package --no-dependencies` in `apps/vscode-extension`. The recorder embeds the VSIX. |
+
+See the [build workflow](.github/workflows/build.yml) for CI and the [packaging guide](packaging/README.md) for releases.
 
 Use temporary folders and made-up activity in tests. The setup tests use a throwaway home folder, so they leave your real settings alone.
 
