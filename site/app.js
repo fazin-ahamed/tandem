@@ -62,7 +62,20 @@
   const guide = $('#guide'), home = $('#home'), links = $('.links');
   const targets = [...links.children].reverse().map(link => [link, $(link.hash)]);
   const part = (x, a, b) => Math.min(1, Math.max(0, (x - a) / (b - a)));
+  // Cubic Bézier with horizontal tangents. Keep each phase tied to scroll, even in reverse.
   const smooth = t => t * t * (3 - 2 * t);
+  const ease = (x, a, b) => smooth(part(x, a, b));
+  // Damped spring (mass 1, stiffness 100, damping 10), normalized at the third turning point.
+  function spring(t) {
+    const angle = 3 * Math.PI * t;
+    const decay = Math.exp(-angle / Math.sqrt(3));
+    return (1 - decay * (Math.cos(angle) + Math.sin(angle) / Math.sqrt(3))) / (1 + Math.exp(-Math.PI * Math.sqrt(3)));
+  }
+  // Let the bar finish settling even when a flick skips the entire docking sequence.
+  if (CSS.supports('transition-timing-function', 'linear(0, 1)')) {
+    const stops = Array.from({ length: 31 }, (_, i) => spring(i / 30).toFixed(4));
+    guide.style.setProperty('--spring', `linear(${stops})`);
+  }
   let dx, dy, lift, start, distance, rowY, logoY, logoX, logoScale, linksX, bar;
   let lastSection, previousY, previous, frame;
 
@@ -93,16 +106,17 @@
     const parked = y >= rowY;
     const glide = parked ? 1 : part(y, 0, Math.max(86, logoY + 48));
     const left = 1 - smooth(glide);
-    const align = smooth(part(y / rowY, .36, 1));
-    const top = logoY * (1 - glide) - (rowY - y);
+    const align = ease(y / rowY, .36, 1);
+    const top = logoY * (1 - glide) ** 2 - (rowY - y);
     mark.style.visibility = y > 0 && !reduced.matches ? 'hidden' : '';
     home.style.visibility = y > 0 ? '' : 'hidden';
     home.style.transform = parked ? '' : `translate(${logoX * left}px,${top}px) scale(${1 + (logoScale - 1) * left})`;
     links.style.transform = parked ? '' : `translateX(${linksX * (1 - align)}px)`;
     guide.style.setProperty('--tone', align * 100 + '%');
-    guide.style.setProperty('--shade', part(y, rowY - 28, rowY));
+    guide.classList.toggle('docked', y >= rowY - 28);
+    guide.style.setProperty('--shade', ease(y, rowY - 28, rowY));
     for (const el of copy) {
-      const opacity = reduced.matches ? 1 : part(el.offsetTop - y, bar * .55, Math.min(el.offsetTop, bar + 48));
+      const opacity = reduced.matches ? 1 : ease(el.offsetTop - y, bar * .55, Math.min(el.offsetTop, bar + 48));
       el.style.opacity = opacity;
       el.style.pointerEvents = opacity < .1 ? 'none' : '';
     }
@@ -130,21 +144,22 @@
     if (previous === p) return;
     previous = p;
 
-    const wind = part(p, 0, .8), fold = part(p, .36, .8), center = part(p, .03, .57);
-    art.style.transform = `translate(${dx * center}px,${dy * center - lift * part(p, .67, 1)}px)`;
+    const wind = ease(p, 0, .8), fold = ease(p, .36, .8), center = ease(p, .03, .57);
+    art.style.transform = `translate(${dx * center}px,${dy * center - lift * ease(p, .67, 1)}px)`;
     for (const el of intro) {
-      el.style.opacity = 1 - part(p, .015, .24);
+      el.style.opacity = 1 - ease(p, .015, .24);
       el.style.pointerEvents = p > .23 ? 'none' : '';
     }
-    $('#intro').style.transform = `translateY(${-36 * part(p, 0, .28)}px)`;
-    $('#stars').style.opacity = 1 - part(p, .36, .98);
-    $('#face').style.transform = $('#hands').style.transform = `scale(${1 - .98 * fold * fold})`;
-    $('#rim').style.opacity = 1 - part(p, .33, .66);
-    $('#face').style.opacity = 1 - part(p, .6, .78);
-    $('#hands').style.opacity = 1 - part(p, .72, .8);
+    $('#intro').style.transform = `translateY(${-36 * ease(p, 0, .28)}px)`;
+    $('#stars').style.opacity = 1 - ease(p, .36, .98);
+    $('#face').style.transform = $('#hands').style.transform = `scale(${1 - .98 * fold})`;
+    $('#rim').style.opacity = 1 - ease(p, .33, .66);
+    $('#face').style.opacity = 1 - ease(p, .6, .78);
+    $('#hands').style.opacity = 1 - ease(p, .72, .8);
     hands.forEach((hand, i) => { hand.style.transform = `rotate(${winding[i] * wind}deg)`; });
-    mark.style.transform = `translate(-50%,-50%) scale(${start + (.78 - start) * part(p, .76, .96)})`;
-    const show = reduced.matches ? 1 : part(p, .72, .95);
+    const grow = spring(part(p, .68, 1));
+    mark.style.transform = `translate(-50%,-50%) scale(${start + (.78 - start) * grow})`;
+    const show = reduced.matches ? 1 : ease(p, .72, .95);
     guide.style.opacity = arrival.style.opacity = show;
     guide.style.visibility = show ? '' : 'hidden';
     arrival.style.pointerEvents = show < .5 ? 'none' : '';
