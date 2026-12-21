@@ -43,10 +43,16 @@ function project(rows, options={}) {
    out[a.kind==='tool'?'segments':a.kind==='wait'?'waits':'envelopes'].push(x);
  }
  const stable=(a,b)=>order(key(a),key(b));
- for(const lane of [out.segments,out.envelopes,out.waits,out.points])lane.sort(stable);
+ for(const lane of [out.segments,out.envelopes,out.waits,out.points]){
+   if(lane.length<128){lane.sort(stable);continue;}
+   // Keep the same byte order, but stringify once per row on large captures.
+   const decorated=lane.map(row=>({row,sortKey:key(row)}));
+   decorated.sort((a,b)=>order(a.sortKey,b.sortKey));
+   for(let i=0;i<lane.length;i++)lane[i]=decorated[i].row;
+ }
  const domains=new Map();
  for(const s of out.segments){
-   const d=key(s.clock,s.epoch);
+   const d=key(s.installation,s.clock,s.epoch);
    if(!domains.has(d))domains.set(d,[]);
    domains.get(d).push([s.start,s.end]);
  }
@@ -55,8 +61,8 @@ function project(rows, options={}) {
    for(const [a,b] of ints.sort((u,v)=>u[0]-v[0]||u[1]-v[1])){
      if(b>end){ms+=b-Math.max(a,end);end=b;}
    }
-   const [clock,epoch]=JSON.parse(domain);
-   out.localClockUnion.push({clock,epoch,ms});
+   const [installation,clock,epoch]=JSON.parse(domain);
+   out.localClockUnion.push({installation,clock,epoch,ms});
  }
  out.excludedActionPoints=excludedActionPoints;
  return out;

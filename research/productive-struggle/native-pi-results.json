@@ -1,0 +1,120 @@
+{
+  "piVersion": "1.10.0",
+  "provider": "scripted loopback, no external inference",
+  "syntheticRuns": {
+    "hit": {
+      "status": {
+        "code": 0,
+        "signal": null
+      },
+      "counts": {
+        "agent_start": 1,
+        "turn_start": 2,
+        "tool_execution_start": 1,
+        "tool_execution_end": 1,
+        "turn_end": 2,
+        "agent_end": 1
+      },
+      "validLines": 26,
+      "provider": {
+        "requests": 2,
+        "toolRequests": 1,
+        "matchingToolOutputs": 1,
+        "markerInOutput": true,
+        "finalResponses": 1,
+        "rejected": 0
+      },
+      "summary": {
+        "coverage": "complete",
+        "toolWindows": [
+          {
+            "source": "pi-terminal",
+            "activation": "agent",
+            "operation": "tool0",
+            "clock": "capture",
+            "epoch": "receipt",
+            "project": null,
+            "session": "invocation",
+            "installation": "local",
+            "start": 179,
+            "end": 202,
+            "outcome": "completed"
+          }
+        ],
+        "elapsedWindows": [
+          {
+            "source": "pi-terminal",
+            "activation": "agent",
+            "operation": "agent",
+            "clock": "capture",
+            "epoch": "receipt",
+            "project": null,
+            "session": "invocation",
+            "installation": "local",
+            "start": 0,
+            "end": 320
+          }
+        ],
+        "humanActionPoints": [],
+        "officialMinutesChanged": 0
+      }
+    },
+    "miss": {
+      "status": {
+        "code": 0,
+        "signal": null
+      },
+      "counts": {
+        "agent_start": 1,
+        "turn_start": 2,
+        "tool_execution_start": 1,
+        "tool_execution_end": 1,
+        "turn_end": 2,
+        "agent_end": 1
+      },
+      "validLines": 26,
+      "provider": {
+        "requests": 2,
+        "toolRequests": 1,
+        "matchingToolOutputs": 1,
+        "markerInOutput": false,
+        "finalResponses": 1,
+        "rejected": 0
+      },
+      "summary": {
+        "coverage": "complete",
+        "toolWindows": [
+          {
+            "source": "pi-terminal",
+            "activation": "agent",
+            "operation": "tool0",
+            "clock": "capture",
+            "epoch": "receipt",
+            "project": null,
+            "session": "invocation",
+            "installation": "local",
+            "start": 156,
+            "end": 165,
+            "outcome": "failed"
+          }
+        ],
+        "elapsedWindows": [
+          {
+            "source": "pi-terminal",
+            "activation": "agent",
+            "operation": "agent",
+            "clock": "capture",
+            "epoch": "receipt",
+            "project": null,
+            "session": "invocation",
+            "installation": "local",
+            "start": 0,
+            "end": 193
+          }
+        ],
+        "humanActionPoints": [],
+        "officialMinutesChanged": 0
+      }
+    }
+  }
+}

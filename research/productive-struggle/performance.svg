@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" role="img" aria-labelledby="title desc">
+<title id="title">Tandem lifecycle projector, matched median milliseconds, lower is better</title>
+<desc id="desc">For 144 receipts 1.13 before and 0.97 after. For 1152 receipts 9.88 before and 7.29 after. For 3456 receipts 48.22 before and 39.08 after. This is local synthetic timing, not whole application performance.</desc>
+<rect width="800" height="360" rx="20" fill="#f8fafc"/>
+<g fill="#122333" font-family="system-ui,sans-serif">
+<text x="38" y="42" font-size="25" font-weight="700">Lifecycle calculation time</text>
+<text x="38" y="68" font-size="14">Before / after cached sort keys • synthetic receipt replay • lower is better</text>
+<rect x="40" y="320" width="14" height="14" fill="#627896"/><text x="65" y="332" font-size="13">Baseline</text>
+<rect x="167" y="320" width="14" height="14" fill="#087a67"/><text x="192" y="332" font-size="13">After</text>
+<text x="293" y="332" font-size="13">Milliseconds per calculation, not end-to-end latency</text>
+<text x="38" y="128" font-size="14">144 receipts</text>
+<rect x="158" y="112" width="12.19" height="14" rx="2" fill="#627896"/>
+<text x="176.19" y="123" font-size="12">1.13 ms</text>
+<rect x="158" y="132" width="10.47" height="14" rx="2" fill="#087a67"/>
+<text x="174.47" y="143" font-size="12">0.97 ms</text>
+<text x="38" y="193" font-size="14">1,152 receipts</text>
+<rect x="158" y="177" width="106.67" height="14" rx="2" fill="#627896"/>
+<text x="270.67" y="188" font-size="12">9.88 ms</text>
+<rect x="158" y="197" width="78.76" height="14" rx="2" fill="#087a67"/>
+<text x="242.76" y="208" font-size="12">7.29 ms</text>
+<text x="38" y="258" font-size="14">3,456 receipts</text>
+<rect x="158" y="242" width="520.77" height="14" rx="2" fill="#627896"/>
+<text x="684.77" y="253" font-size="12">48.22 ms</text>
+<rect x="158" y="262" width="422.10" height="14" rx="2" fill="#087a67"/>
+<text x="586.10" y="273" font-size="12">39.08 ms</text>
+</g>
+</svg>
