@@ -155,10 +155,8 @@ async fn editor(
     let body: Value = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
     // Read before waiting for the journal, so it describes this moment.
     let reading = match route.as_str() {
-        "presence" | "viewport" | "check" | "task-outcome" => {
-            idle_reading(&app).await.ok().map(|r| r.0)
-        }
-        _ => None,
+        "hand-edit" => None,
+        _ => idle_reading(&app).await.ok().map(|r| r.0),
     };
     journal(&app, move |store| {
         observe::editor(store, &route, &body, reading, now_ms())
@@ -183,6 +181,7 @@ async fn idle(State(app): State<Arc<App>>) -> Response {
         Ok((reading, source)) => json!({
             "idle_ms": reading.idle_ms,
             "proves_input": reading.proves_input,
+            "lately": reading.lately,
             "source": source,
         }),
         Err(why) => json!({ "idle_ms": null, "unavailable": why }),
@@ -200,9 +199,10 @@ async fn heartbeats(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_owned();
+    let reading = idle_reading(&app).await.ok().map(|r| r.0);
     journal(&app, move |store| {
         for heartbeat in &list {
-            observe::wakatime(store, heartbeat, &agent, now_ms())?;
+            observe::wakatime(store, heartbeat, &agent, reading, now_ms())?;
         }
         Ok(list.len())
     })
@@ -455,6 +455,16 @@ pub async fn serve(store: Store, mut context: setup::Context) -> Result<()> {
     )?;
     // Start watching now: some sources only report changes, so they learn nothing until they have run a while.
     let _ = idle_reading(&app).await;
+    if let Some(monitor) = &app.idle {
+        let (asking, telling) = (app.clone(), app.clone());
+        monitor.watch(
+            move || matches!(lock(&asking.store).meta("window_check"), Ok(Some(v)) if v == "on"),
+            move |report| {
+                let store = lock(&telling.store);
+                let _ = crate::atomically(&store, || observe::stay(&store, report));
+            },
+        );
+    }
     let worker = tokio::spawn(background(app.clone(), context));
     let locks = tokio::spawn(watch_lock(app.clone()));
     let stopping = app.clone();

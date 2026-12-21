@@ -1,0 +1,24 @@
+# Not a member of Tandem's workspace: nothing here ships, and the peers' crates stay out of Tandem's lock file.
+[workspace]
+exclude = ["peers"]
+
+[package]
+name = "peer-benchmark"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+tandem-engine = { path = "../../crates/engine" }
+tandem-events = { path = "../../crates/events" }
+kairos-core = { path = "peers/kairos/crates/core" }
+hindsight-core = { path = "peers/hindsight/crates/hindsight-core" }
+chrono = { version = "0.4", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

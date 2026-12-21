@@ -196,6 +196,8 @@ impl Observation {
             observation.end_ms = env.occurred_at_ms.saturating_add(ms as i64);
         }
         match &event.payload {
+            // No model has seen this source, so to them it is nothing.
+            _ if env.source_id.as_str() == tandem_events::PRESENCE_SOURCE => {}
             Payload::Heartbeat(_) => observation.kind = ObsKind::Heartbeat,
             Payload::HumanSpan(span) => {
                 observation.kind = ObsKind::HumanSpan;

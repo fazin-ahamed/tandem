@@ -1,0 +1,28 @@
+# Proposed successor to strict-v1. Still human time only. It credits writing a prompt as measured, reading a reply right
+# before you act on it, and nothing for being at the computer without doing anything. Shadow until it is approved.
+id = "strict-v2"
+approval = "shadow"
+metric_definition = "human_productive_time_estimate"
+
+[evidence]
+direct_hold_ms = 20_000
+bridge_gap_ms = 60_000
+heartbeat_gap_ms = 120_000
+reading_cap_ms = 600_000
+reading_words_per_minute = 230
+reading_base_ms = 10_000
+focus_validity_ms = 30_000
+liveness_ms = 60_000
+liveness_tolerance_ms = 5_000
+clock_tolerance_ms = 120_000
+
+[evidence.attention]
+run_bridge_ms = 15_000
+trip_ms = 45_000
+presence_reach_ms = 300_000
+navigation_reach_ms = 1_200_000
+line_read_ms = 500
+reply_expiry_ms = 5_400_000
+
+[allowance]
+model = "none"

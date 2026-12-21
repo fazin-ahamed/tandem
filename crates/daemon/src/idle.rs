@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How long since your last keyboard or mouse input. Only that number is read: no keys, positions, windows or
-//! processes. The daemon keeps it in memory and stores no history of it.
+//! processes. The daemon reads it every second and remembers, in memory only, which of the last fifteen minutes'
+//! seconds had input (see [`crate::composing`]).
 
+use crate::composing::{Lately, REMEMBERED_SECS, Report, Seconds, Stay};
+use crate::front::Front;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How long to wait before looking for an idle source again after finding none.
 const RETRY: Duration = Duration::from_secs(60);
@@ -16,6 +19,8 @@ pub struct Reading {
     /// A short idle time really means recent input. When false, only a long idle time can be believed: an app
     /// holding the screen awake, or a monitor that has not yet seen you type, can make you look active.
     pub proves_input: bool,
+    /// The seconds before this one, once the daemon has watched some. None when input can't be proven.
+    pub lately: Option<Lately>,
 }
 
 impl Reading {
@@ -27,7 +32,14 @@ impl Reading {
 }
 
 #[derive(Default)]
-pub struct Monitor(Mutex<State>);
+pub struct Monitor {
+    state: Mutex<State>,
+    seconds: Mutex<Option<Seconds>>,
+}
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 #[derive(Default)]
 struct State {
@@ -36,9 +48,93 @@ struct State {
 }
 
 impl Monitor {
+    /// Looks once a second, for as long as anyone else holds the monitor. While `windows` says so, input counts only
+    /// with a terminal, an editor or an agent's app in front, and `report` hears what it adds up to.
+    pub fn watch(
+        self: &Arc<Self>,
+        mut windows: impl FnMut() -> bool + Send + 'static,
+        mut report: impl FnMut(Report) + Send + 'static,
+    ) {
+        let monitor = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            let mut last = SystemTime::now();
+            let (mut front, mut stay) = (None::<Front>, Stay::default());
+            let mut ask_at = Instant::now();
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let Some(monitor) = monitor.upgrade() else {
+                    return;
+                };
+                // GNOME is asked through a program, which is too much to start every second.
+                if held(&monitor.state)
+                    .source
+                    .as_ref()
+                    .is_some_and(|s| s.name() == "GNOME")
+                {
+                    continue;
+                }
+                let now = SystemTime::now();
+                // Time asleep, or a clock set forward, is time without input.
+                let passed = now.duration_since(last).map_or(1, |d| d.as_secs().max(1));
+                last = now;
+                if Instant::now() >= ask_at {
+                    ask_at = Instant::now() + RETRY;
+                    if !windows() {
+                        front = None;
+                    } else if front.is_none() {
+                        front = Front::open().ok();
+                    }
+                }
+                let input = monitor
+                    .now()
+                    .ok()
+                    .filter(|(reading, _)| reading.proves_input)
+                    .map(|(reading, _)| reading.recent(999));
+                let work = front.as_mut().map(Front::works);
+                if let Some(Err(_)) = work {
+                    front = None;
+                }
+                monitor.note(
+                    input.map(|input| input && !matches!(work, Some(Ok(false)))),
+                    passed,
+                );
+                if let (Some(input), Some(Ok(work))) = (input, work) {
+                    let second = now
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs() as i64);
+                    for found in stay.step(second - 1, work.then_some(input)) {
+                        report(found);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Remembers whether the last second had input, or that nothing can say. `passed` is how long ago the one before
+    /// it was noted.
+    fn note(&self, input: Option<bool>, passed: u64) {
+        let mut seconds = held(&self.seconds);
+        match input {
+            Some(input) => {
+                let seconds = seconds.get_or_insert_default();
+                for _ in 1..passed.min(REMEMBERED_SECS as u64) {
+                    seconds.push(false);
+                }
+                seconds.push(input);
+            }
+            None => *seconds = None,
+        }
+    }
+
     /// The reading now, with the name of where it came from, or why there is none.
     pub fn read(&self) -> Result<(Reading, &'static str), String> {
-        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let (mut reading, source) = self.now()?;
+        reading.lately = held(&self.seconds).as_ref().and_then(Seconds::lately);
+        Ok((reading, source))
+    }
+
+    fn now(&self) -> Result<(Reading, &'static str), String> {
+        let mut state = held(&self.state);
         if state.source.is_none() {
             if let Some((at, why)) = &state.failed {
                 if at.elapsed() < RETRY {
@@ -90,6 +186,7 @@ pub fn ask_daemon_reading(port: u16, key: &str) -> Option<Reading> {
     Some(Reading {
         idle_ms: value["idle_ms"].as_i64()?,
         proves_input: value["proves_input"].as_bool() == Some(true),
+        lately: serde_json::from_value(value["lately"].clone()).ok(),
     })
 }
 
@@ -135,6 +232,7 @@ mod platform {
             Ok(Reading {
                 idle_ms: i64::from(idle),
                 proves_input: true,
+                lately: None,
             })
         }
     }
@@ -170,6 +268,7 @@ mod platform {
             Ok(Reading {
                 idle_ms: (seconds * 1000.0) as i64,
                 proves_input: true,
+                lately: None,
             })
         }
     }
@@ -231,6 +330,7 @@ mod platform {
             let measured = |idle_ms| Reading {
                 idle_ms,
                 proves_input: true,
+                lately: None,
             };
             match self {
                 Source::Wayland(idle) => idle.read(),
@@ -379,6 +479,7 @@ mod platform {
                 Ok(Reading {
                     idle_ms,
                     proves_input: self.input_only && seen.resumed && clock_ok,
+                    lately: None,
                 })
             }
         }
@@ -387,7 +488,7 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
-    use super::Reading;
+    use super::*;
 
     /// 30 s presence window, 5 s interruption window, 2 s scroll window: the same reading can be
     /// recent for one and stale for another, so the caller chooses its window.
@@ -399,6 +500,7 @@ mod tests {
         Reading {
             idle_ms,
             proves_input,
+            lately: None,
         }
     }
 
@@ -441,5 +543,36 @@ mod tests {
         // A negative idle time is a glitch, not input in the future.
         assert!(!reading(-1, true).recent(PRESENT_MS));
         assert!(!reading(-1, true).recent(INTERRUPT_MS));
+    }
+
+    #[test]
+    fn the_last_seconds_are_remembered_only_while_input_is_proven() {
+        let monitor = Monitor::default();
+        let lately = || held(&monitor.seconds).as_ref().and_then(Seconds::lately);
+        for _ in 0..30 {
+            monitor.note(Some(true), 1);
+        }
+        assert_eq!(lately(), None, "too soon to say");
+        for _ in 0..30 {
+            monitor.note(Some(true), 1);
+        }
+        assert_eq!(
+            lately(),
+            Some(Lately {
+                typing: 60,
+                present: 60
+            })
+        );
+        // The computer slept, and you are back.
+        monitor.note(Some(true), 3_600);
+        assert_eq!(
+            lately(),
+            Some(Lately {
+                typing: 0,
+                present: 1
+            })
+        );
+        monitor.note(None, 1);
+        assert_eq!(lately(), None);
     }
 }

@@ -14,7 +14,7 @@ A tracker can't see someone think. It can record a failure, changes seen on that
 | Attempt | Something changed, then the same check ran again. Your hand edit, your prompt or the agent's work all count as a change. Running it again with no change doesn't |
 | Attempt with human activity observed | Tandem saw an edit signal, a prompt, or a human-run check. It does not prove which activity caused the result |
 | No human attempt observed | No human attempt is in the available evidence. This does not prove the agent worked alone |
-| Solved | What failed now passes. A pass of the whole suite clears every failure of that tool. A pass of one target clears only that target |
+| Solved | What failed now passes. A pass of the whole suite clears every failure of that tool. A pass of one target clears only that target. A pass of something that wasn't failing is other work, and doesn't make the loop longer |
 | Left open | The check didn't run again for 30 minutes. Loops with repeated checks remain visible. A lone failure can age out; its absence does not imply a lack of effort |
 | Counted during checks | Your counted time on that project overlapping the first failure through the last run. This overlap is not a claim of causation |
 

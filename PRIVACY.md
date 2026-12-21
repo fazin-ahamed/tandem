@@ -72,6 +72,16 @@ There are two ways to connect a WakaTime plugin, and they behave differently:
 
 Tandem reads only how many seconds it has been since your last keyboard or mouse input. It does not read which keys, and it does not read where the mouse is. The number stays in memory. It tells Tandem whether you were there. `tandem setup --remote` turns it off, for example when you work on this computer through SSH.
 
+The recorder looks once a second and remembers, in memory only, which of the last 15 minutes' seconds had input. When you send a prompt, two lengths worked out from that go with it: how long you had been typing it, and how long you had been at the computer. An editor interaction carries how long you had been typing, up to 20 seconds. The seconds themselves are never stored or sent.
+
+### Window check (off by default)
+
+`tandem windows on` lets the recorder also look at which app is in front, so input in a browser, a chat or a game isn't taken for work. The app's name is compared on your computer with a list of terminals, editors and agent apps, and dropped. Window titles are never read.
+
+- **Sent:** when you had input in one of those apps, and when you left or came back. Never which app.
+- **Works on:** Linux, on X11 and on Wayland desktops that say which window is in front, such as Hyprland, Sway and niri. Not on GNOME, Windows or macOS yet.
+- **Turn off:** `tandem windows off`.
+
 ### Screen lock (Linux only)
 
 On Linux with systemd, the recorder asks the system whether your session is locked and records lock and unlock as presence changes. Windows and macOS do not have lock detection in this version.
@@ -155,7 +165,7 @@ These are never read, or never sent, by the code in this version:
 - file contents, prompts, AI replies, and the text of terminal commands,
 - tool arguments (only a hash, which the server cannot reverse),
 - which keys you press, where the mouse is, and typing speed,
-- window titles and lists of running apps,
+- window titles, lists of running apps, and the name of the app in front,
 - web addresses and page titles,
 - the clipboard, screenshots, camera, microphone and location,
 - your email address. The server does not store one.
@@ -232,6 +242,7 @@ The data export is made when you ask for it and is not stored by the server.
 | Pause only the browser | Click the Tandem icon, then **Pause in this browser**. |
 | Keep recording here, but stop sending | `tandem unpair`. Then remove the key in the dashboard: **Settings → Computers & editors, Remove**. |
 | Stop sending repo links | `tandem repo-links off`. Turn back on with `tandem repo-links on`. |
+| Stop looking at which app is in front | `tandem windows off`. It is off unless you turned it on. |
 | Forget one folder | `tandem ignore <folder>`. It deletes what was recorded there on this computer. Events already sent stay on the server. |
 | Record only folders I add | `tandem setup --no-auto-projects`, then add folders with `tandem add <folder>`. |
 | Stop connecting new tools on their own | `tandem auto-connect off`. |

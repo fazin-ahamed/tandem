@@ -186,7 +186,7 @@ pub fn replay(
         out["annotation"] = json!({"labelled_ms": known, "observed_span_ms": last - first});
     }
     let mut strict_ms = 0;
-    for policy in [Policy::strict(), Policy::diminishing()] {
+    for policy in [Policy::strict(), Policy::strict_v2(), Policy::diminishing()] {
         let from = Instant::now();
         let ledger = tandem_engine::compute(&parsed, &policy, cutoff);
         // Prompt composition reaches back before the first event, so the window starts a day early.
@@ -196,7 +196,7 @@ pub fn replay(
         let mut wrong = broken(&ledger, first, cutoff);
         if policy.id == Policy::strict().id {
             strict_ms = totals.credit_ms;
-        } else if totals.credit_ms < strict_ms {
+        } else if policy.id == Policy::diminishing().id && totals.credit_ms < strict_ms {
             wrong.push("allowing delegation counted less than not allowing it");
         }
         let busiest = days(window.start, cutoff)
@@ -211,10 +211,10 @@ pub fn replay(
             "broken": wrong,
         });
         if let Some(labels) = labels {
-            let eligible = if policy.id == Policy::strict().id {
-                HUMAN
-            } else {
+            let eligible = if policy.id == Policy::diminishing().id {
                 HUMAN_AND_DELEGATED
+            } else {
+                HUMAN
             };
             out[policy.id.as_str()]["against_labels"] =
                 judged(labels, eligible, totals.credit_ms, |span| {

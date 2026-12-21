@@ -7,7 +7,9 @@ mod autostart;
 mod browser;
 mod checks;
 mod codex;
+mod composing;
 mod features;
+mod front;
 mod harness;
 mod idle;
 mod json;
@@ -145,6 +147,12 @@ enum Do {
     /// Whether a project's git repository link is sent to the server, so it can be matched across folders and
     /// computers. Off sends no links at all.
     RepoLinks {
+        #[arg(value_enum)]
+        setting: Switch,
+    },
+    /// Whether the recorder also looks at which kind of app is in front, so time in a browser, a chat or a game isn't
+    /// taken for work. Off until you say so. It keeps only yes or no: a terminal, an editor or an agent's app.
+    Windows {
         #[arg(value_enum)]
         setting: Switch,
     },
@@ -726,6 +734,22 @@ fn run(cli: Cli) -> Result<bool> {
                 }
             );
         }
+        Do::Windows { setting } => {
+            let store = open()?;
+            let on = matches!(setting, Switch::On);
+            store.set_meta("window_check", Some(if on { "on" } else { "off" }))?;
+            println!(
+                "{}",
+                match front::Front::open() {
+                    _ if !on => "The app in front is not looked at.".to_owned(),
+                    Ok(_) =>
+                        "Within a minute, input counts only with a terminal, an editor or an agent's app in \
+                         front. App names stay on this computer and titles are never read."
+                            .to_owned(),
+                    Err(why) => format!("Saved, but it does nothing here: {why}."),
+                }
+            );
+        }
         Do::Features { setting } => {
             let store = open()?;
             let now = now_ms();
@@ -830,14 +854,22 @@ fn run(cli: Cli) -> Result<bool> {
         }
         Do::Idle { seconds } => {
             let monitor = idle::Monitor::default();
+            let checked = open()?.meta("window_check")?.as_deref() == Some("on");
+            let mut front = checked.then(front::Front::open);
             for second in 0..=seconds {
                 if second > 0 {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }
                 match monitor.read() {
                     Ok((reading, source)) => println!(
-                        "{source}: idle {} ms{}",
+                        "{source}: idle {} ms{}{}",
                         reading.idle_ms,
+                        match front.as_mut().map(|f| f.as_mut().map(front::Front::works)) {
+                            None => "",
+                            Some(Ok(Ok(true))) => ", a place you work in front",
+                            Some(Ok(Ok(false))) => ", something else in front",
+                            Some(_) => ", can't tell what is in front",
+                        },
                         if reading.proves_input {
                             ""
                         } else {

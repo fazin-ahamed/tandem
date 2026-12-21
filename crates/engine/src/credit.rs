@@ -138,6 +138,23 @@ pub struct Resolution {
 
 type Support = BTreeMap<TaskKey, Vec<(Span, Role)>>;
 
+/// A moment credited to the observation that owns it.
+fn counted(span: Span, lead: &Candidate) -> CreditSpan {
+    CreditSpan {
+        span,
+        project: lead.project,
+        kind: if lead.tier == Tier::Direct {
+            Kind::Direct
+        } else {
+            Kind::Inferred
+        },
+        reason: lead.reason,
+        tier: Some(lead.tier),
+        task: lead.task.clone(),
+        weight_ppm: PPM_SCALE,
+    }
+}
+
 /// Decides who owns each moment. `blocked` is time nobody may be credited for, such as a pause.
 pub fn resolve(
     candidates: &[Candidate],
@@ -152,10 +169,20 @@ pub fn resolve(
     let mut support = Support::new();
     // Human time each task can point to, whenever every task named at a moment is the same one.
     let mut invested: BTreeMap<TaskKey, Vec<Span>> = BTreeMap::new();
+    // Only a policy that adds time for agents asks what each task had from you.
+    let tasks_matter = policy.allowance != Allowance::None;
     segments(
         candidates,
         |c| c.span,
         |segment, active| {
+            // Most moments have one observation, and nothing to weigh it against.
+            if let ([only], false, true) = (active, tasks_matter, blocked.is_empty()) {
+                let c = &candidates[*only];
+                if c.qualified {
+                    push_span(&mut human, counted(segment, c));
+                }
+                return;
+            }
             let best = active
                 .iter()
                 .map(|&i| candidates[i].tier)
@@ -175,52 +202,39 @@ pub fn resolve(
                     continue;
                 }
                 let qualified: Vec<&&Candidate> = top.iter().filter(|c| c.qualified).collect();
-                let Some(lead) = qualified
-                    .iter()
-                    .min_by_key(|c| (c.reason, c.task.is_none(), c.task.clone()))
-                else {
+                let Some(lead) = qualified.iter().min_by(|a, b| {
+                    let key = |c: &Candidate| (c.reason, c.task.is_none());
+                    key(a).cmp(&key(b)).then_with(|| a.task.cmp(&b.task))
+                }) else {
                     continue;
                 };
-                // A task gets support only when every observation here agrees on it and its role.
-                let mut readings: Vec<(&Option<String>, Role, bool)> =
-                    top.iter().map(|c| (&c.task, c.role, c.qualified)).collect();
-                readings.sort();
-                readings.dedup();
-                if let [(Some(task), role, true)] = readings.as_slice() {
-                    support
-                        .entry((projects[0], task.clone()))
-                        .or_default()
-                        .push((part, *role));
+                if tasks_matter {
+                    // A task gets support only when every observation here agrees on it and its role.
+                    let mut readings: Vec<(&Option<String>, Role, bool)> =
+                        top.iter().map(|c| (&c.task, c.role, c.qualified)).collect();
+                    readings.sort();
+                    readings.dedup();
+                    if let [(Some(task), role, true)] = readings.as_slice() {
+                        support
+                            .entry((projects[0], task.clone()))
+                            .or_default()
+                            .push((part, *role));
+                    }
+                    let mut named: Vec<&String> = top
+                        .iter()
+                        .filter(|c| c.qualified)
+                        .filter_map(|c| c.task.as_ref())
+                        .collect();
+                    named.sort();
+                    named.dedup();
+                    if let [task] = named.as_slice() {
+                        invested
+                            .entry((projects[0], (*task).clone()))
+                            .or_default()
+                            .push(part);
+                    }
                 }
-                let mut named: Vec<&String> = top
-                    .iter()
-                    .filter(|c| c.qualified)
-                    .filter_map(|c| c.task.as_ref())
-                    .collect();
-                named.sort();
-                named.dedup();
-                if let [task] = named.as_slice() {
-                    invested
-                        .entry((projects[0], (*task).clone()))
-                        .or_default()
-                        .push(part);
-                }
-                push_span(
-                    &mut human,
-                    CreditSpan {
-                        span: part,
-                        project: projects[0],
-                        kind: if best == Tier::Direct {
-                            Kind::Direct
-                        } else {
-                            Kind::Inferred
-                        },
-                        reason: lead.reason,
-                        tier: Some(best),
-                        task: lead.task.clone(),
-                        weight_ppm: PPM_SCALE,
-                    },
-                );
+                push_span(&mut human, counted(part, lead));
             }
         },
     );

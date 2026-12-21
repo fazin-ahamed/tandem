@@ -158,7 +158,10 @@ body!(Presence {
 });
 body!(Prompt {
     turn_id: Opaque,
+    /// How long it took to write, measured. Zero when nobody was seen typing it.
     #[serde(default, skip_serializing_if = "Option::is_none")] composition_ms: Option<u32>,
+    /// How long you had been at the computer when you sent it, with no minute without input. At most 15 minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")] present_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")] length_bucket: Option<Bucket>,
 });
 body!(Intervention {

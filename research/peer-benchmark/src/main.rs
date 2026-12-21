@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Runs Tandem, Kairos and Hindsight over the same made-up days and compares each with what really happened.
+
+mod hindsight;
+mod kairos;
+mod tandem;
+mod world;
+
+use std::hint::black_box;
+use std::time::{Duration, Instant};
+use tandem_engine::Policy;
+use world::{DISHONEST, HONEST, Truth, World, dishonest, honest};
+
+const TOOLS: [&str; 3] = ["Tandem", "Kairos", "Hindsight"];
+
+/// Seconds over a set of days. `watched` is what a tool credited while the person only looked on.
+#[derive(Clone, Copy, Default)]
+struct Score {
+    work: f64,
+    missed: f64,
+    invented: f64,
+    watch: f64,
+    watched: f64,
+    /// Work credited to the wrong project.
+    misplaced: f64,
+}
+
+fn compare(world: &World, spans: &[(i64, i64, u8)]) -> Score {
+    let mut mine = vec![0.0f64; world.secs.len()];
+    let mut placed = vec![0.0f64; world.secs.len()];
+    let mut outside = 0.0;
+    for &(from, to, project) in spans {
+        let mut at = from;
+        while at < to {
+            let second = at.div_euclid(1000);
+            let until = ((second + 1) * 1000).min(to);
+            let part = (until - at) as f64 / 1000.0;
+            match world.secs.get(second.max(0) as usize).filter(|_| second >= 0) {
+                Some(s) => {
+                    mine[second as usize] += part;
+                    if s.project == project {
+                        placed[second as usize] += part;
+                    }
+                }
+                None => outside += part,
+            }
+            at = until;
+        }
+    }
+    let mut score = Score { invented: outside, ..Default::default() };
+    for ((s, &got), &placed) in world.secs.iter().zip(&mine).zip(&placed) {
+        match s.truth {
+            Truth::Work => {
+                score.work += 1.0;
+                score.missed += (1.0 - got).max(0.0);
+                score.invented += (got - 1.0).max(0.0);
+                score.misplaced += (got - placed).max(0.0);
+            }
+            Truth::Watch => {
+                score.watch += 1.0;
+                score.watched += got;
+            }
+            Truth::Off => score.invented += got,
+        }
+    }
+    score
+}
+
+fn add(a: &mut Score, b: Score) {
+    a.work += b.work;
+    a.missed += b.missed;
+    a.invented += b.invented;
+    a.watch += b.watch;
+    a.watched += b.watched;
+    a.misplaced += b.misplaced;
+}
+
+fn score(world: &World, policy: &Policy) -> [Score; 3] {
+    let secs = world.secs.len() as u32;
+    let events = tandem::observe(world);
+    [
+        compare(world, &tandem::spans(&tandem::ledger(&events, secs, policy))),
+        compare(world, &kairos::score(&kairos::observe(world))),
+        compare(world, &hindsight::score(&hindsight::observe(world), secs)),
+    ]
+}
+
+/// Seconds of work inside real struggles, and how many a tool's struggle time gets wrong. Looking on is neither.
+fn struggle_time(world: &World, mine: &tandem::Struggles) -> (f64, f64) {
+    let mut counted = vec![0.0; world.secs.len()];
+    for &(from, to) in &mine.counted {
+        for second in from / 1000..(to + 999) / 1000 {
+            let part = (to.min((second + 1) * 1000) - from.max(second * 1000)) as f64 / 1000.0;
+            if let Some(c) = counted.get_mut(second as usize) {
+                *c += part;
+            }
+        }
+    }
+    let mut inside = vec![false; world.secs.len()];
+    for s in &world.struggles {
+        inside[s.from as usize..s.to as usize].fill(true);
+    }
+    let (mut real, mut wrong) = (0.0, 0.0);
+    for ((s, got), inside) in world.secs.iter().zip(counted).zip(inside) {
+        match s.truth {
+            Truth::Work if inside => {
+                real += 1.0;
+                wrong += (1.0 - got as f64).abs();
+            }
+            Truth::Watch if inside => {}
+            _ => wrong += got,
+        }
+    }
+    (real, wrong)
+}
+
+fn row(name: &str, cells: [String; 3]) {
+    println!("| {name} | {} | {} | {} |", cells[0], cells[1], cells[2]);
+}
+
+fn head(title: &str) {
+    println!("\n### {title}\n\n| | {} | {} | {} |\n|---|---:|---:|---:|", TOOLS[0], TOOLS[1], TOOLS[2]);
+}
+
+fn median(mut times: Vec<Duration>) -> Duration {
+    times.sort();
+    times[times.len() / 2]
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let held_out = args.iter().any(|a| a == "held-out");
+    let days: u64 = args.iter().find_map(|a| a.parse().ok()).unwrap_or(40);
+    let salt = if held_out { 0x5EED_0000 } else { 0x0DE7_0000 };
+    let policy = if args.iter().any(|a| a == "v1") { Policy::strict() } else { Policy::strict_v2() };
+    // For trying a change to the policy without touching the file that ships.
+    let policy = match std::env::var("POLICY_EDIT") {
+        Ok(edits) => {
+            let mut text = include_str!("../../../policies/strict-v2.toml").to_owned();
+            for edit in edits.split(',') {
+                let (key, value) = edit.split_once('=').expect("key=value");
+                let line = text.lines().find(|l| l.starts_with(&format!("{key} "))).expect("a policy key").to_owned();
+                text = text.replace(&line, &format!("{key} = {value}"));
+            }
+            Policy::from_toml(&text).expect("a valid policy")
+        }
+        Err(_) => policy,
+    };
+    tandem::WINDOWS.store(args.iter().any(|a| a == "windows"), std::sync::atomic::Ordering::Relaxed);
+    tandem::BROWSER.store(args.iter().any(|a| a == "browser"), std::sync::atomic::Ordering::Relaxed);
+    let seed = |family: usize, day: u64| salt + family as u64 * 1000 + day;
+
+    println!("{} days a family, {} worlds, policy {}", days, if held_out { "held-out" } else { "tuning" }, policy.id);
+
+    head("Honest days: wrong seconds per hour of work (missed + invented)");
+    let mut all = [Score::default(); 3];
+    for (f, name) in HONEST.iter().enumerate() {
+        let mut total = [Score::default(); 3];
+        for day in 0..days {
+            let world = honest(name, seed(f, day), 4.0, held_out);
+            for (t, s) in total.iter_mut().zip(score(&world, &policy)) {
+                add(t, s);
+            }
+        }
+        row(name, total.map(|s| {
+            format!("{:.0} ({:.0} + {:.0})", (s.missed + s.invented) / s.work * 3600.0, s.missed / s.work * 3600.0, s.invented / s.work * 3600.0)
+        }));
+        for (a, s) in all.iter_mut().zip(total) {
+            add(a, s);
+        }
+    }
+    row("**all**", all.map(|s| {
+        format!("**{:.0}** ({:.0} + {:.0})", (s.missed + s.invented) / s.work * 3600.0, s.missed / s.work * 3600.0, s.invented / s.work * 3600.0)
+    }));
+    row("watching credited", all.map(|s| format!("{:.0}%", s.watched / s.watch * 100.0)));
+    row("if watching is work", all.map(|s| format!("{:.0}", (s.missed + s.invented + s.watch - s.watched) / (s.work + s.watch) * 3600.0)));
+    row("if watching is not", all.map(|s| format!("{:.0}", (s.missed + s.invented + s.watched) / s.work * 3600.0)));
+    row("wrong project", all.map(|s| format!("{:.0}", s.misplaced / s.work * 3600.0)));
+
+    head("Nobody there: seconds credited per hour");
+    let mut sums = [0.0; 3];
+    for (f, name) in DISHONEST.iter().enumerate() {
+        let (mut total, mut hours) = ([0.0; 3], 0.0);
+        for day in 0..days {
+            let world = dishonest(name, seed(f + 50, day), 4.0, held_out);
+            hours += world.secs.len() as f64 / 3600.0;
+            for (t, s) in total.iter_mut().zip(score(&world, &policy)) {
+                *t += s.invented;
+            }
+        }
+        row(name, total.map(|t| format!("{:.0}", t / hours)));
+        for (a, t) in sums.iter_mut().zip(total) {
+            *a += t / hours / DISHONEST.len() as f64;
+        }
+    }
+    row("**mean**", sums.map(|s| format!("**{s:.0}**")));
+
+    println!("\n### Problems worked through\n");
+    let (mut truth, mut tandem_tp, mut tandem_n, mut peer_tp, mut peer_n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    let (mut worked, mut time_error) = (0.0, 0.0);
+    for (f, name) in HONEST.iter().enumerate() {
+        for day in 0..days {
+            let world = honest(name, seed(f, day), 4.0, held_out);
+            let secs = world.secs.len() as u32;
+            truth += world.struggles.len() as u64;
+            let events = tandem::observe(&world);
+            let ledger = tandem::ledger(&events, secs, &policy);
+            let mine = tandem::struggles(&events, &ledger);
+            let mut left = mine.found.clone();
+            for s in &world.struggles {
+                let hit = left.iter().position(|&(from, to, p)| {
+                    let (a, b) = (i64::from(s.from) * 1000, i64::from(s.to) * 1000);
+                    let both = (to.min(b) - from.max(a)).max(0);
+                    p == s.project && both * 2 >= to.max(b) - from.min(a)
+                });
+                if let Some(hit) = hit {
+                    left.swap_remove(hit);
+                    tandem_tp += 1;
+                }
+            }
+            tandem_n += mine.found.len() as u64;
+            // Hindsight keeps only a count for the day, so every one that could be right is taken as right.
+            let solved = world.struggles.iter().filter(|s| s.solved).count() as u64;
+            let theirs = hindsight::struggles(&hindsight::observe(&world), secs);
+            peer_tp += theirs.min(solved);
+            peer_n += theirs;
+            let (real, wrong) = struggle_time(&world, &mine);
+            worked += real;
+            time_error += wrong;
+        }
+    }
+    let f1 = |tp: u64, n: u64, real: u64| 2.0 * tp as f64 / (n + real) as f64;
+    println!("| | Tandem | Kairos | Hindsight |\n|---|---:|---:|---:|");
+    row("found / reported / real", [format!("{tandem_tp} / {tandem_n} / {truth}"), "no such figure".into(), format!("{peer_tp} / {peer_n} / {truth}")]);
+    row("F1", [format!("{:.3}", f1(tandem_tp, tandem_n, truth)), "-".into(), format!("{:.3}", f1(peer_tp, peer_n, truth))]);
+    row("struggle time, wrong seconds", [format!("{:.0}%", time_error / worked * 100.0), "-".into(), "-".into()]);
+
+    if args.iter().any(|a| a == "why") {
+        let mut why = std::collections::BTreeMap::new();
+        for (f, name) in HONEST.iter().enumerate() {
+            for day in 0..days {
+                let world = honest(name, seed(f, day), 4.0, held_out);
+                let ledger = tandem::ledger(&tandem::observe(&world), world.secs.len() as u32, &policy);
+                tandem::explain(&world, &ledger, &mut why);
+            }
+        }
+        println!("\n### Tandem's wrong seconds per hour of work, by where they come from\n");
+        let mut why: Vec<_> = why.into_iter().collect();
+        why.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (what, secs) in why.iter().take(14) {
+            println!("- {what}: {:.0}", secs / all[0].work * 3600.0);
+        }
+    }
+    if args.iter().any(|a| a == "speed") {
+        speed(&policy);
+    }
+}
+
+fn speed(policy: &Policy) {
+    println!("\n### CPU time to score one history, median\n\n| history | Tandem | Kairos | Hindsight |\n|---|---:|---:|---:|");
+    for hours in [4.0, 40.0, 200.0] {
+        let world = honest("quick_turns", 7, hours, false);
+        let secs = world.secs.len() as u32;
+        let (t, k, h) = (tandem::observe(&world), kairos::observe(&world), hindsight::observe(&world));
+        let rounds = if hours > 100.0 { 9 } else { 25 };
+        let time = |f: &dyn Fn()| {
+            median((0..rounds).map(|_| {
+                let from = Instant::now();
+                f();
+                from.elapsed()
+            }).collect())
+        };
+        let times = [
+            time(&|| { black_box(tandem::ledger(black_box(&t), secs, policy)); }),
+            time(&|| { black_box(kairos::score(black_box(&k))); }),
+            time(&|| { black_box(hindsight::score(black_box(&h), secs)); }),
+        ];
+        let digests = time(&|| { black_box(t.iter().map(|e| e.digest()[0] as u64).sum::<u64>()); });
+        eprintln!("{hours} h: event digests alone {:.2} ms", digests.as_secs_f64() * 1000.0);
+        let counts = [t.len(), k.len(), h.len()];
+        let cells: [String; 3] = std::array::from_fn(|i| {
+            format!("{:.2} ms ({} events)", times[i].as_secs_f64() * 1000.0, counts[i])
+        });
+        row(&format!("{hours} h"), cells);
+    }
+}

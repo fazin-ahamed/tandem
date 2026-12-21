@@ -3,6 +3,7 @@
 //! all, and only the fields of event envelope v1 are kept.
 
 use crate::checks::{self, Category};
+use crate::composing::{Report, composition_ms};
 use crate::features::{self, Links};
 use crate::idle::Reading;
 use crate::store::{Draft, Project, RETENTION_MS, Store};
@@ -45,6 +46,8 @@ const SILENT_RUN_MS: i64 = 15 * 60_000;
 const LINK_MS: i64 = 86_400_000;
 /// A keypress or click shows you were there for at least this moment.
 const INTERACTION_MS: i64 = 1_000;
+/// The editor reports typing every five seconds. Typing elsewhere before that isn't this file's.
+const LONGEST_INTERACTION_MS: i64 = 20_000;
 /// A focus sample stays valid for 30 s, and the editor reports every 10 s.
 const FOCUS_EVERY_MS: i64 = 20_000;
 const CLOCK_TOLERANCE_MS: i64 = 120_000;
@@ -1247,6 +1250,14 @@ pub fn hook(
                 draft.project = Some(&project);
                 draft.task = Some(&task);
                 draft.payload = json!({ "turn_id": uuid::Uuid::new_v4().simple().to_string() });
+                if let Some(lately) = idle
+                    .and_then(|r| r.lately)
+                    .filter(|_| actor == Actor::Human)
+                {
+                    let words = text(payload, "prompt").map_or(0, |p| p.split_whitespace().count());
+                    draft.payload["composition_ms"] = json!(composition_ms(lately.typing, words));
+                    draft.payload["present_ms"] = json!(lately.present * 1000);
+                }
                 store.append(draft)?;
             }
             // A plugin reports the start itself, right after the prompt.
@@ -1372,7 +1383,7 @@ fn interaction(
     project: &Project,
     inside: &Path,
     activity: &str,
-    ended: i64,
+    (length, ended): (i64, i64),
     now: i64,
 ) -> Result<()> {
     let task = linked_task(store, &resource(store, project, inside), now)?;
@@ -1380,13 +1391,17 @@ fn interaction(
         "vscode",
         "human.activity.span",
         Actor::Human,
-        ended - INTERACTION_MS,
+        ended - length,
     );
-    draft.duration = Some(INTERACTION_MS as u64);
+    draft.duration = Some(length as u64);
     // Looking through a file an agent changed is evaluating its work.
     let activity = if task.is_some() {
         draft.basis = ActorBasis::InferredCorrelation;
-        "evaluate"
+        if activity == "other" {
+            "other"
+        } else {
+            "evaluate"
+        }
     } else {
         activity
     };
@@ -1397,6 +1412,17 @@ fn interaction(
     draft.project = Some(&project.id);
     draft.task = task.as_deref();
     store.append(draft)
+}
+
+/// When the latest recent interaction in the editor ended, in one project or any.
+fn last_interaction(store: &Store, project: Option<&str>, now: i64) -> Result<Option<i64>> {
+    Ok(store.db.query_row(
+        "SELECT max(occurred_at_ms + coalesce(json_extract(body, '$.duration_ms'), 0)) FROM events
+         WHERE occurred_at_ms > ?1 AND source = 'vscode' AND event_type = 'human.activity.span'
+         AND (?2 IS NULL OR project = ?2)",
+        params![now - 2 * PRESENT_IDLE_MS, project],
+        |r| r.get(0),
+    )?)
 }
 
 /// What the Tandem VS Code extension sends to the local recorder. `idle` is the reading at this moment, if any.
@@ -1410,7 +1436,17 @@ pub fn editor(
     match route {
         // A keyboard or mouse selection.
         "editor-activity" => match file_in_project(store, body, "file")? {
-            Some((project, inside)) => interaction(store, &project, &inside, "navigate", now, now),
+            Some((project, inside)) => {
+                // As long as you had been typing, but never into the interaction before it.
+                let typing = idle
+                    .and_then(|r| r.lately)
+                    .map_or(0, |l| i64::from(l.typing) * 1000);
+                let free = last_interaction(store, None, now)?.map_or(typing, |end| now - end);
+                let length = typing
+                    .min(free)
+                    .clamp(INTERACTION_MS, LONGEST_INTERACTION_MS);
+                interaction(store, &project, &inside, "navigate", (length, now), now)
+            }
             None => Ok(()),
         },
         "hand-edit" => {
@@ -1434,6 +1470,16 @@ pub fn editor(
             let Some((project, inside)) = file_in_project(store, body, "file")? else {
                 return Ok(());
             };
+            let focus = |focused: bool| {
+                let mut draft = Draft::new("vscode", "focus.sample", Actor::Unknown, now);
+                draft.project = Some(&project.id);
+                draft.payload = json!({ "surface": "editor", "focused": focused });
+                store.append(draft)
+            };
+            // Sent once, as the window loses focus.
+            if body.get("focused").and_then(Value::as_bool) == Some(false) {
+                return focus(false);
+            }
             let recent: bool = store.db.query_row(
                 "SELECT EXISTS (SELECT 1 FROM events WHERE event_type = 'focus.sample' AND project = ?1
                  AND occurred_at_ms > ?2)",
@@ -1441,26 +1487,27 @@ pub fn editor(
                 |r| r.get(0),
             )?;
             if !recent {
-                let mut draft = Draft::new("vscode", "focus.sample", Actor::Unknown, now);
-                draft.project = Some(&project.id);
-                draft.payload = json!({ "surface": "editor", "focused": true });
-                store.append(draft)?;
+                focus(true)?;
             }
             let Some(idle) = idle.filter(|r| r.recent(PRESENT_IDLE_MS)) else {
                 return Ok(());
             };
             // The same input is reported by several samples; it is stored once.
             let input = now - idle.idle_ms;
-            let stored: bool = store.db.query_row(
-                "SELECT EXISTS (SELECT 1 FROM events WHERE source = 'vscode' AND project = ?1
-                 AND event_type = 'human.activity.span' AND occurred_at_ms + ?2 >= ?3)",
-                params![project.id, INTERACTION_MS * 2, input],
-                |r| r.get(0),
-            )?;
+            let stored = last_interaction(store, Some(&project.id), now)?
+                .is_some_and(|end| end + INTERACTION_MS >= input);
             if stored {
                 return Ok(());
             }
-            interaction(store, &project, &inside, "navigate", input, now)
+            // Someone was at the computer with this window in front. Nothing says they did anything in the file.
+            interaction(
+                store,
+                &project,
+                &inside,
+                "other",
+                (INTERACTION_MS, input),
+                now,
+            )
         }
         // The visible lines moved. A program can scroll too, so it counts only with input at that moment.
         "viewport" => {
@@ -1468,7 +1515,9 @@ pub fn editor(
                 return Ok(());
             }
             match file_in_project(store, body, "file")? {
-                Some((project, inside)) => interaction(store, &project, &inside, "read", now, now),
+                Some((project, inside)) => {
+                    interaction(store, &project, &inside, "read", (INTERACTION_MS, now), now)
+                }
                 None => Ok(()),
             }
         }
@@ -1538,6 +1587,68 @@ pub fn editor(
     }
 }
 
+/// What the window check saw. The project is the one you had last prompted an agent in.
+pub fn stay(store: &Store, report: Report) -> Result<()> {
+    const PROMPTED_MS: i64 = 4 * 3_600_000;
+    let (from, to) = match report {
+        Report::Here { from, to } => (from * 1000, to * 1000),
+        Report::Left(at) | Report::Back(at) => (at * 1000, at * 1000),
+    };
+    // Typing a password isn't work.
+    if crate::lock::open_since(store)?.is_some_and(|since| since <= from) {
+        return Ok(());
+    }
+    let mut prompts = store.db.prepare(
+        "SELECT occurred_at_ms, project FROM events WHERE occurred_at_ms > ?1 AND occurred_at_ms <= ?2
+         AND event_type = 'human.prompt.submit' AND project IS NOT NULL
+         AND json_extract(body, '$.actor') = 'human' ORDER BY occurred_at_ms",
+    )?;
+    let prompts: Vec<(i64, String)> = prompts
+        .query_map(params![from - PROMPTED_MS, to], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let before = prompts.partition_point(|(at, _)| *at <= from);
+    let mut project = before.checked_sub(1).map(|i| &prompts[i].1);
+    let mut start = from;
+    let turns = prompts[before..].iter().map(|(at, next)| (*at, Some(next)));
+    for (end, next) in turns.chain([(to, None)]) {
+        if next == project {
+            continue;
+        }
+        if let Some(project) = project.filter(|_| end > start || from == to) {
+            let mut draft = match report {
+                Report::Here { .. } => {
+                    let mut draft = Draft::new(
+                        tandem_events::PRESENCE_SOURCE,
+                        "human.activity.span",
+                        Actor::Human,
+                        start,
+                    );
+                    draft.duration = Some((end - start) as u64);
+                    draft.payload = json!({ "surface": "other", "activity": "other" });
+                    draft
+                }
+                Report::Left(_) | Report::Back(_) => {
+                    let mut draft = Draft::new(
+                        tandem_events::PRESENCE_SOURCE,
+                        "focus.sample",
+                        Actor::Unknown,
+                        start,
+                    );
+                    draft.payload =
+                        json!({ "surface": "other", "focused": matches!(report, Report::Back(_)) });
+                    draft
+                }
+            };
+            draft.project = Some(project);
+            store.append(draft)?;
+        }
+        (start, project) = (end, next);
+    }
+    Ok(())
+}
+
 /// The editor name from a WakaTime user agent such as `wakatime/v1.90 (linux) go1.22 vscode/1.99 vscode-wakatime/25`.
 fn waka_editor(agent: &str) -> Option<String> {
     let name = agent
@@ -1549,7 +1660,14 @@ fn waka_editor(agent: &str) -> Option<String> {
 }
 
 /// One heartbeat from a WakaTime plugin, sanitized before it is stored.
-pub fn wakatime(store: &Store, heartbeat: &Value, user_agent: &str, now: i64) -> Result<()> {
+/// `idle` is the reading at `now`.
+pub fn wakatime(
+    store: &Store,
+    heartbeat: &Value,
+    user_agent: &str,
+    idle: Option<Reading>,
+    now: i64,
+) -> Result<()> {
     if text(heartbeat, "type") != Some("file") {
         return Ok(());
     }
@@ -1574,6 +1692,10 @@ pub fn wakatime(store: &Store, heartbeat: &Value, user_agent: &str, now: i64) ->
     };
     let at = (seconds * 1000.0) as i64;
     if ai || at > now + CLOCK_TOLERANCE_MS || at < now - RETENTION_MS {
+        return Ok(());
+    }
+    // Nobody had touched the computer for a minute: a program saved that file.
+    if idle.is_some_and(|r| r.idle_ms - (now - at) > PROMPT_IDLE_MS) {
         return Ok(());
     }
     let Some((project, inside)) = file_in_project(store, heartbeat, "entity")? else {
@@ -1854,6 +1976,7 @@ mod tests {
             Some(Reading {
                 idle_ms,
                 proves_input: true,
+                lately: None,
             })
         };
         hook(&session.store, "claude", &payload, idle(10 * MINUTE), START).unwrap();
@@ -1870,6 +1993,7 @@ mod tests {
             Some(Reading {
                 idle_ms,
                 proves_input,
+                lately: None,
             })
         };
         let credit = |route: &str, reading: Option<Reading>| {
@@ -1909,6 +2033,7 @@ mod tests {
             let reading = Some(Reading {
                 idle_ms: i * 10 * SECOND + 500,
                 proves_input: true,
+                lately: None,
             });
             let at = START + i * 10 * SECOND;
             editor(&session.store, "presence", &body, reading, at).unwrap();
@@ -2017,6 +2142,7 @@ mod tests {
         Some(Reading {
             idle_ms,
             proves_input: true,
+            lately: None,
         })
     }
 
@@ -2121,6 +2247,7 @@ mod tests {
         let unproven_reading = Some(Reading {
             idle_ms: 10 * SECOND,
             proves_input: false,
+            lately: None,
         });
         unproven.claude_idle(2 * MINUTE, "PostToolUse", call(), unproven_reading);
         unproven.claude(3 * MINUTE, "Stop", json!({}));
@@ -2263,6 +2390,7 @@ mod tests {
             Some(Reading {
                 idle_ms,
                 proves_input: true,
+                lately: None,
             })
         };
         // Input just now, or exactly at the 5 s edge, is an interruption at the input's own time.
@@ -2275,7 +2403,8 @@ mod tests {
                 now,
                 Some(Reading {
                     idle_ms: 0,
-                    proves_input: false
+                    proves_input: false,
+                    lately: None,
                 })
             ),
             None
@@ -2291,6 +2420,7 @@ mod tests {
             Some(Reading {
                 idle_ms,
                 proves_input: true,
+                lately: None,
             })
         };
         // Input after the prompt and up to now is the approval, placed at the input's own time.
@@ -3010,5 +3140,169 @@ mod tests {
             "{p95} us of 50000 over {} calls: {took:?}",
             took.len()
         );
+    }
+
+    /// The desktop just saw input, and `typing` and `present` say what the seconds before it held.
+    fn after(typing: u32, present: u32) -> Option<Reading> {
+        Some(Reading {
+            idle_ms: 200,
+            proves_input: true,
+            lately: Some(crate::composing::Lately { typing, present }),
+        })
+    }
+
+    fn bodies(session: &Session, event_type: &str) -> Vec<Value> {
+        let mut statement = session
+            .store
+            .db
+            .prepare("SELECT body FROM events WHERE event_type = ?1 ORDER BY seq")
+            .unwrap();
+        statement
+            .query_map([event_type], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|body| serde_json::from_str(&body.unwrap()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_prompt_carries_how_long_it_was_typed_and_only_when_that_is_known() {
+        let session = Session::new();
+        let send = |at, words: usize, idle| {
+            let prompt = json!({ "prompt": format!("{at} {}", vec!["word"; words - 1].join(" ")) });
+            session.claude_idle(at, "UserPromptSubmit", prompt, idle);
+        };
+        send(0, 20, after(40, 300));
+        send(MINUTE, 2, after(40, 300));
+        send(2 * MINUTE, 20, after(0, 1));
+        send(3 * MINUTE, 20, None);
+        let prompts = bodies(&session, "human.prompt.submit");
+        let said = |i: usize| {
+            let payload = &prompts[i]["payload"];
+            (
+                payload["composition_ms"].as_i64(),
+                payload["present_ms"].as_i64(),
+            )
+        };
+        assert_eq!(said(0), (Some(40_000), Some(300_000)));
+        assert_eq!(
+            said(1),
+            (Some(10_000), Some(300_000)),
+            "two words take no longer"
+        );
+        assert_eq!(said(2), (Some(0), Some(1_000)), "nobody was seen typing");
+        assert_eq!(said(3), (None, None));
+    }
+
+    #[test]
+    fn typing_in_a_file_is_measured_and_never_counted_twice() {
+        let session = Session::new();
+        let file = json!({ "file": session.file });
+        let report = |route: &str, at: i64, idle| {
+            editor(&session.store, route, &file, idle, START + at).unwrap();
+        };
+        report("editor-activity", MINUTE, after(300, 300));
+        report("editor-activity", MINUTE + 5 * SECOND, after(305, 305));
+        report("editor-activity", 3 * MINUTE, after(0, 1));
+        report("presence", 3 * MINUTE + SECOND, after(0, 1));
+        report("presence", 4 * MINUTE, after(0, 1));
+        let spans: Vec<_> = bodies(&session, "human.activity.span")
+            .iter()
+            .map(|b| {
+                let from = b["occurred_at_ms"].as_i64().unwrap() - START;
+                (
+                    from,
+                    b["duration_ms"].as_i64().unwrap(),
+                    b["payload"]["activity"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                (40 * SECOND, 20 * SECOND, json!("navigate")),
+                (MINUTE, 5 * SECOND, json!("navigate")),
+                (3 * MINUTE - SECOND, SECOND, json!("navigate")),
+                (4 * MINUTE - 200 - SECOND, SECOND, json!("other")),
+            ]
+        );
+    }
+
+    #[test]
+    fn leaving_the_editor_is_recorded_at_once() {
+        let session = Session::new();
+        let left = json!({ "file": session.file, "focused": false });
+        editor(&session.store, "presence", &left, after(5, 5), START).unwrap();
+        let focus = bodies(&session, "focus.sample");
+        assert_eq!(focus.len(), 1);
+        assert_eq!(focus[0]["payload"]["focused"], json!(false));
+        assert!(bodies(&session, "human.activity.span").is_empty());
+    }
+
+    #[test]
+    fn a_save_with_nobody_there_is_not_yours() {
+        let session = Session::new();
+        let save = |at: i64, idle_ms: i64, sent_after: i64| {
+            let reading = Reading {
+                idle_ms,
+                proves_input: false,
+                lately: None,
+            };
+            let beat = json!({ "type": "file", "entity": session.file, "is_write": true,
+                "time": (START + at) as f64 / 1000.0 });
+            wakatime(
+                &session.store,
+                &beat,
+                "vim/9",
+                Some(reading),
+                START + at + sent_after,
+            )
+            .unwrap();
+            bodies(&session, "editor.heartbeat").len()
+        };
+        assert_eq!(save(0, 5 * SECOND, 0), 1);
+        assert_eq!(save(MINUTE, 5 * MINUTE, 0), 1, "a script saved it");
+        // Sent late: you were there when it happened, and left since.
+        assert_eq!(save(2 * MINUTE, 5 * MINUTE, 5 * MINUTE), 2);
+    }
+
+    #[test]
+    fn a_stay_belongs_to_the_project_you_last_prompted_in() {
+        let session = Session::new();
+        let other = session.folder.join("home/other");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        let at = |ms: i64| (START + ms) / 1000;
+        let here = |from, to| Report::Here {
+            from: at(from),
+            to: at(to),
+        };
+        // Nothing was prompted yet, so nothing says what this was.
+        stay(&session.store, here(0, MINUTE)).unwrap();
+        session.claude(2 * MINUTE, "UserPromptSubmit", json!({"prompt": "one"}));
+        let elsewhere = json!({"hook_event_name": "UserPromptSubmit", "session_id": "o", "cwd": other, "prompt": "two"});
+        hook(
+            &session.store,
+            "claude",
+            &elsewhere,
+            None,
+            START + 4 * MINUTE,
+        )
+        .unwrap();
+        stay(&session.store, here(3 * MINUTE, 6 * MINUTE)).unwrap();
+        stay(&session.store, Report::Left(at(6 * MINUTE))).unwrap();
+        let spans = bodies(&session, "human.activity.span");
+        let length = |i: usize| {
+            (
+                spans[i]["occurred_at_ms"].as_i64().unwrap() - START,
+                spans[i]["duration_ms"].as_i64(),
+            )
+        };
+        assert_eq!(spans.len(), 2);
+        assert_eq!(length(0), (3 * MINUTE, Some(MINUTE)));
+        assert_eq!(length(1), (4 * MINUTE, Some(2 * MINUTE)));
+        assert_eq!(bodies(&session, "focus.sample").len(), 1);
+        // The screen was locked, and someone typed.
+        crate::lock::set(&session.store, true, START + 7 * MINUTE).unwrap();
+        stay(&session.store, here(8 * MINUTE, 9 * MINUTE)).unwrap();
+        assert_eq!(bodies(&session, "human.activity.span").len(), 2);
     }
 }

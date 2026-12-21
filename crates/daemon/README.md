@@ -90,6 +90,7 @@ Setup and `tandem login` remember the server once paired. `tandem login` and `ta
 | `tandem repo-links on`, `tandem repo-links off` | Sends or stops sending each project's repository link |
 | `tandem pause [--for 30m]`, `tandem resume [--add \| --drop]` | Stops and restarts recording. Work seen while paused stays on this computer until you add or drop it |
 | `tandem add FOLDER`, `tandem ignore FOLDER` | Adds a project, or forgets one on this computer and never adds it again |
+| `tandem windows on`, `tandem windows off` | Counts input only with a terminal, an editor or an agent's app in front, or stops looking |
 | `tandem idle` | Shows the idle reading for a few seconds, to check it follows your keyboard and mouse |
 | `tandem unpair` | Stops sending, and removes the device key from the credential store |
 | `tandem uninstall` | Removes what setup added, and the device key. `--purge-data` also deletes the journal |
@@ -145,11 +146,13 @@ Test, build and lint results become the dashboard's "Problems you worked through
 
 The recorder reads one number: how long since your last keyboard or mouse input. It reads no keys, positions, window titles or processes, keeps the number only in memory and never sends it. `tandem doctor` shows whether it works.
 
-It uses the number three ways:
+It uses the number five ways:
 
 - A prompt sent after more than 60 seconds without input is treated as sent by software.
 - A focused VS Code window counts as you being there only with input in the last 30 seconds. Input is counted at the moment it happened.
 - Scrolling in VS Code counts only with input in the last 2 seconds.
+- Once a second it notes, in memory, whether that second had input, and forgets it after 15 minutes. From those seconds a prompt gets how long it was typed (`composition_ms`, at most 5 seconds plus 2.5 for each word) and how long you had been there (`present_ms`). Typing fills most seconds; a hand resting on the mouse, or a device that nudges it, doesn't. GNOME on Wayland has no such seconds yet, because asking it each time starts a program.
+- A WakaTime heartbeat from a moment when nobody had touched the computer for a minute is dropped: a program saved that file.
 
 | Desktop | How it reads | State |
 | --- | --- | --- |
@@ -159,6 +162,10 @@ It uses the number three ways:
 | Windows, macOS | The system's last-input time | Never compiled or run here |
 
 On Wayland, a short idle time is trusted only after the recorder has seen your input return at least once, and never on a compositor with only the older protocol, which reports you as active while an app keeps the screen awake. Without a trusted reading, focus and scrolling earn nothing.
+
+## The window check
+
+Off by default. `tandem windows on` makes input count only with a terminal, an editor or an agent's app in front. The list is in [front.rs](src/front.rs). The recorder sends stretches of input and moments you left or came back, under the source name `presence`, and never an app's name. Only `strict-v2` reads them; `strict-v1` ignores that source. `tandem idle` shows what it sees. Tried on Hyprland; X11 is untested; GNOME, KDE, Windows and macOS are not supported.
 
 ## Prompt and patch labels
 

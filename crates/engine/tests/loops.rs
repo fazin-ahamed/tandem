@@ -242,6 +242,30 @@ fn a_targeted_pass_clears_only_its_target() {
 }
 
 #[test]
+fn checking_something_else_does_not_drag_out_a_loop_you_gave_up_on() {
+    let mut trace = Trace::default();
+    trace
+        .tool(0, "fail", "npm test", "one", false)
+        .prompt(1)
+        .tool(3, "fail", "npm test", "one", false)
+        .prompt(10)
+        .tool(20, "pass", "npm test", "two", false);
+    let loops = trace.loops(&[], &[]);
+    assert_eq!(
+        (loops.len(), loops[0].end_ms, loops[0].your_attempts),
+        (1, 3 * M, 1)
+    );
+    // Coming back to it is still the same loop, with everything in between.
+    trace.tool(25, "pass", "npm test", "one", false);
+    let loops = trace.loops(&[], &[]);
+    assert_eq!(
+        (loops.len(), loops[0].end_ms, loops[0].solved),
+        (1, 25 * M, true)
+    );
+    assert_eq!(loops[0].your_attempts, 2);
+}
+
+#[test]
 fn a_long_break_ends_a_loop_and_other_tools_and_projects_stay_apart() {
     let mut trace = Trace::default();
     trace

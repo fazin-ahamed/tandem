@@ -651,6 +651,7 @@ impl Generator {
             let body = Prompt {
                 turn_id: self.id("turn"),
                 composition_ms: Some(self.rng.random_range(4_000..180_000)),
+                present_ms: None,
                 length_bucket: Some(Bucket::M),
             };
             let project = self.project();

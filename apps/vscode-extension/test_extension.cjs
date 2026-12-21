@@ -11,7 +11,7 @@ test("workspace switches break capture and focused polls report presence", async
   let activeChanged, selectionChanged, windowChanged, viewportChanged, settingsChanged, taskEnded, presencePoll, now = 0;
   let enabled = false;
   const disposable = { dispose() {} };
-  const posts = [];
+  const posts = [], left = [];
   const window = {
     state: { focused: true },
     onDidChangeWindowState: callback => { windowChanged = callback; return disposable; },
@@ -36,7 +36,8 @@ test("workspace switches break capture and focused polls report presence", async
       request(options, receive) {
         const request = new EventEmitter();
         request.end = body => {
-          posts.push({ body: JSON.parse(body), focus: options.headers["X-Tandem-Focus"], path: options.path });
+          const post = { body: JSON.parse(body), focus: options.headers["X-Tandem-Focus"], path: options.path };
+          (post.body.focused === false ? left : posts).push(post);
           const response = new EventEmitter();
           response.statusCode = 201;
           response.resume = () => {};
@@ -96,6 +97,9 @@ test("workspace switches break capture and focused polls report presence", async
   window.state.focused = false;
   windowChanged({ focused: false });
   await presencePoll();
+  assert.deepEqual(left, [{ body: { file: "/a/one.txt", focused: false }, focus: selectedFocus, path: "/v1/presence" }]);
+  windowChanged({ focused: false });
+  assert.equal(left.length, 1);
   window.activeTextEditor = undefined;
   window.state.focused = true;
   windowChanged({ focused: true });
@@ -294,6 +298,7 @@ test("document and navigation notifications describe interaction, not the author
       await h.select(12_001, 1, h.textEditor.selections);
       assert.deepEqual(h.posts.map(({ path, body }) => [path, body]), [
         ["/v1/editor-activity", { file: "/a/one.js" }],
+        ...(refocus ? [["/v1/presence", { file: "/a/one.js", focused: false }]] : []),
         ["/v1/editor-activity", { file: "/a/one.js" }],
       ]);
     });

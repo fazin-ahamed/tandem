@@ -201,10 +201,14 @@ pub fn problem_loops(
             let stale = current.remove(&key).expect("just found");
             close(stale, false, until, &mut loops);
         }
-        let known = current.contains_key(&key);
-        if !known && check.outcome != Outcome::Fail {
+        let known = current.get(&key);
+        // A narrow run of something that wasn't failing is other work. It neither starts a loop nor drags one out.
+        if check.outcome != Outcome::Fail
+            && !known.is_some_and(|open| check.broad || open.failing.contains(&target))
+        {
             continue;
         }
+        let known = known.is_some();
         let open = current.entry(key.clone()).or_insert_with(|| Open {
             loop_: Loop {
                 project,

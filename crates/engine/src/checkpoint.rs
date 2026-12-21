@@ -65,11 +65,13 @@ fn focused(event: &Event) -> Option<Uuid> {
         .flatten()
 }
 
-/// Where an event's own measurement starts: only prompt composition is measured backwards.
+/// Where an event's own measurement starts: only a prompt's are measured backwards.
 fn claims_from(event: &Event) -> i64 {
     let at = event.envelope.occurred_at_ms;
     match &event.payload {
-        Payload::Prompt(prompt) => at - prompt.composition_ms.map_or(0, i64::from),
+        Payload::Prompt(prompt) => {
+            at - i64::from(prompt.composition_ms.max(prompt.present_ms).unwrap_or(0))
+        }
         _ => at,
     }
 }

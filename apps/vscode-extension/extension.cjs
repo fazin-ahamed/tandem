@@ -147,7 +147,12 @@ async function activate(context) {
     }) ?? { dispose() {} },
     vscode.window.onDidChangeActiveTextEditor(updateWorkspace),
     vscode.window.onDidChangeWindowState(({ focused }) => {
-      if (!focused) resetFocus();
+      if (focused) return;
+      const file = vscode.window.activeTextEditor?.document.uri;
+      if (focus && workspace && file?.scheme === "file" && (connection = connected())) {
+        void localRequest(connection, JSON.stringify({ file: file.fsPath, focused: false }), focus, "/v1/presence");
+      }
+      resetFocus();
     }),
     context.secrets.onDidChange(async event => {
       if (event.key !== secretName) return;

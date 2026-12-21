@@ -3,11 +3,11 @@
 //! sides, and no agent event ever becomes evidence that a person was there.
 
 use crate::credit::{Candidate, Lane, Opportunity, Role, TaskKey, Tier};
-use crate::policy::{Allowance, Evidence, Policy};
+use crate::policy::{Allowance, Attention, Evidence, Policy};
 use crate::reason::Reason;
 use crate::span::{Span, subtract, touches, union};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use tandem_events::payload::{Activity, InterventionKind, PresenceState, Surface, ToolCategory};
 use tandem_events::{Actor, Event, Payload};
 use uuid::Uuid;
@@ -61,6 +61,40 @@ struct Anchor {
     /// A bare decision on something the agent asked or is doing. It counts for its own moment only: it can't close a
     /// quiet gap or a reading estimate, because the time before it is usually the agent's (PRD 8.1).
     click: bool,
+    grade: Grade,
+    /// The device saw nobody before this since they last left, when it can tell.
+    present_from: i64,
+}
+
+/// How much an observation says about what a person did. Only policies with attention rules look at it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Grade {
+    /// Somebody was at the computer.
+    Presence,
+    /// They moved through files.
+    Navigation,
+    /// They wrote, changed or ran something.
+    Act,
+}
+
+/// How far back an observation that reaches into a stretch can have started. The recorder closes them sooner.
+const LONGEST_ANCHOR_MS: i64 = 15 * 60_000;
+/// Input that went on this long is typing or working through a file. One click or key is a second.
+const SUSTAINED_MS: u64 = 5_000;
+
+fn grade(event: &Event) -> Grade {
+    match &event.payload {
+        Payload::HumanSpan(span) => match span.activity {
+            Activity::Other => Grade::Presence,
+            _ if event.envelope.duration_ms.unwrap_or(0) >= SUSTAINED_MS => Grade::Act,
+            Activity::Navigate | Activity::Evaluate | Activity::Read => Grade::Navigation,
+            _ => Grade::Act,
+        },
+        // A prompt nobody was seen typing. It shows no more than that something was sent.
+        Payload::Prompt(p) if p.composition_ms == Some(0) => Grade::Presence,
+        Payload::Heartbeat(_) => Grade::Presence,
+        _ => Grade::Act,
+    }
 }
 
 fn is_click(payload: &Payload) -> bool {
@@ -76,6 +110,20 @@ struct Device {
     /// Locked, asleep or paused.
     absent: Vec<Span>,
     asleep: Vec<Span>,
+    /// When its editor reported what happened in a file, in time order. Near one, a heartbeat's word isn't needed.
+    editor: Vec<i64>,
+    /// When it reported input in the windows you work in, or leaving them.
+    windows: Vec<i64>,
+}
+
+/// A source that reported this recently is still there. Asking whether it ever did would let today's setup change what
+/// an old day counts, and tie the whole history together.
+const REPORTING_MS: i64 = 3_600_000;
+
+fn reporting(times: &[i64], at: i64) -> bool {
+    since(times, |t| *t, at - REPORTING_MS)
+        .first()
+        .is_some_and(|t| *t <= at + REPORTING_MS)
 }
 
 /// The entries of a time-ordered list from `from` onwards. Scanning the whole list for every observation made a
@@ -88,6 +136,18 @@ impl Device {
     /// Whether anything on this device points away from `project` between two moments.
     fn left(&self, project: Uuid, from: i64, to: i64) -> bool {
         self.hold_end(project, from, to) < to
+    }
+
+    /// The one time you left `project` between two moments and came back to it, if that is all that happened.
+    fn trip(&self, project: Uuid, from: i64, to: i64) -> Option<Span> {
+        let left = self.hold_end(project, from, to);
+        let back = since(&self.focus, |f| f.0, left + 1)
+            .iter()
+            .take_while(|f| f.0 < to)
+            .find(|&&(_, p, focused)| focused && p == project)
+            .map_or(to, |f| f.0);
+        let trip = Span::new(left, back);
+        (back >= to || !self.left(project, back, to)).then_some(trip)
     }
 
     /// Where a forward hold from `at` on `project` must stop.
@@ -176,6 +236,13 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
         let env = &event.envelope;
         let at = env.occurred_at_ms;
         let device = devices.entry(env.device_id).or_default();
+        if env.source_id.as_str() == tandem_events::PRESENCE_SOURCE {
+            // Policies from before it was recorded give the figures they always gave.
+            if rules.attention.is_none() {
+                continue;
+            }
+            device.windows.push(at);
+        }
         match &event.payload {
             Payload::Presence(presence) => {
                 use PresenceState::*;
@@ -212,6 +279,8 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                         strong: None,
                         task: None,
                         click: false,
+                        grade: Grade::Presence,
+                        present_from: i64::MIN,
                     });
                 }
             }
@@ -227,12 +296,21 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                     (Payload::Prompt(_), Some(ms)) => Span::new(at - ms.min(10 * 60_000), at),
                     _ => Span::new(at, at),
                 };
+                if matches!(&event.payload, Payload::HumanSpan(s) if s.surface == Surface::Editor) {
+                    device.editor.push(at);
+                }
                 device.anchors.push(Anchor {
                     span,
                     project,
                     strong: Some((reason, role)),
                     task: task_of(event),
                     click: is_click(&event.payload),
+                    grade: grade(event),
+                    present_from: match &event.payload {
+                        Payload::Prompt(p) => p.present_ms.map(|ms| at - i64::from(ms)),
+                        _ => None,
+                    }
+                    .unwrap_or(i64::MIN),
                 });
             }
         }
@@ -255,6 +333,17 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
             .anchors
             .sort_by_key(|a| (a.span.start, a.span.end, a.project));
         focus_seen.extend(device.focus.iter().map(|f| f.1));
+    }
+    let runs = agent_runs(events, &devices, rules, cutoff);
+    let mut busy: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
+    if let Some(attention) = &rules.attention {
+        keep_near_work(&mut devices, events, attention);
+        for run in &runs {
+            busy.entry(run.project).or_default().extend(&run.active);
+        }
+        for spans in busy.values_mut() {
+            *spans = union(spans.drain(..));
+        }
     }
     for device in devices.values() {
         let mut push = |span: Span, project, tier, reason, task, role, click| {
@@ -282,28 +371,38 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                 if touches(&device.absent, at, at) {
                     continue;
                 }
-                Span::new(
-                    at,
-                    device.hold_end(anchor.project, at, at + rules.direct_hold_ms),
-                )
+                // A measured prompt has its time behind it, and one nobody typed has none.
+                let hold = match rules.attention {
+                    Some(_) if anchor.grade == Grade::Presence => 0,
+                    _ => rules.direct_hold_ms,
+                };
+                Span::new(at, device.hold_end(anchor.project, at, at + hold))
             } else {
                 anchor.span
+            };
+            let tier = match rules.attention {
+                Some(_) if anchor.grade == Grade::Presence => Tier::Corroborated,
+                _ => Tier::Direct,
             };
             push(
                 span,
                 anchor.project,
-                Tier::Direct,
+                tier,
                 reason,
                 anchor.task.clone(),
                 role,
                 anchor.click,
             );
         }
-        bridges(device, rules, &mut push);
+        bridges(device, rules, &busy, &mut push);
     }
 
-    reading(events, &devices, rules, cutoff, &mut candidates);
-    let runs = agent_runs(events, &devices, rules, cutoff);
+    match &rules.attention {
+        Some(attention) => {
+            reading_before_acts(events, &devices, rules, attention, cutoff, &mut candidates)
+        }
+        None => reading(events, &devices, rules, cutoff, &mut candidates),
+    }
     let (opportunities, closed) = match &policy.allowance {
         Allowance::TaskLinked(a) if a.attended_waiting || a.delegated => {
             delegation(&runs, &devices, rules, cutoff)
@@ -335,6 +434,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
 fn bridges(
     device: &Device,
     rules: &Evidence,
+    busy: &BTreeMap<Uuid, Vec<Span>>,
     push: &mut impl FnMut(Span, Uuid, Tier, Reason, Option<String>, Role, bool),
 ) {
     let mut last: Option<&Anchor> = None;
@@ -350,7 +450,17 @@ fn bridges(
             if to > from
                 && to - from <= limit
                 && !touches(&device.absent, from, to)
-                && !device.left(prev.project, from, to)
+                && match &rules.attention {
+                    None => !device.left(prev.project, from, to),
+                    // Leaving at the very moment the last input ended is still leaving.
+                    Some(a) => {
+                        !device.left(prev.project, from - 1, to)
+                            || device.trip(prev.project, from - 1, to).is_some_and(|trip| {
+                                let agent = busy.get(&prev.project).map_or(&[][..], |b| b);
+                                trip.len() <= a.trip_ms && !touches(agent, trip.start, trip.end)
+                            })
+                    }
+                }
             {
                 let (tier, reason) = if both_strong {
                     (Tier::Corroborated, Reason::TwoSidedBridge)
@@ -360,15 +470,24 @@ fn bridges(
                 let task = (prev.task == anchor.task)
                     .then(|| prev.task.clone())
                     .flatten();
-                push(
-                    Span::new(from, to),
-                    anchor.project,
-                    tier,
-                    reason,
-                    task,
-                    Role::Other,
-                    false,
-                );
+                // While an agent works, a long quiet gap is its time, not yours.
+                let agent = match &rules.attention {
+                    Some(a) if to - from > a.run_bridge_ms => {
+                        busy.get(&prev.project).map_or(&[][..], |b| b.as_slice())
+                    }
+                    _ => &[],
+                };
+                for part in subtract(Span::new(from, to), agent) {
+                    push(
+                        part,
+                        anchor.project,
+                        tier,
+                        reason,
+                        task.clone(),
+                        Role::Other,
+                        false,
+                    );
+                }
             }
         }
         // Keep the observation that reaches furthest, so a point inside a long span doesn't shorten it.
@@ -378,6 +497,182 @@ fn bridges(
             }
             _ => Some(anchor),
         };
+    }
+}
+
+/// Drops what isn't close enough to something a person did: input with nothing done near an act or a move through
+/// files, and moves through files near an act or a reply. A mouse jiggler gives the first forever.
+fn keep_near_work(devices: &mut BTreeMap<Uuid, Device>, events: &[&Event], attention: &Attention) {
+    // A reply is worth being there for when you typed what it answers.
+    let mut replies: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
+    let mut typed: BTreeMap<Option<&str>, i64> = BTreeMap::new();
+    for event in events {
+        let env = &event.envelope;
+        let task = env.root_task_id.as_ref().map(|t| t.as_str());
+        match (&event.payload, env.project_id) {
+            (Payload::Prompt(_), _) => {
+                if env.actor == Actor::Human && grade(event) == Grade::Act {
+                    typed.insert(task, env.occurred_at_ms);
+                } else {
+                    typed.remove(&task);
+                }
+            }
+            (Payload::RunEnd(_), Some(project))
+                if typed
+                    .get(&task)
+                    .is_some_and(|sent| env.occurred_at_ms - sent <= attention.reply_expiry_ms) =>
+            {
+                let at = env.occurred_at_ms;
+                replies.entry(project).or_default().push(Span::new(at, at));
+            }
+            _ => {}
+        }
+    }
+    for (grade, reach) in [
+        (Grade::Navigation, attention.navigation_reach_ms),
+        (Grade::Presence, attention.presence_reach_ms),
+    ] {
+        let mut above = replies.clone();
+        for anchor in devices.values().flat_map(|d| &d.anchors) {
+            if anchor.grade > grade {
+                above.entry(anchor.project).or_default().push(anchor.span);
+            }
+        }
+        for spans in above.values_mut() {
+            *spans = union(
+                spans
+                    .drain(..)
+                    .map(|s| Span::new(s.start - reach, s.end + reach)),
+            );
+        }
+        for device in devices.values_mut() {
+            let editor = &device.editor;
+            let near = |a: &Anchor| {
+                let spans = above.get(&a.project).map_or(&[][..], |s| s.as_slice());
+                since(spans, |s| s.end, a.span.start)
+                    .first()
+                    .map(|s| Span::new(s.start.max(a.span.start), s.end.min(a.span.end)))
+                    .filter(|s| s.start <= s.end)
+            };
+            device.anchors.retain_mut(|a| {
+                if a.grade != grade || (a.strong.is_none() && !reporting(editor, a.span.start)) {
+                    return true;
+                }
+                let Some(part) = near(a) else { return false };
+                // A stretch cut down to nothing would be taken for a moment that holds.
+                let kept = a.span.is_empty() || !part.is_empty();
+                a.span = part;
+                kept
+            });
+        }
+    }
+}
+
+/// Reading a reply and what it changed, counted back from what you did next. Coming back an hour later to read for a
+/// minute counts the minute. Focus somewhere else, a locked screen or another reply since takes its part out.
+fn reading_before_acts(
+    events: &[&Event],
+    devices: &BTreeMap<Uuid, Device>,
+    rules: &Evidence,
+    attention: &Attention,
+    cutoff: i64,
+    candidates: &mut Vec<Candidate>,
+) {
+    // Everything that ends a wait for a reply, in time order.
+    let mut acts: BTreeMap<Uuid, Vec<(i64, i64, &Device)>> = BTreeMap::new();
+    for device in devices.values() {
+        for a in &device.anchors {
+            if a.grade > Grade::Presence && !a.click {
+                let act = (a.span.start, a.present_from, device);
+                acts.entry(a.project).or_default().push(act);
+            }
+        }
+    }
+    for times in acts.values_mut() {
+        times.sort_by_key(|t| t.0);
+    }
+    let mut lines: BTreeMap<(Uuid, &str), i64> = BTreeMap::new();
+    for event in events {
+        let env = &event.envelope;
+        let (Some(project), Some(run)) = (
+            env.project_id,
+            env.run_id.as_ref().or(env.session_id.as_ref()),
+        ) else {
+            continue;
+        };
+        let words = match &event.payload {
+            Payload::ArtifactChange(change) if env.actor == Actor::Agent => {
+                *lines.entry((env.device_id, run.as_str())).or_default() +=
+                    i64::from(change.lines_added.unwrap_or(0))
+                        + i64::from(change.lines_removed.unwrap_or(0));
+                continue;
+            }
+            Payload::RunEnd(end) => i64::from(end.visible_words.unwrap_or(0)),
+            _ => continue,
+        };
+        let changed = lines
+            .remove(&(env.device_id, run.as_str()))
+            .unwrap_or_default();
+        if words == 0 && changed == 0 {
+            continue;
+        }
+        let at = env.occurred_at_ms;
+        let Some(&(to, present_from, device)) = acts
+            .get(&project)
+            .map(|times| since(times, |t| t.0, at + 1))
+            .and_then(|times| times.first())
+            .filter(|(to, ..)| to - at <= attention.reply_expiry_ms && *to <= cutoff)
+        else {
+            continue;
+        };
+        let budget = rules.reading_cap_ms.min(
+            // Windows that report show you getting to it.
+            if reporting(&device.windows, to) {
+                0
+            } else {
+                rules.reading_base_ms
+            } + words * 60_000 / rules.reading_words_per_minute
+                // An editor that reports shows a review as it happens.
+                + if devices.values().any(|d| reporting(&d.editor, at)) {
+                    0
+                } else {
+                    changed.saturating_mul(attention.line_read_ms)
+                },
+        );
+        // From when you last came back to the project's window, if you left it.
+        let mut away = false;
+        let mut back = at;
+        for &(t, p, focused) in since(&device.focus, |f| f.0, at)
+            .iter()
+            .take_while(|f| f.0 <= to)
+        {
+            let here = focused && p == project;
+            if here && away {
+                back = t;
+            }
+            away = !here && (away || focused || p == project);
+        }
+        let from = at.max(to - budget).max(present_from).max(back);
+        // Work on something else in between isn't reading this.
+        let other = since(&device.anchors, |a| a.span.start, from - LONGEST_ANCHOR_MS)
+            .iter()
+            .take_while(|a| a.span.start < to)
+            .filter(|a| a.project != project)
+            .map(|a| a.span.end)
+            .max();
+        let from = from.max(other.unwrap_or(from)).min(to);
+        for part in subtract(Span::new(from, to), &device.absent) {
+            candidates.push(Candidate {
+                span: part,
+                project,
+                tier: Tier::Corroborated,
+                reason: Reason::BoundedRead,
+                task: task_of(event),
+                role: Role::Evaluation,
+                qualified: true,
+                click: false,
+            });
+        }
     }
 }
 
@@ -436,7 +731,7 @@ fn reading(
     }
 }
 
-struct Building {
+struct Building<'a> {
     project: Uuid,
     device: Uuid,
     run: String,
@@ -451,23 +746,29 @@ struct Building {
     end: Option<i64>,
     waits: Vec<Span>,
     waiting_since: Option<i64>,
-    tools: ToolLog,
+    tools: ToolLog<'a>,
 }
 
 /// Follows one run's tool calls to spot progress and repetition.
 #[derive(Default)]
-struct ToolLog {
-    seen: BTreeSet<String>,
+struct ToolLog<'a> {
+    seen: HashSet<&'a str>,
     last_boundary: i64,
-    repeating: BTreeMap<String, i64>,
+    repeating: BTreeMap<&'a str, i64>,
     repeated: Vec<Span>,
     progress: bool,
-    open: BTreeMap<String, i64>,
+    open: BTreeMap<&'a str, i64>,
     activity: Vec<Span>,
 }
 
-impl ToolLog {
-    fn started(&mut self, at: i64, tool: ToolCategory, operation: &str, signature: Option<&str>) {
+impl<'a> ToolLog<'a> {
+    fn started(
+        &mut self,
+        at: i64,
+        tool: ToolCategory,
+        operation: &'a str,
+        signature: Option<&'a str>,
+    ) {
         // A repeat that never reported its end lasts until the next call.
         for (_, from) in std::mem::take(&mut self.repeating) {
             self.repeated.push(Span::new(from, at));
@@ -476,14 +777,13 @@ impl ToolLog {
             self.seen.clear();
         }
         match signature {
-            Some(s) if tool != ToolCategory::Edit && !self.seen.insert(s.to_owned()) => {
-                self.repeating
-                    .insert(operation.to_owned(), self.last_boundary);
+            Some(s) if tool != ToolCategory::Edit && !self.seen.insert(s) => {
+                self.repeating.insert(operation, self.last_boundary);
             }
             _ => {
                 self.progress |= tool != ToolCategory::Other;
                 if tool != ToolCategory::Other {
-                    self.open.insert(operation.to_owned(), at);
+                    self.open.insert(operation, at);
                     self.activity.push(Span::new(at, at));
                 }
             }

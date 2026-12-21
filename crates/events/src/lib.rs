@@ -15,6 +15,9 @@ pub use payload::Payload;
 pub use text::{Label, Opaque, Slug};
 
 pub const SCHEMA_VERSION: u32 = 1;
+/// The recorder's own look at input in terminals, editors and agent apps. Whatever counted time before it existed
+/// must not see it.
+pub const PRESENCE_SOURCE: &str = "presence";
 /// The latest time an event may claim: 1 January 2100.
 const MAX_TIME_MS: i64 = 4_102_444_800_000;
 const DAY_MS: u64 = 86_400_000;
@@ -193,13 +196,98 @@ impl Event {
 
     /// Canonical JSON: object keys sorted, no insignificant whitespace.
     pub fn canonical(&self) -> String {
-        serde_json::to_value(&self.envelope)
+        serde_json::to_string(&Canonical::of(&self.envelope))
             .expect("an envelope always serializes")
-            .to_string()
     }
 
     pub fn digest(&self) -> [u8; 32] {
         Sha256::digest(self.canonical().as_bytes()).into()
+    }
+}
+
+/// The envelope with its fields in key order, so canonical JSON is written in one pass instead of through a tree.
+/// Taking the envelope apart means a new field can't be left out of the digest unnoticed.
+#[derive(Serialize)]
+struct Canonical<'a> {
+    actor: &'a Actor,
+    actor_basis: &'a ActorBasis,
+    boot_id: &'a Uuid,
+    #[serde(skip_serializing_if = "<[Slug]>::is_empty")]
+    coverage: &'a [Slug],
+    device_id: &'a Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: &'a Option<u64>,
+    event_id: &'a Uuid,
+    event_type: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    monotonic_ms: &'a Option<u64>,
+    occurred_at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_run_id: &'a Option<Opaque>,
+    payload: &'a serde_json::Value,
+    project_basis: &'a ProjectBasis,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_id: &'a Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root_task_id: &'a Option<Opaque>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_id: &'a Option<Opaque>,
+    schema_version: u32,
+    sequence: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: &'a Option<Opaque>,
+    source_id: &'a Slug,
+    source_version: &'a Label,
+}
+
+impl<'a> Canonical<'a> {
+    fn of(envelope: &'a Envelope) -> Self {
+        let Envelope {
+            schema_version,
+            event_id,
+            device_id,
+            boot_id,
+            source_id,
+            source_version,
+            sequence,
+            event_type,
+            actor,
+            actor_basis,
+            project_id,
+            project_basis,
+            session_id,
+            root_task_id,
+            run_id,
+            parent_run_id,
+            occurred_at_ms,
+            monotonic_ms,
+            duration_ms,
+            coverage,
+            payload,
+        } = envelope;
+        Canonical {
+            actor,
+            actor_basis,
+            boot_id,
+            coverage,
+            device_id,
+            duration_ms,
+            event_id,
+            event_type,
+            monotonic_ms,
+            occurred_at_ms: *occurred_at_ms,
+            parent_run_id,
+            payload,
+            project_basis,
+            project_id,
+            root_task_id,
+            run_id,
+            schema_version: *schema_version,
+            sequence: *sequence,
+            session_id,
+            source_id,
+            source_version,
+        }
     }
 }
 
@@ -258,6 +346,37 @@ mod tests {
             ))
             .is_ok()
         );
+    }
+
+    #[test]
+    fn canonical_json_is_the_sorted_tree_whatever_is_filled_in() {
+        let bare = sample(
+            "editor.heartbeat",
+            "unknown",
+            json!({"write": true, "language": "C++"}),
+        );
+        let mut full = bare.clone();
+        for (key, value) in [
+            ("session_id", json!("s1")),
+            ("root_task_id", json!("t1")),
+            ("run_id", json!("r1")),
+            ("parent_run_id", json!("r0")),
+            ("monotonic_ms", json!(7)),
+            ("coverage", json!(["agent_liveness", "focus"])),
+        ] {
+            full[key] = value;
+        }
+        let mut span = sample(
+            "human.activity.span",
+            "human",
+            json!({"surface": "editor", "activity": "edit"}),
+        );
+        span["duration_ms"] = json!(1000);
+        for value in [bare, full, span] {
+            let event = Event::parse(&value).unwrap();
+            let tree = serde_json::to_value(&event.envelope).unwrap().to_string();
+            assert_eq!(event.canonical(), tree);
+        }
     }
 
     #[test]

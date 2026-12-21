@@ -25,7 +25,8 @@ pub use weighted::{
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tandem_events::Event;
 use uuid::Uuid;
 
@@ -235,31 +236,52 @@ fn ordered_events_with(
     let mut findings = Vec::new();
 
     // One delivery of each event. The same ID with different contents is a conflict: neither is trusted.
-    let mut by_id: BTreeMap<(Uuid, Uuid), (&Event, [u8; 32], BTreeSet<Option<Uuid>>, u32)> =
-        BTreeMap::new();
+    struct Copies<'a> {
+        event: &'a Event,
+        digest: [u8; 32],
+        conflicted: BTreeSet<Option<Uuid>>,
+        more: u32,
+    }
+    let mut first: HashMap<(Uuid, Uuid), usize> = HashMap::with_capacity(events.len());
+    let mut distinct: Vec<Copies> = Vec::with_capacity(events.len());
     for event in events
         .iter()
         .filter(|e| e.envelope.occurred_at_ms <= cutoff_ms)
     {
-        let key = (event.envelope.device_id, event.envelope.event_id);
         let digest = event.digest();
-        by_id
-            .entry(key)
-            .and_modify(|(first, seen, conflicted_projects, copies)| {
-                if *seen != digest {
-                    on_conflict(*seen, digest);
-                    conflicted_projects
-                        .extend([first.envelope.project_id, event.envelope.project_id]);
+        match first.entry((event.envelope.device_id, event.envelope.event_id)) {
+            Entry::Vacant(slot) => {
+                slot.insert(distinct.len());
+                distinct.push(Copies {
+                    event,
+                    digest,
+                    conflicted: BTreeSet::new(),
+                    more: 0,
+                });
+            }
+            Entry::Occupied(slot) => {
+                let copies = &mut distinct[*slot.get()];
+                if copies.digest != digest {
+                    on_conflict(copies.digest, digest);
+                    copies
+                        .conflicted
+                        .extend([copies.event.envelope.project_id, event.envelope.project_id]);
                 }
-                *copies += 1;
-            })
-            .or_insert((event, digest, BTreeSet::new(), 0));
+                copies.more += 1;
+            }
+        }
     }
-    let mut kept: Vec<(&Event, [u8; 32])> = Vec::with_capacity(by_id.len());
-    for (event, digest, conflicted_projects, copies) in by_id.into_values() {
+    let mut kept: Vec<(&Event, [u8; 32])> = Vec::with_capacity(distinct.len());
+    for Copies {
+        event,
+        digest,
+        conflicted,
+        more: copies,
+    } in distinct
+    {
         let project = event.envelope.project_id;
-        if !conflicted_projects.is_empty() {
-            findings.extend(conflicted_projects.into_iter().map(|project| Finding {
+        if !conflicted.is_empty() {
+            findings.extend(conflicted.into_iter().map(|project| Finding {
                 reason: Reason::ConflictingEventPayload,
                 project,
                 span: None,

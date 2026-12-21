@@ -581,6 +581,7 @@ mod tests {
             Some(Reading {
                 idle_ms: 1_000,
                 proves_input: true,
+                lately: None,
             }),
         )
     }

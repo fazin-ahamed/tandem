@@ -182,6 +182,9 @@ impl History {
                 if self.rng.below(2) == 0 {
                     payload["composition_ms"] = json!(self.rng.below(15) * M);
                 }
+                if self.rng.below(3) == 0 {
+                    payload["present_ms"] = json!(self.rng.below(15) * M);
+                }
                 self.push(device, at, "human.prompt.submit", "human", payload);
             }
         }
@@ -221,13 +224,17 @@ fn history(seed: u64) -> Vec<Event> {
 
 #[test]
 fn a_resumed_count_is_the_full_count() {
-    let policy = Policy::strict();
+    resumes_exactly(&Policy::strict());
+    resumes_exactly(&Policy::strict_v2());
+}
+
+fn resumes_exactly(policy: &Policy) {
     let (mut cuts, mut credited_both_sides, mut after_absence) = (0, 0, 0);
     for seed in 0..400 {
         let events = history(seed);
         let last = events.last().expect("events").envelope.occurred_at_ms;
         let cutoff = last + 24 * 60 * M;
-        let Some(point) = checkpoint::checkpoint(&events, &policy, last - M) else {
+        let Some(point) = checkpoint::checkpoint(&events, policy, last - M) else {
             continue;
         };
         cuts += 1;
@@ -237,13 +244,13 @@ fn a_resumed_count_is_the_full_count() {
             .cloned()
             .collect();
         assert!(point.accepts(&later), "seed {seed}");
-        let full = compute(&events, &policy, cutoff);
+        let full = compute(&events, policy, cutoff);
         let inputs: Vec<[u8; 32]> = events.iter().map(Event::digest).collect();
         // Stored and read back, as a server does it.
         let stored: checkpoint::Checkpoint =
             serde_json::from_str(&serde_json::to_string(&point).expect("serializes"))
                 .expect("reads back");
-        let resumed = stored.resume(&later, &policy, cutoff, &inputs);
+        let resumed = stored.resume(&later, policy, cutoff, &inputs);
         assert_eq!(resumed, full, "seed {seed}, cut {}", point.cut_ms);
         after_absence += usize::from(point.floor_ms > point.cut_ms - 5 * M);
         let after = full.spans.iter().any(|s| s.span.start >= point.cut_ms);
