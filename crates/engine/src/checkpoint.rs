@@ -22,7 +22,8 @@ pub const QUIET_MS: i64 = 2 * 3_600_000;
 /// What a later event must not share with the earlier side.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reach {
-    /// `(device, run or session)`.
+    /// `(device, run or session)`. Deliberately broader than a reconstructed run: a matching
+    /// name in another project can force full replay, never permit an unsafe checkpoint split.
     pub runs: BTreeSet<(Uuid, String)>,
     /// The furthest each `(device, boot)` monotonic clock has gone.
     pub clocks: BTreeMap<String, u64>,
@@ -239,7 +240,7 @@ impl Checkpoint {
         ledger.runs.extend(prefix.runs.iter().cloned());
         ledger
             .runs
-            .sort_by(|a, b| (a.device, &a.run).cmp(&(b.device, &b.run)));
+            .sort_by(|a, b| (a.device, &a.run, a.project).cmp(&(b.device, &b.run, b.project)));
         for (project, wall) in &prefix.agent_wall {
             let entry = ledger.agent_wall.entry(*project).or_default();
             *entry = crate::span::union(wall.iter().chain(entry.iter()).copied());

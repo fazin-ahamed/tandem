@@ -523,18 +523,21 @@ fn agent_runs(
     rules: &Evidence,
     cutoff: i64,
 ) -> Vec<Run> {
-    let mut building: BTreeMap<(Uuid, String), Building> = BTreeMap::new();
+    // Source-local run names can be reused on the same device in different projects.
+    // Every validated lifecycle event carries a project; never borrow a boundary from another.
+    // Device and run come first to keep the ordering of unaffected histories unchanged.
+    let mut building: BTreeMap<(Uuid, &str, Uuid), Building> = BTreeMap::new();
     for event in events {
         let env = &event.envelope;
-        let Some(run) = env.run_id.as_ref().or(env.session_id.as_ref()) else {
+        let (Some(project), Some(run)) = (
+            env.project_id,
+            env.run_id.as_ref().or(env.session_id.as_ref()),
+        ) else {
             continue;
         };
-        let key = (env.device_id, run.as_str().to_owned());
+        let key = (env.device_id, run.as_str(), project);
         let at = env.occurred_at_ms;
         if let Payload::RunStart(start) = &event.payload {
-            let Some(project) = env.project_id else {
-                continue;
-            };
             building.entry(key).or_insert_with(|| Building {
                 project,
                 device: env.device_id,
@@ -603,21 +606,22 @@ fn agent_runs(
         }
     }
 
-    // A subagent belongs to the task of the run that spawned it.
-    let parents: BTreeMap<(Uuid, String), (Option<String>, Option<String>)> = building
-        .iter()
-        .map(|(k, b)| (k.clone(), (b.task.clone(), b.parent.clone())))
-        .collect();
-    let root_task = |device: Uuid, run: &str| {
-        let mut current = run.to_owned();
+    // A child may inherit its parent's task only inside the same project and device.
+    let root_task = |b: &Building| {
+        let mut current = b.run.as_str();
         for _ in 0..16 {
-            match parents.get(&(device, current.clone())) {
-                Some((Some(task), _)) => return task.clone(),
-                Some((None, Some(parent))) => current = parent.clone(),
-                _ => break,
+            let Some(node) = building.get(&(b.device, current, b.project)) else {
+                break;
+            };
+            if let Some(task) = &node.task {
+                return task.clone();
             }
+            let Some(parent) = node.parent.as_deref() else {
+                break;
+            };
+            current = parent;
         }
-        current
+        current.to_owned()
     };
 
     building
@@ -681,7 +685,7 @@ fn agent_runs(
                 project: b.project,
                 device: b.device,
                 run: b.run.clone(),
-                task: root_task(b.device, &b.run),
+                task: root_task(b),
                 harness: b.harness.clone(),
                 model: b.model.clone(),
                 active,

@@ -24,6 +24,8 @@ export interface CallOptions {
 }
 
 export interface RequestSpec {
+  /** Multi-read operations must not send a retry under a different user's token. */
+  assertSameGrant?: () => void;
   method: 'GET' | 'POST' | 'DELETE';
   path: string;
   query?: Record<string, string>;
@@ -122,6 +124,7 @@ export class Transport {
   async send(spec: RequestSpec, call: CallOptions = {}): Promise<unknown> {
     const attempts = spec.retryable ? 1 + this.#retries : 1;
     for (let attempt = 1; ; attempt++) {
+      spec.assertSameGrant?.();
       try {
         return await this.#once(spec, call);
       } catch (error) {
@@ -163,7 +166,8 @@ export class Transport {
 
     let response: Response;
     try {
-      response = await this.#fetch(url, { method: spec.method, headers, body, redirect: 'manual', signal });
+      response = await this.#fetch(url, { method: spec.method, headers, body, redirect: 'manual', signal,
+        ...(spec.assertSameGrant ? {cache: 'no-store' as const, credentials: 'omit' as const} : {}) });
     } catch (cause) {
       if (call.signal?.aborted) throw new TandemError({ code: 'aborted', message: 'Request aborted.', cause });
       if (timeout.aborted) throw new TandemError({ code: 'timeout', message: `No response within ${call.timeoutMs ?? this.#timeoutMs} ms.`, cause });

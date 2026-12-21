@@ -49,18 +49,12 @@ pub async fn mark_dirty(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
 ) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO dirty_users (user_id, due_at) VALUES ($1, now() + $2 * interval '1 millisecond')
-         ON CONFLICT (user_id) DO UPDATE SET seq = dirty_users.seq + 1",
-    )
-    .bind(user)
-    .bind(state.config.recount_after.as_millis() as i64)
-    .execute(&mut **tx)
-    .await?;
-    if state.config.recompute_on_read {
-        // Ask open dashboards to fetch the pending update without waiting for a worker.
-        notify_revision(tx, user).await?;
-    }
+    sqlx::query("SELECT tandem_queue_recount($1,$2,$3)")
+        .bind(user)
+        .bind(state.config.recount_after.as_millis() as i64)
+        .bind(state.config.recompute_on_read)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 

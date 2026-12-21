@@ -827,6 +827,10 @@ pub struct MeasurementRequest {
 pub struct Measurement {
     pub id: Uuid,
     pub expires_at: String,
+    /// Exact inclusive start of the stored pin, in Unix milliseconds.
+    pub from_ms: i64,
+    /// Exact exclusive end of the stored pin, in Unix milliseconds.
+    pub to_ms: i64,
     /// A newer revision of the ledger exists. This record keeps the figure it pinned.
     pub superseded: bool,
     #[serde(flatten)]
@@ -867,7 +871,7 @@ pub async fn list_measurements(
         None
     };
     let mut rows = sqlx::query(
-        "SELECT m.id, m.response, m.expires_at, m.revision < c.revision AS superseded
+        "SELECT m.id, m.response, m.expires_at, m.from_ms, m.to_ms, m.revision < c.revision AS superseded
          FROM measurements m LEFT JOIN current_ledgers c ON c.user_id = m.user_id AND c.policy_id = m.policy_id
          WHERE m.user_id = $1 AND m.expires_at > now()
            AND ($2::timestamptz IS NULL OR (m.created_at, m.id) < ($2, $3::uuid))
@@ -1009,7 +1013,7 @@ async fn read_measurement(
     id: Uuid,
 ) -> Result<Measurement> {
     let row = sqlx::query(
-        "SELECT m.response, m.expires_at, m.grant_id, m.project_id,
+        "SELECT m.response, m.expires_at, m.from_ms, m.to_ms, m.grant_id, m.project_id,
            m.revision < (SELECT revision FROM current_ledgers c WHERE c.user_id = m.user_id AND c.policy_id = m.policy_id) AS superseded
          FROM measurements m WHERE m.id = $1 AND m.user_id = $2 AND m.expires_at > now()",
     )
@@ -1033,6 +1037,8 @@ fn stored_measurement(id: Uuid, row: &sqlx::postgres::PgRow) -> Result<Measureme
     let expires: DateTime<Utc> = row.get("expires_at");
     Ok(Measurement {
         id,
+        from_ms: row.get("from_ms"),
+        to_ms: row.get("to_ms"),
         expires_at: expires.to_rfc3339_opts(SecondsFormat::Secs, true),
         superseded: row.get::<Option<bool>, _>("superseded").unwrap_or(false),
         result,

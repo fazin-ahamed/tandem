@@ -305,6 +305,27 @@ describe('contract: SDK against tandem-server', () => {
     assert.equal(denied.status, 403);
   });
 
+  it('compares only the same exact stored window, even when the two display strings match', async () => {
+    const w = window();
+    const floor = Math.floor(w.from.getTime() / 1000) * 1000;
+    const a = await app.measurements.create({projectId: granted, from: new Date(floor + 100), to: w.to});
+    const b = await app.measurements.create({projectId: granted, from: new Date(floor + 900), to: w.to});
+    const c = await app.measurements.create({projectId: granted, from: new Date(floor + 100), to: w.to});
+    assert.equal(a.from_ms, floor + 100);
+    assert.equal(b.from_ms, floor + 900);
+    assert.equal(c.to_ms, w.to.getTime());
+    const pin = (m: Measurement) => ({measurementId: m.id, projectId: granted, revision: m.revision});
+    assert.deepEqual(await app.measurements.compare(pin(a), pin(b)),
+      {state: 'scope_mismatch', changeMilliseconds: null, displayedChangeSeconds: null});
+    assert.deepEqual(await app.measurements.compare(pin(a), pin(c)),
+      {state: 'comparable', coverage: a.status, changeMilliseconds: 0, displayedChangeSeconds: 0});
+    const other = await authorize(new Tandem({baseUrl: ORIGIN}), s, clientId, [granted]);
+    const otherReader = new Tandem({baseUrl: ORIGIN, accessToken: other.accessToken});
+    const own = await otherReader.measurements.create({projectId: granted, from: new Date(floor + 100), to: w.to});
+    await assert.rejects(otherReader.measurements.compare(pin(own), pin(a)),
+      (e: unknown) => e instanceof TandemError && e.status === 404);
+  });
+
   it('measurements: a stale expected_revision is refused with revision_changed', async () => {
     await assert.rejects(
       app.measurements.create({ projectId: granted, ...window(), expectedRevision: 'rev_999999999' }),

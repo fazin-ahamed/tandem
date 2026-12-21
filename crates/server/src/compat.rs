@@ -7,7 +7,7 @@
 use crate::AppState;
 use crate::auth::{self, Caller};
 use crate::error::{Problem, Result};
-use crate::{ingest, reconcile, time};
+use crate::{ingest, time};
 use axum::Json;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
@@ -317,18 +317,15 @@ async fn accept(
         fates.push(Fate::Stored(event.envelope.event_id));
         events.push(event);
     }
-    let stored = ingest::store(
+    ingest::store(
+        state,
         &mut tx,
         key.user,
         key.device,
         &events.iter().collect::<Vec<_>>(),
         ingest::Channel::WakatimeCompat,
     )
-    .await?
-    .contains(&ingest::Stored::New);
-    if stored {
-        reconcile::mark_dirty(state, &mut tx, key.user).await?;
-    }
+    .await?;
     tx.commit().await?;
     Ok(fates)
 }

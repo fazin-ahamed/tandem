@@ -17,6 +17,7 @@ export type KnownErrorCode =
   | 'unsupported_grant_type'
   | 'access_denied'
   // raised by this SDK
+  | 'authorization_changed'
   | 'http_error'
   | 'invalid_response'
   | 'timeout'

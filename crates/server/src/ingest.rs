@@ -5,7 +5,6 @@
 use crate::AppState;
 use crate::auth::{Caller, Credential};
 use crate::error::{Problem, Result};
-use crate::reconcile;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -68,6 +67,13 @@ pub(crate) enum Channel {
 }
 
 impl Channel {
+    // Native uploads wake on a new or conflicting identity. The compatibility
+    // route has always woken only when an upload contains a new identity.
+    fn queues(self, fate: &Stored) -> bool {
+        matches!(fate, Stored::New)
+            || (matches!(self, Self::DeviceKey) && matches!(fate, Stored::Conflict))
+    }
+
     fn code(self) -> &'static str {
         match self {
             Self::DeviceKey => "device_key",
@@ -93,15 +99,20 @@ pub(crate) async fn lock_device(
     Ok(())
 }
 
-/// Stores a batch with one lookup and one insert, judging each event as if it had arrived after the ones before it.
+/// One lookup for prior identities; one write round trip for inserted events and their optional recount wake.
+/// Judgments follow input order, including multiple variants of the same identity in a batch.
 /// The transaction holds the device lock; the channel authenticates key possession, not the reported activity.
 pub(crate) async fn store(
+    state: &AppState,
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
     device: Uuid,
     events: &[&Event],
     channel: Channel,
 ) -> sqlx::Result<Vec<Stored>> {
+    if events.is_empty() {
+        return Ok(Vec::new());
+    }
     let ids: Vec<Uuid> = events.iter().map(|e| e.envelope.event_id).collect();
     let mut known: HashMap<Uuid, Vec<Vec<u8>>> = HashMap::new();
     let rows: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
@@ -144,24 +155,25 @@ pub(crate) async fn store(
         fates.push(fate);
     }
     if !id.is_empty() {
-        sqlx::query(
-            "INSERT INTO events (user_id, device_id, event_id, digest, occurred_at_ms, project_id, source_id, event_type, envelope, ingest_channel, observer_root)
-             SELECT $1, $2, t.event_id, t.digest, t.occurred_at_ms, t.project_id, t.source_id, t.event_type, t.envelope, $3, $2
-             FROM unnest($4::uuid[], $5::bytea[], $6::bigint[], $7::uuid[], $8::text[], $9::text[], $10::jsonb[])
-                  AS t(event_id, digest, occurred_at_ms, project_id, source_id, event_type, envelope)",
-        )
-        .bind(user)
-        .bind(device)
-        .bind(channel.code())
-        .bind(id)
-        .bind(digest)
-        .bind(at)
-        .bind(project)
-        .bind(source)
-        .bind(kind)
-        .bind(envelope)
-        .execute(&mut **tx)
-        .await?;
+        let queue_after = fates
+            .iter()
+            .any(|fate| channel.queues(fate))
+            .then_some(state.config.recount_after.as_millis() as i64);
+        sqlx::query("SELECT tandem_append_event_batch($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
+            .bind(user)
+            .bind(device)
+            .bind(channel.code())
+            .bind(id)
+            .bind(digest)
+            .bind(at)
+            .bind(project)
+            .bind(source)
+            .bind(kind)
+            .bind(envelope)
+            .bind(queue_after)
+            .bind(state.config.recompute_on_read)
+            .execute(&mut **tx)
+            .await?;
     }
     Ok(fates)
 }
@@ -250,10 +262,16 @@ pub async fn batch(
         })
         .collect();
     let good: Vec<&Event> = checked.iter().filter_map(|c| c.as_ref().ok()).collect();
-    let mut fates = store(&mut tx, caller.user, device, &good, Channel::DeviceKey)
-        .await?
-        .into_iter();
-    let mut stored = false;
+    let mut fates = store(
+        &state,
+        &mut tx,
+        caller.user,
+        device,
+        &good,
+        Channel::DeviceKey,
+    )
+    .await?
+    .into_iter();
     let results = checked
         .iter()
         .enumerate()
@@ -270,7 +288,6 @@ pub async fn batch(
                     ),
                 },
             };
-            stored |= matches!(status, Outcome::Accepted | Outcome::Conflict);
             EventResult {
                 index,
                 status,
@@ -278,9 +295,6 @@ pub async fn batch(
             }
         })
         .collect();
-    if stored {
-        reconcile::mark_dirty(&state, &mut tx, caller.user).await?;
-    }
     tx.commit().await?;
     Ok((StatusCode::ACCEPTED, Json(BatchResult { results })))
 }

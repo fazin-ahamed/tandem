@@ -5473,11 +5473,18 @@
             "required": [
               "id",
               "expires_at",
+              "from_ms",
+              "to_ms",
               "superseded"
             ],
             "properties": {
               "expires_at": {
                 "type": "string"
+              },
+              "from_ms": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Exact inclusive start of the stored pin, in Unix milliseconds."
               },
               "id": {
                 "type": "string",
@@ -5486,6 +5493,11 @@
               "superseded": {
                 "type": "boolean",
                 "description": "A newer revision of the ledger exists. This record keeps the figure it pinned."
+              },
+              "to_ms": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Exact exclusive end of the stored pin, in Unix milliseconds."
               }
             }
           }
