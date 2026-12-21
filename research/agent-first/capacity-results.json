@@ -1,0 +1,43 @@
+{
+  "scope": "loopback in-memory shadow evidence; NO real Tandem server, DB, auth, TLS, proxy or WAN",
+  "node": "v24.24.0",
+  "simultaneousPeak": 10000,
+  "activeAtEnd": 10000,
+  "receivedPairs": 15000,
+  "emittedUpdates": 15000,
+  "droppedOrOffline": 0,
+  "client": {
+    "mode": "sample",
+    "open": 10000,
+    "seen": 15000,
+    "failure": 0
+  },
+  "reconnect": {
+    "mode": "reconnect",
+    "open": 10000,
+    "failure": 0
+  },
+  "steady": {
+    "targetPairsPerSecond": 500,
+    "ticks": 100,
+    "acks": 100,
+    "p50ms": 15.619764000000941,
+    "p95ms": 149.9656589999995,
+    "p99ms": 226.18831599999976,
+    "pacingSeconds": 10,
+    "elapsedMs": 10024.388530000002
+  },
+  "burst": {
+    "targetPairsPerSecond": 2000,
+    "ticks": 50,
+    "acks": 50,
+    "p50ms": 56.512643999998545,
+    "p95ms": 159.8634069999971,
+    "p99ms": 231.0011549999981,
+    "pacingSeconds": 5,
+    "elapsedMs": 4965.48921
+  },
+  "serverRssMiB": 286,
+  "serverPreLoadRssMiB": 177,
+  "loopP99ms": 132.972543
+}

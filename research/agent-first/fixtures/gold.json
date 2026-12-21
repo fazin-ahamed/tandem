@@ -1,0 +1,1703 @@
+{
+  "v": 1,
+  "units": "integer seconds; all intervals half-open and relative to a synthetic fixture origin",
+  "field_order": [
+    "agent_wall_s",
+    "placed_run_s",
+    "wait_without_work_s",
+    "machine_unclassified_s",
+    "max_concurrent_runs",
+    "observed_manual_control_s",
+    "human_unclassified_s",
+    "cross_project_manual_overlap_s",
+    "direct_points",
+    "unplaced_work_s",
+    "conflicted_facts"
+  ],
+  "cases": [
+    {
+      "id": "cli-supervised",
+      "window": [
+        0,
+        120
+      ],
+      "trace": [
+        {
+          "id": "p1",
+          "kind": "action",
+          "t": [
+            5
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "submit"
+        },
+        {
+          "id": "a1",
+          "kind": "work",
+          "t": [
+            10,
+            30
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "z1",
+          "kind": "wait",
+          "t": [
+            30,
+            40
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "p2",
+          "kind": "action",
+          "t": [
+            34
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "redirect"
+        },
+        {
+          "id": "a2",
+          "kind": "work",
+          "t": [
+            40,
+            70
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "z2",
+          "kind": "wait",
+          "t": [
+            70,
+            80
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "p3",
+          "kind": "action",
+          "t": [
+            76
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "review_requested"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 50,
+        "placed_run_s": 50,
+        "wait_without_work_s": 20,
+        "machine_unclassified_s": 50,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 120,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 3,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "Three CLI decisions; between decisions the tool may be executing or waiting. No direct manual-duration sensor."
+    },
+    {
+      "id": "web-silent-review",
+      "window": [
+        0,
+        120
+      ],
+      "trace": [
+        {
+          "id": "enter",
+          "kind": "action",
+          "t": [
+            10
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "web:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "submit"
+        },
+        {
+          "id": "tab",
+          "kind": "foreground",
+          "t": [
+            0,
+            120
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "web:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "a1",
+          "kind": "work",
+          "t": [
+            10,
+            30
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "adapter:web1",
+          "clock": "aligned"
+        },
+        {
+          "id": "z1",
+          "kind": "wait",
+          "t": [
+            30,
+            90
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "adapter:web1",
+          "clock": "aligned"
+        },
+        {
+          "id": "next",
+          "kind": "action",
+          "t": [
+            100
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "web:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "continue"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 20,
+        "placed_run_s": 20,
+        "wait_without_work_s": 60,
+        "machine_unclassified_s": 40,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 120,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 2,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "Independent scenario script: user reads between actions; the available trace contains only tab focus. Unobservable narration never passed to a scorer.",
+      "paired_with": "web-away"
+    },
+    {
+      "id": "web-away",
+      "window": [
+        0,
+        120
+      ],
+      "trace": [
+        {
+          "id": "enter",
+          "kind": "action",
+          "t": [
+            10
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "web:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "submit"
+        },
+        {
+          "id": "tab",
+          "kind": "foreground",
+          "t": [
+            0,
+            120
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "web:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "a1",
+          "kind": "work",
+          "t": [
+            10,
+            30
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "adapter:web1",
+          "clock": "aligned"
+        },
+        {
+          "id": "z1",
+          "kind": "wait",
+          "t": [
+            30,
+            90
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "adapter:web1",
+          "clock": "aligned"
+        },
+        {
+          "id": "next",
+          "kind": "action",
+          "t": [
+            100
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "web:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "continue"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 20,
+        "placed_run_s": 20,
+        "wait_without_work_s": 60,
+        "machine_unclassified_s": 40,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 120,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 2,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "Independent scenario script: user leaves between actions; exact same scorer input as silent review.",
+      "paired_with": "web-silent-review"
+    },
+    {
+      "id": "headless-scheduled",
+      "window": [
+        0,
+        120
+      ],
+      "trace": [
+        {
+          "id": "job",
+          "kind": "scheduled",
+          "t": [
+            5
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "sdk:job",
+          "clock": "aligned"
+        },
+        {
+          "id": "exec",
+          "kind": "work",
+          "t": [
+            10,
+            70
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "sdk:job",
+          "clock": "aligned"
+        },
+        {
+          "id": "wait",
+          "kind": "wait",
+          "t": [
+            70,
+            80
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "sdk:job",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 60,
+        "placed_run_s": 60,
+        "wait_without_work_s": 10,
+        "machine_unclassified_s": 50,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 120,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 0,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "A scheduled headless service runs. The lack of a user event does not prove nobody watched."
+    },
+    {
+      "id": "nested-3-workers",
+      "window": [
+        0,
+        120
+      ],
+      "trace": [
+        {
+          "id": "start",
+          "kind": "action",
+          "t": [
+            5
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "submit"
+        },
+        {
+          "id": "session",
+          "kind": "session_envelope",
+          "t": [
+            10,
+            100
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "co1",
+          "kind": "work",
+          "t": [
+            10,
+            20
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "co2",
+          "kind": "work",
+          "t": [
+            75,
+            85
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "zw1",
+          "kind": "wait",
+          "t": [
+            20,
+            75
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "zw2",
+          "kind": "wait",
+          "t": [
+            85,
+            100
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "task",
+          "kind": "work",
+          "t": [
+            20,
+            70
+          ],
+          "project": "A",
+          "run": "alpha:a/e1",
+          "origin": "sdk:child-a",
+          "clock": "aligned"
+        },
+        {
+          "id": "task",
+          "kind": "work",
+          "t": [
+            30,
+            85
+          ],
+          "project": "A",
+          "run": "alpha:b/e1",
+          "origin": "sdk:child-b",
+          "clock": "aligned"
+        },
+        {
+          "id": "task",
+          "kind": "work",
+          "t": [
+            50,
+            60
+          ],
+          "project": "A",
+          "run": "alpha:c/e1",
+          "origin": "sdk:child-c",
+          "clock": "aligned"
+        },
+        {
+          "id": "end",
+          "kind": "action",
+          "t": [
+            95
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "review_requested"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 75,
+        "placed_run_s": 135,
+        "wait_without_work_s": 15,
+        "machine_unclassified_s": 30,
+        "max_concurrent_runs": 3,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 120,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 2,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "The root's session envelope is not its busy interval. Three children plus the parent exhaust more per-run seconds than wall seconds."
+    },
+    {
+      "id": "two-devices-project-overlap",
+      "window": [
+        0,
+        120
+      ],
+      "trace": [
+        {
+          "id": "p",
+          "kind": "action",
+          "t": [
+            0
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "submit"
+        },
+        {
+          "id": "run",
+          "kind": "work",
+          "t": [
+            0,
+            90
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "w",
+          "kind": "wait",
+          "t": [
+            90,
+            120
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "m",
+          "kind": "manual_control",
+          "t": [
+            20,
+            50
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "p",
+          "kind": "action",
+          "t": [
+            40
+          ],
+          "project": "B",
+          "run": "beta:secondary/e2",
+          "origin": "cli:laptop",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "submit"
+        },
+        {
+          "id": "run",
+          "kind": "work",
+          "t": [
+            40,
+            110
+          ],
+          "project": "B",
+          "run": "beta:secondary/e2",
+          "origin": "cli:laptop",
+          "clock": "aligned"
+        },
+        {
+          "id": "w",
+          "kind": "wait",
+          "t": [
+            110,
+            115
+          ],
+          "project": "B",
+          "run": "beta:secondary/e2",
+          "origin": "cli:laptop",
+          "clock": "aligned"
+        },
+        {
+          "id": "m",
+          "kind": "manual_control",
+          "t": [
+            40,
+            55
+          ],
+          "project": "B",
+          "run": "beta:secondary/e2",
+          "origin": "cli:laptop",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 110,
+        "placed_run_s": 160,
+        "wait_without_work_s": 10,
+        "machine_unclassified_s": 0,
+        "max_concurrent_runs": 2,
+        "observed_manual_control_s": 35,
+        "human_unclassified_s": 85,
+        "cross_project_manual_overlap_s": 10,
+        "direct_points": 2,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "Two separate projects report synthetic bounded manual controls, not a measured population effort. 20s A-only, 5s B-only, 10s concurrent and not arbitrarily awarded to either."
+    },
+    {
+      "id": "headless-crash-no-end",
+      "window": [
+        0,
+        120
+      ],
+      "trace": [
+        {
+          "id": "p",
+          "kind": "action",
+          "t": [
+            0
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "submit"
+        },
+        {
+          "id": "start",
+          "kind": "run_open",
+          "t": [
+            1
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "a",
+          "kind": "work",
+          "t": [
+            5,
+            9
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "ping0",
+          "kind": "heartbeat",
+          "t": [
+            9
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "ping1",
+          "kind": "heartbeat",
+          "t": [
+            83
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "b",
+          "kind": "work",
+          "t": [
+            83,
+            85
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 6,
+        "placed_run_s": 6,
+        "wait_without_work_s": 0,
+        "machine_unclassified_s": 114,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 120,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 1,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "A start and two liveness pings cannot close the 74s missing interval; only the two instrumented work intervals are placed."
+    },
+    {
+      "id": "offline-no-anchor",
+      "window": [
+        0,
+        120
+      ],
+      "trace": [
+        {
+          "id": "a",
+          "kind": "work",
+          "t": [
+            10,
+            40
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "b",
+          "kind": "work",
+          "t": [
+            200,
+            240
+          ],
+          "project": "A",
+          "run": "alpha:b/e1",
+          "origin": "web:laptop-reboot",
+          "clock": "laptop_boot_X"
+        },
+        {
+          "id": "delivery",
+          "kind": "arrival_only",
+          "t": [
+            250
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "server",
+          "clock": "server_unanchored"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 30,
+        "placed_run_s": 30,
+        "wait_without_work_s": 0,
+        "machine_unclassified_s": 90,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 120,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 0,
+        "unplaced_work_s": 40,
+        "conflicted_facts": 0
+      },
+      "adjudication": "40s of device-local execution is measurable, but cannot be placed in this window or deemed simultaneous; 30s is the union we can establish at this time."
+    },
+    {
+      "id": "offline-anchored-later",
+      "window": [
+        0,
+        120
+      ],
+      "trace": [
+        {
+          "id": "a",
+          "kind": "work",
+          "t": [
+            10,
+            40
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "b",
+          "kind": "work",
+          "t": [
+            200,
+            240
+          ],
+          "project": "A",
+          "run": "alpha:b/e1",
+          "origin": "web:laptop-reboot",
+          "clock": "laptop_boot_X"
+        },
+        {
+          "id": "delivery",
+          "kind": "arrival_only",
+          "t": [
+            250
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "server",
+          "clock": "server_unanchored"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 65,
+        "placed_run_s": 70,
+        "wait_without_work_s": 0,
+        "machine_unclassified_s": 55,
+        "max_concurrent_runs": 2,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 120,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 0,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "The same emitted spans plus an exact synthetic clock anchor place the device interval at [35,75). 5s crosses another run, so the new wall union is 65s not 70s. Real sources with only uncertainty must abstain from this exact claim.",
+      "clock_to_global_offsets": {
+        "laptop_boot_X": -165
+      }
+    },
+    {
+      "id": "mirrored-browser-cli",
+      "window": [
+        0,
+        100
+      ],
+      "trace": [
+        {
+          "id": "m1",
+          "kind": "work",
+          "t": [
+            10,
+            50
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "harness:one",
+          "clock": "aligned",
+          "via": "cli"
+        },
+        {
+          "id": "m2",
+          "kind": "action",
+          "t": [
+            55
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "harness:one",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "approved",
+          "via": "cli"
+        },
+        {
+          "id": "m1",
+          "kind": "work",
+          "t": [
+            10,
+            50
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "harness:one",
+          "clock": "aligned",
+          "via": "web",
+          "received": 102
+        },
+        {
+          "id": "m2",
+          "kind": "action",
+          "t": [
+            55
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "harness:one",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "approved",
+          "via": "web",
+          "received": 102
+        },
+        {
+          "id": "m1",
+          "kind": "work",
+          "t": [
+            10,
+            50
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "harness:one",
+          "clock": "aligned",
+          "via": "callback",
+          "received": 107
+        },
+        {
+          "id": "m2",
+          "kind": "action",
+          "t": [
+            55
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "harness:one",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "approved",
+          "via": "callback",
+          "received": 107
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 40,
+        "placed_run_s": 40,
+        "wait_without_work_s": 0,
+        "machine_unclassified_s": 60,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 100,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 1,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "A source-stable ID is carried through a documented mirror; different ingestion times and transport names do not create events."
+    },
+    {
+      "id": "conflicting-origin-key",
+      "window": [
+        0,
+        100
+      ],
+      "trace": [
+        {
+          "id": "x",
+          "kind": "work",
+          "t": [
+            5,
+            35
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "x",
+          "kind": "work",
+          "t": [
+            5,
+            55
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "x",
+          "kind": "work",
+          "t": [
+            40,
+            60
+          ],
+          "project": "A",
+          "run": "alpha:two/e1",
+          "origin": "cli:two",
+          "clock": "aligned"
+        },
+        {
+          "id": "q",
+          "kind": "action",
+          "t": [
+            62
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "review_requested"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 20,
+        "placed_run_s": 20,
+        "wait_without_work_s": 0,
+        "machine_unclassified_s": 80,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 100,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 1,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 1
+      },
+      "adjudication": "Same origin and event identity but substantively conflicting work boundaries: neither variant gets silently chosen. Another independent source may validly reuse the same short ID."
+    },
+    {
+      "id": "one-specific-steer",
+      "window": [
+        0,
+        100
+      ],
+      "trace": [
+        {
+          "id": "p1",
+          "kind": "action",
+          "t": [
+            2
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "steer"
+        },
+        {
+          "id": "r",
+          "kind": "work",
+          "t": [
+            10,
+            90
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "w",
+          "kind": "wait",
+          "t": [
+            90,
+            100
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 80,
+        "placed_run_s": 80,
+        "wait_without_work_s": 10,
+        "machine_unclassified_s": 10,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 100,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 1,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "One source-bound human steer; direct observation proves the action rather than eight minutes of prior thinking.",
+      "paired_with": "six-short-steers"
+    },
+    {
+      "id": "six-short-steers",
+      "window": [
+        0,
+        100
+      ],
+      "trace": [
+        {
+          "id": "p1",
+          "kind": "action",
+          "t": [
+            2
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "steer"
+        },
+        {
+          "id": "p2",
+          "kind": "action",
+          "t": [
+            3
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "steer"
+        },
+        {
+          "id": "p3",
+          "kind": "action",
+          "t": [
+            4
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "steer"
+        },
+        {
+          "id": "p4",
+          "kind": "action",
+          "t": [
+            5
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "steer"
+        },
+        {
+          "id": "p5",
+          "kind": "action",
+          "t": [
+            6
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "steer"
+        },
+        {
+          "id": "p6",
+          "kind": "action",
+          "t": [
+            7
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "steer"
+        },
+        {
+          "id": "r",
+          "kind": "work",
+          "t": [
+            10,
+            90
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "w",
+          "kind": "wait",
+          "t": [
+            90,
+            100
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 80,
+        "placed_run_s": 80,
+        "wait_without_work_s": 10,
+        "machine_unclassified_s": 10,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 100,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 6,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "Six distinct direct inputs really happened. They are six points, not six duration windows or superior productivity.",
+      "paired_with": "one-specific-steer"
+    },
+    {
+      "id": "late-callback-midnight",
+      "window": [
+        0,
+        60
+      ],
+      "trace": [
+        {
+          "id": "carry",
+          "kind": "work",
+          "t": [
+            -5,
+            20
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "received": 80
+        },
+        {
+          "id": "span",
+          "kind": "wait",
+          "t": [
+            20,
+            55
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "end",
+          "kind": "work",
+          "t": [
+            55,
+            65
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "received": 122
+        },
+        {
+          "id": "review",
+          "kind": "action",
+          "t": [
+            59
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "review_requested",
+          "received": 90
+        },
+        {
+          "id": "next",
+          "kind": "action",
+          "t": [
+            60
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "approved",
+          "received": 110
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 25,
+        "placed_run_s": 25,
+        "wait_without_work_s": 35,
+        "machine_unclassified_s": 0,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 60,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 1,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "Cross the half-open boundary. One in-window direct action; the action at exactly t=60 belongs to the next report. Late receipt does not move the work into today."
+    },
+    {
+      "id": "restart-epoch",
+      "window": [
+        0,
+        60
+      ],
+      "trace": [
+        {
+          "id": "start",
+          "kind": "run_open",
+          "t": [
+            0
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "boot_old"
+        },
+        {
+          "id": "stop",
+          "kind": "run_close",
+          "t": [
+            40
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "boot_new"
+        },
+        {
+          "id": "short",
+          "kind": "work",
+          "t": [
+            10,
+            15
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "wait",
+          "kind": "wait",
+          "t": [
+            15,
+            25
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 5,
+        "placed_run_s": 5,
+        "wait_without_work_s": 10,
+        "machine_unclassified_s": 45,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 60,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 0,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "An isolated open and close from different boot IDs are observation points, not a paired interval. Keep only separately measured work and wait."
+    },
+    {
+      "id": "accessibility-input",
+      "window": [
+        0,
+        100
+      ],
+      "trace": [
+        {
+          "id": "s1",
+          "kind": "action",
+          "t": [
+            15
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "assistive:1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "select_review"
+        },
+        {
+          "id": "s2",
+          "kind": "action",
+          "t": [
+            35
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "assistive:1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "request_check"
+        },
+        {
+          "id": "r",
+          "kind": "work",
+          "t": [
+            55,
+            80
+          ],
+          "project": "A",
+          "run": "alpha:unrelated/e1",
+          "origin": "ci:unrelated",
+          "clock": "aligned"
+        },
+        {
+          "id": "done",
+          "kind": "machine_check_passed",
+          "t": [
+            80
+          ],
+          "project": "A",
+          "run": "alpha:unrelated/e1",
+          "origin": "ci:unrelated",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 25,
+        "placed_run_s": 25,
+        "wait_without_work_s": 0,
+        "machine_unclassified_s": 75,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 100,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 2,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "Two direct switch-input selections count the same as equivalent direct keyboard actions. An unrelated automated check completing on a second run does not infer a third user decision or success on their behalf."
+    },
+    {
+      "id": "same-run-nested-work",
+      "window": [
+        0,
+        60
+      ],
+      "trace": [
+        {
+          "id": "outer",
+          "kind": "work",
+          "t": [
+            5,
+            50
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "inner",
+          "kind": "work",
+          "t": [
+            10,
+            20
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "r",
+          "kind": "work",
+          "t": [
+            40,
+            55
+          ],
+          "project": "A",
+          "run": "alpha:b/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "w",
+          "kind": "wait",
+          "t": [
+            55,
+            60
+          ],
+          "project": "A",
+          "run": "alpha:b/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 50,
+        "placed_run_s": 60,
+        "wait_without_work_s": 5,
+        "machine_unclassified_s": 5,
+        "max_concurrent_runs": 2,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 60,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 0,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "Nested tool spans inside one run count only once per run. An independent overlapping run still increases machine-work, not human time."
+    },
+    {
+      "id": "actor-unknown-vs-user",
+      "window": [
+        0,
+        60
+      ],
+      "trace": [
+        {
+          "id": "unknown",
+          "kind": "role_user_unspecified",
+          "t": [
+            5
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "automatic",
+          "kind": "orchestrator_message",
+          "t": [
+            10
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "direct",
+          "kind": "action",
+          "t": [
+            15
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned",
+          "actor": "user",
+          "action": "approved"
+        },
+        {
+          "id": "worker",
+          "kind": "work",
+          "t": [
+            20,
+            30
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 10,
+        "placed_run_s": 10,
+        "wait_without_work_s": 0,
+        "machine_unclassified_s": 50,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 60,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 1,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "A role=user transcript envelope can record automated orchestration. Only the source-backed direct action counts; no text or guessed authorship is needed."
+    },
+    {
+      "id": "explicit-wait-vs-idle-gap",
+      "window": [
+        0,
+        60
+      ],
+      "trace": [
+        {
+          "id": "begin",
+          "kind": "run_open",
+          "t": [
+            0
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "gate",
+          "kind": "wait",
+          "t": [
+            15,
+            50
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "still-open",
+          "kind": "heartbeat",
+          "t": [
+            59
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 0,
+        "placed_run_s": 0,
+        "wait_without_work_s": 35,
+        "machine_unclassified_s": 25,
+        "max_concurrent_runs": 0,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 60,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 0,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "The timer reports waiting on a specific external dependency for 35s. Outside the monitored phase the machine state is unknown, not assumed waiting or working."
+    },
+    {
+      "id": "adjacent-jobs",
+      "window": [
+        0,
+        20
+      ],
+      "trace": [
+        {
+          "id": "one",
+          "kind": "work",
+          "t": [
+            0,
+            10
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "two",
+          "kind": "work",
+          "t": [
+            10,
+            20
+          ],
+          "project": "A",
+          "run": "alpha:two/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "zero",
+          "kind": "wait",
+          "t": [
+            10,
+            10
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        },
+        {
+          "id": "zero-m",
+          "kind": "manual_control",
+          "t": [
+            19,
+            19
+          ],
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "origin": "cli:p1",
+          "clock": "aligned"
+        }
+      ],
+      "gold": {
+        "agent_wall_s": 20,
+        "placed_run_s": 20,
+        "wait_without_work_s": 0,
+        "machine_unclassified_s": 0,
+        "max_concurrent_runs": 1,
+        "observed_manual_control_s": 0,
+        "human_unclassified_s": 20,
+        "cross_project_manual_overlap_s": 0,
+        "direct_points": 0,
+        "unplaced_work_s": 0,
+        "conflicted_facts": 0
+      },
+      "adjudication": "At a touching endpoint [0,10) and [10,20) do not overlap. Interruptions lasting zero seconds add no work/wait/control."
+    }
+  ]
+}

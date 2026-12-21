@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Less noise for the reviewer" viewBox="0 0 900 385" style="font-family:system-ui,sans-serif">
+<title>Less noise for the reviewer</title>
+<rect width="900" height="385" rx="14" fill="#f6f9f8"/>
+<text x="28" y="42" font-size="26" font-weight="700" fill="#1d2b32">Less noise for the reviewer</text>
+<text x="28" y="70" font-size="14" font-weight="400" fill="#4f6165">Accounting fixture, not a fraud detection rate.</text>
+<text x="28" y="111" font-size="17" font-weight="700" fill="#1d2b32">Discrepancy queue</text>
+<line x1="286" y1="123" x2="286" y2="205" stroke="#bac9c4" stroke-width="1"/>
+<text x="28" y="144" font-size="15" font-weight="400" fill="#1d2b32">Individual notices</text>
+<rect x="286" y="128" width="460.00" height="20" rx="3" fill="#859c9d"/>
+<text x="765" y="144" font-size="16" font-weight="650" fill="#1d2b32">2,299</text>
+<text x="28" y="174" font-size="15" font-weight="400" fill="#1d2b32">Grouped private packets</text>
+<rect x="286" y="158" width="158.67" height="20" rx="3" fill="#14776d"/>
+<text x="765" y="174" font-size="16" font-weight="650" fill="#1d2b32">793</text>
+<text x="28" y="231" font-size="17" font-weight="700" fill="#1d2b32">Planted invalid minutes</text>
+<line x1="286" y1="243" x2="286" y2="325" stroke="#bac9c4" stroke-width="1"/>
+<text x="28" y="264" font-size="15" font-weight="400" fill="#1d2b32">Matched and corrected</text>
+<rect x="286" y="248" width="389.41" height="20" rx="3" fill="#14776d"/>
+<text x="765" y="264" font-size="16" font-weight="650" fill="#1d2b32">12,726 min</text>
+<text x="28" y="294" font-size="15" font-weight="400" fill="#1d2b32">Not distinguishable</text>
+<rect x="286" y="278" width="70.59" height="20" rx="3" fill="#a76324"/>
+<text x="765" y="294" font-size="16" font-weight="650" fill="#1d2b32">2,307 min</text>
+<text x="28" y="359" font-size="13" font-weight="400" fill="#4f6165">Each grouped packet preserves every disputed minute. Reviewer time was not measured.</text>
+</svg>
