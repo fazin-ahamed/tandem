@@ -66,6 +66,12 @@ CPU time to score one history from nothing. Tandem is slower. About 60% of its t
 | 40 h | 26.9 ms | 3.7 ms | 4.6 ms |
 | 200 h | 146 ms | 22 ms | 52 ms |
 
+This can't be tuned away. Hashing alone takes longer than Kairos's whole count: of the 146 ms, about 80 go on digests, and the SHA-256 part of that, about 29 ms, already runs on the processor's own instructions. Being faster would mean giving up the audit trail or recording less.
+
+### Sums
+
+All three are exact, so none is ahead. Over 25 days of every family in all four sets, no tool credited a second twice, and sending every event twice in a shuffled order changed no tool's figure. Each tool's own rule for repeats and order was applied: Tandem's is in its engine, the other two's are in their servers' database queries. Those servers, and uploads that arrive in pieces, were not run.
+
 ## What limits all three
 
 - Work in a browser or another app: docs, reviews on the web, notes. None of them credits it by default. It is most of what Tandem misses in `fresh`.
@@ -87,4 +93,4 @@ Tandem's `strict-v2` has one more gap of its own: a prompt that was dictated or 
 cargo run --release -- 25 fresh windows browser
 ```
 
-Sets are `held-out`, `blind` and `fresh`, or none for the tuning set. Add `v1` for today's official policy, `why` for where the wrong seconds come from, and `speed` for timings. The peers are AGPL-3.0 and are fetched, not copied here.
+Sets are `held-out`, `blind` and `fresh`, or none for the tuning set. Add `v1` for today's official policy, `why` for where the wrong seconds come from, `sums` for the arithmetic checks, and `speed` for timings. The peers are AGPL-3.0 and are fetched, not copied here.

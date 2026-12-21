@@ -285,9 +285,86 @@ fn main() {
             println!("- {what}: {:.0}", secs / all[0].work * 3600.0);
         }
     }
+    if args.iter().any(|a| a == "sums") {
+        let mut worlds = Vec::new();
+        for day in 0..days {
+            worlds.extend(honest_kinds.iter().enumerate().map(|(f, name)| honest(name, seed(f, day))));
+            worlds.extend(dishonest_kinds.iter().enumerate().map(|(f, name)| dishonest(name, seed(f + 50, day))));
+        }
+        arithmetic(&worlds, &policy);
+    }
     if args.iter().any(|a| a == "speed") {
         speed(&policy);
     }
+}
+
+/// Milliseconds credited more than once.
+fn twice(spans: &[(i64, i64, u8)]) -> i64 {
+    let mut spans = spans.to_vec();
+    spans.sort_unstable();
+    let (mut end, mut twice) = (i64::MIN / 2, 0);
+    for (from, to, _) in spans {
+        twice += (end.min(to) - from).max(0);
+        end = end.max(to);
+    }
+    twice
+}
+
+/// Milliseconds credited in one count and not, or to another project, in the other.
+fn differ(a: &[(i64, i64, u8)], b: &[(i64, i64, u8)]) -> i64 {
+    let mut edges: Vec<(i64, u8, i64)> = Vec::new();
+    for (spans, sign) in [(a, 1), (b, -1)] {
+        edges.extend(spans.iter().flat_map(|&(from, to, p)| [(from, p, sign), (to, p, -sign)]));
+    }
+    edges.sort_unstable();
+    let (mut open, mut last, mut total) = ([0i64; 256], i64::MIN, 0);
+    for (at, p, sign) in edges {
+        if open.iter().any(|&n| n != 0) {
+            total += at - last;
+        }
+        open[usize::from(p)] += sign;
+        last = at;
+    }
+    total
+}
+
+/// Everything twice, in an order that has nothing to do with time.
+fn redeliver<T: Clone>(events: &[T]) -> Vec<T> {
+    let mut out: Vec<(u64, T)> = events.iter().chain(events).enumerate()
+        .map(|(i, e)| ((i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15), e.clone())).collect();
+    out.sort_by_key(|(key, _)| *key);
+    out.into_iter().map(|(_, e)| e).collect()
+}
+
+fn arithmetic(worlds: &[World], policy: &Policy) {
+    let (mut double, mut moved) = ([0i64; 3], [0i64; 3]);
+    for world in worlds {
+        let secs = world.secs.len() as u32;
+        let (t, k, h) = (tandem::observe(world), kairos::observe(world), hindsight::observe(world));
+        // Kairos numbers its events, and its server keeps one of each number and scores them in that order.
+        let mut numbered = redeliver(&k.iter().cloned().enumerate().collect::<Vec<_>>());
+        numbered.sort_by_key(|(n, _)| *n);
+        numbered.dedup_by_key(|(n, _)| *n);
+        let again: Vec<_> = numbered.into_iter().map(|(_, e)| e).collect();
+        // Hindsight's server keeps one of each id and orders them by time alone.
+        let mut once = redeliver(&h);
+        once.sort_by_key(|e| e.id);
+        once.dedup_by_key(|e| e.id);
+        once.sort_by_key(|e| e.ts);
+        let counts = [
+            [tandem::spans(&tandem::ledger(&t, secs, policy)), tandem::spans(&tandem::ledger(&redeliver(&t), secs, policy))],
+            [kairos::score(&k), kairos::score(&again)],
+            [hindsight::score(&h, secs), hindsight::score(&once, secs)],
+        ];
+        for (i, [one, other]) in counts.iter().enumerate() {
+            double[i] += twice(one);
+            moved[i] += differ(one, other);
+        }
+    }
+    let hours = worlds.iter().map(|w| w.secs.len() as f64 / 3600.0).sum::<f64>();
+    println!("\n### Sums, seconds per hour\n\n| | Tandem | Kairos | Hindsight |\n|---|---:|---:|---:|");
+    row("credited twice", double.map(|ms| format!("{:.2}", ms as f64 / 1000.0 / hours)));
+    row("changed by a repeated, shuffled upload", moved.map(|ms| format!("{:.2}", ms as f64 / 1000.0 / hours)));
 }
 
 fn speed(policy: &Policy) {
@@ -316,5 +393,19 @@ fn speed(policy: &Policy) {
             format!("{:.2} ms ({} events)", times[i].as_secs_f64() * 1000.0, counts[i])
         });
         row(&format!("{hours} h"), cells);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{differ, twice};
+
+    #[test]
+    fn the_arithmetic_check_sees_a_planted_mistake() {
+        let right = [(0, 1000, 1), (1000, 2000, 2)];
+        assert_eq!((twice(&right), differ(&right, &right)), (0, 0));
+        assert_eq!(twice(&[(0, 1000, 1), (400, 2000, 2)]), 600);
+        assert_eq!(differ(&right, &[(0, 1000, 1), (1000, 1700, 2)]), 300);
+        assert_eq!(differ(&right, &[(0, 1000, 1), (1000, 2000, 1)]), 1000);
     }
 }
