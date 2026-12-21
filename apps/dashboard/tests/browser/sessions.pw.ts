@@ -69,9 +69,9 @@ test('the week lists its sittings, filters them, and a picked one fills the pane
   const panel = page.getByRole('region', { name: 'orchard' });
   await expect(panel).toContainText('Agent alone, not counted');
   await expect(panel).toContainText('Claude Code');
-  await list.getByRole('button', { name: 'Agent alone 1' }).click();
+  await list.getByRole('button', { name: 'Agent alone 1', exact: true }).click();
   await expect(today).toContainText('2h 20m counted that day');
-  await list.getByRole('button', { name: 'All 3' }).click();
+  await list.getByRole('button', { name: 'All 3', exact: true }).click();
 
   // Pin an agent-only sitting, then hide it with a filter. Don't leave a hidden sitting in the detail panel.
   await today.getByRole('button', { name: /orchard.*Only agent activity observed/ }).click();
