@@ -9,7 +9,7 @@ use sqlx::{Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tandem_engine::{Kind, Ledger, Policy, Span, compute_batch, share_ms};
-use tandem_events::Event;
+use tandem_events::{Envelope, Event};
 use tandem_research::bundle::Mode;
 use uuid::Uuid;
 
@@ -206,7 +206,7 @@ pub async fn recompute(
         return Ok(());
     }
     // Ordered in memory, not by the database: sorting a long history there spills to disk.
-    let rows: Vec<serde_json::Value> =
+    let rows: Vec<sqlx::types::Json<Envelope>> =
         sqlx::query_scalar("SELECT envelope FROM events WHERE user_id = $1")
             .bind(user)
             .fetch_all(&mut **tx)
@@ -226,7 +226,10 @@ pub async fn recompute(
         .filter(|bundle| state.config.may_publish(bundle));
     // The engine is CPU work over the whole history, so it must not hold up a thread that serves requests.
     let (events, inputs, ledgers, point) = tokio::task::spawn_blocking(move || {
-        let mut events: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>()?;
+        let mut events: Vec<Event> = rows
+            .into_iter()
+            .map(|row| Event::check(row.0))
+            .collect::<Result<_, _>>()?;
         events.sort_by_key(|e| {
             let env = &e.envelope;
             (env.occurred_at_ms, env.device_id, env.event_id)

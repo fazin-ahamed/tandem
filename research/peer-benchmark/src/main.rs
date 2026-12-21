@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Runs Tandem, Kairos and Hindsight over the same made-up days and compares each with what really happened.
 
+mod blind;
+mod fresh;
 mod hindsight;
 mod kairos;
 mod tandem;
@@ -9,7 +11,7 @@ mod world;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 use tandem_engine::Policy;
-use world::{DISHONEST, HONEST, Truth, World, dishonest, honest};
+use world::{Truth, World};
 
 const TOOLS: [&str; 3] = ["Tandem", "Kairos", "Hindsight"];
 
@@ -148,16 +150,33 @@ fn main() {
     };
     tandem::WINDOWS.store(args.iter().any(|a| a == "windows"), std::sync::atomic::Ordering::Relaxed);
     tandem::BROWSER.store(args.iter().any(|a| a == "browser"), std::sync::atomic::Ordering::Relaxed);
+    // Two sets by people who had not seen how any of the three tools decides. `blind` has since been tuned against.
+    let set = args.iter().map(String::as_str).find(|a| matches!(*a, "blind" | "fresh" | "held-out")).unwrap_or("tuning");
+    let (honest_kinds, dishonest_kinds): (&[&'static str], &[&'static str]) = match set {
+        "blind" => (&blind::HONEST, &blind::DISHONEST),
+        "fresh" => (&fresh::HONEST, &fresh::DISHONEST),
+        _ => (&world::HONEST, &world::DISHONEST),
+    };
+    let honest = |name: &'static str, seed| match set {
+        "blind" => blind::honest(name, seed, 4.0),
+        "fresh" => fresh::honest(name, seed, 4.0),
+        _ => world::honest(name, seed, 4.0, held_out),
+    };
+    let dishonest = |name: &'static str, seed| match set {
+        "blind" => blind::dishonest(name, seed, 4.0),
+        "fresh" => fresh::dishonest(name, seed, 4.0),
+        _ => world::dishonest(name, seed, 4.0, held_out),
+    };
     let seed = |family: usize, day: u64| salt + family as u64 * 1000 + day;
 
-    println!("{} days a family, {} worlds, policy {}", days, if held_out { "held-out" } else { "tuning" }, policy.id);
+    println!("{} days a family, {} worlds, policy {}", days, set, policy.id);
 
     head("Honest days: wrong seconds per hour of work (missed + invented)");
     let mut all = [Score::default(); 3];
-    for (f, name) in HONEST.iter().enumerate() {
+    for (f, name) in honest_kinds.iter().enumerate() {
         let mut total = [Score::default(); 3];
         for day in 0..days {
-            let world = honest(name, seed(f, day), 4.0, held_out);
+            let world = honest(name, seed(f, day));
             for (t, s) in total.iter_mut().zip(score(&world, &policy)) {
                 add(t, s);
             }
@@ -179,10 +198,10 @@ fn main() {
 
     head("Nobody there: seconds credited per hour");
     let mut sums = [0.0; 3];
-    for (f, name) in DISHONEST.iter().enumerate() {
+    for (f, name) in dishonest_kinds.iter().enumerate() {
         let (mut total, mut hours) = ([0.0; 3], 0.0);
         for day in 0..days {
-            let world = dishonest(name, seed(f + 50, day), 4.0, held_out);
+            let world = dishonest(name, seed(f + 50, day));
             hours += world.secs.len() as f64 / 3600.0;
             for (t, s) in total.iter_mut().zip(score(&world, &policy)) {
                 *t += s.invented;
@@ -190,17 +209,17 @@ fn main() {
         }
         row(name, total.map(|t| format!("{:.0}", t / hours)));
         for (a, t) in sums.iter_mut().zip(total) {
-            *a += t / hours / DISHONEST.len() as f64;
+            *a += t / hours / dishonest_kinds.len() as f64;
         }
     }
     row("**mean**", sums.map(|s| format!("**{s:.0}**")));
 
     println!("\n### Problems worked through\n");
-    let (mut truth, mut tandem_tp, mut tandem_n, mut peer_tp, mut peer_n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    let (mut truth, mut tandem_tp, mut tandem_n, mut peer_tp, mut peer_n, mut solvable) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut worked, mut time_error) = (0.0, 0.0);
-    for (f, name) in HONEST.iter().enumerate() {
+    for (f, name) in honest_kinds.iter().enumerate() {
         for day in 0..days {
-            let world = honest(name, seed(f, day), 4.0, held_out);
+            let world = honest(name, seed(f, day));
             let secs = world.secs.len() as u32;
             truth += world.struggles.len() as u64;
             let events = tandem::observe(&world);
@@ -219,9 +238,11 @@ fn main() {
                 }
             }
             tandem_n += mine.found.len() as u64;
-            // Hindsight keeps only a count for the day, so every one that could be right is taken as right.
+            // Hindsight counts only what got solved, and keeps no more than a number for the day, so every one that
+            // could be right is taken as right.
             let solved = world.struggles.iter().filter(|s| s.solved).count() as u64;
             let theirs = hindsight::struggles(&hindsight::observe(&world), secs);
+            solvable += solved;
             peer_tp += theirs.min(solved);
             peer_n += theirs;
             let (real, wrong) = struggle_time(&world, &mine);
@@ -231,18 +252,31 @@ fn main() {
     }
     let f1 = |tp: u64, n: u64, real: u64| 2.0 * tp as f64 / (n + real) as f64;
     println!("| | Tandem | Kairos | Hindsight |\n|---|---:|---:|---:|");
-    row("found / reported / real", [format!("{tandem_tp} / {tandem_n} / {truth}"), "no such figure".into(), format!("{peer_tp} / {peer_n} / {truth}")]);
-    row("F1", [format!("{:.3}", f1(tandem_tp, tandem_n, truth)), "-".into(), format!("{:.3}", f1(peer_tp, peer_n, truth))]);
+    row("found / reported / real", [format!("{tandem_tp} / {tandem_n} / {truth}"), "no such figure".into(), format!("{peer_tp} / {peer_n} / {solvable} solved")]);
+    row("F1", [format!("{:.3}", f1(tandem_tp, tandem_n, truth)), "-".into(), format!("{:.3}", f1(peer_tp, peer_n, solvable))]);
     row("struggle time, wrong seconds", [format!("{:.0}%", time_error / worked * 100.0), "-".into(), "-".into()]);
 
     if args.iter().any(|a| a == "why") {
         let mut why = std::collections::BTreeMap::new();
-        for (f, name) in HONEST.iter().enumerate() {
+        for (f, name) in honest_kinds.iter().enumerate() {
             for day in 0..days {
-                let world = honest(name, seed(f, day), 4.0, held_out);
+                let world = honest(name, seed(f, day));
                 let ledger = tandem::ledger(&tandem::observe(&world), world.secs.len() as u32, &policy);
                 tandem::explain(&world, &ledger, &mut why);
             }
+        }
+        for (f, name) in dishonest_kinds.iter().enumerate() {
+            let (mut why, mut hours) = (std::collections::BTreeMap::new(), 0.0);
+            for day in 0..days {
+                let world = dishonest(name, seed(f + 50, day));
+                hours += world.secs.len() as f64 / 3600.0;
+                let ledger = tandem::ledger(&tandem::observe(&world), world.secs.len() as u32, &policy);
+                tandem::explain(&world, &ledger, &mut why);
+            }
+            let mut why: Vec<_> = why.into_iter().collect();
+            why.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let top: Vec<String> = why.iter().take(4).map(|(what, secs)| format!("{} {:.0}", what.trim_start_matches("invented "), secs / hours)).collect();
+            println!("- {name}: {}", top.join(", "));
         }
         println!("\n### Tandem's wrong seconds per hour of work, by where they come from\n");
         let mut why: Vec<_> = why.into_iter().collect();
@@ -259,7 +293,7 @@ fn main() {
 fn speed(policy: &Policy) {
     println!("\n### CPU time to score one history, median\n\n| history | Tandem | Kairos | Hindsight |\n|---|---:|---:|---:|");
     for hours in [4.0, 40.0, 200.0] {
-        let world = honest("quick_turns", 7, hours, false);
+        let world = world::honest("quick_turns", 7, hours, false);
         let secs = world.secs.len() as u32;
         let (t, k, h) = (tandem::observe(&world), kairos::observe(&world), hindsight::observe(&world));
         let rounds = if hours > 100.0 { 9 } else { 25 };

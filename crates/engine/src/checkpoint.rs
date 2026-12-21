@@ -60,7 +60,9 @@ fn clock_key(event: &Event) -> Option<(String, u64)> {
 }
 
 fn focused(event: &Event) -> Option<Uuid> {
-    matches!(event.payload, Payload::Focus(_))
+    // The recorder's own reports say that you left, not from which project.
+    (matches!(event.payload, Payload::Focus(_))
+        && event.envelope.source_id.as_str() != tandem_events::PRESENCE_SOURCE)
         .then_some(event.envelope.project_id)
         .flatten()
 }

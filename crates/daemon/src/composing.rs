@@ -12,6 +12,8 @@ const PAUSE_SECS: usize = 20;
 const FILLED: (usize, usize) = (2, 5);
 /// Typing has to fill the last stretch this long too, so a busy hand on the mouse before it isn't added.
 const STRETCH_SECS: usize = 20;
+/// Input in every single second for this long is a key held down, not a person. Nothing remembered with it is typing.
+const UNBROKEN_SECS: usize = 5 * 60;
 /// You left when this long went by without input.
 const LEFT_SECS: usize = 60;
 /// A prompt takes at most this long to write, however long the typing before it went on.
@@ -40,7 +42,7 @@ impl Seconds {
     /// None until a minute has been watched: a recorder that just started can't say you weren't typing.
     pub fn lately(&self) -> Option<Lately> {
         (self.0.len() >= LEFT_SECS).then(|| Lately {
-            typing: episode(self.0.iter().copied()) as u32,
+            typing: typing(self.0.iter().copied()) as u32,
             present: present(self.0.iter().copied()) as u32,
         })
     }
@@ -59,8 +61,18 @@ pub fn present(newest_first: impl Iterator<Item = bool>) -> usize {
     since
 }
 
+/// How long you have been typing, or zero with a key held down not long ago.
+pub fn typing(newest_first: impl Iterator<Item = bool> + Clone) -> usize {
+    let mut unbroken = 0;
+    let held = newest_first.clone().any(|input| {
+        unbroken = if input { unbroken + 1 } else { 0 };
+        unbroken >= UNBROKEN_SECS
+    });
+    if held { 0 } else { episode(newest_first) }
+}
+
 /// `newest_first` says for each second, going back from now, whether it had input.
-pub fn episode(newest_first: impl Iterator<Item = bool>) -> usize {
+fn episode(newest_first: impl Iterator<Item = bool>) -> usize {
     let (mut filled, mut pause, mut best) = (0, 0, 0);
     let mut stretch = VecDeque::with_capacity(STRETCH_SECS + 1);
     let mut lately = 0;
@@ -155,7 +167,7 @@ mod tests {
     use super::*;
 
     fn typing(pattern: &str) -> usize {
-        episode(pattern.chars().rev().map(|c| c == 'x'))
+        super::typing(pattern.chars().rev().map(|c| c == 'x'))
     }
 
     #[test]
@@ -176,6 +188,9 @@ mod tests {
             assert_eq!(typing(&nudges), 0, "a nudge every {every} s");
         }
         assert_eq!(typing(""), 0);
+        assert_eq!(typing(&"x".repeat(299)), 299);
+        let held = format!("{}......xxxxxx", "x".repeat(300));
+        assert_eq!(typing(&held), 0, "a key held down");
         // Scrolling first, then typing: little of the scrolling.
         let scrolled = format!("{}xxxxxxxxxx", "x.........".repeat(12));
         assert!(
@@ -203,8 +218,8 @@ mod tests {
     #[test]
     fn old_seconds_are_forgotten() {
         let mut seconds = Seconds::default();
-        for _ in 0..3 * REMEMBERED_SECS {
-            seconds.push(true);
+        for i in 0..3 * REMEMBERED_SECS {
+            seconds.push(i % 10 != 9);
         }
         assert_eq!(
             seconds.lately().map(|l| l.typing as usize),

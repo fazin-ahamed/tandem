@@ -305,7 +305,7 @@ payloads!(
 );
 
 fn decode<T: DeserializeOwned>(value: &Value) -> Result<T, Rejected> {
-    serde_json::from_value(value.clone()).map_err(|_| Rejected::Payload)
+    T::deserialize(value).map_err(|_| Rejected::Payload)
 }
 
 impl Payload {

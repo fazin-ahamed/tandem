@@ -48,6 +48,17 @@ impl Out {
     }
 }
 
+/// Whether the page or the editor hears of this input. Neither is told of a mouse that only moves, and the world doesn't
+/// say which is which, so one mouse second in three is taken as a click.
+/// `second` counts from when the window came to the front.
+fn heard(second: usize, input: Input) -> bool {
+    match input {
+        Input::Key => true,
+        Input::Mouse => (second as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32 & 0xFFFF < 0x5555,
+        Input::None => false,
+    }
+}
+
 /// Seconds since the last input at `second`, as the recorder's idle monitor would say.
 fn idle_at(world: &World, second: u32) -> Option<u32> {
     let end = (second as usize).min(world.secs.len());
@@ -71,15 +82,21 @@ pub fn observe(world: &World) -> Vec<Event> {
     let (mut last_focus, mut last_span) = (None::<u32>, None::<u32>);
     let (mut last_select, mut last_input) = (None::<u32>, None::<u32>);
     let mut locked = false;
+    // The extension has said something since the window came to the front, so it also says when that ends.
+    let mut known = false;
     let typing = |now: u32| {
-        composing::episode(seconds(now)) as u32
+        composing::typing(seconds(now)) as u32
     };
     let span = |out: &mut Out, ended: u32, p: u8, activity: &str, secs: u32| {
         out.push(i64::from(ended - secs) * 1000, "vscode", "human.activity.span", "human", Some(p), None, None, Some(u64::from(secs) * 1000),
             json!({"surface": "editor", "activity": activity}));
     };
+    let mut came = 0;
     for (i, s) in world.secs.iter().enumerate() {
         let now = i as u32 + 1;
+        if i > 0 && world.secs[i - 1].front != s.front {
+            came = i;
+        }
         if s.input != Input::None {
             last_input = Some(now);
         }
@@ -90,23 +107,27 @@ pub fn observe(world: &World) -> Vec<Event> {
         }
         if !matches!(s.front, Front::Editor | Front::Panel) {
             // The window lost focus.
-            if last_focus.take().is_some() {
+            if std::mem::take(&mut known) {
+                last_focus = None;
                 out.push(i64::from(now) * 1000 - 1000, "vscode", "focus.sample", "unknown", Some(s.project), None, None, None,
                     json!({"surface": "editor", "focused": false}));
             }
             continue;
         }
         // A key or click in the text moves the selection. The extension reports one every five seconds at most.
-        if s.front == Front::Editor && s.input != Input::None && last_select.is_none_or(|t| now - t >= 5) {
+        if s.front == Front::Editor && heard(i - came, s.input) && last_select.is_none_or(|t| now - t >= 5) {
             // Its length is how long you had been typing, up to the report before it.
             let since = last_select.map_or(now, |t| now - t);
             last_select = Some(now);
+            known = true;
             last_span = Some(now);
-            span(&mut out, now, s.project, "navigate", typing(now).min(since).clamp(1, 20));
+            let typed = if s.input == Input::Key { typing(now) } else { 0 };
+            span(&mut out, now, s.project, "navigate", typed.min(since).clamp(1, 20));
         }
         if now % 10 == 0 {
             if last_focus.is_none_or(|t| now - t >= 20) {
                 last_focus = Some(now);
+                known = true;
                 out.push(i64::from(now) * 1000, "vscode", "focus.sample", "unknown", Some(s.project), None, None, None,
                     json!({"surface": "editor", "focused": true}));
             }
@@ -188,6 +209,7 @@ pub fn observe(world: &World) -> Vec<Event> {
 fn previews(world: &World, out: &mut Out) {
     let mut from = None;
     let mut input = None;
+    let mut came = 0;
     for i in 0..=world.secs.len() {
         let s = world.secs.get(i).filter(|s| s.front == Front::Preview);
         if let Some(start) = from.filter(|start| s.is_none() || i - start >= 15) {
@@ -199,7 +221,10 @@ fn previews(world: &World, out: &mut Out) {
         }
         if let Some(s) = s {
             from.get_or_insert(i);
-            if s.input != Input::None {
+            if i > 0 && world.secs[i - 1].front != Front::Preview {
+                came = i;
+            }
+            if heard(i - came, s.input) {
                 input = Some(i);
             }
         }

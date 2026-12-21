@@ -221,7 +221,8 @@ async function activate(context) {
       pending = true;
       focus ??= randomBytes(16).toString("hex");
       const file = event.textEditor.document.uri.fsPath;
-      void localRequest(connection, JSON.stringify({ file }), focus).finally(() => { pending = false; });
+      const body = event.kind === Mouse ? { file, mouse: true } : { file };
+      void localRequest(connection, JSON.stringify(body), focus).finally(() => { pending = false; });
     }),
     { dispose: () => clearInterval(presenceTimer) },
   );

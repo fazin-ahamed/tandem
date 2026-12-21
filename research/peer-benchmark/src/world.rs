@@ -215,7 +215,7 @@ impl Builder {
     }
 
     /// Typing comes in bursts with pauses to think between them.
-    fn typing(&mut self, secs: f64, front: Front, project: u8) {
+    pub(crate) fn typing(&mut self, secs: f64, front: Front, project: u8) {
         let mut left = secs;
         while left > 0.0 {
             let burst = self.rng.range(3.0, 14.0).min(left);

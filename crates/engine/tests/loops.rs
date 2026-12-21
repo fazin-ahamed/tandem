@@ -266,6 +266,52 @@ fn checking_something_else_does_not_drag_out_a_loop_you_gave_up_on() {
 }
 
 #[test]
+fn a_test_you_gave_up_on_does_not_swallow_the_next_one() {
+    let mut trace = Trace::default();
+    trace
+        .tool(0, "fail", "npm test", "one", false)
+        .prompt(1)
+        .tool(3, "fail", "npm test", "one", false)
+        .tool(10, "fail", "npm test", "two", false)
+        .edit(12)
+        .tool(14, "pass", "npm test", "two", false);
+    let found: Vec<_> = trace
+        .loops(&[], &[])
+        .iter()
+        .map(|l| (l.start_ms, l.end_ms, l.solved, l.your_attempts))
+        .collect();
+    assert_eq!(found, [(0, 3 * M, false, 1), (10 * M, 14 * M, true, 1)]);
+    // A test picked out of a failing suite is still the suite's problem.
+    let mut suite = Trace::default();
+    suite
+        .check(0, "fail")
+        .edit(1)
+        .tool(2, "fail", "npm test", "one", false)
+        .edit(3)
+        .check(4, "pass");
+    let loops = suite.loops(&[], &[]);
+    assert_eq!(
+        (loops.len(), loops[0].solved, loops[0].your_attempts),
+        (1, true, 2)
+    );
+}
+
+#[test]
+fn typing_between_two_runs_is_your_attempt_and_a_click_is_not() {
+    for (length, attempts) in [(12_000, 1), (1_000, 0)] {
+        let mut trace = Trace::default();
+        trace.check(0, "fail").edit(2);
+        let mut span = serde_json::to_value(&trace.0[1].envelope).unwrap();
+        span["event_type"] = json!("human.activity.span");
+        span["duration_ms"] = json!(length);
+        span["payload"] = json!({"surface": "editor", "activity": "navigate"});
+        trace.0[1] = Event::parse(&span).unwrap();
+        trace.check(4, "pass");
+        assert_eq!(trace.loops(&[], &[])[0].your_attempts, attempts);
+    }
+}
+
+#[test]
 fn a_long_break_ends_a_loop_and_other_tools_and_projects_stay_apart() {
     let mut trace = Trace::default();
     trace

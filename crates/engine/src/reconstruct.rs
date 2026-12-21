@@ -2,6 +2,7 @@
 //! Turns observations into bounded candidates (PRD §7). Nothing here fills a gap that isn't closed on both
 //! sides, and no agent event ever becomes evidence that a person was there.
 
+use crate::checkpoint::QUIET_MS;
 use crate::credit::{Candidate, Lane, Opportunity, Role, TaskKey, Tier};
 use crate::policy::{Allowance, Attention, Evidence, Policy};
 use crate::reason::Reason;
@@ -64,7 +65,12 @@ struct Anchor {
     grade: Grade,
     /// The device saw nobody before this since they last left, when it can tell.
     present_from: i64,
+    /// The recorder saw input in a window you work in, not which project was in it.
+    unplaced: bool,
 }
+
+/// The project of a focus report that says a window you work in was left or came back, not whose it was.
+const ANY_PROJECT: Uuid = Uuid::nil();
 
 /// How much an observation says about what a person did. Only policies with attention rules look at it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -80,12 +86,14 @@ enum Grade {
 /// How far back an observation that reaches into a stretch can have started. The recorder closes them sooner.
 const LONGEST_ANCHOR_MS: i64 = 15 * 60_000;
 /// Input that went on this long is typing or working through a file. One click or key is a second.
-const SUSTAINED_MS: u64 = 5_000;
+pub(crate) const SUSTAINED_MS: u64 = 5_000;
 
 fn grade(event: &Event) -> Grade {
     match &event.payload {
         Payload::HumanSpan(span) => match span.activity {
             Activity::Other => Grade::Presence,
+            // A page in front for its whole slice, however little was done in it.
+            _ if matches!(span.surface, Surface::Preview | Surface::Research) => Grade::Navigation,
             _ if event.envelope.duration_ms.unwrap_or(0) >= SUSTAINED_MS => Grade::Act,
             Activity::Navigate | Activity::Evaluate | Activity::Read => Grade::Navigation,
             _ => Grade::Act,
@@ -114,6 +122,8 @@ struct Device {
     editor: Vec<i64>,
     /// When it reported input in the windows you work in, or leaving them.
     windows: Vec<i64>,
+    /// When prompts were sent from it.
+    prompts: Vec<i64>,
 }
 
 /// A source that reported this recently is still there. Asking whether it ever did would let today's setup change what
@@ -144,7 +154,7 @@ impl Device {
         let back = since(&self.focus, |f| f.0, left + 1)
             .iter()
             .take_while(|f| f.0 < to)
-            .find(|&&(_, p, focused)| focused && p == project)
+            .find(|&&(_, p, focused)| focused && (p == project || p == ANY_PROJECT))
             .map_or(to, |f| f.0);
         let trip = Span::new(left, back);
         (back >= to || !self.left(project, back, to)).then_some(trip)
@@ -155,14 +165,14 @@ impl Device {
         let away = since(&self.focus, |f| f.0, at.saturating_add(1))
             .iter()
             .take_while(|f| f.0 < end)
-            .find(|&&(_, p, focused)| (focused && p != project) || (!focused && p == project));
+            .find(|&&(_, p, focused)| focused != (p == project) && (!focused || p != ANY_PROJECT));
         if let Some(&(t, ..)) = away {
             end = t;
         }
         let other = since(&self.anchors, |a| a.span.start, at.saturating_add(1))
             .iter()
             .take_while(|a| a.span.start < end)
-            .find(|a| a.project != project);
+            .find(|a| a.project != project && !a.unplaced);
         if let Some(a) = other {
             end = a.span.start;
         }
@@ -236,7 +246,8 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
         let env = &event.envelope;
         let at = env.occurred_at_ms;
         let device = devices.entry(env.device_id).or_default();
-        if env.source_id.as_str() == tandem_events::PRESENCE_SOURCE {
+        let unplaced = env.source_id.as_str() == tandem_events::PRESENCE_SOURCE;
+        if unplaced {
             // Policies from before it was recorded give the figures they always gave.
             if rules.attention.is_none() {
                 continue;
@@ -266,7 +277,9 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                 }
             }
             Payload::Focus(focus) => {
-                if let Some(project) = env.project_id {
+                if unplaced {
+                    device.focus.push((at, ANY_PROJECT, focus.focused));
+                } else if let Some(project) = env.project_id {
                     device.focus.push((at, project, focus.focused));
                 }
             }
@@ -281,6 +294,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                         click: false,
                         grade: Grade::Presence,
                         present_from: i64::MIN,
+                        unplaced,
                     });
                 }
             }
@@ -296,8 +310,10 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                     (Payload::Prompt(_), Some(ms)) => Span::new(at - ms.min(10 * 60_000), at),
                     _ => Span::new(at, at),
                 };
-                if matches!(&event.payload, Payload::HumanSpan(s) if s.surface == Surface::Editor) {
-                    device.editor.push(at);
+                match &event.payload {
+                    Payload::HumanSpan(s) if s.surface == Surface::Editor => device.editor.push(at),
+                    Payload::Prompt(_) => device.prompts.push(at),
+                    _ => {}
                 }
                 device.anchors.push(Anchor {
                     span,
@@ -311,6 +327,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                         _ => None,
                     }
                     .unwrap_or(i64::MIN),
+                    unplaced,
                 });
             }
         }
@@ -332,11 +349,18 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
         device
             .anchors
             .sort_by_key(|a| (a.span.start, a.span.end, a.project));
-        focus_seen.extend(device.focus.iter().map(|f| f.1));
+        focus_seen.extend(
+            device
+                .focus
+                .iter()
+                .map(|f| f.1)
+                .filter(|p| *p != ANY_PROJECT),
+        );
     }
     let runs = agent_runs(events, &devices, rules, cutoff);
     let mut busy: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
     if let Some(attention) = &rules.attention {
+        place(&mut devices, attention.presence_reach_ms);
         keep_near_work(&mut devices, events, attention);
         for run in &runs {
             busy.entry(run.project).or_default().extend(&run.active);
@@ -417,6 +441,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
     let mut focus: Vec<(i64, Uuid, bool)> = devices
         .values()
         .flat_map(|d| d.focus.iter().copied())
+        .filter(|f| f.1 != ANY_PROJECT)
         .collect();
     focus.sort_unstable();
     Reconstruction {
@@ -500,26 +525,111 @@ fn bridges(
     }
 }
 
-/// Drops what isn't close enough to something a person did: input with nothing done near an act or a move through
+/// Prompts in a row whose timing has to come back before it is a recording and not a habit.
+const REPLAYED_PROMPTS: usize = 5;
+/// They have to spread over at least this long.
+const REPLAY_MS: i64 = 5 * 60_000;
+/// Nobody works the same minutes twice to the second. A macro that plays a session back does.
+const REPLAY_SLACK_MS: i64 = 1_000;
+
+/// Stretches that play back earlier ones: the same gaps between prompts, with nearly everything done between them at
+/// the same moments too. A prompt sent on a timer while somebody works doesn't take that work with it.
+fn replays(device: &Device) -> Vec<Span> {
+    let same = |a: i64, b: i64| (a - b).abs() <= REPLAY_SLACK_MS;
+    let mut earlier: BTreeMap<(usize, i64), Vec<&[i64]>> = BTreeMap::new();
+    let mut found = Vec::new();
+    // History can be cut at a long quiet stretch and each side counted alone, so nothing is compared across one.
+    let stretches = device.prompts.chunk_by(|a, b| b - a < QUIET_MS);
+    let windows = stretches
+        .enumerate()
+        .flat_map(|(n, times)| times.windows(REPLAYED_PROMPTS).map(move |w| (n, w)));
+    for (n, times) in windows {
+        let (from, to) = (times[0], times[REPLAYED_PROMPTS - 1]);
+        if to - from < REPLAY_MS {
+            continue;
+        }
+        let length = to - from;
+        let near = earlier.range((n, length - REPLAY_SLACK_MS)..=(n, length + REPLAY_SLACK_MS));
+        let copied = near.flat_map(|(_, all)| all).any(|before| {
+            let lag = from - before[0];
+            let done = since(&device.anchors, |a| a.span.start, from)
+                .iter()
+                .take_while(|a| a.span.start <= to)
+                .filter(|a| a.grade > Grade::Presence);
+            let (mut all, mut again) = (0, 0);
+            times.iter().zip(*before).all(|(t, b)| same(*t, b + lag)) && {
+                for anchor in done {
+                    let then = anchor.span.start - lag;
+                    all += 1;
+                    again += usize::from(
+                        since(&device.anchors, |a| a.span.start, then - REPLAY_SLACK_MS)
+                            .iter()
+                            .take_while(|a| a.span.start <= then + REPLAY_SLACK_MS)
+                            .any(|a| a.grade > Grade::Presence),
+                    );
+                }
+                again * 5 >= all * 4
+            }
+        });
+        if copied {
+            found.push(Span::new(from, to));
+        }
+        earlier.entry((n, length)).or_default().push(times);
+    }
+    union(found)
+}
+
+/// Input the recorder couldn't place belongs with what you did next, when that came soon: you read one agent's reply
+/// after sending another its prompt. Otherwise it stays with the project you last prompted in.
+fn place(devices: &mut BTreeMap<Uuid, Device>, reach: i64) {
+    for device in devices.values_mut() {
+        let mut next: Option<(i64, Uuid)> = None;
+        for anchor in device.anchors.iter_mut().rev() {
+            if anchor.unplaced {
+                if let Some((_, project)) = next.filter(|(at, _)| at - anchor.span.end <= reach) {
+                    anchor.project = project;
+                }
+            } else if anchor.grade > Grade::Presence {
+                next = Some((anchor.span.start, anchor.project));
+            }
+        }
+    }
+}
+
+/// Drops what plays back earlier work, and what isn't close enough to something a person did: input with nothing done near an act or a move through
 /// files, and moves through files near an act or a reply. A mouse jiggler gives the first forever.
 fn keep_near_work(devices: &mut BTreeMap<Uuid, Device>, events: &[&Event], attention: &Attention) {
     // A reply is worth being there for when you typed what it answers.
     let mut replies: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
     let mut typed: BTreeMap<Option<&str>, i64> = BTreeMap::new();
+    let mut copies: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
+    for (id, device) in devices.iter_mut() {
+        let spans = replays(device);
+        if !spans.is_empty() {
+            let copied = |at| touches(&spans, at, at);
+            device.anchors.retain(|a| !copied(a.span.start));
+            copies.insert(*id, spans);
+        }
+    }
     for event in events {
         let env = &event.envelope;
         let task = env.root_task_id.as_ref().map(|t| t.as_str());
         match (&event.payload, env.project_id) {
             (Payload::Prompt(_), _) => {
-                if env.actor == Actor::Human && grade(event) == Grade::Act {
+                let at = env.occurred_at_ms;
+                let copied = copies
+                    .get(&env.device_id)
+                    .is_some_and(|spans| touches(spans, at, at));
+                if env.actor == Actor::Human && grade(event) == Grade::Act && !copied {
                     typed.insert(task, env.occurred_at_ms);
                 } else {
                     typed.remove(&task);
                 }
             }
+            // One reply for each prompt. A hook that keeps the agent going has nobody waiting for the next.
             (Payload::RunEnd(_), Some(project))
                 if typed
-                    .get(&task)
+                    .remove(&task)
                     .is_some_and(|sent| env.occurred_at_ms - sent <= attention.reply_expiry_ms) =>
             {
                 let at = env.occurred_at_ms;
@@ -646,18 +756,18 @@ fn reading_before_acts(
             .iter()
             .take_while(|f| f.0 <= to)
         {
-            let here = focused && p == project;
+            let here = focused && (p == project || p == ANY_PROJECT);
             if here && away {
                 back = t;
             }
-            away = !here && (away || focused || p == project);
+            away = !here && (away || focused || p == project || p == ANY_PROJECT);
         }
         let from = at.max(to - budget).max(present_from).max(back);
         // Work on something else in between isn't reading this.
         let other = since(&device.anchors, |a| a.span.start, from - LONGEST_ANCHOR_MS)
             .iter()
             .take_while(|a| a.span.start < to)
-            .filter(|a| a.project != project)
+            .filter(|a| a.project != project && !a.unplaced)
             .map(|a| a.span.end)
             .max();
         let from = from.max(other.unwrap_or(from)).min(to);

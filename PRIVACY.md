@@ -49,7 +49,7 @@ A record holds labels from fixed lists, for example what kind of request it was 
 The extension is for VS Code (and VS Code Insiders), VSCodium, Cursor's editor, Windsurf, Antigravity, Trae, Kiro and Positron. It only talks to the recorder on your own computer. The recorder decides what, if anything, goes to the server.
 
 - **Focus (on by default).** Every 10 seconds, while the VS Code window is focused on a file inside a tracked project, Tandem samples which project file is in focus. Focus alone does not establish that someone is present. The file path goes to your recorder, not the server.
-- **Editor interaction (on by default).** Tandem reports keyboard- or mouse-driven selection changes in a focused project editor as timing signals. It does not record what you typed or infer authorship of a document change from these signals.
+- **Editor interaction (on by default).** Tandem reports keyboard- or mouse-driven selection changes in a focused project editor as timing signals. Each says whether it came from the mouse, so clicking isn't taken for typing. It does not record what you typed or infer authorship of a document change from these signals.
 - **Terminal results (on by default).** Pass or fail for recognised test, build and lint commands. Turn it off with the setting **Tandem: Check Results** (`tandem.checkResults`).
 - **Reading time and task results (off by default).** Scrolling and build or test task results. Turn it on with **Tandem: Project Signals** (`tandem.projectSignals`).
 
@@ -72,7 +72,7 @@ There are two ways to connect a WakaTime plugin, and they behave differently:
 
 Tandem reads only how many seconds it has been since your last keyboard or mouse input. It does not read which keys, and it does not read where the mouse is. The number stays in memory. It tells Tandem whether you were there. `tandem setup --remote` turns it off, for example when you work on this computer through SSH.
 
-The recorder looks once a second and remembers, in memory only, which of the last 15 minutes' seconds had input. When you send a prompt, two lengths worked out from that go with it: how long you had been typing it, and how long you had been at the computer. An editor interaction carries how long you had been typing, up to 20 seconds. The seconds themselves are never stored or sent.
+The recorder looks once a second and remembers, in memory only, which of the last 15 minutes' seconds had input. When you send a prompt, two lengths worked out from that go with it: how long you had been typing it, and how long you had been at the computer. An editor interaction from the keyboard carries how long you had been typing, up to 20 seconds. A key held down for five minutes stops anything from counting as typing until it is forgotten. The seconds themselves are never stored or sent.
 
 ### Window check (off by default)
 

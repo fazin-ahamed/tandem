@@ -205,3 +205,108 @@ fn time_moving_through_files_needs_work_near_it() {
         near.seconds(0, 10 * M)
     );
 }
+
+#[test]
+fn a_session_played_back_counts_once() {
+    let gaps = [0, 130, 290, 370, 610, 700, 905];
+    let mut trace = Trace::default();
+    let day = |trace: &mut Trace, from: i64, shift: i64| {
+        for (i, gap) in gaps.iter().enumerate() {
+            let at = from + (gap + shift * i as i64 % 40) * S;
+            trace.prompt(at, APP, Some(20 * S));
+            trace.input(at + 40 * S, "navigate", 8 * S, APP);
+        }
+    };
+    day(&mut trace, 0, 0);
+    let first = trace.seconds(-M, 19 * M).1;
+    for copy in 1..6 {
+        day(&mut trace, copy * 20 * M, 0);
+    }
+    assert!(first > 300, "{first}");
+    let copies = trace.seconds(19 * M, 120 * M).1;
+    assert!(copies < first / 5, "{copies} of {first}");
+    // The same day worked again, a few seconds off here and there, is another day's work.
+    let mut again = Trace::default();
+    day(&mut again, 0, 0);
+    day(&mut again, 20 * M, 7);
+    assert!(again.seconds(19 * M, 40 * M).1 > first * 9 / 10);
+}
+
+#[test]
+fn a_prompt_on_a_timer_takes_nobodys_work_with_it() {
+    let mut trace = Trace::default();
+    for i in 0..12 {
+        trace.prompt(i * 5 * M, SITE, Some(0));
+    }
+    for i in 0..60 {
+        trace.input((i * 61 + (i * i * 37) % 29) * S, "navigate", 12 * S, APP);
+    }
+    let (_, counted) = trace.seconds(0, 60 * M);
+    assert!(counted > 50 * 60, "{counted}");
+}
+
+#[test]
+fn an_agent_kept_going_by_a_hook_answers_one_prompt() {
+    let mut trace = Trace::default();
+    trace.prompt(0, APP, Some(10 * S));
+    for i in 0..6 {
+        trace.run(i * 30 * M, (i * 30 + 29) * M, APP, 200);
+    }
+    for i in 0..1000 {
+        trace.input(i * 10 * S, "navigate", S, APP);
+    }
+    // Clicks near the prompt and near its reply, and none of the two hours after.
+    assert_eq!(trace.seconds(50 * M, 166 * M).1, 0);
+    assert!(trace.seconds(0, 50 * M).1 > 30 * 60);
+}
+
+#[test]
+fn input_the_recorder_cannot_place_is_not_work_on_something_else() {
+    let mut trace = Trace::default();
+    trace
+        .prompt(0, APP, Some(10 * S))
+        .run(0, 5 * M, APP, 460)
+        .prompt(4 * M, SITE, Some(10 * S))
+        .run(4 * M, 20 * M, SITE, 40);
+    let without = trace.seconds(5 * M, 7 * M).1;
+    // You read the first reply in the terminal. The recorder only knows you last wrote to the other project.
+    trace.push(
+        5 * M + 10 * S,
+        "presence",
+        "human.activity.span",
+        "human",
+        SITE,
+        Some(100 * S),
+        json!({"surface": "other", "activity": "other"}),
+    );
+    trace.prompt(7 * M, APP, Some(10 * S));
+    let ledger = compute(&trace.0, &Policy::strict_v2(), T0 + DAY_MS);
+    let app: i64 = ledger
+        .spans
+        .iter()
+        .filter(|s| s.project == APP)
+        .filter_map(|s| s.span.clip(Span::new(T0 + 5 * M, T0 + 7 * M)))
+        .map(|s| s.len())
+        .sum();
+    assert!(app >= 100 * S, "{app} against {without} before");
+}
+
+#[test]
+fn a_page_in_front_does_not_vouch_for_itself() {
+    let mut trace = Trace::default();
+    let slice = json!({"surface": "preview", "activity": "test"});
+    for i in 0..100 {
+        trace.push(
+            i * 15 * S,
+            "browser",
+            "human.activity.span",
+            "human",
+            APP,
+            Some(15 * S),
+            slice.clone(),
+        );
+    }
+    assert_eq!(trace.seconds(0, 25 * M).1, 0);
+    trace.prompt(5 * M, APP, Some(10 * S));
+    assert!(trace.seconds(0, 25 * M).1 > 20 * 60);
+}

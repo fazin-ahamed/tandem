@@ -96,21 +96,21 @@ pub fn observe(world: &World) -> Vec<Event> {
                 }
                 event
             }
-            // The extension sends what was typed every few seconds; `edits` adds the ones before the save.
-            Act::Save { file, chars } => {
-                let mut event = editor(EventKind::EditorActivity);
-                event.meta.entity_hash = Some(format!("h{file}"));
-                event.meta.text_len = Some(*chars);
-                event.meta.typed_permille = Some(1000);
-                event
-            }
+            // The extension sends what was typed, not that it was saved.
+            Act::Save { .. } => continue,
             Act::Forged { file } => {
                 let mut event = editor(EventKind::EditorActivity);
                 event.meta.entity_hash = Some(format!("h{file}"));
                 event
             }
             Act::Review { file } => {
+                // Said once it had been on screen for fifteen seconds.
+                let shown = world.secs[..e.at as usize].iter().rev().take_while(|s| s.front == Front::Editor).count() as u32;
+                if shown < 15 {
+                    continue;
+                }
                 let mut event = editor(EventKind::DiffReviewed);
+                event.ts = at(e.at - shown + 15);
                 event.meta.entity_hash = Some(format!("f{file}"));
                 event
             }
@@ -122,14 +122,14 @@ pub fn observe(world: &World) -> Vec<Event> {
     out
 }
 
-/// Typing in the editor is reported every ten seconds while it goes on.
+/// Typing in the editor is reported every fifteen seconds while it goes on.
 fn edits(world: &World, out: &mut Vec<Event>) {
-    for (i, chunk) in world.secs.chunks(10).enumerate() {
+    for (i, chunk) in world.secs.chunks(15).enumerate() {
         let keys = chunk.iter().filter(|s| s.front == Front::Editor && s.input == Input::Key).count() as u32;
         if keys == 0 {
             continue;
         }
-        let end = i as u32 * 10 + chunk.len() as u32;
+        let end = i as u32 * 15 + chunk.len() as u32;
         let mut event = Event::new(at(end), Source::Editor, EventKind::EditorActivity)
             .with_project(crate::kairos::project(chunk[0].project));
         event.meta.text_len = Some(keys * 3);

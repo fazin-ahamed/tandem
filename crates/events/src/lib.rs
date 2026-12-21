@@ -189,8 +189,7 @@ impl Event {
     }
 
     pub fn parse(json: &serde_json::Value) -> Result<Self, Rejected> {
-        let envelope: Envelope =
-            serde_json::from_value(json.clone()).map_err(|_| Rejected::Payload)?;
+        let envelope: Envelope = Envelope::deserialize(json).map_err(|_| Rejected::Payload)?;
         Self::check(envelope)
     }
 

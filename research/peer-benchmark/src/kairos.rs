@@ -40,9 +40,9 @@ pub fn observe(world: &World) -> Vec<Event> {
         if s.input != Input::None {
             last_input = i;
             if idle {
+                // Coming back starts the minute over. Nothing is written until it is up.
                 idle = false;
-                out.push(present(world, t0, i + 1));
-                next = i + 61;
+                next = i + 60;
             }
         }
         if !idle && i - last_input >= IDLE_AFTER {

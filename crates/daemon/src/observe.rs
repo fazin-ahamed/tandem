@@ -1437,8 +1437,10 @@ pub fn editor(
         // A keyboard or mouse selection.
         "editor-activity" => match file_in_project(store, body, "file")? {
             Some((project, inside)) => {
-                // As long as you had been typing, but never into the interaction before it.
+                // As long as you had been typing, but never into the interaction before it. A click isn't typing,
+                // however busy the clicking.
                 let typing = idle
+                    .filter(|_| body["mouse"] != true)
                     .and_then(|r| r.lately)
                     .map_or(0, |l| i64::from(l.typing) * 1000);
                 let free = last_interaction(store, None, now)?.map_or(typing, |end| now - end);
@@ -3205,6 +3207,9 @@ mod tests {
         report("editor-activity", 3 * MINUTE, after(0, 1));
         report("presence", 3 * MINUTE + SECOND, after(0, 1));
         report("presence", 4 * MINUTE, after(0, 1));
+        let click = json!({ "file": session.file, "mouse": true });
+        let at = START + 6 * MINUTE;
+        editor(&session.store, "editor-activity", &click, after(60, 60), at).unwrap();
         let spans: Vec<_> = bodies(&session, "human.activity.span")
             .iter()
             .map(|b| {
@@ -3223,6 +3228,7 @@ mod tests {
                 (MINUTE, 5 * SECOND, json!("navigate")),
                 (3 * MINUTE - SECOND, SECOND, json!("navigate")),
                 (4 * MINUTE - 200 - SECOND, SECOND, json!("other")),
+                (6 * MINUTE - SECOND, SECOND, json!("navigate")),
             ]
         );
     }

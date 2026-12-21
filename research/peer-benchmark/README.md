@@ -1,0 +1,77 @@
+# Tandem next to Kairos and Hindsight
+
+Runs the scoring code of [Kairos](https://github.com/hackclub/kairos) (`d61f8e5`) and [Hindsight](https://github.com/hackclub/Hindsight) (`1163692`) next to Tandem's on the same made-up days, and compares each with what really happened in them. Nothing here ships.
+
+**Every number is synthetic.** The days, and Tandem's rules, were written by the same project. No real person's day has been scored by an observer, so none of this says how accurate any of the three is on real work.
+
+## Results
+
+25 days of 4 hours a family. Tandem uses `strict-v2`, a proposed policy that does not set official hours. Lower is better, except F1.
+
+"Opt-ins on" is the window check (`tandem windows on`) plus the browser extension. The window check works on Linux with X11 or a wlroots-style Wayland desktop. It does not work on GNOME, macOS or Windows.
+
+### Before tuning: the fairest figures
+
+`fresh` was written by someone who had not seen how any of the three decides, and was scored once before anything was changed because of it.
+
+| | Tandem, opt-ins on | Tandem, default | Kairos | Hindsight |
+|---|---:|---:|---:|---:|
+| Honest days, wrong seconds an hour of work | 931 | 1073 | 983 | 1247 |
+| Nobody working, seconds credited an hour | 1373 | 1404 | 1375 | 1033 |
+| Problems worked through, F1 | 0.928 | 0.928 | no such figure | 0.592 |
+
+So on days nobody tuned for, Tandem finds problem loops far better, is about level with Kairos on time, and is behind Hindsight on cheating.
+
+`blind`, an earlier set made the same way, scored 1225 / 934 / 1464 on honest days, 3269 / 2884 / 2567 with nobody working and 0.685 / none / 0.481 on problems when first run with the opt-ins on. (The Kairos adapter then had a fault, fixed since, that made it look worse.)
+
+### After tuning
+
+These sets have been used to find faults, so they flatter Tandem.
+
+| Set | Measure | Tandem, opt-ins on | Tandem, default | Kairos | Hindsight |
+|---|---|---:|---:|---:|---:|
+| tuning | honest | 116 | 331 | 336 | 334 |
+| | nobody working | 152 | 70 | 1217 | 1714 |
+| | problems, F1 | 0.939 | 0.939 | none | 0.737 |
+| held-out | honest | 128 | 414 | 389 | 342 |
+| | nobody working | 172 | 82 | 1236 | 1722 |
+| | problems, F1 | 0.945 | 0.945 | none | 0.679 |
+| blind | honest | 1050 | 1185 | 920 | 1502 |
+| | nobody working | 2199 | 1923 | 2876 | 2565 |
+| | problems, F1 | 0.960 | 0.960 | none | 0.515 |
+| fresh | honest | 931 | 1073 | 983 | 1247 |
+| | nobody working | 889 | 920 | 1375 | 1033 |
+| | problems, F1 | 0.928 | 0.928 | none | 0.592 |
+
+`held-out` is the tuning generator with its people shifted. It is not an independent test.
+
+### Speed
+
+CPU time to score one history from nothing. Tandem is slower. About 60% of its time is hashing every event for the ledger's audit trail, and its recorder reports about four times as many events as Kairos's.
+
+| History | Tandem | Kairos | Hindsight |
+|---|---:|---:|---:|
+| 4 h | 2.5 ms | 0.4 ms | 0.4 ms |
+| 40 h | 26.7 ms | 3.7 ms | 5.0 ms |
+| 200 h | 144 ms | 22 ms | 52 ms |
+
+## What limits all three
+
+- Work in a browser or another app: docs, reviews on the web, notes. None of them credits it by default. It is most of what Tandem misses in `fresh`.
+- Minutes of thought with hands off look the same as a break. Crediting them would credit the breaks.
+- A script that types like a person, into a real editor or a real agent, leaves the same record as a person. `macro_typist`, `prompt_bot` and `test_toggler` get close to full credit from all three. No rule over timing alone can fix that.
+
+## How it is scored
+
+- **Watching** an agent with nothing of your own to do is left out of the headline, because the tools disagree on whether it counts. The output also gives both other answers. If it isn't work, `fresh` is 1081 / 1085 / 1418 and `held-out` is 477 / 699 / 745.
+- **A problem** is a failed check worked on until it passes or is given up: Tandem's own definition. Hindsight keeps a daily count of something narrower (a failed tool, a prompt, then the same tool working), so it is held to solved ones only, and every one that could be right is taken as right.
+- **Adapters** turn a made-up day into what each recorder would have reported. Each peer gets its best case: the true project of every window, and input to the second. An independent audit of the adapters found one fault that made Kairos look twice as wrong as it is, and several smaller ones in both directions. All are fixed.
+
+## Run it
+
+```sh
+./fetch-peers.sh
+cargo run --release -- 25 fresh windows browser
+```
+
+Sets are `held-out`, `blind` and `fresh`, or none for the tuning set. Add `v1` for today's official policy, `why` for where the wrong seconds come from, and `speed` for timings. The peers are AGPL-3.0 and are fetched, not copied here.
