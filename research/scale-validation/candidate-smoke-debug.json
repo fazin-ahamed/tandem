@@ -1,0 +1,128 @@
+{
+  "settings": {
+    "bounded_local": true,
+    "builders": 100,
+    "seconds": 12,
+    "cadence_seconds": 10,
+    "events_per_second": 0.15,
+    "history_events": 0
+  },
+  "host": {
+    "arch": "x86_64",
+    "cpu": "AMD EPYC 7763 64-Core Processor x 9",
+    "kernel": "6.18.64",
+    "memory": "10206448 kB",
+    "os": "linux"
+  },
+  "server_environment": {},
+  "seed_seconds": 0.354922775,
+  "history_rows": 0,
+  "backfill_seconds": 5e-08,
+  "backfill_members_per_second": 0.0,
+  "requests_planned": 120,
+  "requests_sent": 120,
+  "planned_senders": 100,
+  "distinct_senders": 100,
+  "fully_acknowledged_senders": 100,
+  "socket_connections_measured": null,
+  "scheduled_events": 190,
+  "submitted_events": 190,
+  "accepted_events": 190,
+  "durable_new_event_rows": 190,
+  "distinct_durable_senders": 100,
+  "senders_with_ack_row_mismatch": 0,
+  "incomplete_driver_tasks": 0,
+  "accounting_matches": true,
+  "scheduled_to_reply": {
+    "samples": 120,
+    "p50_ms": 3358.91147,
+    "p95_ms": 9858.113577999999,
+    "p99_ms": 10585.866515,
+    "max_ms": 11027.233876,
+    "mean_ms": 4212.49744475
+  },
+  "scheduled_to_ack": {
+    "samples": 120,
+    "p50_ms": 3358.91147,
+    "p95_ms": 9858.113577999999,
+    "p99_ms": 10585.866515,
+    "max_ms": 11027.233876,
+    "mean_ms": 4212.49744475
+  },
+  "statuses": {
+    "202": 120
+  },
+  "elapsed_through_replies_seconds": 20.732238311,
+  "events_accepted_per_second": 9.16447115597696,
+  "ingest": {
+    "samples": 120,
+    "p50_ms": 3338.8525250000002,
+    "p95_ms": 9771.384135,
+    "p99_ms": 10429.735451999999,
+    "max_ms": 10681.579419,
+    "mean_ms": 4117.98614345
+  },
+  "backlog_peak": 59,
+  "backlog_at_end": 81,
+  "samples_missed": 1,
+  "queue_samples": [
+    {
+      "planned_second": 2,
+      "due_members": 0,
+      "oldest_due_ms": 0.0
+    },
+    {
+      "planned_second": 4,
+      "due_members": 17,
+      "oldest_due_ms": 1614.672
+    },
+    {
+      "planned_second": 6,
+      "due_members": 30,
+      "oldest_due_ms": 3127.393
+    },
+    {
+      "planned_second": 8,
+      "due_members": 45,
+      "oldest_due_ms": 5440.403
+    },
+    {
+      "planned_second": 10,
+      "due_members": 59,
+      "oldest_due_ms": 7669.076999999999
+    },
+    {
+      "planned_second": 12,
+      "due_members": null,
+      "oldest_due_ms": null
+    }
+  ],
+  "oldest_due": {
+    "samples": 5,
+    "p50_ms": 3127.393,
+    "p95_ms": 7669.076999999999,
+    "p99_ms": 7669.076999999999,
+    "max_ms": 7669.076999999999,
+    "mean_ms": 3570.3089999999997
+  },
+  "counts_completed": 1,
+  "counts_per_second": 0.048234058715668215,
+  "drain_seconds": null,
+  "server_cpu_cores": 1.928397667452415,
+  "server_peak_rss_mib": 36.203125,
+  "database_cpu_cores": null,
+  "generator_cpu_cores": 0.7172404531019864,
+  "database": {
+    "backends": 22,
+    "transactions": 336,
+    "queries_returned_rows": 131064,
+    "blocks_read": 3,
+    "blocks_hit": 35714,
+    "temp_files": 0,
+    "temp_bytes": 0,
+    "deadlocks": 0
+  },
+  "database_bytes": 12239375,
+  "build_profile": "dev (unoptimized)",
+  "context": "Integration smoke on shared host with concurrent development compilation, not a release-profile benchmark."
+}

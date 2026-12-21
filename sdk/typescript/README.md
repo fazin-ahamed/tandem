@@ -117,6 +117,14 @@ and `seed` arrives with the result, so you can check the sample was drawn before
 their approval are session-only routes (`GET /api/v1/evidence-requests`, `POST /api/v1/evidence-requests/{id}/decision`)
 and have no SDK method: they happen in the dashboard.
 
+For a small reviewer view, read the same request by exact pin. The SDK adds no new route or scope and does not cache the result:
+```ts
+const review = await tandem.evidence.requests.review({
+  requestId: asked.id, measurementId: pinned.id, projectId, revision: pinned.revision,
+});
+```
+`pinnedSeconds: null` means unavailable. `sample.selectedForReview` is a sampling choice (it can be the longest interval), not a fraud finding. `disclosedFindingRows` is null unless findings were requested, disclosed, and approved until a future time. Zero means the authorized response included an empty list. Findings are not verdicts. A baseline sample can be readable while extra fields await approval. Refetch before display; revocation cannot erase an already exported copy.
+
 ## Webhooks
 
 `webhooks.verify()` checks the signature over the **raw** request body. Parsed JSON will not verify.

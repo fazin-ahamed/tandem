@@ -1,0 +1,85 @@
+{
+  "scope": "SQL lookup only, two prepared statements on same local loopback TCP connection. Fixture table has deployed unique and primary-key indexes. Simulated data, not users under concurrent load. Query wall times include client retrieval; no app throughput claim.",
+  "postgres": "PostgreSQL 17.12 on x86_64-pc-linux-gnu",
+  "synthetic_users": 10000,
+  "projects": 40261,
+  "workloads": [
+    {
+      "owned": 1,
+      "distinct_requested": 3,
+      "old_rows": 1,
+      "new_rows": 1,
+      "old_p50_ms": 38.23,
+      "new_p50_ms": 2.1743,
+      "old_p95_ms": 425.4378,
+      "new_p95_ms": 55.528,
+      "old_plan": "Seq Scan",
+      "old_local_blocks": 297,
+      "new_plan": "Index Only Scan",
+      "new_local_blocks": 7
+    },
+    {
+      "owned": 16,
+      "distinct_requested": 3,
+      "old_rows": 16,
+      "new_rows": 1,
+      "old_p50_ms": 67.0141,
+      "new_p50_ms": 0.8349,
+      "old_p95_ms": 201.7061,
+      "new_p95_ms": 17.0575,
+      "old_plan": "Seq Scan",
+      "old_local_blocks": 297,
+      "new_plan": "Index Only Scan",
+      "new_local_blocks": 7
+    },
+    {
+      "owned": 256,
+      "distinct_requested": 3,
+      "old_rows": 256,
+      "new_rows": 1,
+      "old_p50_ms": 16.6076,
+      "new_p50_ms": 0.383,
+      "old_p95_ms": 202.8293,
+      "new_p95_ms": 13.2677,
+      "old_plan": "Seq Scan",
+      "old_local_blocks": 297,
+      "new_plan": "Index Only Scan",
+      "new_local_blocks": 7
+    },
+    {
+      "owned": 256,
+      "distinct_requested": 10,
+      "old_rows": 256,
+      "new_rows": 8,
+      "old_p50_ms": 58.8157,
+      "new_p50_ms": 2.4803,
+      "old_p95_ms": 373.0066,
+      "new_p95_ms": 129.7877,
+      "old_plan": "Seq Scan",
+      "old_local_blocks": 297,
+      "new_plan": "Index Only Scan",
+      "new_local_blocks": 7
+    },
+    {
+      "owned": 256,
+      "distinct_requested": 200,
+      "old_rows": 256,
+      "new_rows": 198,
+      "old_p50_ms": 82.4338,
+      "new_p50_ms": 4.3061,
+      "old_p95_ms": 228.7376,
+      "new_p95_ms": 80.8847,
+      "old_plan": "Seq Scan",
+      "old_local_blocks": 297,
+      "new_plan": "Index Only Scan",
+      "new_local_blocks": 7
+    }
+  ],
+  "protocol": {
+    "warmup_pairs": 5,
+    "timed_pairs": 40,
+    "order": "alternating old-new and new-old",
+    "input_bound": 200,
+    "end_to_end": false
+  }
+}

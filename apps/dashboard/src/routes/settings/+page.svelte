@@ -24,6 +24,7 @@
   import Switch from '#lib/ui/Switch.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
 
+  const approvalExpiry = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const SECTIONS = [
     ['profile', 'Profile'],
     ['devices', 'Devices & tools'],
@@ -151,7 +152,7 @@
     onSuccess: (_data, { decision }) => {
       client.invalidateQueries({ queryKey: keys.evidenceRequests });
       client.invalidateQueries({ queryKey: keys.accessLog });
-      toast(decision === 'approve' ? 'Approved for a week. The app can read that evidence until then.' : 'Denied. The app keeps only the figure it pinned.');
+      toast(decision === 'approve' ? 'Approved for a week. The app can read that evidence until then.' : 'New reads of the breakdown, sample, and extra details are closed. Earlier copies are not erased.');
     },
   }));
 
@@ -311,22 +312,23 @@
 
   <section class="card panel" id="evidence" aria-labelledby="evidence-title">
     <h2 id="evidence-title">Evidence requests</h2>
-    <p>An app can ask to see the detail behind a figure it pinned of yours. By default it gets only that figure and its status. Approving opens what it listed, until the day shown, and every read it then makes appears in your access log below.</p>
+    <p>An app can request a pinned figure and its status, a breakdown of what counted, and a small sample of time intervals. Extra details need your approval and expire at the time shown. Check your access log below to see when the app accessed evidence.</p>
     <Problem error={requests.error ?? answer.error} retry={() => requests.refetch()} />
     {#if requests.data}
       <ul class="rows">
         {#each requests.data.pages.flatMap((page) => page.requests) as request (request.id)}
-          {@const badge = requestBadge(request.status)}
+          {@const badge = requestBadge(request)}
           <li>
             <span>
               <b>{request.app_name ?? 'An app'}</b>
               <small>{purposeLabel(request.purpose)} · {requestLine(request)}</small>
               {#if request.status === 'awaiting_owner'}<small>Approving opens {extraLabel(request.extra)}.</small>
-              {:else if request.approved_until}<small>Until {monthDay.format(new Date(request.approved_until))}.</small>{/if}
+              {:else if badge.showsExpiry && request.approved_until}<small>Until {approvalExpiry.format(new Date(request.approved_until))}.</small>{/if}
+              <small>{badge.hint}</small>
               <small>Asked {when(request.created_at)} · pinned {monthDay.format(new Date(request.summary.from))}</small>
             </span>
             <span class="actions">
-              <span class="badge {badge.tone}" title={badge.hint}>{badge.label}</span>
+              <span class="badge {badge.tone}">{badge.label}</span>
               {#if request.status === 'awaiting_owner'}
                 <button type="button" class="pill pill--small" disabled={answer.isPending} onclick={() => answer.mutate({ id: request.id, decision: 'deny' })}>Deny</button>
                 <button type="button" class="pill pill--small pill--primary" disabled={answer.isPending} onclick={() => answer.mutate({ id: request.id, decision: 'approve' })}>Approve for a week</button>

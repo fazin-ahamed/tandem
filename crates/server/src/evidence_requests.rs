@@ -298,6 +298,8 @@ fn risk_sample(intervals: &[Interval], findings: &[FindingView]) -> BTreeSet<usi
         .iter()
         .enumerate()
         .filter(|(_, i)| questioned(i))
+        // Canonical interval order is already stable; later matches cannot replace an earlier one.
+        .take(RISK)
         .map(|(i, _)| i)
         .collect();
     if picked.is_empty() {
@@ -310,8 +312,6 @@ fn risk_sample(intervals: &[Interval], findings: &[FindingView]) -> BTreeSet<usi
             .map(|(i, _)| i)
             .collect();
     }
-    picked.sort_unstable();
-    picked.truncate(RISK);
     picked.into_iter().collect()
 }
 
@@ -775,4 +775,41 @@ async fn devices(
             events: r.get("events"),
         })
         .collect())
+}
+
+#[cfg(test)]
+mod review_sampling_tests {
+    use super::*;
+
+    fn interval(index: usize, questioned: bool) -> Interval {
+        Interval {
+            project_id: Uuid::nil(),
+            start: "2026-10-01T00:00:00Z".into(),
+            end: "2026-10-01T00:01:00Z".into(),
+            kind: "direct".into(),
+            reason: (if questioned { "UNKNOWN_ACTOR" } else { "EDIT" }).into(),
+            seconds: index as i64 % 4,
+            weight_ppm: 1_000_000,
+        }
+    }
+
+    #[test]
+    fn selected_review_indices_match_full_scan_including_ties_and_no_match() {
+        for mask in 0..256_u16 {
+            let intervals: Vec<_> = (0..8)
+                .map(|i| interval(i, mask & (1_u16 << i) != 0))
+                .collect();
+            let expected: BTreeSet<_> = if mask == 0 {
+                // Fallback ties keep the old last-maximum behavior.
+                [7].into_iter().collect()
+            } else {
+                (0..8)
+                    .filter(|i| mask & (1_u16 << *i) != 0)
+                    .take(3)
+                    .collect()
+            };
+            assert_eq!(risk_sample(&intervals, &[]), expected);
+        }
+        assert!(risk_sample(&[], &[]).is_empty());
+    }
 }

@@ -14,19 +14,29 @@ export type EvidenceRequest = {
   summary: { total_seconds?: number | null; status: string; revision: string; from: string };
 };
 
-const STATUS: Record<string, { label: string; tone: string; hint: string }> = {
-  awaiting_owner: {
-    label: 'Waiting for you',
-    tone: 'is-warn',
-    hint: 'Nothing beyond the pinned number has been shown yet.',
-  },
-  ready: { label: 'Approved', tone: 'is-good', hint: 'The app can read the approved evidence now.' },
-  denied: { label: 'Denied', tone: 'is-bad', hint: 'The app keeps only the figure it pinned.' },
-  expired: { label: 'Run out', tone: 'is-quiet', hint: 'The approval ended, so the extra evidence is closed again.' },
-  unknown: { label: 'Open', tone: 'is-quiet', hint: 'Only the pinned number and its status have been shown.' },
-};
+type Badge = { label: string; tone: string; hint: string; showsExpiry?: boolean };
 
-export const requestBadge = (status: string) => STATUS[status] ?? STATUS.unknown;
+const STANDARD = 'The app can request the pinned figure and its status, a breakdown of what counted, and a small sample of time intervals.';
+const EXPIRED: Badge = { label: 'Extra access expired', tone: 'is-quiet', hint: STANDARD + ' Extra fields are no longer available through this approval.' };
+const UNKNOWN: Badge = { label: 'Status unavailable', tone: 'is-quiet', hint: 'Check the access log for recorded reads.' };
+
+export function requestBadge(request: Pick<EvidenceRequest, 'status' | 'extra' | 'approved_until'>, now = Date.now()): Badge {
+  switch (request.status) {
+    case 'awaiting_owner':
+      return { label: 'Extra details pending', tone: 'is-warn', hint: STANDARD + ' Extra details need your approval.' };
+    case 'ready':
+      if (!request.extra.length) return { label: 'Standard evidence', tone: 'is-quiet', hint: STANDARD + ' No extra access was requested.' };
+      if (!request.approved_until || !Number.isFinite(Date.parse(request.approved_until))) return UNKNOWN;
+      if (Date.parse(request.approved_until) <= now) return EXPIRED;
+      return { label: 'Extra details approved', tone: 'is-good', hint: 'The app can request the approved fields until the time shown.', showsExpiry: true };
+    case 'denied':
+      return { label: 'Not shared', tone: 'is-quiet', hint: 'New reads of the breakdown, sample, and extra details are closed for this request. Earlier copies are not erased.' };
+    case 'expired':
+      return EXPIRED;
+    default:
+      return UNKNOWN;
+  }
+}
 
 const PURPOSES: Record<string, string> = {
   verification: 'wants to check a figure it pinned',
@@ -50,6 +60,6 @@ export function extraLabel(extra: string[]): string {
 /** One line saying what is on the table, so approving isn't a blind choice. */
 export function requestLine(request: EvidenceRequest): string {
   const hours = request.summary.total_seconds == null ? 'no usable figure' : duration(request.summary.total_seconds);
-  const asked = request.extra.length ? `It asks for ${extraLabel(request.extra)}.` : 'It asks for nothing beyond that.';
+  const asked = request.extra.length ? `It asks for ${extraLabel(request.extra)}.` : 'No extra details requested.';
   return `${hours}, status ${request.summary.status}. ${asked}`;
 }

@@ -1,0 +1,20 @@
+<svg viewBox="0 0 760 315" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+<title id="title">Real-stack baseline: planned batches versus actual dispatch</title>
+<desc id="desc">20,000 planned batches, 3,908 attempts, 2,656 HTTP 202 responses. A response is not proof all events were accepted. Separately, a synthetic SQL test returned 1 row rather than 256. Lower-level gains do not prove full app capacity.</desc>
+<rect width="760" height="315" rx="22" fill="#f8fafc"/>
+<g fill="#122437" font-family="system-ui,sans-serif">
+<text x="32" y="44" font-size="25" font-weight="700">The 10,000-builder baseline missed the gate</text>
+<text x="32" y="70" font-size="14">Real server and database • 20-second debug run • synthetic builders</text>
+<text x="32" y="123" font-size="15">Planned batches</text>
+<rect x="220" y="106" width="415.00" height="22" fill="#657792" rx="3"/>
+<text x="645.00" y="122" font-size="14" font-weight="700">20,000</text>
+<text x="32" y="169" font-size="15">Attempted batches</text>
+<rect x="220" y="152" width="81.09" height="22" fill="#0f766e" rx="3"/>
+<text x="311.09" y="168" font-size="14" font-weight="700">3,908</text>
+<text x="32" y="215" font-size="15">HTTP 202 responses</text>
+<rect x="220" y="198" width="55.11" height="22" fill="#087861" rx="3"/>
+<text x="285.11" y="214" font-size="14" font-weight="700">2,656</text>
+<text x="32" y="269" font-size="14">HTTP 202 is a batch response, not an acknowledgment of every event.</text>
+<text x="32" y="292" font-size="14">This is not a clean before/after comparison or proof of production capacity.</text>
+</g>
+</svg>

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { TandemError } from './errors.js';
+import { makeReviewSummary, type ReviewPin, type ReviewSummary } from './review.js';
 import { OAuth } from './oauth.js';
 import { type FetchLike, type TransportOptions, Transport } from './transport.js';
 import { webhooks } from './webhooks.js';
@@ -111,6 +112,8 @@ export class Tandem {
         call?: CallOptions,
       ): Promise<EvidenceRequest>;
       get(id: string, call?: CallOptions): Promise<EvidenceRequest>;
+      /** Reads the exact authorized request afresh; exposes a small, non-adjudicating review view. */
+      review(pin: ReviewPin, call?: CallOptions): Promise<ReviewSummary>;
     };
   };
 
@@ -181,6 +184,14 @@ export class Tandem {
             { method: 'POST', path: `/api/v1/measurements/${assertUuid(measurementId, 'measurement id')}/evidence-requests`, json: body, retryable: true },
             call,
           ) as Promise<EvidenceRequest>;
+        },
+        review: async (pin, call) => {
+          assertUuid(pin.measurementId, 'measurement id'); assertUuid(pin.projectId, 'project id');
+          if (typeof pin.revision !== 'string' || !pin.revision.trim()) {
+            throw new TandemError({ code: 'invalid_argument', message: 'An expected pinned revision is required.' });
+          }
+          const reply = await get<EvidenceRequest>(`/api/v1/evidence-requests/${assertUuid(pin.requestId, 'evidence request id')}`, undefined, call);
+          return makeReviewSummary(reply, pin);
         },
         get: async (id, call) => get<EvidenceRequest>(`/api/v1/evidence-requests/${assertUuid(id, 'evidence request id')}`, undefined, call),
       },

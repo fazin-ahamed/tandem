@@ -1,0 +1,97 @@
+{
+  "settings": {
+    "bounded_local": true,
+    "builders": 10000,
+    "seconds": 20,
+    "cadence_seconds": 10,
+    "events_per_second": 0.15,
+    "history_events": 0
+  },
+  "host": {
+    "arch": "x86_64",
+    "cpu": "AMD EPYC 7763 64-Core Processor x 9",
+    "kernel": "6.18.64",
+    "memory": "10206448 kB",
+    "os": "linux"
+  },
+  "server_environment": {},
+  "seed_seconds": 3.790473207,
+  "history_rows": 0,
+  "backfill_seconds": 5.1e-08,
+  "backfill_members_per_second": 0.0,
+  "requests_planned": 20000,
+  "requests_sent": 3908,
+  "planned_senders": 10000,
+  "distinct_senders": 3644,
+  "fully_acknowledged_senders": 219,
+  "socket_connections_measured": null,
+  "scheduled_events": 30000,
+  "submitted_events": 4455,
+  "accepted_events": 3091,
+  "durable_new_event_rows": 3106,
+  "distinct_durable_senders": 2452,
+  "senders_with_ack_row_mismatch": 15,
+  "incomplete_driver_tasks": 0,
+  "accounting_matches": false,
+  "scheduled_to_reply": {
+    "samples": 3908,
+    "p50_ms": 28055.638545,
+    "p95_ms": 35520.531997,
+    "p99_ms": 36409.582415000004,
+    "max_ms": 37295.990404000004,
+    "mean_ms": 25400.737366917354
+  },
+  "scheduled_to_ack": {
+    "samples": 2656,
+    "p50_ms": 21462.29435,
+    "p95_ms": 35273.140813,
+    "p99_ms": 36326.386237,
+    "max_ms": 37011.170389,
+    "mean_ms": 22295.31647846466
+  },
+  "statuses": {
+    "202": 2656,
+    "503": 244,
+    "timeout": 1008
+  },
+  "events_accepted_per_second": 74.29696750309154,
+  "ingest": {
+    "samples": 3908,
+    "p50_ms": 21903.607877,
+    "p95_ms": 30124.493074,
+    "p99_ms": 30221.102534999998,
+    "max_ms": 30340.89671,
+    "mean_ms": 21078.166338422976
+  },
+  "backlog_peak": 1156,
+  "backlog_at_end": 1208,
+  "samples_missed": 0,
+  "oldest_due": {
+    "samples": 5,
+    "p50_ms": 5491.272999999999,
+    "p95_ms": 19660.305999999997,
+    "p99_ms": 19660.305999999997,
+    "max_ms": 19660.305999999997,
+    "mean_ms": 7186.880799999999
+  },
+  "counts_completed": 19,
+  "counts_per_second": 0.45669439746319607,
+  "drain_seconds": null,
+  "server_cpu_cores": 1.9996003644717517,
+  "server_peak_rss_mib": 121.03125,
+  "database_cpu_cores": null,
+  "generator_cpu_cores": 0.940309727829486,
+  "database": {
+    "backends": 24,
+    "transactions": 6851,
+    "queries_returned_rows": 27330812,
+    "blocks_read": 3,
+    "blocks_hit": 552573,
+    "temp_files": 0,
+    "temp_bytes": 0,
+    "deadlocks": 0
+  },
+  "database_bytes": 24199695,
+  "build_profile": "dev (unoptimized)",
+  "context": "Exploratory run; competing compilation and no history. Earlier instrumentation, not an A/B comparison or production capacity test."
+}
