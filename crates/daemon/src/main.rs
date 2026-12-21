@@ -801,7 +801,7 @@ fn run(cli: Cli) -> Result<bool> {
         Do::Widget => {
             let store = open()?;
             let now = now_ms();
-            atomically(&store, || pause::tick(&store, now))?;
+            pause::tick_for_widget(&store, now)?;
             println!("{}", widget::state(&store, now)?);
         }
         Do::Add { folder } => {

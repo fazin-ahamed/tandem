@@ -3,6 +3,7 @@
      the agents in that time reported. The problems worked through and the longer record follow. -->
 <script lang="ts">
   import { createQueries, createQuery } from '@tanstack/svelte-query';
+  import { MediaQuery } from 'svelte/reactivity';
   import { agentRows } from '#lib/agents.ts';
   import { api, unwrap } from '#lib/api/client.ts';
   import Breakdown from '#lib/components/Breakdown.svelte';
@@ -12,7 +13,7 @@
   import RecentWeeks from '#lib/components/RecentWeeks.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
   import { clockTime, dayLong, duration } from '#lib/format.ts';
-  import { counts, groupByDay, keyOf, kind, type Filter } from '#lib/session-list.ts';
+  import { counts, groupByDay, keyOf, kind, pickVisibleSession, sessionActivity, type Filter } from '#lib/session-list.ts';
   import { sessions, type Session } from '#lib/timeline.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -21,6 +22,8 @@
   import { edgeParam } from '#lib/week.ts';
 
   const data = weekData();
+  // Same breakpoint as the Sessions layout in app.css. Mount only the chart the person can see.
+  const phone = new MediaQuery('(max-width: 47.99rem)');
 
   // The days the list reads: the chosen one, else the week up to today.
   let older = $state(0);
@@ -32,16 +35,15 @@
     const last = chosen.week === 0 ? (new Date().getDay() + 6) % 7 : 6;
     return Array.from({ length: last + 1 }, (_, i) => i);
   });
-  // One read per day, the same reads the timeline makes, so a day already drawn costs nothing.
-  const timelines = createQueries(() => ({
-    queries: shownDays.map((i) => {
-      const edges = edgeParam([data.dates[i], data.dates[i + 1]]);
-      return {
-        queryKey: ['overview', 'timeline', edges],
-        queryFn: () => unwrap(api.GET('/api/v1/timeline', { params: { query: { edges } } })),
-      };
-    }),
-  }));
+  // One cache key per day, shared by the list and the selected chart.
+  function dayQuery(i: number) {
+    const edges = edgeParam([data.dates[i], data.dates[i + 1]]);
+    return {
+      queryKey: ['overview', 'timeline', edges],
+      queryFn: () => unwrap(api.GET('/api/v1/timeline', { params: { query: { edges } } })),
+    };
+  }
+  const timelines = createQueries(() => ({ queries: shownDays.map(dayQuery) }));
   const loaded = $derived(timelines.length > 0 && timelines.every((q) => q.data));
   const timelineError = $derived(timelines.find((q) => q.error)?.error ?? null);
   const perDay = $derived(shownDays.map((i, n) => ({ date: data.dates[i], sessions: sessions(timelines[n]?.data?.segments ?? []) })));
@@ -52,19 +54,22 @@
   const groups = $derived(groupByDay(perDay, filter));
   const filters: { value: Filter; label: string }[] = [
     { value: 'all', label: 'All' },
-    { value: 'agent', label: 'With agent' },
+    { value: 'agent', label: 'Counted + agent' },
     { value: 'you', label: 'You only' },
     { value: 'alone', label: 'Agent alone' },
   ];
 
   let picked = $state<string | null>(null);
-  const selected = $derived(all.find((s) => keyOf(s) === picked) ?? groups[0]?.sessions[0] ?? null);
+  const selected = $derived(pickVisibleSession(groups, picked));
   // The timeline draws the selected sitting's day.
   const selectedDay = $derived.by(() => {
     if (!selected) return data.period ? lastDay : data.timelineDay;
     const i = data.dates.findIndex((d, n) => n < data.dates.length-1 && selected.start >= d.getTime() && selected.start < data.dates[n + 1].getTime());
     return i < 0 ? data.timelineDay : i;
   });
+
+  // A resize swaps the chart, not its observer, polling interval, error state or cached data.
+  const chart = createQuery(() => ({ ...dayQuery(selectedDay), refetchInterval: 60_000 }));
 
   // What the agents reported during the selected sitting. It covers every project in that time, and says so.
   const span = $derived(selected ? { from: new Date(selected.start).toISOString(), to: new Date(Math.max(selected.end, selected.start + 1000)).toISOString() } : null);
@@ -85,10 +90,6 @@
     if (date.toDateString() === today.toDateString()) return 'Today';
     if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
     return dayLong.format(date);
-  };
-  const who = (s: Session) => {
-    const k = kind(s);
-    return k === 'alone' ? 'Agent running without you' : k === 'you' ? 'You' : 'You and your agent';
   };
   const range = (s: Session) => `${clockTime.format(s.start)} to ${clockTime.format(s.end)}`;
 
@@ -128,6 +129,7 @@
         <div><dt>Tokens</dt><dd>{figure(during.data.produced.input_tokens)} · {figure(during.data.produced.output_tokens)}</dd></div>
         <div><dt>Runs</dt><dd>{during.data.produced.runs_ended}</dd></div>
       </dl>
+      <p class="rule">Agent figures cover every project in this time.</p>
     {/if}
     <a class="pill pill--primary inline-open" href="/projects/{session.project}">Open {name(session)}</a>
   </div>
@@ -146,12 +148,19 @@
       <button class="pill" disabled={!older} onclick={()=>older-=7}>Newer</button>
     </div>
   {/if}
-  <Problem error={data.overview.error ?? data.projects.error ?? timelineError} retry={() => data.overview.refetch()} />
+  <Problem error={data.overview.error} retry={data.overview.refetch} />
+  <Problem error={data.projects.error} retry={() => data.projects.refetch()} />
+  <Problem error={timelineError} retry={() => {
+    for (const timeline of timelines) if (timeline.error) void timeline.refetch();
+  }} />
 
   <div class="layout sessions-layout">
     <div class="col-main">
-      <div class="only-wide"><DayTimeline from={data.dates[selectedDay]} to={data.dates[selectedDay + 1]} names={data.names} /></div>
-      <div class="only-phone"><DaySquares from={data.dates[selectedDay]} to={data.dates[selectedDay + 1]} /></div>
+      {#if phone.current}
+        <DaySquares from={data.dates[selectedDay]} to={data.dates[selectedDay + 1]} timeline={chart} />
+      {:else}
+        <DayTimeline from={data.dates[selectedDay]} to={data.dates[selectedDay + 1]} names={data.names} timeline={chart} />
+      {/if}
 
       <section class="card session-list" aria-labelledby="sessions-title">
         <div class="card-head">
@@ -169,7 +178,7 @@
         {:else if groups.length}
           {#each groups as group (group.date.getTime())}
             <section class="session-day" aria-label={dayName(group.date)}>
-              <h3>{dayName(group.date)}<span>{group.counted ? `${duration(group.counted)} counted` : "Nothing counted"}</span></h3>
+              <h3>{dayName(group.date)}<span>{group.counted ? `${duration(group.counted)} counted${filter === 'all' ? '' : ' that day'}` : "Nothing counted"}</span></h3>
               <ul>
                 {#each group.sessions as session (keyOf(session))}
                   <li class:is-selected={selected === session}>
@@ -178,8 +187,8 @@
                       <span class="session-when">{range(session)}</span>
                       <span class="session-what">
                         <strong>{name(session)}<span class="session-when-inline">{range(session)}</span></strong>
-                        <small>{who(session)}</small>
-                        {#if session.alone && session.counted}<small class="session-note">{duration(session.alone)} of agent time without you, not counted</small>{/if}
+                        <small>{sessionActivity(session)}</small>
+                        {#if session.alone && session.counted}<small class="session-note">{duration(session.alone)} of agent activity without observed overlap, not counted</small>{/if}
                       </span>
                       <span class="session-tag" data-kind={kind(session)}>{kind(session) === 'alone' ? 'Agent alone' : 'Counted'}</span>
                       <span class="session-time">{duration(session.counted || session.alone)}</span>
@@ -251,8 +260,10 @@
 
   <details class="card privacy">
     <summary>Privacy &amp; tracking</summary>
-    <p>Tandem stores activity as times, types and project names. File contents, paths, prompts and keystrokes are never sent.</p>
-    <p>Counted time comes from your own activity and short, bounded estimates. Your agent working without you is shown but not counted.</p>
+    <p>Tandem syncs activity metadata such as times, event types and project names, not file contents, prompt text or keystrokes.</p>
+    <p>Repository links can sync even for private repos. A WakaTime plugin connected directly to the server sends file paths, which the server discards after reading them.</p>
+    <p><a href="https://github.com/fazin-ahamed/tandem/blob/main/PRIVACY.md">Read what Tandem collects and how to turn it off</a>.</p>
+    <p>Counted time comes from your own activity and short, bounded estimates. Agent activity without observed human overlap is shown separately.</p>
     <p>Detailed events are deleted after about a month. Your totals stay.</p>
   </details>
 </main>

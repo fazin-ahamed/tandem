@@ -1,22 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      One day in a phone's width: its three figures over two lanes of half-hour squares, you and your agent. -->
 <script lang="ts">
-  import { createQuery } from '@tanstack/svelte-query';
-  import { api, unwrap } from '#lib/api/client.ts';
+  import type { CreateQueryResult } from '@tanstack/svelte-query';
+  import type { Schemas } from '#lib/api/client.ts';
   import { dayLong, duration } from '#lib/format.ts';
   import { frame, slots, totals } from '#lib/timeline.ts';
-  import { edgeParam } from '#lib/week.ts';
 
-  let { from, to }: { from: Date; to: Date } = $props();
+  let { from, to, timeline }: {
+    from: Date; to: Date; timeline: CreateQueryResult<Schemas['Timeline']>;
+  } = $props();
 
   const HOUR = 3_600_000;
-  const edges = $derived(edgeParam([from, to]));
-  // The same read as the full timeline, so both share it.
-  const timeline = createQuery(() => ({
-    queryKey: ['overview', 'timeline', edges],
-    queryFn: () => unwrap(api.GET('/api/v1/timeline', { params: { query: { edges } } })),
-    refetchInterval: 60_000,
-  }));
   const segments = $derived(timeline.data?.segments ?? []);
   // At least twelve hours, so a short day still reads as a day.
   const view = $derived.by((): [number, number] => {

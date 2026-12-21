@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { hourly, agentName, cells, dur, markOf, span, stripWindow, ticks } from './widget.ts';
+import { hourly, agentName, cells, dur, markOf, recentAgentReport, span, stripWindow, ticks } from './widget.ts';
 
 const H = 3_600_000;
 const M = 60_000;
@@ -18,6 +18,17 @@ describe('figures', () => {
     expect(agentName('claude-code')).toBe('Claude Code');
     expect(markOf('gemini')).toBe('gemini');
     expect(markOf('amp')).toBeNull();
+  });
+});
+
+describe('recent agent reports', () => {
+  it('names the reporting source without claiming it is working on this project', () => {
+    expect(recentAgentReport('claude-code')).toEqual({
+      visible: 'Claude Code reported recently on this computer',
+      accessible: 'Claude Code reported activity on this computer within the last five minutes. An active run on this project is not confirmed.',
+    });
+    expect(recentAgentReport('custom-tool')?.visible).toBe('custom-tool reported recently on this computer');
+    expect(recentAgentReport(null)).toBeNull();
   });
 });
 

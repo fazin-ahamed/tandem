@@ -19,7 +19,8 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 use url::{Host, Url};
@@ -167,21 +168,34 @@ async fn send(
     Ok(response.status().as_u16())
 }
 
-/// Takes one due delivery and attempts it. Safe to run from several workers.
-pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
-    // The claim moves the next attempt forward, so no one else takes it while it's being sent.
-    let Some(row) = sqlx::query(
+/// At most this many simultaneous sends per worker, including on a busy queue.
+const CONCURRENCY: i64 = 8;
+
+/// Lease only the rows we can send immediately. One indexed claim also covers the empty queue.
+async fn claim_due(db: &PgPool, limit: i64) -> sqlx::Result<Vec<PgRow>> {
+    // A fixed array of picked IDs keeps the primary-key lookup cheap even on a generic prepared plan.
+    sqlx::query(
         "UPDATE deliveries d SET attempts = d.attempts + 1, next_attempt_at = now() + interval '5 minutes'
-         FROM webhooks w WHERE w.id = d.webhook_id AND d.id = (
+         FROM webhooks w WHERE w.id = d.webhook_id AND d.id = ANY(ARRAY(
            SELECT id FROM deliveries WHERE delivered_at IS NULL AND dead_at IS NULL AND next_attempt_at <= now()
-           ORDER BY next_attempt_at FOR UPDATE SKIP LOCKED LIMIT 1)
+           ORDER BY next_attempt_at FOR UPDATE SKIP LOCKED LIMIT $1))
          RETURNING d.id, d.event_type, d.body, d.attempts, d.created_at, w.url, w.secret",
     )
-    .fetch_optional(&state.db)
-    .await?
-    else {
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
+/// Takes one due delivery and attempts it. Safe to run from several workers.
+pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
+    let Some(row) = claim_due(&state.db, 1).await?.pop() else {
         return Ok(false);
     };
+    deliver(state, row).await?;
+    Ok(true)
+}
+
+async fn deliver(state: &AppState, row: PgRow) -> sqlx::Result<()> {
     let id: Uuid = row.get("id");
     let created: DateTime<Utc> = row.get("created_at");
     let body = json!({
@@ -220,29 +234,35 @@ pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
     .bind(wait.copied())
     .execute(&state.db)
     .await?;
-    Ok(true)
+    Ok(())
 }
 
-/// Sends due deliveries, a few at a time so one slow receiver doesn't hold up the rest.
-pub async fn work(state: AppState) {
+/// Sends one wave; a slow receiver doesn't hold up the other leased deliveries.
+async fn run_wave(state: &AppState) -> sqlx::Result<bool> {
     let mut sending = tokio::task::JoinSet::new();
+    for row in claim_due(&state.db, CONCURRENCY).await? {
+        let state = state.clone();
+        sending.spawn(async move { deliver(&state, row).await });
+    }
+    let mut progressed = false;
+    while let Some(done) = sending.join_next().await {
+        match done {
+            Ok(Ok(())) => progressed = true,
+            Ok(Err(error)) => tracing::error!(%error, "webhook delivery failed"),
+            Err(error) => tracing::error!(%error, "webhook task failed"),
+        }
+    }
+    Ok(progressed)
+}
+
+pub async fn work(state: AppState) {
     loop {
-        while sending.len() < 8 {
-            let state = state.clone();
-            sending.spawn(async move { run_one(&state).await });
+        match run_wave(&state).await {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => tracing::error!(%error, "webhook claim failed"),
         }
-        let mut idle = true;
-        while let Some(done) = sending.join_next().await {
-            match done {
-                Ok(Ok(true)) => idle = false,
-                Ok(Ok(false)) => {}
-                Ok(Err(error)) => tracing::error!(%error, "webhook delivery failed"),
-                Err(error) => tracing::error!(%error, "webhook task failed"),
-            }
-        }
-        if idle {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 
@@ -568,6 +588,85 @@ pub async fn resend(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn one_idle_worker_wave_uses_one_claim(db: PgPool) -> sqlx::Result<()> {
+        // A statement-level trigger fires even when no rows qualify. Count DB work, not wall-clock sleeps.
+        sqlx::raw_sql(
+            "CREATE TABLE claim_calls (n integer);
+             CREATE FUNCTION count_claims() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN INSERT INTO claim_calls VALUES (1); RETURN NULL; END $$;
+             CREATE TRIGGER count_claims AFTER UPDATE ON deliveries FOR EACH STATEMENT EXECUTE FUNCTION count_claims();",
+        )
+        .execute(&db)
+        .await?;
+        let config =
+            crate::Config::new("https://example.invalid", tandem_engine::Policy::strict()).unwrap();
+        let state = AppState::new(db.clone(), config);
+        assert!(!run_wave(&state).await?);
+        let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM claim_calls")
+            .fetch_one(&db)
+            .await?;
+        assert_eq!(calls, 1);
+        Ok(())
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn batch_claims_skip_locked_and_ineligible_rows(db: PgPool) -> sqlx::Result<()> {
+        let hook: Uuid = sqlx::query_scalar(
+            "WITH u AS (INSERT INTO users (id, handle) VALUES (gen_random_uuid(), 'queue-test') RETURNING id),
+             a AS (INSERT INTO oauth_apps (id, owner_id, name, redirect_uris)
+                   SELECT gen_random_uuid(), id, 'fixture', ARRAY['https://example.invalid'] FROM u RETURNING id)
+             INSERT INTO webhooks (id, app_id, url, secret)
+             SELECT gen_random_uuid(), id, 'https://example.invalid', 'fixture' FROM a RETURNING id",
+        )
+        .fetch_one(&db)
+        .await?;
+        sqlx::query(
+            "INSERT INTO deliveries (id, webhook_id, event_type, body, next_attempt_at, delivered_at, dead_at)
+             SELECT gen_random_uuid(), $1, 'ping', to_jsonb(n),
+                 now() + CASE WHEN n = 22 THEN interval '1 hour' ELSE (n - 30) * interval '1 minute' END,
+                 CASE WHEN n = 20 THEN now() END, CASE WHEN n = 21 THEN now() END
+             FROM generate_series(1, 22) AS n",
+        )
+        .bind(hook)
+        .execute(&db)
+        .await?;
+
+        // A third worker holds the oldest due row. Two workers can claim separate full waves without it.
+        let mut held = db.begin().await?;
+        sqlx::query("SELECT id FROM deliveries WHERE body = '1'::jsonb FOR UPDATE")
+            .fetch_one(&mut *held)
+            .await?;
+        let (a, b) = tokio::try_join!(claim_due(&db, CONCURRENCY), claim_due(&db, CONCURRENCY))?;
+        assert_eq!((a.len(), b.len()), (8, 8));
+        let ordinals = |rows: Vec<PgRow>| {
+            let mut ids: Vec<_> = rows
+                .iter()
+                .map(|r| r.get::<Value, _>("body").as_i64().unwrap())
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+        assert_eq!(
+            ordinals(a.into_iter().chain(b).collect()),
+            (2..=17).collect::<Vec<_>>()
+        );
+        held.rollback().await?;
+        assert_eq!(ordinals(claim_due(&db, CONCURRENCY).await?), [1, 18, 19]);
+        assert!(claim_due(&db, CONCURRENCY).await?.is_empty());
+
+        // A claim increments attempts once and leaves a five-minute lease; excluded rows weren't touched.
+        let (leased, untouched): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE attempts = 1 AND next_attempt_at > now()
+                          AND next_attempt_at <= now() + interval '5 minutes'),
+                    count(*) FILTER (WHERE attempts = 0) FROM deliveries",
+        )
+        .fetch_one(&db)
+        .await?;
+        assert_eq!((leased, untouched), (19, 3));
+        Ok(())
+    }
 
     #[test]
     fn only_public_addresses_are_reachable() {

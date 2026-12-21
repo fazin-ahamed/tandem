@@ -2,7 +2,7 @@
   "name": "tandem-recorder",
   "displayName": "Tandem Recorder",
   "description": "Send project-scoped editor activity to your local Tandem recorder.",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "publisher": "tandem",
   "license": "AGPL-3.0-only",
   "files": ["extension.cjs", "LICENSE"],

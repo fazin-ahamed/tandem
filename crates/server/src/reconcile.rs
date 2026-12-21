@@ -8,7 +8,7 @@ use crate::webhooks;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 use std::time::Duration;
-use tandem_engine::{Kind, Ledger, Policy, Span, compute, share_ms};
+use tandem_engine::{Kind, Ledger, Policy, Span, compute_batch, share_ms};
 use tandem_events::Event;
 use tandem_research::bundle::Mode;
 use uuid::Uuid;
@@ -237,11 +237,7 @@ pub async fn recompute(
             let env = &e.envelope;
             (env.occurred_at_ms, env.device_id, env.event_id)
         });
-        let inputs = tandem_engine::input_digest(&events, cutoff);
-        let mut ledgers: Vec<Ledger> = policies
-            .iter()
-            .map(|p| compute(&events, p, cutoff))
-            .collect();
+        let (inputs, mut ledgers) = compute_batch(&events, &policies, cutoff);
         if by_model {
             crate::shadow::official(&mut ledgers[0], user, &events, model.as_deref())?;
         }

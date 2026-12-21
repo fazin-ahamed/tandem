@@ -78,7 +78,7 @@ what has been seen to. Token counts aren't read for them.
 Not connected, and why. Kairos also reads Cline, Roo Code and Freebuff from their session logs. Tandem connects through
 hooks it can install and remove cleanly, and none of the three publishes a hook format that was checkable in December
 2026: Cline's docs give two different global folders, Roo Code has no hooks, and Freebuff documents none. Cline and Roo
-Code run inside VS Code, so Tandem's VS Code extension still sees the editing, only not which part the agent did.
+Code run inside VS Code. The Tandem extension can report supported input and checks, but cannot identify who changed a document.
 Snowflake Cortex Code also loads Claude Code's user settings, so a hook installed for Claude Code runs inside it too;
 the recorder tells those apart by the project variable CoCo sets, and counts them as CoCo.
 
@@ -86,7 +86,7 @@ Focus, liveness and preview come from elsewhere, never from an agent harness:
 
 | Source | Lifecycle | Prompt | Tool links | Decision | Reply length | File changes | Checks | Focus | Liveness | Preview | Attribution |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| VS Code family, through the Tandem extension | n/a | n/a | n/a | n/a | n/a | yes, yours | n/a | yes | no | n/a | yes |
+| VS Code family, through the Tandem extension | n/a | n/a | n/a | n/a | n/a | no author-labelled changes | n/a | yes | no | n/a | yes |
 | Editors with a WakaTime or Hackatime plugin | n/a | n/a | n/a | n/a | n/a | no | n/a | no | no | n/a | yes |
 | Browser host | n/a | n/a | n/a | n/a | n/a | n/a | n/a | no | no | yes | yes |
 
@@ -240,12 +240,17 @@ a name holding `secret`, `token`, `password`, `credential` or `apikey`, one of t
 control byte in it, or anything `projects::excluded` already keeps out, which covers `.env` and the build trees. A
 language or wording the rules do not reach is recorded as a missing flag, never as a negative label.
 
-The reading cannot hold a tool up. A hook waits at most 25 ms for an extractor; past that it writes a `source.health`
+By default a hook waits up to 25 ms for an individual extractor. On timeout it writes a `source.health`
 note with the code `features-late`, keeps no record, and answers the harness as if nothing happened, at most one note
-per ten minutes. The other codes are `features-too-large` (text past the cap), `features-skipped` (a path the rules
+per ten minutes. If another report on the same calling thread arrives before that work finishes,
+it skips optional extraction rather than waiting a second time; its ordinary events are unaffected. A late answer
+is never attached to a later report. The timeout limits the worker wait, not process startup, scheduler delay,
+journal I/O or lock contention. The other codes are `features-too-large` (text past the cap), `features-skipped` (a path the rules
 guard) and `features-refused` (a record that would not pass the server's decode).
 `a_hook_answers_within_its_bound_with_extraction_on` times 120 reports with the switch on against 120 with it off,
-and checks both against the same 50 ms p95 bound.
+using the production default 25 ms worker budget, and checks both against the same 50 ms in-process p95 bound.
+Run the isolated test with `--nocapture` to see both p95s and how many feature records were kept; semantic tests
+check their contents separately without the timing fixture's deadline.
 
 ## Latency
 

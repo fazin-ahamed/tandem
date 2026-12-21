@@ -9,7 +9,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
   import { onMount } from 'svelte';
-  import { MARKS, TANDEM_MARK, agentName, ago, cells, clock, dur, markOf, nowAt, span, stripWindow, ticks, type State } from './lib/widget.ts';
+  import { MARKS, TANDEM_MARK, agentName, ago, cells, clock, dur, markOf, nowAt, recentAgentReport, span, stripWindow, ticks, type State } from './lib/widget.ts';
 
   // Outside Tauri (a plain browser, for render checks) the state comes from the page and actions do nothing.
   const tauri = '__TAURI_INTERNALS__' in window;
@@ -154,16 +154,19 @@
   {@render strip(s)}
 {/snippet}
 
-{#snippet agentLine(id: string, working: boolean)}
-  {@const m = markOf(id)}
-  {@const icon = icons['../../dashboard/static/marks/' + marks[agentName(id)] + '.svg']}
-  <p class="agent">
-    {#if icon}
-      <span class="tool-mark" style:mask-image={"url("+icon+")"} aria-hidden="true"></span>
-    {:else if m}<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill={MARKS[m].color} d={MARKS[m].path} /></svg>{/if}
-    {agentName(id)}{working ? ' working' : ''}
-    {#if working}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{/if}
-  </p>
+{#snippet recentSource(id: string | null)}
+  {@const report = recentAgentReport(id)}
+  {#if id && report}
+    {@const m = markOf(id)}
+    {@const icon = icons['../../dashboard/static/marks/' + marks[agentName(id)] + '.svg']}
+    <p class="agent">
+      {#if icon}
+        <span class="tool-mark" style:mask-image={"url("+icon+")"} aria-hidden="true"></span>
+      {:else if m}<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill={MARKS[m].color} d={MARKS[m].path} /></svg>{/if}
+      <span aria-hidden="true">{report.visible}</span>
+      <span class="visually-hidden">{report.accessible}</span>
+    </p>
+  {/if}
 {/snippet}
 
 {#snippet footer(s: State)}
@@ -192,7 +195,7 @@
       <div>
         <p class="ask-title">Looks like you're working</p>
         <p class="ask-text">
-          You've been active for <b class="num ink">{amount}</b> since you paused{#if h.project}, in <span class="ink">{h.project}</span>{/if}{#if h.agent}{' '}with {agentName(h.agent)}{/if}.
+          You've been active for <b class="num ink">{amount}</b> since you paused{#if h.project}, in <span class="ink">{h.project}</span>{/if}.{#if h.agent}{' '}{agentName(h.agent)} reported activity during this pause.{/if}
         </p>
       </div>
     </div>
@@ -277,7 +280,7 @@
           <div class="card-row">
             <div style="min-width:0">
               <p class="project">{st.current.project ?? 'A project'}</p>
-              {#if st.current.agent}{@render agentLine(st.current.agent, true)}{/if}
+              {@render recentSource(st.current.agent)}
             </div>
             <p class="mid num">{dur(st.current.counted_ms)}</p>
           </div>

@@ -69,10 +69,16 @@ test('the week lists its sittings, filters them, and a picked one fills the pane
   const panel = page.getByRole('region', { name: 'orchard' });
   await expect(panel).toContainText('Agent alone, not counted');
   await expect(panel).toContainText('Claude Code');
+  await list.getByRole('button', { name: 'Agent alone 1' }).click();
+  await expect(today).toContainText('2h 20m counted that day');
+  await list.getByRole('button', { name: 'All 3' }).click();
 
+  // Pin an agent-only sitting, then hide it with a filter. Don't leave a hidden sitting in the detail panel.
+  await today.getByRole('button', { name: /orchard.*Only agent activity observed/ }).click();
   await list.getByRole('button', { name: 'You only 1' }).click();
   await expect(today.getByRole('button')).toHaveCount(1);
-  await today.getByRole('button', { name: /pantry/ }).click();
+  await expect(today.getByRole('button', { name: /pantry/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'pantry' })).toContainText('Just you');
   await expect(page.getByRole('region', { name: 'pantry' })).not.toContainText('In this time');
 });
@@ -96,4 +102,31 @@ test('on a phone the picked sitting opens in place, and nothing scrolls sideways
   await expect(page.getByRole('region', { name: 'pantry' })).toBeHidden();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
+});
+
+test('resizing Sessions swaps the mounted chart at the phone breakpoint without refetching', async ({ page }) => {
+  await serve(page);
+  let reads = 0;
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/v1/timeline') reads++;
+  });
+  await page.setViewportSize({ width: 767, height: 900 });
+  await page.goto('/sessions');
+  await expect(page.getByRole('region', { name: 'Today' }).getByRole('button')).toHaveCount(3);
+
+  // CSS locators count hidden DOM too: the desktop lane nodes must not just be display:none.
+  const compact = page.locator('.sessions-layout .day-squares');
+  const desktop = page.locator('.sessions-layout .timeline');
+  await expect(compact).toContainText('2h 20m');
+  await expect(desktop).toHaveCount(0);
+  const initialReads = reads;
+  expect(initialReads).toBeGreaterThan(0);
+
+  await page.setViewportSize({ width: 768, height: 900 });
+  await expect(desktop.locator('.seg')).toHaveCount(5); // Two human, two shared lane marks, one alone.
+  await expect(compact).toHaveCount(0);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(compact).toContainText('2h 20m');
+  await expect(desktop).toHaveCount(0);
+  expect(reads).toBe(initialReads);
 });

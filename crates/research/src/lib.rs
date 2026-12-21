@@ -12,6 +12,8 @@ pub mod scenario;
 pub mod shadow;
 pub mod synthetic;
 pub mod temporal;
+pub mod work_evidence;
+pub mod work_evidence_intake;
 
 use anyhow::{Result, ensure};
 use scenario::{FAMILIES, Observations, Scenario, generate, validate_reference};

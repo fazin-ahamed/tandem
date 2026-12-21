@@ -9,11 +9,10 @@ use crate::report;
 use crate::store::{Draft, Store};
 use anyhow::Result;
 use serde_json::json;
-use std::cell::{RefCell, UnsafeCell};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tandem_events::Actor;
 use tandem_features::{
     ClockQuality, ComponentRef, DiffContext, EvidenceOrigin, FeatureRecord, Opaque, PromptContext,
@@ -183,12 +182,11 @@ fn extracts(source: &str) -> bool {
 /// assembled, so a journal with the switch off copies nothing and builds nothing.
 /// Never while paused: held work carries no text, whatever the person decides about it later.
 pub(crate) fn wants(store: &Store, source: &str) -> bool {
-    on(store) && extracts(source) && store.paused().is_ok_and(|paused| !paused)
+    extracts(source) && on(store) && store.paused().is_ok_and(|paused| !paused)
 }
 
-/// How long a hook waits for one record. The hook's own bound is 50 ms, and a harness never waits for us.
-#[cfg(not(test))]
-const BUDGET: Duration = Duration::from_millis(25);
+/// Default wait for an individual extractor; the separate whole-hook target is a 50 ms p95.
+pub(crate) const DEFAULT_EXTRACTION_BUDGET: Duration = Duration::from_millis(25);
 /// A text past either limit is a paste of a whole tree or a vendored diff. It is not read at all.
 const MAX_TEXT_BYTES: usize = 256 * 1024;
 const MAX_TEXT_LINES: usize = 20_000;
@@ -247,21 +245,24 @@ impl<'a> Links<'a> {
         actor: Actor,
         at: i64,
     ) -> Option<Self> {
-        let known = store
-            .projects()
-            .ok()?
-            .into_iter()
-            .find(|listed| listed.id == project)?;
-        if store.is_ignored(&known.root).unwrap_or(true) {
-            return None;
-        }
+        // Do not list, sort and allocate every registered root to re-identify one known project.
+        // Keep the ignore check in the same read; missing rows and read errors both say no.
+        let name = store
+            .db
+            .query_row(
+                "SELECT p.name FROM projects p WHERE p.id = ?1
+                 AND NOT EXISTS (SELECT 1 FROM ignored i WHERE i.root = p.root)",
+                [project],
+                |row| row.get(0),
+            )
+            .ok()?;
         Some(Links {
             source,
             actor,
             task,
             run,
             project,
-            name: known.name,
+            name,
             at,
         })
     }
@@ -304,12 +305,30 @@ fn note(store: &Store, code: &str, at: i64) {
     }
 }
 
-/// How long a hook may wait. Read once per process, and settable by a test that has to prove the wait is a bound
-/// rather than a hope on a loaded machine.
+// Semantic tests should not drop records because the runner is busy. The latency test explicitly
+// selects the real default on its own thread, without changing concurrent semantic tests.
+#[cfg(test)]
+thread_local! {
+    static TEST_BUDGET: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::from_secs(30)) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_default_hook_budget<T>(run: impl FnOnce() -> T) -> T {
+    struct Restore<'a>(&'a std::cell::Cell<Duration>, Duration);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+    TEST_BUDGET.with(|cell| {
+        let _restore = Restore(cell, cell.replace(DEFAULT_EXTRACTION_BUDGET));
+        run()
+    })
+}
+
 fn budget() -> Duration {
-    // Unit tests of this binary prove what is recorded, not how fast a runner is, so they get a bound no runner misses.
     #[cfg(test)]
-    return Duration::from_secs(30);
+    return TEST_BUDGET.get();
     #[cfg(not(test))]
     budget_from_env()
 }
@@ -321,56 +340,59 @@ fn budget_from_env() -> Duration {
         std::env::var("TANDEM_FEATURES_BUDGET_MS")
             .ok()
             .and_then(|raw| raw.parse::<u64>().ok())
-            .map_or(BUDGET, Duration::from_millis)
+            .map_or(DEFAULT_EXTRACTION_BUDGET, Duration::from_millis)
     })
 }
 
-/// A worker that outlasted its hook, kept until the next hook in this process joins it. The slot it writes is
-/// freed only after that join, so a late record lands in memory that is still there.
-struct Waiting {
-    slot: Box<UnsafeCell<Option<FeatureRecord>>>,
-    handle: JoinHandle<()>,
-}
-
 thread_local! {
-    static PENDING: RefCell<Option<Waiting>> = const { RefCell::new(None) };
+    // Just a receiver. Dropping the caller never invalidates memory a worker uses.
+    static PENDING: RefCell<Option<mpsc::Receiver<FeatureRecord>>> = const { RefCell::new(None) };
 }
 
-/// Runs one extraction where it cannot hold a hook up. `work` owns the text, so the text is alive only inside it,
-/// and `None` says the record was not written. A hook never waits twice for one slow worker: the last is joined
-/// before the next starts, so the thread ends as a thread rather than as a leak.
+/// At most one unfinished extraction per calling thread. A later call never joins a late worker,
+/// starts a backlog behind it, or returns its result as the answer to a different report.
+fn within_budget<T: Send + 'static>(
+    pending: &mut Option<mpsc::Receiver<T>>,
+    allowed: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<Option<T>> {
+    if allowed.is_zero()
+        || pending
+            .as_ref()
+            .is_some_and(|previous| matches!(previous.try_recv(), Err(mpsc::TryRecvError::Empty)))
+    {
+        return Ok(None);
+    }
+    // An old answer (or a disconnected worker) is discarded, never journaled.
+    *pending = None;
+    let began = Instant::now();
+    let (done, waiting) = mpsc::sync_channel(1);
+    std::thread::Builder::new().spawn(move || {
+        let _ = done.send(work());
+    })?;
+    let remaining = allowed.saturating_sub(began.elapsed());
+    if !remaining.is_zero() {
+        match waiting.recv_timeout(remaining) {
+            Ok(result) => return Ok(Some(result)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    *pending = Some(waiting);
+    Ok(None)
+}
+
 fn guarded<F>(store: &Store, at: i64, work: F) -> Option<FeatureRecord>
 where
     F: FnOnce() -> FeatureRecord + Send + 'static,
 {
-    if let Some(Waiting { slot, handle }) = PENDING.with(|pending| pending.borrow_mut().take()) {
-        // A worker that panicked leaves its slot empty, which is the only safe thing it can do.
-        let _ = handle.join();
-        drop(slot);
+    let result = PENDING
+        .with_borrow_mut(|pending| within_budget(pending, budget(), work))
+        .ok()?;
+    if result.is_none() {
+        note(store, "features-late", at);
     }
-    let slot = Box::new(UnsafeCell::new(None));
-    let target = slot.get() as usize;
-    let (done, waiting) = mpsc::channel();
-    let Ok(handle) = std::thread::Builder::new().spawn(move || {
-        let record = work();
-        // Safety: this is the only write, and the hook that reads it waits for this thread to end, either now or
-        // in the join above. Nothing else holds or frees `target`.
-        unsafe { *(target as *mut Option<FeatureRecord>) = Some(record) };
-        let _ = done.send(());
-    }) else {
-        return None;
-    };
-    // A zero budget means always late, so a test of the late path does not race a worker that finishes first.
-    if !budget().is_zero() && waiting.recv_timeout(budget()).is_ok() {
-        // Safety: the worker has finished, so this is the last touch of the slot and nothing writes it again.
-        return unsafe { (*slot.get()).take() };
-    }
-    // Still running, or dead before it answered. Either way the hook carries on with nothing to write.
-    PENDING.with(|pending| {
-        *pending.borrow_mut() = Some(Waiting { slot, handle });
-    });
-    note(store, "features-late", at);
-    None
+    result
 }
 
 /// Stores one record. It names the event it describes, so the envelope is written with that id rather than a new
@@ -574,6 +596,71 @@ mod tests {
         .expect("the project this journal just registered")
     }
 
+    #[test]
+    fn late_work_cannot_block_the_following_hook_or_queue_another_extraction() {
+        let (release, blocked) = mpsc::channel::<u8>();
+        let (returned, progress) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let mut pending = None;
+                // No sleep or scheduling race: only the test supervisor can release this worker.
+                assert_eq!(
+                    within_budget(&mut pending, Duration::from_millis(1), move || {
+                        blocked.recv().unwrap_or_default()
+                    })
+                    .unwrap(),
+                    None
+                );
+                let (ran, ran_rx) = mpsc::channel();
+                assert_eq!(
+                    within_budget(&mut pending, Duration::from_secs(5), move || {
+                        let _ = ran.send(());
+                        9
+                    })
+                    .unwrap(),
+                    None
+                );
+                assert_eq!(ran_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+                // The hook owner can go away while work still owns its input and reply channel.
+                drop(pending);
+                returned.send(()).unwrap();
+            });
+            // A broken implementation fails this test rather than hanging the suite forever.
+            let before_release = progress.recv_timeout(Duration::from_secs(10));
+            let _ = release.send(7);
+            before_release.expect("next hook blocked behind a late extractor");
+        });
+    }
+
+    #[test]
+    fn an_old_answer_or_disconnected_worker_is_never_attributed_to_a_new_report() {
+        for answer in [Some(7_u8), None] {
+            let (done, waiting) = mpsc::channel();
+            if let Some(value) = answer {
+                done.send(value).unwrap();
+            }
+            drop(done);
+            let mut pending = Some(waiting);
+            assert_eq!(
+                within_budget(&mut pending, Duration::from_secs(10), || 9).unwrap(),
+                Some(9)
+            );
+            assert!(pending.is_none());
+        }
+    }
+
+    #[test]
+    fn zero_budget_does_not_start_or_queue_work() {
+        let (ran, ran_rx) = mpsc::channel();
+        let mut pending = None;
+        assert_eq!(
+            within_budget(&mut pending, Duration::ZERO, move || ran.send(()).unwrap()).unwrap(),
+            None
+        );
+        assert!(pending.is_none());
+        assert_eq!(ran_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
     /// A record the schema would not sign off on never reaches the journal: the wire already refuses it, so
     /// writing it here would only fill the outbox with something a server drops.
     #[test]
@@ -635,6 +722,55 @@ mod tests {
             )
             .is_none(),
             "an ignored folder still made links"
+        );
+    }
+
+    #[test]
+    fn an_explicitly_ignored_root_is_rejected_even_when_still_registered() {
+        let journal = Journal::new("registered-and-ignored");
+        assert_eq!(links(&journal).name, "app");
+        journal
+            .store
+            .db
+            .execute(
+                "INSERT INTO ignored (root) VALUES (?1)",
+                [journal.root.join("home/app").to_string_lossy()],
+            )
+            .unwrap();
+        assert!(
+            Links::new(
+                &journal.store,
+                "claude",
+                "t-1",
+                &journal.project,
+                None,
+                Actor::Human,
+                0
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_failed_ignore_lookup_cannot_authorize_feature_extraction() {
+        let journal = Journal::new("unavailable-ignore-table");
+        assert_eq!(links(&journal).name, "app");
+        journal
+            .store
+            .db
+            .execute("ALTER TABLE ignored RENAME TO unavailable_ignored", [])
+            .unwrap();
+        assert!(
+            Links::new(
+                &journal.store,
+                "claude",
+                "t-1",
+                &journal.project,
+                None,
+                Actor::Human,
+                0
+            )
+            .is_none()
         );
     }
 

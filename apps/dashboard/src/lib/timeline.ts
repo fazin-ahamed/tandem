@@ -12,8 +12,14 @@ export function frame(segments: Segment[], from: number, to: number): [number, n
   if (!segments.length) return [from, to];
   const floor = (at: number) => from + Math.floor((at - from) / HOUR) * HOUR;
   const ceil = (at: number) => from + Math.ceil((at - from) / HOUR) * HOUR;
-  let start = floor(Math.min(...segments.map((s) => s.start_ms)));
-  let end = ceil(Math.max(...segments.map((s) => s.end_ms)));
+  let first = Infinity;
+  let last = -Infinity;
+  for (const segment of segments) {
+    first = Math.min(first, segment.start_ms);
+    last = Math.max(last, segment.end_ms);
+  }
+  let start = floor(first);
+  let end = ceil(last);
   if (end - start < SHORTEST) end = start + SHORTEST;
   if (end > to) [start, end] = [Math.max(from, to - Math.max(SHORTEST, end - start)), to];
   return [start, end];
@@ -36,10 +42,15 @@ export function place(segment: Segment, [start, end]: [number, number]) {
 
 /** Seconds of each kind. Counted time is what the server counted in each segment, which can be part of it. */
 export function totals(segments: Segment[]) {
-  const sum = (kind: Segment['kind']) => segments.filter((s) => s.kind === kind).reduce((a, s) => a + s.counted_ms, 0) / 1000;
-  const you = sum('you');
-  const withAgent = sum('with_agent');
-  return { counted: you + withAgent, withAgent, alone: sum('agent_alone') };
+  let you = 0;
+  let shared = 0;
+  let alone = 0;
+  for (const s of segments) {
+    if (s.kind === 'you') you += s.counted_ms;
+    else if (s.kind === 'with_agent') shared += s.counted_ms;
+    else if (s.kind === 'agent_alone') alone += s.counted_ms;
+  }
+  return { counted: you / 1000 + shared / 1000, withAgent: shared / 1000, alone: alone / 1000 };
 }
 
 export type Session = { project: string; start: number; end: number; counted: number; withAgent: number; alone: number };
@@ -69,12 +80,29 @@ export type Slot = { start: number; you: boolean; agent: '' | 'with' | 'alone' }
 /** The frame cut into equal slots, for square lanes. A slot shows a kind once at least a third of it was that kind;
  *  with-agent time fills both lanes, and the agent alone shows hollow only where it ran without you. */
 export function slots(segments: Segment[], [start, end]: [number, number], size = 30 * 60_000): Slot[] {
-  const overlap = (s: Segment, a: number, b: number) => Math.max(0, Math.min(s.end_ms, b) - Math.max(s.start_ms, a));
-  const out: Slot[] = [];
-  for (let a = start; a < end; a += size) {
-    const b = a + size;
-    const of = (kinds: Segment['kind'][]) => segments.filter((s) => kinds.includes(s.kind)).reduce((sum, s) => sum + overlap(s, a, b), 0) >= size / 3;
-    out.push({ start: a, you: of(['you', 'with_agent']), agent: of(['with_agent']) ? 'with' : of(['agent_alone']) ? 'alone' : '' });
+  if (!(size > 0) || !(end > start)) return [];
+  const count = Math.ceil((end - start) / size);
+  const human = new Float64Array(count);
+  const shared = new Float64Array(count);
+  const alone = new Float64Array(count);
+  for (const s of segments) {
+    // Segment order, additive overlaps across projects and full-sized final slot are intentionally unchanged.
+    const first = Math.max(0, Math.floor((s.start_ms - start) / size));
+    const last = Math.min(count, Math.ceil((s.end_ms - start) / size));
+    for (let i = first; i < last; i++) {
+      const a = start + i * size;
+      const ms = Math.max(0, Math.min(s.end_ms, a + size) - Math.max(s.start_ms, a));
+      if (s.kind === 'you') human[i] += ms;
+      else if (s.kind === 'with_agent') {
+        human[i] += ms;
+        shared[i] += ms;
+      } else if (s.kind === 'agent_alone') alone[i] += ms;
+    }
   }
-  return out;
+  const threshold = size / 3;
+  return Array.from({ length: count }, (_, i) => ({
+    start: start + i * size,
+    you: human[i] >= threshold,
+    agent: shared[i] >= threshold ? 'with' : alone[i] >= threshold ? 'alone' : '',
+  }));
 }

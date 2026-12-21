@@ -64,6 +64,16 @@ pub fn tick(store: &Store, now: i64) -> Result<bool> {
     }
 }
 
+/// A refresh that cannot expire a timed pause does not need the writer lock.
+pub fn tick_for_widget(store: &Store, now: i64) -> Result<bool> {
+    if until(store)?.is_none_or(|deadline| now < deadline) {
+        return Ok(false);
+    }
+    // The pause may have been extended, ended or replaced while waiting for the lock.
+    // tick reads both the deadline and current pause flag again before writing anything.
+    crate::atomically(store, || tick(store, now))
+}
+
 /// Records again. Held work needs a choice, and is then added or dropped. Held work left from a timed pause that
 /// already ended is settled the same way.
 pub fn resume(store: &Store, now: i64, choice: Option<Choice>) -> Result<()> {
@@ -150,4 +160,82 @@ pub fn held(store: &Store, now: i64) -> Result<Option<Held>> {
         project,
         agent,
     }))
+}
+
+#[cfg(test)]
+mod widget_tick_tests {
+    use super::*;
+    use rusqlite::TransactionBehavior;
+    use std::{path::PathBuf, time::Duration};
+    use uuid::Uuid;
+
+    struct TestJournal(PathBuf);
+
+    impl TestJournal {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(format!("tandem-widget-tick-{}", Uuid::new_v4())))
+        }
+
+        fn connect(&self) -> Store {
+            let store = Store::open(&self.0.join("state"), &self.0.join("home")).unwrap();
+            store.db.busy_timeout(Duration::ZERO).unwrap();
+            store
+        }
+    }
+
+    impl Drop for TestJournal {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn widget_noop_is_read_only_even_when_a_recorder_writer_has_the_lock() {
+        const NOW: i64 = 1_800_000_100_000;
+        for pause_until in [None, Some(None), Some(Some(NOW + 1))] {
+            let journal = TestJournal::new();
+            let mut writer = journal.connect();
+            let reader = journal.connect();
+            if let Some(until) = pause_until {
+                crate::atomically(&writer, || pause(&writer, NOW - 100, until)).unwrap();
+            }
+            let lock = writer
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap();
+            assert!(!tick_for_widget(&reader, NOW).unwrap());
+            drop(lock);
+            assert_eq!(reader.paused().unwrap(), pause_until.is_some());
+        }
+    }
+
+    #[test]
+    fn widget_expires_timed_pause_once_and_keeps_held_work() {
+        const UNTIL: i64 = 1_800_000_100_000;
+        let journal = TestJournal::new();
+        let store = journal.connect();
+        crate::atomically(&store, || pause(&store, UNTIL - 100, Some(UNTIL))).unwrap();
+        store.db.execute(
+            "INSERT INTO paused_work (occurred_at_ms, source, event_type, body) VALUES (?1, 'test', 'test', '{}')",
+            [UNTIL - 1],
+        ).unwrap();
+
+        assert!(!tick_for_widget(&store, UNTIL - 1).unwrap());
+        assert!(tick_for_widget(&store, UNTIL).unwrap());
+        assert!(!tick_for_widget(&store, UNTIL + 1).unwrap());
+        assert!(!store.paused().unwrap());
+        assert_eq!(until(&store).unwrap(), None);
+        let writes = store.db.query_row(
+            "SELECT count(*) FROM events WHERE occurred_at_ms = ?1 AND event_type = 'presence.change'",
+            [UNTIL], |row| row.get::<_, u32>(0),
+        ).unwrap();
+        assert_eq!(writes, 1);
+        let held = store
+            .db
+            .query_row("SELECT count(*) FROM paused_work", [], |row| {
+                row.get::<_, u32>(0)
+            })
+            .unwrap();
+        assert_eq!(held, 1);
+    }
 }

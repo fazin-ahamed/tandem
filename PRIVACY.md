@@ -48,8 +48,8 @@ A record holds labels from fixed lists, for example what kind of request it was 
 
 The extension is for VS Code (and VS Code Insiders), VSCodium, Cursor's editor, Windsurf, Antigravity, Trae, Kiro and Positron. It only talks to the recorder on your own computer. The recorder decides what, if anything, goes to the server.
 
-- **Focus (on by default).** Every 10 seconds, while the VS Code window is focused on a file inside a tracked project, Tandem records a "you were here" sample. The file path goes to your recorder, not the server.
-- **Edits and cursor moves (on by default).** Tandem records that you typed in, or moved the cursor in, a project file, as a timing signal. It does not record what you typed.
+- **Focus (on by default).** Every 10 seconds, while the VS Code window is focused on a file inside a tracked project, Tandem samples which project file is in focus. Focus alone does not establish that someone is present. The file path goes to your recorder, not the server.
+- **Editor interaction (on by default).** Tandem reports keyboard- or mouse-driven selection changes in a focused project editor as timing signals. It does not record what you typed or infer authorship of a document change from these signals.
 - **Terminal results (on by default).** Pass or fail for recognised test, build and lint commands. Turn it off with the setting **Tandem: Check Results** (`tandem.checkResults`).
 - **Reading time and task results (off by default).** Scrolling and build or test task results. Turn it on with **Tandem: Project Signals** (`tandem.projectSignals`).
 
