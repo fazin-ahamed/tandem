@@ -33,8 +33,11 @@ const PROMPT_IDLE_MS: i64 = 60_000;
 const PRESENT_IDLE_MS: i64 = 30_000;
 const SCROLL_IDLE_MS: i64 = 2_000;
 /// A command that finished while nobody had touched the computer for a minute has no clear author.
+fn unattended(idle: Option<Reading>) -> bool {
+    idle.is_some_and(|r| r.idle_ms > PROMPT_IDLE_MS)
+}
 fn editor_source(idle: Option<Reading>) -> &'static str {
-    if idle.is_some_and(|r| r.idle_ms > PROMPT_IDLE_MS) {
+    if unattended(idle) {
         "vscode-unclear"
     } else {
         "vscode"
@@ -1444,6 +1447,34 @@ fn last_interaction(store: &Store, project: &str, now: i64) -> Result<Option<i64
         params![now - 2 * PRESENT_IDLE_MS, project],
         |r| r.get(0),
     )?)
+}
+
+/// A check that finished in a shell with Tandem's hook. An agent can type into one too, so the actor is unknown.
+pub fn shell(
+    store: &Store,
+    found: checks::Check,
+    folder: &str,
+    idle: Option<Reading>,
+    now: i64,
+) -> Result<()> {
+    let Some((project, _)) = store.locate(folder)? else {
+        return Ok(());
+    };
+    let source = if unattended(idle) {
+        "shell-unclear"
+    } else {
+        "shell"
+    };
+    check(
+        store,
+        source,
+        found,
+        &project.id,
+        None,
+        None,
+        Actor::Unknown,
+        now,
+    )
 }
 
 /// What the Tandem VS Code extension sends to the local recorder. `idle` is the reading at this moment, if any.
@@ -3265,6 +3296,27 @@ mod tests {
                 (6 * MINUTE - SECOND, SECOND, None, json!("navigate")),
             ]
         );
+    }
+
+    #[test]
+    fn a_check_in_a_shell_is_recorded_without_its_words() {
+        let session = Session::new();
+        let folder = Path::new(&session.file).parent().unwrap();
+        let folder = folder.to_string_lossy();
+        let away = Reading {
+            idle_ms: 2 * MINUTE,
+            proves_input: true,
+            lately: None,
+        };
+        for (exit, idle) in [(101, None), (0, Some(away))] {
+            let found = checks::observed("cargo test secret_plan", Some(exit)).unwrap();
+            shell(&session.store, found, &folder, idle, START).unwrap();
+        }
+        let results = bodies(&session, "test.result");
+        let said = |i: usize| (&results[i]["source_id"], &results[i]["payload"]["outcome"]);
+        assert_eq!(said(0), (&json!("shell"), &json!("fail")));
+        assert_eq!(said(1), (&json!("shell-unclear"), &json!("pass")));
+        assert!(!results[0].to_string().contains("secret_plan"));
     }
 
     #[test]

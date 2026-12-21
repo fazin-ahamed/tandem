@@ -217,14 +217,17 @@ fn a_rerun_with_nothing_changed_is_not_an_attempt() {
 }
 
 #[test]
-fn an_editor_command_during_an_agent_turn_or_while_away_has_no_clear_author() {
+fn a_terminal_command_during_an_agent_turn_or_while_away_has_no_clear_author() {
     let mut trace = Trace::default();
     trace.check(0, "fail").start(1).check(2, "fail").stop(3);
     let payload = json!({"outcome": "fail", "tool": "npm test", "target": "all", "broad": true});
-    trace.push(4, A, "vscode-unclear", "test.result", "unknown", payload);
+    for (minute, source) in [(4, "vscode-unclear"), (5, "shell"), (6, "shell-unclear")] {
+        trace.push(minute, A, source, "test.result", "unknown", payload.clone());
+    }
     let loops = trace.loops(&[], &[]);
     let by: Vec<By> = loops[0].runs.iter().map(|r| r.by).collect();
-    assert_eq!(by, [By::You, By::Unclear, By::Unclear]);
+    let (you, unclear) = (By::You, By::Unclear);
+    assert_eq!(by, [you, unclear, unclear, you, unclear]);
 }
 
 #[test]

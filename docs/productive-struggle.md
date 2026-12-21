@@ -32,18 +32,19 @@ An exit status only shows a result when it belongs to the check. In `npm test | 
 | --- | --- | --- |
 | Claude Code, also inside T3 Code | Hooks on shell commands, running in the background | The agent |
 | VS Code family terminals | Commands that finish, from VS Code's shell integration. **Tandem: Check Results** turns this off | You, unless an agent turn is open or this computer had no input for a minute. Then it's marked unclear |
+| Other terminals, once you add the shell hook: `tandem shell zsh`, `bash` or `fish` prints it, and the line to add | Commands that finish at the prompt | The same rule |
 | VS Code build and test tasks, with **Tandem: Project Signals** on | Pass or fail | The same rule as terminals |
 
 The revised VS Code extension no longer infers hand edits from a file change paired with cursor movement. VS Code does not identify who made the change in that signal. The extension still reports supported editor interactions. Previously recorded edit signals may appear in history and are not proof of authorship.
 
 ## Privacy
 
-The command is read in the process that saw it, either the hook or your local recorder. Tandem keeps the tool's name from its list, a hash that tells targets apart (made with a key only your device has), pass, fail or ran, and the time. It stores no command text or output. The server uses synced check results to show problem loops to their owner.
+The command is read on your computer, in the hook, your local recorder or, for the shell hook, a short-lived `tandem ran`. Tandem keeps the tool's name from its list, a hash that tells targets apart (made with a key only your device has), pass, fail or ran, and the time. It stores no command text or output. The server uses synced check results to show problem loops to their owner.
 
 ## What it misses
 
 - Work with no check: reading docs, design, and UI work you judge by eye. That time still counts as usual. It just has no loop.
-- Terminals outside a VS Code family editor, and other coding agents' own shell commands.
+- Terminals outside a VS Code family editor without the shell hook, and other coding agents' own shell commands.
 - Commands run in the background, or piped without `pipefail`.
 - Whether an attempt was a good idea. A loop shows activity around a failure, not its quality.
 - Proof. The builder's own computer reports these results, and a changed recorder could fake them. Reviewers should weigh them with the project itself.

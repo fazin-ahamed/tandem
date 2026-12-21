@@ -222,7 +222,9 @@ fn main() {
     println!("\n### Problems worked through\n");
     let (mut truth, mut tandem_tp, mut tandem_n, mut peer_tp, mut peer_n, mut solvable) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut worked, mut time_error) = (0.0, 0.0);
+    let mut loops = Vec::new();
     for (f, name) in honest_kinds.iter().enumerate() {
+        let before = [tandem_tp, tandem_n, truth, peer_tp, peer_n, solvable];
         for day in 0..days {
             let world = honest(name, seed(f, day));
             let secs = world.secs.len() as u32;
@@ -254,6 +256,9 @@ fn main() {
             worked += real;
             time_error += wrong;
         }
+        let now = [tandem_tp, tandem_n, truth, peer_tp, peer_n, solvable];
+        let [tp, n, real, theirs, reported, solved]: [u64; 6] = std::array::from_fn(|i| now[i] - before[i]);
+        loops.push(format!("- {name}: {tp} / {n} / {real}, Hindsight {theirs} / {reported} / {solved} solved"));
     }
     let f1 = |tp: u64, n: u64, real: u64| 2.0 * tp as f64 / (n + real) as f64;
     println!("| | Tandem | Kairos | Hindsight |\n|---|---:|---:|---:|");
@@ -262,6 +267,7 @@ fn main() {
     row("struggle time, wrong seconds", [format!("{:.0}%", time_error / worked * 100.0), "-".into(), "-".into()]);
 
     if args.iter().any(|a| a == "why") {
+        println!("\nFound / reported / real:\n\n{}\n", loops.join("\n"));
         let mut why = std::collections::BTreeMap::new();
         for (f, name) in honest_kinds.iter().enumerate() {
             for day in 0..days {

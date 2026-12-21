@@ -47,6 +47,8 @@ use tandem_events::Actor;
 
 /// A hook payload can carry a whole file the agent wrote.
 const MAX_HOOK_INPUT: u64 = 16 * 1024 * 1024;
+/// Nobody types a longer one, and the end of a command decides what its exit status means.
+const MAX_COMMAND: u64 = 64 * 1024;
 
 /// The tag a build came from, so `tandem --version` names the release. Without one, the crate version.
 pub fn release_version() -> &'static str {
@@ -156,6 +158,15 @@ enum Do {
         #[arg(value_enum)]
         setting: Switch,
     },
+    /// Print a hook for your shell that reports the tests, builds and lint checks you run in a terminal. Add the line
+    /// shown at its top to your shell's startup file. The command itself is never stored.
+    Shell {
+        #[arg(value_enum)]
+        shell: Shell,
+    },
+    /// Called by that hook after each command, which it reads on standard input.
+    #[command(hide = true)]
+    Ran { exit: i64 },
     /// Whether tools installed later are connected by themselves, checked every few minutes.
     AutoConnect {
         #[arg(value_enum)]
@@ -215,6 +226,13 @@ enum Do {
 enum Switch {
     On,
     Off,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Shell {
+    Bash,
+    Zsh,
+    Fish,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -479,6 +497,31 @@ fn hook(state: Option<PathBuf>, source: &str) {
         "cursor" | "gemini" | "antigravity" => println!("{{}}"),
         _ => {}
     }
+}
+
+/// A command that finished in a shell with Tandem's hook. Anything but a check ends here, and nothing is ever printed.
+fn ran(state: Option<PathBuf>, exit: i64) {
+    std::panic::set_hook(Box::new(|_| {}));
+    let _ = std::panic::catch_unwind(|| -> Result<()> {
+        let mut command = String::new();
+        std::io::stdin()
+            .take(MAX_COMMAND + 1)
+            .read_to_string(&mut command)?;
+        if command.len() as u64 > MAX_COMMAND {
+            bail!("too long");
+        }
+        let Some(found) = checks::observed(&command, Some(exit)) else {
+            return Ok(());
+        };
+        let home = user_home()?;
+        let state = state.unwrap_or_else(|| data_folder(&home).join("state"));
+        let folder = std::env::current_dir()?;
+        let store = Store::open(&state, &home)?;
+        let idle = daemon_reading(&store);
+        atomically(&store, || {
+            observe::shell(&store, found, &folder.to_string_lossy(), idle, now_ms())
+        })
+    });
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -884,7 +927,16 @@ fn run(cli: Cli) -> Result<bool> {
             }
         }
         Do::Daemon => runtime()?.block_on(local::serve(open()?, context()))?,
+        Do::Shell { shell } => print!(
+            "{}",
+            match shell {
+                Shell::Bash => include_str!("shell/tandem.bash"),
+                Shell::Zsh => include_str!("shell/tandem.zsh"),
+                Shell::Fish => include_str!("shell/tandem.fish"),
+            }
+        ),
         Do::Hook { source, .. } => hook(Some(state), &source),
+        Do::Ran { exit } => ran(Some(state), exit),
     }
     Ok(true)
 }
@@ -911,6 +963,10 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     if let Do::Hook { source, .. } = &cli.command {
         hook(cli.state.clone(), source);
+        return ExitCode::SUCCESS;
+    }
+    if let Do::Ran { exit } = &cli.command {
+        ran(cli.state.clone(), *exit);
         return ExitCode::SUCCESS;
     }
     match run(cli) {

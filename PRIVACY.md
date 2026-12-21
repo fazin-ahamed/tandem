@@ -74,6 +74,12 @@ Tandem reads only how many seconds it has been since your last keyboard or mouse
 
 The recorder looks once a second and remembers, in memory only, which of the last 15 minutes' seconds had input. When you send a prompt, two lengths worked out from that go with it: how long there had been steady input, which is usually you typing it but can be a busy mouse in any app, and how long you had been at the computer. An editor interaction from the keyboard carries how long you had been typing, up to 20 seconds. Input in every second for two minutes is taken for a key held down: nothing counts as typing until it is forgotten, and an editor interaction during it says so. The seconds themselves are never stored or sent.
 
+### Shell hook (only if you add it)
+
+`tandem shell` prints a hook for bash, zsh or fish. With it in your startup file, each command you run is handed to a short-lived Tandem process on your computer when it finishes. Unless it is a test, build or lint command from Tandem's list, it is dropped there.
+
+- **Sent:** the tool's name, a keyed hash that tells targets apart, pass, fail or ran, the project and the time. Never the command or its output.
+
 ### Window check (off by default)
 
 `tandem windows on` lets the recorder also look at which app is in front, so input in a browser, a chat or a game isn't taken for work. The app's name is compared on your computer with a list of terminals, editors and agent apps, and dropped. On Wayland the desktop reports every open window, so the names of all their apps stay in memory while the check is on. Titles arrive with them and are never looked at or kept.

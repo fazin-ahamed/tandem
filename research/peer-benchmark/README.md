@@ -12,15 +12,18 @@ Runs the scoring code of [Kairos](https://github.com/hackclub/kairos) (`d61f8e5`
 
 ### Before tuning: the fairest figures
 
-`fresh` was written by someone who had not seen how any of the three decides, and was scored once before anything was changed because of it.
+Each set below was written by someone who had not seen how any of the three decides, and scored once before anything was changed because of it. `sealed` is the latest: it was committed unscored in `5f29737`, along with the rules it then scored.
 
-| | Tandem, opt-ins on | Tandem, default | Kairos | Hindsight |
-|---|---:|---:|---:|---:|
-| Honest days, wrong seconds an hour of work | 931 | 1073 | 983 | 1247 |
-| Nobody working, seconds credited an hour | 1373 | 1404 | 1375 | 1033 |
-| Problems worked through, F1 | 0.928 | 0.928 | no such figure | 0.592 |
+| Set | Measure | Tandem, opt-ins on | Tandem, default | Kairos | Hindsight |
+|---|---|---:|---:|---:|---:|
+| sealed | honest days, wrong seconds an hour of work | **801** | 1055 | 941 | 1212 |
+| | nobody working, seconds credited an hour | 1063 | 896 | 1461 | **711** |
+| | problems worked through, F1 | **0.804** | **0.804** | no such figure | 0.711 |
+| fresh | honest | **931** | 1073 | 983 | 1247 |
+| | nobody working | 1373 | 1404 | 1375 | **1033** |
+| | problems, F1 | **0.928** | **0.928** | no such figure | 0.592 |
 
-So on days nobody tuned for, Tandem finds problem loops far better, is about level with Kairos on time, and is behind Hindsight on cheating.
+On days nobody tuned for, Tandem is somewhat closer on time than either, given both opt-ins, and behind Hindsight on cheating both times. It finds problem loops best, but by how much depends on the days: 3.8 times fewer mistakes in `fresh`, 1.2 times fewer in `sealed` (242 to 292). There, most of what it missed had a failure no recorder saw: a check in a plain terminal, or a CI log. `tandem shell` was added because of that. These worlds don't report such checks, so nothing here measures it.
 
 `blind`, an earlier set made the same way, scored 1225 / 934 / 1464 on honest days, 3269 / 2884 / 2567 with nobody working and 0.685 / none / 0.481 on problems when first run with the opt-ins on. (The Kairos adapter then had a fault, fixed since, that made it look worse.)
 
@@ -34,6 +37,7 @@ So on days nobody tuned for, Tandem finds problem loops far better, is about lev
 | held-out | 1242 / 389 / 342 | 980 / 1236 / 1722 |
 | blind | 1503 / 920 / 1502 | 2716 / 2876 / 2565 |
 | fresh | 1444 / 983 / 1247 | 1869 / 1375 / 1033 |
+| sealed | 1486 / 941 / 1212 | 843 / 1461 / 711 |
 
 ### After tuning
 
@@ -51,7 +55,7 @@ These sets have been used to find faults, so they flatter Tandem.
 | | nobody working | 2199 | 1923 | 2876 | 2565 |
 | | problems, F1 | 0.960 | 0.960 | none | 0.515 |
 | fresh | honest | 931 | 1073 | 983 | 1247 |
-| | nobody working | 889 | 920 | 1375 | 1033 |
+| | nobody working | 594 | 626 | 1375 | 1033 |
 | | problems, F1 | 0.928 | 0.928 | none | 0.592 |
 
 `held-out` is the tuning generator with its people shifted. It is not an independent test.
@@ -62,15 +66,15 @@ CPU time to score one history from nothing. Tandem is slower. About 60% of its t
 
 | History | Tandem | Kairos | Hindsight |
 |---|---:|---:|---:|
-| 4 h | 2.6 ms | 0.4 ms | 0.4 ms |
-| 40 h | 26.9 ms | 3.7 ms | 4.6 ms |
-| 200 h | 146 ms | 22 ms | 52 ms |
+| 4 h | 2.5 ms | 0.4 ms | 0.4 ms |
+| 40 h | 25 ms | 3.7 ms | 4.6 ms |
+| 200 h | 137 ms | 22 ms | 51 ms |
 
-This can't be tuned away. Hashing alone takes longer than Kairos's whole count: of the 146 ms, about 80 go on digests, and the SHA-256 part of that, about 29 ms, already runs on the processor's own instructions. Being faster would mean giving up the audit trail or recording less.
+This can't be tuned away. Hashing alone takes longer than Kairos's whole count: of the 137 ms, more than half goes on digests, and the SHA-256 part of that, about 29 ms, already runs on the processor's own instructions. Being faster would mean giving up the audit trail or recording less.
 
 ### Sums
 
-All three are exact, so none is ahead. Over 25 days of every family in all four sets, no tool credited a second twice, and sending every event twice in a shuffled order changed no tool's figure. Each tool's own rule for repeats and order was applied: Tandem's is in its engine, the other two's are in their servers' database queries. Those servers, and uploads that arrive in pieces, were not run.
+All three are exact, so none is ahead. Over 25 days of every family in all five sets, no tool credited a second twice, and sending every event twice in a shuffled order changed no tool's figure. Each tool's own rule for repeats and order was applied: Tandem's is in its engine, the other two's are in their servers' database queries. Those servers, and uploads that arrive in pieces, were not run.
 
 ## What limits all three
 
@@ -93,4 +97,4 @@ Tandem's `strict-v2` has one more gap of its own: a prompt that was dictated or 
 cargo run --release -- 25 fresh windows browser
 ```
 
-Sets are `held-out`, `blind` and `fresh`, or none for the tuning set. Add `v1` for today's official policy, `why` for where the wrong seconds come from, `sums` for the arithmetic checks, and `speed` for timings. The peers are AGPL-3.0 and are fetched, not copied here.
+Sets are `held-out`, `blind`, `fresh` and `sealed`, or none for the tuning set. Add `v1` for today's official policy, `why` for where the wrong seconds come from, `sums` for the arithmetic checks, and `speed` for timings. The peers are AGPL-3.0 and are fetched, not copied here.

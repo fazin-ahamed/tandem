@@ -91,6 +91,7 @@ Setup and `tandem login` remember the server once paired. `tandem login` and `ta
 | `tandem pause [--for 30m]`, `tandem resume [--add \| --drop]` | Stops and restarts recording. Work seen while paused stays on this computer until you add or drop it |
 | `tandem add FOLDER`, `tandem ignore FOLDER` | Adds a project, or forgets one on this computer and never adds it again |
 | `tandem windows on`, `tandem windows off` | Counts input only with a terminal, an editor or an agent's app in front, or stops looking |
+| `tandem shell zsh`, `bash` or `fish` | Prints a hook that reports the tests, builds and lint checks you run in a terminal. Nothing is installed: add the line at its top to your shell's startup file, and remove it to stop. bash needs 4.4 |
 | `tandem idle` | Shows the idle reading for a few seconds, to check it follows your keyboard and mouse |
 | `tandem unpair` | Stops sending, and removes the device key from the credential store |
 | `tandem uninstall` | Removes what setup added, and the device key. `--purge-data` also deletes the journal |

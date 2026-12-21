@@ -18,16 +18,16 @@ use tandem_events::{Actor, Event, Payload};
 use uuid::Uuid;
 
 pub const LOOP_GAP_MS: i64 = 30 * 60_000;
-/// A recorder's name for an editor command run while nobody had touched the computer.
-const UNATTENDED_EDITOR: &str = "vscode-unclear";
-const EDITOR: &str = "vscode";
+/// A recorder's names for a command run in an editor or a shell while nobody had touched the computer.
+const UNATTENDED: [&str; 2] = ["vscode-unclear", "shell-unclear"];
+const TERMINALS: [&str; 2] = ["vscode", "shell"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum By {
     You,
     Agent,
-    /// An editor command that either of you could have run.
+    /// A command in a terminal that either of you could have run.
     Unclear,
 }
 
@@ -203,9 +203,10 @@ pub fn problem_loops(
         let busy = turns.values().any(|&started| now - started <= LOOP_GAP_MS);
         let by = match (envelope.actor, envelope.source_id.as_str()) {
             (Actor::Agent, _) => By::Agent,
-            (_, UNATTENDED_EDITOR) => By::Unclear,
+            (_, source) if UNATTENDED.contains(&source) => By::Unclear,
             // Agents also run commands in editor terminals.
-            (Actor::Human, _) | (_, EDITOR) if !busy => By::You,
+            (Actor::Human, _) if !busy => By::You,
+            (_, source) if !busy && TERMINALS.contains(&source) => By::You,
             _ => By::Unclear,
         };
         let tool = check
