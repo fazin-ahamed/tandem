@@ -20,5 +20,8 @@ Fonts, agent logos, the Hack Club mark are read from `site/assets/` and not rewr
 `apple-touch-icon.png`, `assets/icon-192.png`, `assets/icon-512.png` and `share.jpg` are rendered from
 `site/assets/favicon.svg` and the page fonts; redo them by hand if the mark changes.
 
+`site/test-page/` is a hand-edited trial of a new landing page, served at `/test-page/` and kept out of search. `build.js` does
+not touch it.
+
 The Desktop download links name a release (`v3.0.0-beta.10`). When a release bumps them, change `build.js` and rebuild;
 a `sed` on `site/index.html` alone is lost on the next build.

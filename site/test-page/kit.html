@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<title>Tandem design kit</title>
+<meta name="claude:search" content="Draft design kit for Tandem: the solid and hollow chain link rule, four colours, stretchy display type, working buttons, switch, slider, progress and loader, and a sample dashboard overview with a week drawn as a seven-speed cassette.">
+<link rel="stylesheet" href="style.css?v=2">
+<style>
+.in{padding:clamp(72px,8vw,130px) var(--gut)}
+.top{display:flex;gap:28px;align-items:center;font-weight:600;margin-bottom:clamp(50px,7vw,100px)}
+.top a{display:inline-flex;align-items:center;gap:9px;min-height:44px;text-decoration:none}
+.top a:hover{text-decoration:underline}
+.top svg{width:27px}
+h1{font-size:clamp(56px,11vw,176px);line-height:.88;letter-spacing:-.035em;font-stretch:125%}
+.rule{display:grid;grid-template-columns:1fr 1fr;margin-top:clamp(50px,6vw,90px);font-family:var(--display);font-weight:850;font-size:clamp(26px,4.4vw,68px);line-height:1;letter-spacing:-.02em}
+.rule canvas{grid-column:1/-1;width:100%;height:clamp(50px,8vw,120px);margin-bottom:20px}
+.colors{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:clamp(40px,5vw,70px)}
+.colors div{position:relative;min-height:300px;padding:34px 34px 70px;border-radius:60px;background:var(--b);color:var(--t);margin-right:-24px}
+.colors div:nth-child(4){margin-right:0}
+.colors div::after{content:"";position:absolute;right:30px;bottom:30px;width:22px;height:22px;border-radius:50%;background:var(--ground)}
+.colors p{margin-top:12px;font-size:17px;line-height:1.4;max-width:20ch}
+.colors code{display:block;margin-top:14px}
+.type{display:grid;grid-template-columns:minmax(0,1fr);gap:26px;margin-top:40px}
+#word{font-family:var(--display);font-weight:850;font-size:clamp(54px,12.6vw,200px);line-height:.95;letter-spacing:-.02em;white-space:nowrap}
+.voices{display:grid;grid-template-columns:repeat(3,1fr);gap:40px 5vw;margin-top:44px}
+.voices p{margin-top:10px;color:var(--quiet)}
+.range{appearance:none;-webkit-appearance:none;width:min(100%,560px);height:48px;margin:0;background:linear-gradient(var(--fg),var(--fg)) center/calc(100% - 20px) 6px no-repeat;cursor:ew-resize}
+.range::-webkit-slider-thumb{-webkit-appearance:none;width:64px;height:40px;border-radius:20px;border:0;background:radial-gradient(circle 5px at 14px 50%,var(--ground) 96%,#0000),radial-gradient(circle 5px at 50px 50%,var(--ground) 96%,#0000),var(--fg)}
+.range::-moz-range-thumb{width:64px;height:40px;border-radius:20px;border:0;background:radial-gradient(circle 5px at 14px 50%,var(--ground) 96%,#0000),radial-gradient(circle 5px at 50px 50%,var(--ground) 96%,#0000),var(--fg)}
+.parts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:64px 7vw;margin-top:clamp(40px,5vw,70px)}
+.parts h3{margin-bottom:22px}
+.parts canvas{width:100%}
+.switch{position:relative;display:inline-flex;align-items:center;gap:16px;min-height:48px;font-weight:600}
+.switch i{position:relative;width:84px;height:44px;border-radius:22px;box-shadow:inset 0 0 0 3px var(--fg)}
+.switch i::after{content:"";position:absolute;left:13px;top:13px;width:18px;height:18px;border-radius:50%;background:var(--fg)}
+.switch[aria-checked=true] i{background:var(--fg)}
+.switch[aria-checked=true] i::after{transform:translateX(40px);background:var(--green)}
+.seg{display:inline-flex;flex-wrap:wrap;border-radius:26px;box-shadow:inset 0 0 0 3px var(--fg)}
+.seg button{min-height:52px;padding:0 26px;border-radius:26px;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--fg);color:var(--ground)}
+@media(prefers-reduced-motion:no-preference){.switch i::after{transition:transform 220ms cubic-bezier(.3,1.4,.5,1)}}
+
+.app{margin-top:clamp(40px,5vw,70px);padding:clamp(20px,3vw,44px);border-radius:44px;background:#1a201c;--ground:#1a201c}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 26px;font-weight:600;font-size:16px;color:var(--ash)}
+.bar svg{width:30px;color:var(--green);margin-right:8px}
+.bar .on{color:var(--ink);background:var(--green);padding:9px 20px;border-radius:21px}
+.board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,460px);gap:40px 5vw;align-items:center;margin-top:44px}
+.sum{font-family:var(--display);font-weight:850;font-stretch:108%;font-size:clamp(52px,7.4vw,116px);line-height:.95;letter-spacing:-.035em;white-space:nowrap}
+.sum+p{margin-top:12px;color:var(--ash)}
+.picker{display:flex;flex-wrap:wrap;margin-top:36px}
+.picker button{min-width:52px;min-height:46px;padding:0 12px;border-radius:23px;color:var(--ash);font-weight:600;font-size:16px}
+.picker button[aria-pressed=true]{background:var(--green);color:var(--ink)}
+.wheelbox{position:relative;aspect-ratio:1}
+.wheelbox canvas{width:100%;height:100%}
+.wheelbox div{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font-weight:700;font-size:23px;line-height:1.2;font-feature-settings:"tnum"}
+.wheelbox span{font-size:14px;font-weight:400;color:var(--ash)}
+.rides{margin-top:44px}
+.rides li{display:grid;grid-template-columns:150px minmax(0,1fr) 84px;gap:20px;align-items:center;min-height:62px;border-top:1px solid #334139}
+.rides b{font-weight:600}
+.rides canvas{width:100%;height:34px}
+.rides .t{text-align:right;font-feature-settings:"tnum";font-weight:600}
+.rides .t.off{color:var(--ash);font-weight:400}
+.key{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:22px;font-size:15px;color:var(--ash)}
+@media(max-width:820px){
+  .colors{grid-template-columns:1fr;}
+  .colors div{min-height:180px;margin:0 0 -18px;border-radius:44px;padding-bottom:50px}
+  .voices,.parts,.board{grid-template-columns:minmax(0,1fr)}
+  .app{margin-inline:-12px;border-radius:30px}
+  .rides li{grid-template-columns:1fr auto;gap:2px 12px;padding:12px 0}
+  .rides canvas{grid-column:1/-1;grid-row:2}
+}
+</style>
+</head>
+<body>
+<section data-ground="ivory"><div class="in">
+  <nav class="top" aria-label="Main"><a href="index.html"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M14.5 2L17.5 2A5.5 5.5 0 0 1 17.5 13L16 13A1 1 0 0 0 15 14L15 16.5A5.5 5.5 0 0 1 9.5 22L6.5 22A5.5 5.5 0 0 1 6.5 11L8 11A1 1 0 0 0 9 10L9 7.5A5.5 5.5 0 0 1 14.5 2ZM15.2 7.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0ZM4.2 16.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/></svg>Back to the landing page</a></nav>
+  <h1>It’s all chain.</h1>
+  <div class="rule"><canvas id="rule" aria-hidden="true"></canvas><span>Solid counts.</span><span class="outline">Hollow doesn’t.</span></div>
+</div></section>
+
+<section data-ground="ink"><div class="in">
+  <h2>Four colours</h2>
+  <div class="colors">
+    <div style="--b:var(--green);--t:var(--ink)"><h3>Green</h3><p>You and an agent, together.</p><code>#4ade80</code></div>
+    <div style="--b:var(--ivory);--t:var(--ink)"><h3>Ivory</h3><p>You, on your own.</p><code>#f5f3de</code></div>
+    <div style="--b:var(--pine);--t:var(--ivory)"><h3>Pine</h3><p>Metal: cogs, rims, pressed buttons.</p><code>#0a5c43</code></div>
+    <div style="--b:var(--moss);--t:var(--ivory)"><h3>Moss and ink</h3><p>Quiet metal, and the dark ground around this box.</p><code>#25362d, #131313</code></div>
+  </div>
+</div></section>
+
+<section data-ground="green"><div class="in">
+  <h2>Type that changes gear</h2>
+  <div class="type">
+    <div id="word">pedal</div>
+    <input class="range" id="gear" type="range" min="50" max="150" value="138" aria-label="Letter width">
+  </div>
+  <div class="voices">
+    <div><h3>Anybody</h3><p>Headlines and big numbers. Every line of the headline is stretched to the same width.</p></div>
+    <div><h3 style="font-family:var(--body);font-stretch:normal;font-size:26px">Allo</h3><p>Everything you read or press, and every clock.</p></div>
+    <div><h3 style="font-family:var(--mono);font-size:22px">JetBrains Mono</h3><p>Commands and settings files.</p></div>
+  </div>
+</div></section>
+
+<section data-ground="ivory"><div class="in">
+  <h2>Parts bin</h2>
+  <div class="parts">
+    <div><h3>Buttons share a pin</h3><div class="links"><button class="plate" type="button">Save day</button><button class="plate hollow" type="button">Not now</button></div></div>
+    <div><h3>Switch</h3><button class="switch" type="button" role="switch" aria-checked="true"><i></i><span>Share project names</span></button></div>
+    <div><h3>Tabs</h3><div class="seg" role="group" aria-label="Range"><button type="button" aria-pressed="false">Day</button><button type="button" aria-pressed="true">Week</button><button type="button" aria-pressed="false">Month</button></div></div>
+    <div><h3>Loading</h3><canvas id="loader" style="height:120px" role="img" aria-label="Two small cogs turning a chain"></canvas></div>
+    <div style="grid-column:1/-1"><h3>Progress fills link by link</h3><canvas id="progress" style="height:64px" aria-hidden="true"></canvas><input class="range" id="amount" type="range" min="0" max="100" value="62" aria-label="Progress"></div>
+  </div>
+</div></section>
+
+<section data-ground="ink"><div class="in">
+  <h2>The dashboard, same bike</h2>
+  <p class="lead">Made-up numbers. Pick a day.</p>
+  <div class="app">
+    <div class="bar"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M14.5 2L17.5 2A5.5 5.5 0 0 1 17.5 13L16 13A1 1 0 0 0 15 14L15 16.5A5.5 5.5 0 0 1 9.5 22L6.5 22A5.5 5.5 0 0 1 6.5 11L8 11A1 1 0 0 0 9 10L9 7.5A5.5 5.5 0 0 1 14.5 2ZM15.2 7.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0ZM4.2 16.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/></svg><span class="on">Overview</span><span>Agents</span><span>Projects</span><span>Leaderboard</span><span>Settings</span></div>
+    <div class="board">
+      <div>
+        <div class="sum" id="sum"></div><p>this week</p>
+        <div class="picker" role="group" aria-label="Day"></div>
+      </div>
+      <div class="wheelbox"><canvas id="week" aria-hidden="true"></canvas><div><b id="dtime"></b><span id="dname"></span></div></div>
+    </div>
+    <ul class="rides" id="rides"></ul>
+    <p class="key">One link is 10 minutes. Hollow links are the agent riding alone.</p>
+  </div>
+</div></section>
+<script src="tandem.js?v=2"></script>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const boxed = canvas => { const b = canvas.getBoundingClientRect(); return [fitCanvas(canvas, b.width, b.height), b.width, b.height]; };
+const PANEL = { ...PALETTE.ink, ground: '#1a201c' };
+const PROJECTS = ['tandem', 'pico-synth', 'club-site', 'maze-bot'];
+let day = 5, week, loader;
+
+$('#gear').addEventListener('input', e => { $('#word').style.fontStretch = e.target.value + '%'; });
+$('#word').style.fontStretch = '138%';
+$('.switch').addEventListener('click', e => { const b = e.currentTarget; b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true'); });
+$('.seg').addEventListener('click', e => { if (e.target.matches('button')) for (const b of e.currentTarget.children) b.setAttribute('aria-pressed', b === e.target); });
+
+function progress() {
+  const [ctx, w, h] = boxed($('#progress')), p = 28, n = Math.floor((w - 24) / p);
+  drawStrip(ctx, 12, h / 2, p, Array.from({ length: n }, (_, i) => i < Math.round(n * $('#amount').value / 100) ? 'd' : 'o'), PALETTE.ivory);
+}
+$('#amount').addEventListener('input', progress);
+
+$('#sum').textContent = hm(WEEK.reduce((t, d) => t + minutesOf(d, 'yw'), 0));
+const buttons = WEEK.map((d, i) => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = d[0].slice(0, 3); b.setAttribute('aria-label', d[0]);
+  b.addEventListener('click', () => pick(i));
+  return b;
+});
+$('.picker').append(...buttons);
+function pick(i) {
+  day = i;
+  buttons.forEach((b, k) => b.setAttribute('aria-pressed', k === i));
+  $('#dtime').textContent = hm(minutesOf(WEEK[i], 'yw')); $('#dname').textContent = WEEK[i][0];
+  $('#rides').replaceChildren(...WEEK[i][1].map(([a, b, kind], k) => {
+    const li = document.createElement('li');
+    const name = PROJECTS[(i + (kind === 'a' ? k - 1 : k)) % PROJECTS.length];
+    li.innerHTML = `<b>${name}</b><canvas aria-hidden="true"></canvas><span class="t${kind === 'a' ? ' off' : ''}">${hm((b - a) * 60)}</span>`;
+    return li;
+  }));
+  document.querySelectorAll('#rides canvas').forEach((c, k) => {
+    const [a, b, kind] = WEEK[i][1][k], [ctx, w, h] = boxed(c);
+    const links = Math.max(1, Math.round((b - a) * 6)), longest = Math.ceil(Math.max(...WEEK[i][1].map(([x, y]) => (y - x) * 6)));
+    drawStrip(ctx, 10, h / 2, Math.min(26, (w - 20) / longest), Array(links).fill(kind), PANEL);
+  });
+}
+function layout() {
+  const [ctx, w, h] = boxed($('#rule')), p = w / Math.round(w / Math.max(22, w * .036)), n = Math.round(w / p) - 1;
+  drawStrip(ctx, p / 2, h / 2, p, Array.from({ length: n }, (_, i) => i < n / 2 ? 'd' : 'o'), PALETTE.ivory);
+  progress(); pick(day);
+  const [wctx, side] = boxed($('#week')), pitch = side * .062;
+  week = { ctx: wctx, side, pitch, r: Math.round(Math.PI * side * .9 / pitch) * pitch / TAU };
+  week.shapes = cassetteShapes(week.r, pitch);
+  const [lctx, , lh] = boxed($('#loader')), lp = 19;
+  const cog = (n, x) => ({ n, x, y: lh / 2, dir: 1, r: n * lp / TAU, shape: cogShape(n, lp) });
+  const cogs = [cog(14, 56), cog(10, 190)];
+  loader = { ctx: lctx, cogs, p: lp };
+}
+let then = 0, pos = 0;
+function frame(now) {
+  const dt = Math.min(.05, (now - then) / 1000); then = now;
+  if (!calm.matches || !pos) pos += dt * 2 + 1e-6;
+  week.ctx.clearRect(0, 0, week.side, week.side);
+  drawCassette(week.ctx, week.side / 2, week.side / 2, week.shapes, pos * week.pitch / week.r, day, PANEL);
+  const { ctx, cogs: [a, b], p } = loader;
+  ctx.clearRect(0, 0, 400, 200);
+  // A closed loop: across the top, round the small cog, back along the bottom.
+  const lean = Math.acos((a.r - b.r) / (b.x - a.x)), top = -lean, bottom = lean, line = Math.sqrt((b.x - a.x) ** 2 - (a.r - b.r) ** 2);
+  const right = (bottom - top) * b.r, left = (TAU - (bottom - top)) * a.r, total = 2 * line + right + left, links = Math.round(total / p / 2) * 2, pitch = total / links;
+  const point = s => {
+    s = (s % total + total) % total;
+    if (s < line) return [a.x + a.r * Math.cos(top) + (b.x + b.r * Math.cos(top) - a.x - a.r * Math.cos(top)) * s / line, a.y + a.r * Math.sin(top) + (b.r - a.r) * Math.sin(top) * s / line];
+    s -= line; if (s < right) return [b.x + b.r * Math.cos(top + s / b.r), b.y + b.r * Math.sin(top + s / b.r)];
+    s -= right; if (s < line) return [b.x + b.r * Math.cos(bottom) + (a.x + a.r * Math.cos(bottom) - b.x - b.r * Math.cos(bottom)) * s / line, b.y + b.r * Math.sin(bottom) + (a.r - b.r) * Math.sin(bottom) * s / line];
+    s -= line; return [a.x + a.r * Math.cos(bottom + s / a.r), a.y + a.r * Math.sin(bottom + s / a.r)];
+  };
+  const shift = pos * 1.6 * pitch;
+  [[a, top, 0], [b, top, line]].forEach(([c, at, s0]) => { ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(at + (shift - s0) / c.r); ctx.fillStyle = GREEN; ctx.fill(c.shape); ctx.restore(); });
+  drawChain(ctx, Array.from({ length: links + 1 }, (_, i) => { const [x, y] = point(i * pitch + shift); return { x, y, id: i }; }), pitch, PALETTE.ivory);
+  requestAnimationFrame(frame);
+}
+layout();
+requestAnimationFrame(t => { then = t; frame(t); });
+let resizing;
+addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(layout, 80); });
+document.fonts?.ready.then(layout);
+</script>
+</body>
+</html>
