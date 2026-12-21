@@ -197,7 +197,20 @@ mod platform {
             closed: bool,
         }
 
-        pub struct Windows(Arc<Mutex<Seen>>);
+        pub struct Windows {
+            seen: Arc<Mutex<Seen>>,
+            connection: Connection,
+            manager: ZwlrForeignToplevelManagerV1,
+        }
+
+        /// Turning the check off ends the desktop's reports and the thread that hears them.
+        impl Drop for Windows {
+            fn drop(&mut self) {
+                self.seen.lock().unwrap_or_else(|p| p.into_inner()).closed = true;
+                self.manager.stop();
+                let _ = self.connection.flush();
+            }
+        }
 
         struct Listener(Arc<Mutex<Seen>>);
 
@@ -275,7 +288,7 @@ mod platform {
                 let connection = Connection::connect_to_env().map_err(|e| unavailable(&e))?;
                 let (globals, mut queue) =
                     registry_queue_init::<Listener>(&connection).map_err(|e| unavailable(&e))?;
-                let _manager: ZwlrForeignToplevelManagerV1 = globals
+                let manager: ZwlrForeignToplevelManagerV1 = globals
                     .bind(&queue.handle(), 1..=3, ())
                     .map_err(|_| "this desktop doesn't say which window is in front".to_owned())?;
                 let seen = Arc::new(Mutex::new(Seen::default()));
@@ -287,14 +300,20 @@ mod platform {
                         .map_err(|e| unavailable(&e))?;
                 }
                 std::thread::spawn(move || {
-                    while queue.blocking_dispatch(&mut listener).is_ok() {}
+                    while !listener.seen().closed && queue.blocking_dispatch(&mut listener).is_ok()
+                    {
+                    }
                     listener.seen().closed = true;
                 });
-                Ok(Windows(seen))
+                Ok(Windows {
+                    seen,
+                    connection,
+                    manager,
+                })
             }
 
             pub fn app(&self) -> Result<Option<String>, String> {
-                let seen = self.0.lock().unwrap_or_else(|p| p.into_inner());
+                let seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
                 if seen.closed {
                     return Err("the Wayland connection closed".into());
                 }

@@ -86,7 +86,16 @@ enum Grade {
 /// How far back an observation that reaches into a stretch can have started. The recorder closes them sooner.
 const LONGEST_ANCHOR_MS: i64 = 15 * 60_000;
 /// Input that went on this long is typing or working through a file. One click or key is a second.
-pub(crate) const SUSTAINED_MS: u64 = 5_000;
+pub(crate) const SUSTAINED_MS: i64 = 5_000;
+
+/// How long a stretch of input is known to have gone on up to its end.
+pub(crate) fn typing_ms(event: &Event) -> i64 {
+    let typed = match &event.payload {
+        Payload::HumanSpan(span) => span.typed_ms.unwrap_or(0),
+        _ => 0,
+    };
+    i64::from(typed).max(event.envelope.duration_ms.unwrap_or(0) as i64)
+}
 
 fn grade(event: &Event) -> Grade {
     match &event.payload {
@@ -94,12 +103,12 @@ fn grade(event: &Event) -> Grade {
             Activity::Other => Grade::Presence,
             // A page in front for its whole slice, however little was done in it.
             _ if matches!(span.surface, Surface::Preview | Surface::Research) => Grade::Navigation,
-            _ if event.envelope.duration_ms.unwrap_or(0) >= SUSTAINED_MS => Grade::Act,
+            _ if typing_ms(event) >= SUSTAINED_MS => Grade::Act,
             Activity::Navigate | Activity::Evaluate | Activity::Read => Grade::Navigation,
             _ => Grade::Act,
         },
         // A prompt nobody was seen typing. It shows no more than that something was sent.
-        Payload::Prompt(p) if p.composition_ms == Some(0) => Grade::Presence,
+        Payload::Prompt(p) if p.typed_ms.or(p.composition_ms) == Some(0) => Grade::Presence,
         Payload::Heartbeat(_) => Grade::Presence,
         _ => Grade::Act,
     }
@@ -143,6 +152,12 @@ fn since<T>(list: &[T], at: impl Fn(&T) -> i64, from: i64) -> &[T] {
 }
 
 impl Device {
+    /// Everything that looks up anchors by time relies on this order.
+    fn sort(&mut self) {
+        self.anchors
+            .sort_by_key(|a| (a.span.start, a.span.end, a.project));
+    }
+
     /// Whether anything on this device points away from `project` between two moments.
     fn left(&self, project: Uuid, from: i64, to: i64) -> bool {
         self.hold_end(project, from, to) < to
@@ -304,7 +319,16 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                 else {
                     continue;
                 };
+                let measured = match &event.payload {
+                    Payload::Prompt(p) if rules.attention.is_some() => {
+                        p.typed_ms.map(i64::from).or(measured)
+                    }
+                    _ => measured,
+                };
                 let span = match (&event.payload, measured) {
+                    (Payload::HumanSpan(_), Some(ms)) if rules.attention.is_some() => {
+                        Span::new(at + ms - typing_ms(event), at + ms)
+                    }
                     // A measured span starts at its time. Prompt composition was measured up to the submit.
                     (Payload::HumanSpan(_), Some(ms)) => Span::new(at, at + ms),
                     (Payload::Prompt(_), Some(ms)) => Span::new(at - ms.min(10 * 60_000), at),
@@ -346,9 +370,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
         device.absent = union(device.absent.drain(..));
         device.asleep = union(device.asleep.drain(..));
         device.focus.sort_unstable();
-        device
-            .anchors
-            .sort_by_key(|a| (a.span.start, a.span.end, a.project));
+        device.sort();
         focus_seen.extend(
             device
                 .focus
@@ -657,23 +679,23 @@ fn keep_near_work(devices: &mut BTreeMap<Uuid, Device>, events: &[&Event], atten
         }
         for device in devices.values_mut() {
             let editor = &device.editor;
-            let near = |a: &Anchor| {
-                let spans = above.get(&a.project).map_or(&[][..], |s| s.as_slice());
-                since(spans, |s| s.end, a.span.start)
-                    .first()
-                    .map(|s| Span::new(s.start.max(a.span.start), s.end.min(a.span.end)))
-                    .filter(|s| s.start <= s.end)
-            };
-            device.anchors.retain_mut(|a| {
+            let mut kept = Vec::with_capacity(device.anchors.len());
+            for a in device.anchors.drain(..) {
                 if a.grade != grade || (a.strong.is_none() && !reporting(editor, a.span.start)) {
-                    return true;
+                    kept.push(a);
+                    continue;
                 }
-                let Some(part) = near(a) else { return false };
-                // A stretch cut down to nothing would be taken for a moment that holds.
-                let kept = a.span.is_empty() || !part.is_empty();
-                a.span = part;
-                kept
-            });
+                let spans = above.get(&a.project).map_or(&[][..], |s| s.as_slice());
+                let parts = since(spans, |s| s.end, a.span.start)
+                    .iter()
+                    .take_while(|s| s.start <= a.span.end)
+                    .map(|s| Span::new(s.start.max(a.span.start), s.end.min(a.span.end)))
+                    // A stretch cut down to nothing would be taken for a moment that holds.
+                    .filter(|part| a.span.is_empty() || !part.is_empty());
+                kept.extend(parts.map(|span| Anchor { span, ..a.clone() }));
+            }
+            device.anchors = kept;
+            device.sort();
         }
     }
 }

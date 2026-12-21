@@ -10,6 +10,7 @@
 //! Full replay stays the reference. Anything this module is unsure of, it refuses.
 
 use crate::policy::{Allowance, Policy};
+use crate::reconstruct::typing_ms;
 use crate::{Finding, Ledger, compute};
 use std::collections::{BTreeMap, BTreeSet};
 use tandem_events::payload::PresenceState;
@@ -67,12 +68,16 @@ fn focused(event: &Event) -> Option<Uuid> {
         .flatten()
 }
 
-/// Where an event's own measurement starts: only a prompt's are measured backwards.
+/// Where an event's own measurement starts: a prompt's and typing are measured backwards.
 fn claims_from(event: &Event) -> i64 {
     let at = event.envelope.occurred_at_ms;
     match &event.payload {
         Payload::Prompt(prompt) => {
-            at - i64::from(prompt.composition_ms.max(prompt.present_ms).unwrap_or(0))
+            let back = prompt.composition_ms.max(prompt.typed_ms);
+            at - i64::from(back.max(prompt.present_ms).unwrap_or(0))
+        }
+        Payload::HumanSpan(_) => {
+            at + event.envelope.duration_ms.unwrap_or(0) as i64 - typing_ms(event)
         }
         _ => at,
     }

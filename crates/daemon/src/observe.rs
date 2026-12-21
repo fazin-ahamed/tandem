@@ -47,7 +47,7 @@ const LINK_MS: i64 = 86_400_000;
 /// A keypress or click shows you were there for at least this moment.
 const INTERACTION_MS: i64 = 1_000;
 /// The editor reports typing every five seconds. Typing elsewhere before that isn't this file's.
-const LONGEST_INTERACTION_MS: i64 = 20_000;
+const LONGEST_TYPING_SECS: u32 = 20;
 /// A focus sample stays valid for 30 s, and the editor reports every 10 s.
 const FOCUS_EVERY_MS: i64 = 20_000;
 const CLOCK_TOLERANCE_MS: i64 = 120_000;
@@ -1255,7 +1255,8 @@ pub fn hook(
                     .filter(|_| actor == Actor::Human)
                 {
                     let words = text(payload, "prompt").map_or(0, |p| p.split_whitespace().count());
-                    draft.payload["composition_ms"] = json!(composition_ms(lately.typing, words));
+                    let typed = free_typing(store, lately.typing, now)?;
+                    draft.payload["typed_ms"] = json!(composition_ms(typed, words));
                     draft.payload["present_ms"] = json!(lately.present * 1000);
                 }
                 store.append(draft)?;
@@ -1383,7 +1384,7 @@ fn interaction(
     project: &Project,
     inside: &Path,
     activity: &str,
-    (length, ended): (i64, i64),
+    (typed, ended): (i64, i64),
     now: i64,
 ) -> Result<()> {
     let task = linked_task(store, &resource(store, project, inside), now)?;
@@ -1391,9 +1392,9 @@ fn interaction(
         "vscode",
         "human.activity.span",
         Actor::Human,
-        ended - length,
+        ended - INTERACTION_MS,
     );
-    draft.duration = Some(length as u64);
+    draft.duration = Some(INTERACTION_MS as u64);
     // Looking through a file an agent changed is evaluating its work.
     let activity = if task.is_some() {
         draft.basis = ActorBasis::InferredCorrelation;
@@ -1406,6 +1407,9 @@ fn interaction(
         activity
     };
     draft.payload = json!({ "surface": "editor", "activity": activity });
+    if typed > INTERACTION_MS {
+        draft.payload["typed_ms"] = json!(typed);
+    }
     if let Some(label) = language(inside) {
         draft.payload["language"] = json!(label);
     }
@@ -1414,12 +1418,28 @@ fn interaction(
     store.append(draft)
 }
 
-/// When the latest recent interaction in the editor ended, in one project or any.
-fn last_interaction(store: &Store, project: Option<&str>, now: i64) -> Result<Option<i64>> {
+/// Typing before your last prompt or change of place in a file went into that, whichever project it was in. Focus with
+/// some input says nothing of where it went.
+fn free_typing(store: &Store, seconds: u32, now: i64) -> Result<u32> {
+    let last: Option<i64> = store.db.query_row(
+        "SELECT max(occurred_at_ms + coalesce(json_extract(body, '$.duration_ms'), 0)) FROM events
+         WHERE occurred_at_ms > ?1 AND occurred_at_ms <= ?2 AND ((source = 'vscode' AND
+         event_type = 'human.activity.span' AND json_extract(body, '$.payload.activity') <> 'other') OR (event_type = 'human.prompt.submit' AND
+         json_extract(body, '$.actor') = 'human'))",
+        params![now - i64::from(seconds) * 1000, now],
+        |r| r.get(0),
+    )?;
+    Ok(last.map_or(seconds, |end| {
+        seconds.min(((now - end).max(1000) / 1000) as u32)
+    }))
+}
+
+/// When the latest recent interaction in the editor ended, in one project.
+fn last_interaction(store: &Store, project: &str, now: i64) -> Result<Option<i64>> {
     Ok(store.db.query_row(
         "SELECT max(occurred_at_ms + coalesce(json_extract(body, '$.duration_ms'), 0)) FROM events
          WHERE occurred_at_ms > ?1 AND source = 'vscode' AND event_type = 'human.activity.span'
-         AND (?2 IS NULL OR project = ?2)",
+         AND project = ?2",
         params![now - 2 * PRESENT_IDLE_MS, project],
         |r| r.get(0),
     )?)
@@ -1437,17 +1457,13 @@ pub fn editor(
         // A keyboard or mouse selection.
         "editor-activity" => match file_in_project(store, body, "file")? {
             Some((project, inside)) => {
-                // As long as you had been typing, but never into the interaction before it. A click isn't typing,
-                // however busy the clicking.
+                // A click isn't typing, however busy the clicking.
                 let typing = idle
                     .filter(|_| body["mouse"] != true)
                     .and_then(|r| r.lately)
-                    .map_or(0, |l| i64::from(l.typing) * 1000);
-                let free = last_interaction(store, None, now)?.map_or(typing, |end| now - end);
-                let length = typing
-                    .min(free)
-                    .clamp(INTERACTION_MS, LONGEST_INTERACTION_MS);
-                interaction(store, &project, &inside, "navigate", (length, now), now)
+                    .map_or(0, |l| l.typing.min(LONGEST_TYPING_SECS));
+                let typed = i64::from(free_typing(store, typing, now)?) * 1000;
+                interaction(store, &project, &inside, "navigate", (typed, now), now)
             }
             None => Ok(()),
         },
@@ -1496,20 +1512,13 @@ pub fn editor(
             };
             // The same input is reported by several samples; it is stored once.
             let input = now - idle.idle_ms;
-            let stored = last_interaction(store, Some(&project.id), now)?
+            let stored = last_interaction(store, &project.id, now)?
                 .is_some_and(|end| end + INTERACTION_MS >= input);
             if stored {
                 return Ok(());
             }
             // Someone was at the computer with this window in front. Nothing says they did anything in the file.
-            interaction(
-                store,
-                &project,
-                &inside,
-                "other",
-                (INTERACTION_MS, input),
-                now,
-            )
+            interaction(store, &project, &inside, "other", (0, input), now)
         }
         // The visible lines moved. A program can scroll too, so it counts only with input at that moment.
         "viewport" => {
@@ -1518,7 +1527,7 @@ pub fn editor(
             }
             match file_in_project(store, body, "file")? {
                 Some((project, inside)) => {
-                    interaction(store, &project, &inside, "read", (INTERACTION_MS, now), now)
+                    interaction(store, &project, &inside, "read", (0, now), now)
                 }
                 None => Ok(()),
             }
@@ -3180,10 +3189,7 @@ mod tests {
         let prompts = bodies(&session, "human.prompt.submit");
         let said = |i: usize| {
             let payload = &prompts[i]["payload"];
-            (
-                payload["composition_ms"].as_i64(),
-                payload["present_ms"].as_i64(),
-            )
+            (payload["typed_ms"].as_i64(), payload["present_ms"].as_i64())
         };
         assert_eq!(said(0), (Some(40_000), Some(300_000)));
         assert_eq!(
@@ -3193,6 +3199,26 @@ mod tests {
         );
         assert_eq!(said(2), (Some(0), Some(1_000)), "nobody was seen typing");
         assert_eq!(said(3), (None, None));
+        assert!(
+            prompts
+                .iter()
+                .all(|p| p["payload"]["composition_ms"].is_null()),
+            "a policy that never asked for it must not count it"
+        );
+    }
+
+    #[test]
+    fn typing_two_prompts_in_a_row_is_shared_out_between_them() {
+        let session = Session::new();
+        let words = json!({ "prompt": vec!["word"; 40].join(" ") });
+        session.claude_idle(0, "UserPromptSubmit", words.clone(), after(30, 300));
+        session.claude_idle(30 * SECOND, "UserPromptSubmit", words, after(60, 330));
+        let prompts = bodies(&session, "human.prompt.submit");
+        let typed: Vec<_> = prompts
+            .iter()
+            .map(|p| p["payload"]["typed_ms"].as_i64())
+            .collect();
+        assert_eq!(typed, [Some(30_000), Some(30_000)]);
     }
 
     #[test]
@@ -3217,6 +3243,7 @@ mod tests {
                 (
                     from,
                     b["duration_ms"].as_i64().unwrap(),
+                    b["payload"]["typed_ms"].as_i64(),
                     b["payload"]["activity"].clone(),
                 )
             })
@@ -3224,11 +3251,11 @@ mod tests {
         assert_eq!(
             spans,
             [
-                (40 * SECOND, 20 * SECOND, json!("navigate")),
-                (MINUTE, 5 * SECOND, json!("navigate")),
-                (3 * MINUTE - SECOND, SECOND, json!("navigate")),
-                (4 * MINUTE - 200 - SECOND, SECOND, json!("other")),
-                (6 * MINUTE - SECOND, SECOND, json!("navigate")),
+                (MINUTE - SECOND, SECOND, Some(20_000), json!("navigate")),
+                (MINUTE + 4 * SECOND, SECOND, Some(5_000), json!("navigate")),
+                (3 * MINUTE - SECOND, SECOND, None, json!("navigate")),
+                (4 * MINUTE - 200 - SECOND, SECOND, None, json!("other")),
+                (6 * MINUTE - SECOND, SECOND, None, json!("navigate")),
             ]
         );
     }

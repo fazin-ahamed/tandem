@@ -9,7 +9,7 @@
 //! Loops add no time and change no credit. They say what happened during time a ledger already counted.
 
 use crate::credit::share_ms;
-use crate::reconstruct::SUSTAINED_MS;
+use crate::reconstruct::{SUSTAINED_MS, typing_ms};
 use crate::span::{Span, measure, subtract, union};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -134,8 +134,7 @@ pub fn problem_loops(
                 Payload::ArtifactChange(_) if event.envelope.actor == Actor::Human => Seen::Edited,
                 Payload::Prompt(_) if event.envelope.actor == Actor::Human => Seen::Prompted,
                 Payload::HumanSpan(span)
-                    if span.surface == Surface::Editor
-                        && event.envelope.duration_ms.unwrap_or(0) >= SUSTAINED_MS =>
+                    if span.surface == Surface::Editor && typing_ms(event) >= SUSTAINED_MS =>
                 {
                     Seen::Typed
                 }

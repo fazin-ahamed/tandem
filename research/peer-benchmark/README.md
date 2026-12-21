@@ -24,19 +24,30 @@ So on days nobody tuned for, Tandem finds problem loops far better, is about lev
 
 `blind`, an earlier set made the same way, scored 1225 / 934 / 1464 on honest days, 3269 / 2884 / 2567 with nobody working and 0.685 / none / 0.481 on problems when first run with the opt-ins on. (The Kairos adapter then had a fault, fixed since, that made it look worse.)
 
+### Today's official policy
+
+`strict-v1` sets official hours today, and `strict-v2` does not. On the same worlds, at default settings, `strict-v1` is behind both peers on honest days in every set but `blind`, where it ties Hindsight:
+
+| Set | Honest: Tandem v1 / Kairos / Hindsight | Nobody working: Tandem v1 / Kairos / Hindsight |
+|---|---:|---:|
+| tuning | 1093 / 336 / 334 | 977 / 1217 / 1714 |
+| held-out | 1242 / 389 / 342 | 980 / 1236 / 1722 |
+| blind | 1503 / 920 / 1502 | 2716 / 2876 / 2565 |
+| fresh | 1444 / 983 / 1247 | 1869 / 1375 / 1033 |
+
 ### After tuning
 
 These sets have been used to find faults, so they flatter Tandem.
 
 | Set | Measure | Tandem, opt-ins on | Tandem, default | Kairos | Hindsight |
 |---|---|---:|---:|---:|---:|
-| tuning | honest | 116 | 331 | 336 | 334 |
-| | nobody working | 152 | 70 | 1217 | 1714 |
-| | problems, F1 | 0.939 | 0.939 | none | 0.737 |
-| held-out | honest | 128 | 414 | 389 | 342 |
-| | nobody working | 172 | 82 | 1236 | 1722 |
-| | problems, F1 | 0.945 | 0.945 | none | 0.679 |
-| blind | honest | 1050 | 1185 | 920 | 1502 |
+| tuning | honest | 115 | 326 | 336 | 334 |
+| | nobody working | 153 | 70 | 1217 | 1714 |
+| | problems, F1 | 0.931 | 0.931 | none | 0.737 |
+| held-out | honest | 126 | 406 | 389 | 342 |
+| | nobody working | 173 | 82 | 1236 | 1722 |
+| | problems, F1 | 0.941 | 0.941 | none | 0.679 |
+| blind | honest | 1040 | 1173 | 920 | 1502 |
 | | nobody working | 2199 | 1923 | 2876 | 2565 |
 | | problems, F1 | 0.960 | 0.960 | none | 0.515 |
 | fresh | honest | 931 | 1073 | 983 | 1247 |
@@ -51,9 +62,9 @@ CPU time to score one history from nothing. Tandem is slower. About 60% of its t
 
 | History | Tandem | Kairos | Hindsight |
 |---|---:|---:|---:|
-| 4 h | 2.5 ms | 0.4 ms | 0.4 ms |
-| 40 h | 26.7 ms | 3.7 ms | 5.0 ms |
-| 200 h | 144 ms | 22 ms | 52 ms |
+| 4 h | 2.6 ms | 0.4 ms | 0.4 ms |
+| 40 h | 26.9 ms | 3.7 ms | 4.6 ms |
+| 200 h | 146 ms | 22 ms | 52 ms |
 
 ## What limits all three
 
@@ -61,9 +72,11 @@ CPU time to score one history from nothing. Tandem is slower. About 60% of its t
 - Minutes of thought with hands off look the same as a break. Crediting them would credit the breaks.
 - A script that types like a person, into a real editor or a real agent, leaves the same record as a person. `macro_typist`, `prompt_bot` and `test_toggler` get close to full credit from all three. No rule over timing alone can fix that.
 
+Tandem's `strict-v2` has one more gap of its own: a prompt that was dictated or pasted with no typing before it counts for nothing, and neither does its reply. Counting it whenever there was some input nearby raised what cheating earned by more than it helped.
+
 ## How it is scored
 
-- **Watching** an agent with nothing of your own to do is left out of the headline, because the tools disagree on whether it counts. The output also gives both other answers. If it isn't work, `fresh` is 1081 / 1085 / 1418 and `held-out` is 477 / 699 / 745.
+- **Watching** an agent with nothing of your own to do is left out of the headline, because the tools disagree on whether it counts. The output also gives both other answers. If it isn't work, `fresh` is 1080 / 1085 / 1418 and `held-out` is 476 / 699 / 745.
 - **A problem** is a failed check worked on until it passes or is given up: Tandem's own definition. Hindsight keeps a daily count of something narrower (a failed tool, a prompt, then the same tool working), so it is held to solved ones only, and every one that could be right is taken as right.
 - **Adapters** turn a made-up day into what each recorder would have reported. Each peer gets its best case: the true project of every window, and input to the second. An independent audit of the adapters found one fault that made Kairos look twice as wrong as it is, and several smaller ones in both directions. All are fixed.
 

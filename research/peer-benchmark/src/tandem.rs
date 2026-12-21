@@ -87,9 +87,19 @@ pub fn observe(world: &World) -> Vec<Event> {
     let typing = |now: u32| {
         composing::typing(seconds(now)) as u32
     };
-    let span = |out: &mut Out, ended: u32, p: u8, activity: &str, secs: u32| {
-        out.push(i64::from(ended - secs) * 1000, "vscode", "human.activity.span", "human", Some(p), None, None, Some(u64::from(secs) * 1000),
-            json!({"surface": "editor", "activity": activity}));
+    // Typing before the last prompt or change of place in a file went into that.
+    let sent: Vec<u32> = world.events.iter().filter(|e| matches!(e.act, Act::Prompt { .. })).map(|e| e.at).collect();
+    let mut moved: Vec<u32> = Vec::new();
+    let free = |typed: u32, moved: &[u32], now: u32| {
+        let before = |times: &[u32]| times[..times.partition_point(|t| *t < now)].last().copied();
+        before(&sent).max(before(moved)).map_or(typed, |t| typed.min((now - t).max(1)))
+    };
+    let span = |out: &mut Out, ended: u32, p: u8, activity: &str, typed: u32| {
+        let mut payload = json!({"surface": "editor", "activity": activity});
+        if typed > 1 {
+            payload["typed_ms"] = json!(typed * 1000);
+        }
+        out.push(i64::from(ended - 1) * 1000, "vscode", "human.activity.span", "human", Some(p), None, None, Some(1000), payload);
     };
     let mut came = 0;
     for (i, s) in world.secs.iter().enumerate() {
@@ -116,13 +126,12 @@ pub fn observe(world: &World) -> Vec<Event> {
         }
         // A key or click in the text moves the selection. The extension reports one every five seconds at most.
         if s.front == Front::Editor && heard(i - came, s.input) && last_select.is_none_or(|t| now - t >= 5) {
-            // Its length is how long you had been typing, up to the report before it.
-            let since = last_select.map_or(now, |t| now - t);
             last_select = Some(now);
             known = true;
             last_span = Some(now);
             let typed = if s.input == Input::Key { typing(now) } else { 0 };
-            span(&mut out, now, s.project, "navigate", typed.min(since).clamp(1, 20));
+            span(&mut out, now, s.project, "navigate", free(typed.min(20), &moved, now));
+            moved.push(now);
         }
         if now % 10 == 0 {
             if last_focus.is_none_or(|t| now - t >= 20) {
@@ -134,7 +143,7 @@ pub fn observe(world: &World) -> Vec<Event> {
             if let Some(input) = last_input.filter(|t| now - t <= 30) {
                 if last_span.is_none_or(|t| input > t + 1) {
                     last_span = Some(input);
-                    span(&mut out, input, s.project, "other", 1);
+                    span(&mut out, input, s.project, "other", 0);
                 }
             }
         }
@@ -157,7 +166,7 @@ pub fn observe(world: &World) -> Vec<Event> {
                 }
                 let present = composing::present(seconds(e.at));
                 out.push(at, "claude", "human.prompt.submit", "human", p, Some(&format!("t{session}")), None, None,
-                    json!({"turn_id": format!("turn{i}"), "composition_ms": composing::composition_ms(typing(e.at), *words as usize), "present_ms": present * 1000}));
+                    json!({"turn_id": format!("turn{i}"), "typed_ms": composing::composition_ms(free(typing(e.at), &moved, e.at), *words as usize), "present_ms": present * 1000}));
             }
             Act::RunStart { session } => {
                 *runs.entry(*session).or_default() += 1;

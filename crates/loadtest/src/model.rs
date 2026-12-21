@@ -632,6 +632,7 @@ impl Generator {
                 language: None,
                 surface: Surface::Editor,
                 activity: Activity::Edit,
+                typed_ms: None,
             };
             let project = self.project();
             let event = self.envelope_with(
@@ -651,6 +652,7 @@ impl Generator {
             let body = Prompt {
                 turn_id: self.id("turn"),
                 composition_ms: Some(self.rng.random_range(4_000..180_000)),
+                typed_ms: None,
                 present_ms: None,
                 length_bucket: Some(Bucket::M),
             };

@@ -151,7 +151,7 @@ It uses the number five ways:
 - A prompt sent after more than 60 seconds without input is treated as sent by software.
 - A focused VS Code window counts as you being there only with input in the last 30 seconds. Input is counted at the moment it happened.
 - Scrolling in VS Code counts only with input in the last 2 seconds.
-- Once a second it notes, in memory, whether that second had input, and forgets it after 15 minutes. From those seconds a prompt gets how long it was typed (`composition_ms`, at most 5 seconds plus 2.5 for each word) and how long you had been there (`present_ms`). Typing fills most seconds; a hand resting on the mouse, or a device that nudges it, doesn't. GNOME on Wayland has no such seconds yet, because asking it each time starts a program.
+- Once a second it notes, in memory, whether that second had input, and forgets it after 15 minutes. From those seconds a prompt gets how long it was typed (`typed_ms`, which today's official policy ignores, at most 5 seconds plus 2.5 for each word) and how long you had been there (`present_ms`). Typing fills most seconds; a hand resting on the mouse, or a device that nudges it, doesn't. GNOME on Wayland has no such seconds yet, because asking it each time starts a program.
 - A WakaTime heartbeat from a moment when nobody had touched the computer for a minute is dropped: a program saved that file.
 
 | Desktop | How it reads | State |

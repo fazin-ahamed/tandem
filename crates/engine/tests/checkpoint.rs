@@ -89,7 +89,20 @@ impl History {
     fn step(&mut self) {
         let device = 1 + self.rng.below(2) as u128;
         let at = self.now;
-        match self.rng.below(10) {
+        match self.rng.below(12) {
+            // What the recorder says when it watches the window in front.
+            10 => {
+                let length = (1 + self.rng.below(290)) * S;
+                let payload = json!({"surface": "other", "activity": "other"});
+                let event = self.push(device, at, "human.activity.span", "human", payload);
+                event["duration_ms"] = json!(length);
+                event["source_id"] = json!("presence");
+            }
+            11 => {
+                let payload = json!({"surface": "other", "focused": self.rng.below(2) == 0});
+                let event = self.push(device, at, "focus.sample", "unknown", payload);
+                event["source_id"] = json!("presence");
+            }
             0..=2 => {
                 let length = (1 + self.rng.below(200)) * S;
                 let event = self.push(
@@ -100,6 +113,10 @@ impl History {
                     json!({"surface": "editor", "activity": "edit"}),
                 );
                 event["duration_ms"] = json!(length);
+                if length < 60 * S {
+                    event["payload"]["activity"] = json!("navigate");
+                    event["payload"]["typed_ms"] = json!(20 * S);
+                }
             }
             3 => {
                 self.push(
@@ -184,6 +201,9 @@ impl History {
                 }
                 if self.rng.below(3) == 0 {
                     payload["present_ms"] = json!(self.rng.below(15) * M);
+                }
+                if self.rng.below(2) == 0 {
+                    payload["typed_ms"] = json!(self.rng.below(15) * M);
                 }
                 self.push(device, at, "human.prompt.submit", "human", payload);
             }

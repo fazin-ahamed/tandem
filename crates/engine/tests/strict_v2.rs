@@ -49,7 +49,7 @@ impl Trace {
     fn prompt(&mut self, at: i64, project: Uuid, typed: Option<i64>) -> &mut Self {
         let mut payload = json!({"turn_id": "t"});
         if let Some(typed) = typed {
-            payload["composition_ms"] = json!(typed);
+            payload["typed_ms"] = json!(typed);
         }
         self.push(
             at,
@@ -140,7 +140,27 @@ fn writing_a_prompt_counts_for_as_long_as_it_took() {
     let mut trace = Trace::default();
     trace.prompt(5 * M, APP, Some(70 * S));
     let before = trace.seconds(0, 5 * M);
-    assert_eq!(before, (70, 70));
+    // Nobody approved counting it by today's rules.
+    assert_eq!(before, (0, 70));
+}
+
+#[test]
+fn being_there_between_two_pieces_of_work_counts_near_both() {
+    let mut trace = Trace::default();
+    let stay = json!({"surface": "other", "activity": "other"});
+    trace.prompt(0, APP, Some(10 * S)).push(
+        M,
+        "presence",
+        "human.activity.span",
+        "human",
+        APP,
+        Some(20 * M),
+        stay,
+    );
+    trace.prompt(22 * M, APP, Some(10 * S));
+    assert_eq!(trace.seconds(M, 5 * M).1, 4 * 60);
+    assert_eq!(trace.seconds(8 * M, 15 * M).1, 0);
+    assert_eq!(trace.seconds(18 * M, 21 * M).1, 3 * 60);
 }
 
 #[test]

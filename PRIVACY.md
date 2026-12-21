@@ -72,11 +72,11 @@ There are two ways to connect a WakaTime plugin, and they behave differently:
 
 Tandem reads only how many seconds it has been since your last keyboard or mouse input. It does not read which keys, and it does not read where the mouse is. The number stays in memory. It tells Tandem whether you were there. `tandem setup --remote` turns it off, for example when you work on this computer through SSH.
 
-The recorder looks once a second and remembers, in memory only, which of the last 15 minutes' seconds had input. When you send a prompt, two lengths worked out from that go with it: how long you had been typing it, and how long you had been at the computer. An editor interaction from the keyboard carries how long you had been typing, up to 20 seconds. A key held down for five minutes stops anything from counting as typing until it is forgotten. The seconds themselves are never stored or sent.
+The recorder looks once a second and remembers, in memory only, which of the last 15 minutes' seconds had input. When you send a prompt, two lengths worked out from that go with it: how long there had been steady input, which is usually you typing it but can be a busy mouse in any app, and how long you had been at the computer. An editor interaction from the keyboard carries how long you had been typing, up to 20 seconds. A key held down for five minutes stops anything from counting as typing until it is forgotten. The seconds themselves are never stored or sent.
 
 ### Window check (off by default)
 
-`tandem windows on` lets the recorder also look at which app is in front, so input in a browser, a chat or a game isn't taken for work. The app's name is compared on your computer with a list of terminals, editors and agent apps, and dropped. Window titles are never read.
+`tandem windows on` lets the recorder also look at which app is in front, so input in a browser, a chat or a game isn't taken for work. The app's name is compared on your computer with a list of terminals, editors and agent apps, and dropped. On Wayland the desktop reports every open window, so the names of all their apps stay in memory while the check is on. Titles arrive with them and are never looked at or kept.
 
 - **Sent:** when you had input in one of those apps, and when you left or came back. Never which app.
 - **Works on:** Linux, on X11 and on Wayland desktops that say which window is in front, such as Hyprland, Sway and niri. Not on GNOME, Windows or macOS yet.
