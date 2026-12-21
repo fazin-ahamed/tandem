@@ -1379,12 +1379,13 @@ fn file_in_project(
 }
 
 /// Input in a focused editor, ending when it happened. Activity on a file an agent changed is tied to its task.
+/// `typed` is how long the typing went on, zero for a key held down, when either is known.
 fn interaction(
     store: &Store,
     project: &Project,
     inside: &Path,
     activity: &str,
-    (typed, ended): (i64, i64),
+    (typed, ended): (Option<i64>, i64),
     now: i64,
 ) -> Result<()> {
     let task = linked_task(store, &resource(store, project, inside), now)?;
@@ -1407,7 +1408,7 @@ fn interaction(
         activity
     };
     draft.payload = json!({ "surface": "editor", "activity": activity });
-    if typed > INTERACTION_MS {
+    if let Some(typed) = typed {
         draft.payload["typed_ms"] = json!(typed);
     }
     if let Some(label) = language(inside) {
@@ -1453,16 +1454,18 @@ pub fn editor(
     idle: Option<Reading>,
     now: i64,
 ) -> Result<()> {
+    // A key held down isn't typing, and neither is a click, however busy the clicking.
+    let keys = idle
+        .filter(|_| body["mouse"] != true)
+        .and_then(|r| r.lately);
+    let held = keys.filter(|l| l.held).map(|_| 0);
     match route {
         // A keyboard or mouse selection.
         "editor-activity" => match file_in_project(store, body, "file")? {
             Some((project, inside)) => {
-                // A click isn't typing, however busy the clicking.
-                let typing = idle
-                    .filter(|_| body["mouse"] != true)
-                    .and_then(|r| r.lately)
-                    .map_or(0, |l| l.typing.min(LONGEST_TYPING_SECS));
+                let typing = keys.map_or(0, |l| l.typing.min(LONGEST_TYPING_SECS));
                 let typed = i64::from(free_typing(store, typing, now)?) * 1000;
+                let typed = held.or(Some(typed).filter(|ms| *ms > INTERACTION_MS));
                 interaction(store, &project, &inside, "navigate", (typed, now), now)
             }
             None => Ok(()),
@@ -1518,7 +1521,7 @@ pub fn editor(
                 return Ok(());
             }
             // Someone was at the computer with this window in front. Nothing says they did anything in the file.
-            interaction(store, &project, &inside, "other", (0, input), now)
+            interaction(store, &project, &inside, "other", (held, input), now)
         }
         // The visible lines moved. A program can scroll too, so it counts only with input at that moment.
         "viewport" => {
@@ -1527,7 +1530,7 @@ pub fn editor(
             }
             match file_in_project(store, body, "file")? {
                 Some((project, inside)) => {
-                    interaction(store, &project, &inside, "read", (0, now), now)
+                    interaction(store, &project, &inside, "read", (held, now), now)
                 }
                 None => Ok(()),
             }
@@ -3158,7 +3161,11 @@ mod tests {
         Some(Reading {
             idle_ms: 200,
             proves_input: true,
-            lately: Some(crate::composing::Lately { typing, present }),
+            lately: Some(crate::composing::Lately {
+                typing,
+                present,
+                held: false,
+            }),
         })
     }
 
@@ -3258,6 +3265,27 @@ mod tests {
                 (6 * MINUTE - SECOND, SECOND, None, json!("navigate")),
             ]
         );
+    }
+
+    #[test]
+    fn a_key_held_down_in_a_file_is_marked() {
+        let session = Session::new();
+        let mut down = after(0, 900);
+        down.as_mut().unwrap().lately.as_mut().unwrap().held = true;
+        for (at, route, mouse) in [
+            (1, "editor-activity", false),
+            (2, "editor-activity", true),
+            (3, "viewport", false),
+            (4, "presence", false),
+        ] {
+            let body = json!({ "file": session.file, "mouse": mouse });
+            editor(&session.store, route, &body, down, START + at * MINUTE).unwrap();
+        }
+        let typed: Vec<_> = bodies(&session, "human.activity.span")
+            .iter()
+            .map(|b| b["payload"]["typed_ms"].as_i64())
+            .collect();
+        assert_eq!(typed, [Some(0), None, Some(0), Some(0)], "a click is one");
     }
 
     #[test]

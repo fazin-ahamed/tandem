@@ -195,8 +195,11 @@ impl Event {
 
     /// Canonical JSON: object keys sorted, no insignificant whitespace.
     pub fn canonical(&self) -> String {
-        serde_json::to_string(&Canonical::of(&self.envelope))
-            .expect("an envelope always serializes")
+        // Most events fit, and growing a string for each one was a tenth of what hashing a history cost.
+        let mut json = Vec::with_capacity(768);
+        serde_json::to_writer(&mut json, &Canonical::of(&self.envelope))
+            .expect("an envelope always serializes");
+        String::from_utf8(json).expect("JSON is UTF-8")
     }
 
     pub fn digest(&self) -> [u8; 32] {

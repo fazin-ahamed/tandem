@@ -115,7 +115,7 @@ impl History {
                 event["duration_ms"] = json!(length);
                 if length < 60 * S {
                     event["payload"]["activity"] = json!("navigate");
-                    event["payload"]["typed_ms"] = json!(20 * S);
+                    event["payload"]["typed_ms"] = json!(if length < 15 * S { 0 } else { 20 * S });
                 }
             }
             3 => {

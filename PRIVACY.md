@@ -72,7 +72,7 @@ There are two ways to connect a WakaTime plugin, and they behave differently:
 
 Tandem reads only how many seconds it has been since your last keyboard or mouse input. It does not read which keys, and it does not read where the mouse is. The number stays in memory. It tells Tandem whether you were there. `tandem setup --remote` turns it off, for example when you work on this computer through SSH.
 
-The recorder looks once a second and remembers, in memory only, which of the last 15 minutes' seconds had input. When you send a prompt, two lengths worked out from that go with it: how long there had been steady input, which is usually you typing it but can be a busy mouse in any app, and how long you had been at the computer. An editor interaction from the keyboard carries how long you had been typing, up to 20 seconds. A key held down for five minutes stops anything from counting as typing until it is forgotten. The seconds themselves are never stored or sent.
+The recorder looks once a second and remembers, in memory only, which of the last 15 minutes' seconds had input. When you send a prompt, two lengths worked out from that go with it: how long there had been steady input, which is usually you typing it but can be a busy mouse in any app, and how long you had been at the computer. An editor interaction from the keyboard carries how long you had been typing, up to 20 seconds. Input in every second for two minutes is taken for a key held down: nothing counts as typing until it is forgotten, and an editor interaction during it says so. The seconds themselves are never stored or sent.
 
 ### Window check (off by default)
 

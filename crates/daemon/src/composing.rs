@@ -13,7 +13,7 @@ const FILLED: (usize, usize) = (2, 5);
 /// Typing has to fill the last stretch this long too, so a busy hand on the mouse before it isn't added.
 const STRETCH_SECS: usize = 20;
 /// Input in every single second for this long is a key held down, not a person. Nothing remembered with it is typing.
-const UNBROKEN_SECS: usize = 5 * 60;
+const UNBROKEN_SECS: usize = 2 * 60;
 /// You left when this long went by without input.
 const LEFT_SECS: usize = 60;
 /// A prompt takes at most this long to write, however long the typing before it went on.
@@ -27,6 +27,9 @@ pub struct Lately {
     pub typing: u32,
     /// Since you came to the computer.
     pub present: u32,
+    /// A key is down and stays down.
+    #[serde(default)]
+    pub held: bool,
 }
 
 /// One flag for each of the last seconds, the newest at the front.
@@ -44,8 +47,18 @@ impl Seconds {
         (self.0.len() >= LEFT_SECS).then(|| Lately {
             typing: typing(self.0.iter().copied()) as u32,
             present: present(self.0.iter().copied()) as u32,
+            held: self.held(),
         })
     }
+
+    pub fn held(&self) -> bool {
+        held(self.0.iter().copied())
+    }
+}
+
+/// Whether a key is being held down now.
+pub fn held(newest_first: impl Iterator<Item = bool>) -> bool {
+    newest_first.take_while(|input| *input).count() >= UNBROKEN_SECS
 }
 
 /// How far back input goes without a minute's silence.
@@ -188,9 +201,12 @@ mod tests {
             assert_eq!(typing(&nudges), 0, "a nudge every {every} s");
         }
         assert_eq!(typing(""), 0);
-        assert_eq!(typing(&"x".repeat(299)), 299);
-        let held = format!("{}......xxxxxx", "x".repeat(300));
-        assert_eq!(typing(&held), 0, "a key held down");
+        let down = "x".repeat(UNBROKEN_SECS);
+        assert_eq!(typing(&down[1..]), UNBROKEN_SECS - 1);
+        let released = format!("{down}......xxxxxx");
+        assert_eq!(typing(&released), 0, "a key held down");
+        let held = |pattern: &str| super::held(pattern.chars().rev().map(|c| c == 'x'));
+        assert!(held(&down) && !held(&down[1..]) && !held(&released));
         // Scrolling first, then typing: little of the scrolling.
         let scrolled = format!("{}xxxxxxxxxx", "x.........".repeat(12));
         assert!(

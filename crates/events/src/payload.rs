@@ -148,7 +148,8 @@ body!(HumanSpan {
     #[serde(default, skip_serializing_if = "Option::is_none")] language: Option<Label>,
     surface: Surface,
     activity: Activity,
-    /// How long the typing that ended with this went on, which can start before it. Only for policies that ask.
+    /// How long the typing that ended with this went on, which can start before it. Zero for a key held down. Only for
+    /// policies that ask.
     #[serde(default, skip_serializing_if = "Option::is_none")] typed_ms: Option<u32>,
 });
 body!(Focus {

@@ -5,6 +5,7 @@ mod blind;
 mod fresh;
 mod hindsight;
 mod kairos;
+mod sealed;
 mod tandem;
 mod world;
 
@@ -150,21 +151,25 @@ fn main() {
     };
     tandem::WINDOWS.store(args.iter().any(|a| a == "windows"), std::sync::atomic::Ordering::Relaxed);
     tandem::BROWSER.store(args.iter().any(|a| a == "browser"), std::sync::atomic::Ordering::Relaxed);
-    // Two sets by people who had not seen how any of the three tools decides. `blind` has since been tuned against.
-    let set = args.iter().map(String::as_str).find(|a| matches!(*a, "blind" | "fresh" | "held-out")).unwrap_or("tuning");
+    // Three sets by authors who had not seen how any of the three tools decides. `blind` and `fresh` have since been
+    // tuned against.
+    let set = args.iter().map(String::as_str).find(|a| matches!(*a, "blind" | "fresh" | "sealed" | "held-out")).unwrap_or("tuning");
     let (honest_kinds, dishonest_kinds): (&[&'static str], &[&'static str]) = match set {
         "blind" => (&blind::HONEST, &blind::DISHONEST),
         "fresh" => (&fresh::HONEST, &fresh::DISHONEST),
+        "sealed" => (&sealed::HONEST, &sealed::DISHONEST),
         _ => (&world::HONEST, &world::DISHONEST),
     };
     let honest = |name: &'static str, seed| match set {
         "blind" => blind::honest(name, seed, 4.0),
         "fresh" => fresh::honest(name, seed, 4.0),
+        "sealed" => sealed::honest(name, seed, 4.0),
         _ => world::honest(name, seed, 4.0, held_out),
     };
     let dishonest = |name: &'static str, seed| match set {
         "blind" => blind::dishonest(name, seed, 4.0),
         "fresh" => fresh::dishonest(name, seed, 4.0),
+        "sealed" => sealed::dishonest(name, seed, 4.0),
         _ => world::dishonest(name, seed, 4.0, held_out),
     };
     let seed = |family: usize, day: u64| salt + family as u64 * 1000 + day;

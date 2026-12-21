@@ -313,6 +313,8 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                     });
                 }
             }
+            // Input in a file while a key was held down.
+            Payload::HumanSpan(span) if rules.attention.is_some() && span.typed_ms == Some(0) => {}
             _ => {
                 let (Some(project), Some((measured, reason, role))) =
                     (env.project_id, human_anchor(event))

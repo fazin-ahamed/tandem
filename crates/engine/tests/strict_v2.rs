@@ -124,6 +124,36 @@ fn a_nudged_mouse_in_an_open_editor_earns_nothing() {
 }
 
 #[test]
+fn a_key_held_down_in_a_file_earns_nothing() {
+    let moving = |typed: Option<i64>| {
+        let mut payload = json!({"surface": "editor", "activity": "navigate"});
+        if let Some(typed) = typed {
+            payload["typed_ms"] = json!(typed);
+        }
+        let mut trace = Trace::default();
+        trace.prompt(0, APP, Some(20 * S));
+        for i in 1..120 {
+            let at = i * 5 * S;
+            trace.push(
+                at,
+                "vscode",
+                "human.activity.span",
+                "human",
+                APP,
+                Some(S),
+                payload.clone(),
+            );
+        }
+        trace.seconds(0, 10 * M)
+    };
+    let (now, proposed) = moving(Some(0));
+    assert_eq!(proposed, 0);
+    let (before, moved) = moving(None);
+    assert!(moved > 500, "{moved}");
+    assert_eq!(now, before, "today's rules don't look");
+}
+
+#[test]
 fn prompts_nobody_typed_earn_nothing() {
     let mut trace = Trace::default();
     for i in 0..30 {

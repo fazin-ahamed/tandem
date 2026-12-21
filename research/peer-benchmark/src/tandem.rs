@@ -96,7 +96,10 @@ pub fn observe(world: &World) -> Vec<Event> {
     };
     let span = |out: &mut Out, ended: u32, p: u8, activity: &str, typed: u32| {
         let mut payload = json!({"surface": "editor", "activity": activity});
-        if typed > 1 {
+        let clicked = activity == "navigate" && world.secs[ended as usize - 1].input == Input::Mouse;
+        if !clicked && composing::held(seconds(ended)) {
+            payload["typed_ms"] = json!(0);
+        } else if typed > 1 {
             payload["typed_ms"] = json!(typed * 1000);
         }
         out.push(i64::from(ended - 1) * 1000, "vscode", "human.activity.span", "human", Some(p), None, None, Some(1000), payload);
@@ -250,8 +253,11 @@ fn presence(world: &World, out: &mut Out) {
     let prompts: Vec<(i64, u8)> =
         world.events.iter().filter(|e| matches!(e.act, Act::Prompt { .. })).map(|e| (i64::from(e.at), e.project)).collect();
     let mut stay = composing::Stay::default();
+    let mut seconds = composing::Seconds::default();
     for (i, s) in world.secs.iter().enumerate() {
-        let input = (works(s.front) && s.front != Front::Locked).then_some(s.input != Input::None);
+        let works = works(s.front) && s.front != Front::Locked;
+        seconds.push(works && s.input != Input::None);
+        let input = works.then_some(s.input != Input::None && !seconds.held());
         for report in stay.step(i as i64, input) {
             let (from, to) = match report {
                 composing::Report::Here { from, to } => (from, to),

@@ -102,7 +102,9 @@ impl Monitor {
                     let second = now
                         .duration_since(SystemTime::UNIX_EPOCH)
                         .map_or(0, |d| d.as_secs() as i64);
-                    for found in stay.step(second - 1, work.then_some(input)) {
+                    // A key held down isn't somebody there.
+                    let down = held(&monitor.seconds).as_ref().is_some_and(Seconds::held);
+                    for found in stay.step(second - 1, work.then_some(input && !down)) {
                         report(found);
                     }
                 }
@@ -560,7 +562,8 @@ mod tests {
             lately(),
             Some(Lately {
                 typing: 60,
-                present: 60
+                present: 60,
+                held: false,
             })
         );
         // The computer slept, and you are back.
@@ -569,7 +572,8 @@ mod tests {
             lately(),
             Some(Lately {
                 typing: 0,
-                present: 1
+                present: 1,
+                held: false,
             })
         );
         monitor.note(None, 1);
