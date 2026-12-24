@@ -2122,6 +2122,16 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
         "on: only GitHub, GitLab, Codeberg and Bitbucket remotes are sent, never their credentials"
     };
     println!("  repo links {links}");
+    if store.meta("window_check")?.as_deref() == Some("on") {
+        println!(
+            "  windows    {}",
+            match crate::front::Front::open() {
+                Ok(_) =>
+                    "input counts only with a terminal, an editor or an agent's app in front".into(),
+                Err(why) => format!("on, but not available: {why}"),
+            }
+        );
+    }
     if let Some(reading) = idle_status(ctx).await {
         println!("  idle check {reading}");
     }

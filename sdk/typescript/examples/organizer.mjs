@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What a program organizer runs on the server when someone submits a project: confirm who they are, pin the hours
-// as a record that will not change, refuse a second claim on the same time, and keep what a reviewer needs.
+// as a record that will not change, separate calendar-range overlap from verified duplicate credited time, and keep what a reviewer needs.
 // Node 22 and the SDK only. Run `pnpm build` first. The access token comes from the OAuth flow in server.mjs, with the
 // scopes `profile:read identity:read projects:read time:read measurements:create evidence:read`.
 //
@@ -18,11 +18,8 @@ const accessToken = process.env.TANDEM_ACCESS_TOKEN;
 if (!baseUrl || !accessToken) throw new Error('TANDEM_BASE_URL and TANDEM_ACCESS_TOKEN are required');
 
 // Policies your program accepts. A figure under any other policy is refused, never converted.
-const ACCEPTED_POLICIES = new Set(['strict-v1']);
-// Your own claims, keyed by Tandem member. Use a database with a unique constraint in production: two programs, or two
-// submissions, must not be paid for the same minutes.
-const claims = new Map(); // memberId -> [{ from, to, submissionId }]
-
+const ACCEPTED_POLICIES = new Set(['strict-v2']);
+// This example never compares allocations. Overlapping date windows are not evidence of duplicate work.
 const tandem = new Tandem({ baseUrl, accessToken });
 
 try {
@@ -32,10 +29,6 @@ try {
   const hackClubId = me.hackclub?.subject ?? null;
   if (!hackClubId) throw new Error('This member has not linked Hack Club, or has not allowed identity:read.');
   if (me.hackclub.ysws_eligible === false) throw new Error('Hack Club says this account is not eligible.');
-
-  const mine = claims.get(me.id) ?? [];
-  const clash = mine.find((c) => new Date(from) < new Date(c.to) && new Date(to) > new Date(c.from));
-  if (clash) throw new Error(`Those hours were already claimed by submission ${clash.submissionId}.`);
 
   // The figure is read first and pinned with its revision, so a record cannot be made from a number the member has not seen.
   const live = await tandem.projects.time(projectId, { from, to });
@@ -51,14 +44,13 @@ try {
     idempotencyKey: `submission-${submissionId}`,
   });
   const evidence = await tandem.evidence.summary({ measurementId: pinned.id });
-  mine.push({ from, to, submissionId });
-  claims.set(me.id, mine);
 
   // Keep this with the submission. Reviewers read it, and the pinned record keeps the same figure for 90 days.
   console.log(
     JSON.stringify(
       {
         submission: submissionId,
+        overlapStatus: 'not_checked',
         tandem_member: me.id,
         hack_club_id: hackClubId,
         measurement: { id: pinned.id, total_seconds: pinned.total_seconds, policy_id: pinned.policy_id, revision: pinned.revision, expires_at: pinned.expires_at },

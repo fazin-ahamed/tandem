@@ -1,0 +1,27 @@
+{
+  "development": {
+    "sessions": 960,
+    "claimed_minutes": 32148,
+    "known_invalid_minutes": 9312,
+    "corrected_proven_minutes": 6882,
+    "invalid_remaining_minutes": 2430,
+    "legitimate_withheld": 0,
+    "excerpt_notices": 652,
+    "case_packets": 337,
+    "cases_with_notices": 226
+  },
+  "held_out": {
+    "sessions": 960,
+    "claimed_minutes": 37598,
+    "known_invalid_minutes": 15033,
+    "corrected_proven_minutes": 12726,
+    "invalid_remaining_minutes": 2307,
+    "legitimate_withheld": 0,
+    "excerpt_notices": 2299,
+    "case_packets": 793,
+    "cases_with_notices": 328
+  },
+  "unit": "synthetic claimed machine-contribution minutes (NOT person-wall time)",
+  "baseline": "no-repair-sum; per-notification queue; not Tandem or a competitor",
+  "negative_controls": "scoped identity; immutable revision; conflicting identity abstention; disconnected spans preserved; indistinguishable duplicate vs legitimate parallel input"
+}

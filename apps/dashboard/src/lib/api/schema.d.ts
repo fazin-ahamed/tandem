@@ -2022,10 +2022,20 @@ export interface components {
         };
         Measurement: components["schemas"]["TimeResult"] & {
             expires_at: string;
+            /**
+             * Format: int64
+             * @description Exact inclusive start of the stored pin, in Unix milliseconds.
+             */
+            from_ms: number;
             /** Format: uuid */
             id: string;
             /** @description A newer revision of the ledger exists. This record keeps the figure it pinned. */
             superseded: boolean;
+            /**
+             * Format: int64
+             * @description Exact exclusive end of the stored pin, in Unix milliseconds.
+             */
+            to_ms: number;
         };
         MeasurementHistory: {
             measurements: components["schemas"]["Measurement"][];

@@ -13,12 +13,15 @@ const base: EvidenceRequest = {
 };
 
 describe('evidence request wording', () => {
-  it('names each status the server can send, and stays quiet about an unknown one', () => {
-    expect(requestBadge('awaiting_owner').label).toBe('Waiting for you');
-    expect(requestBadge('ready').label).toBe('Approved');
-    expect(requestBadge('denied').label).toBe('Denied');
-    expect(requestBadge('expired').label).toBe('Run out');
-    expect(requestBadge('something.new').label).toBe('Open');
+  it('distinguishes standard access, approval for extra fields, and an actual read', () => {
+    expect(requestBadge({ status: 'ready', extra: [] }).label).toBe('Standard evidence');
+    expect(requestBadge({ status: 'ready', extra: ['devices'], approved_until: '2027-01-01T00:00:00Z' }, Date.parse('2026-12-31')).label).toBe('Extra details approved');
+    expect(requestBadge({ status: 'ready', extra: ['devices'], approved_until: '2027-01-01T00:00:00Z' }, Date.parse('2027-01-01')).label).toBe('Extra access expired');
+    expect(requestBadge({ status: 'ready', extra: ['devices'] }).label).toBe('Status unavailable');
+    expect(requestBadge({ status: 'awaiting_owner', extra: ['devices'] }).hint).toContain('small sample of time intervals');
+    expect(requestBadge({ status: 'denied', extra: [] }).hint).toContain('Earlier copies are not erased');
+    expect(requestBadge({ status: 'expired', extra: [] }).label).toBe('Extra access expired');
+    expect(requestBadge({ status: 'something.new', extra: [] }).label).toBe('Status unavailable');
   });
 
   it('says what is being asked for, from the closed lists only', () => {
@@ -30,7 +33,7 @@ describe('evidence request wording', () => {
   });
 
   it('states the figure and that a null figure is no figure, not zero', () => {
-    expect(requestLine(base)).toBe('1h 0m, status supported. It asks for nothing beyond that.');
+    expect(requestLine(base)).toBe('1h 0m, status supported. No extra details requested.');
     expect(requestLine({ ...base, extra: ['findings'] })).toContain('It asks for what the ledger found unusual.');
     const none = { ...base, summary: { ...base.summary, total_seconds: null } };
     expect(requestLine(none)).toContain('no usable figure');

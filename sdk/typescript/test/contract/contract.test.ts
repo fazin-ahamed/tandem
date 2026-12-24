@@ -12,7 +12,7 @@ const DATABASE_URL = required('TANDEM_CONTRACT_DATABASE_URL');
 const HANDLE = required('TANDEM_CONTRACT_HANDLE');
 const SIGN_IN_CODE = required('TANDEM_CONTRACT_CODE');
 const REDIRECT = 'http://127.0.0.1:53682/callback';
-const ACCEPTED_POLICIES = new Set(['strict-v1']);
+const ACCEPTED_POLICIES = new Set(['strict-v2']);
 const ALL_SCOPES = ['profile:read', 'projects:read', 'time:read', 'measurements:create', 'analytics:read', 'evidence:read', 'identity:read'] as const;
 const HOUR = 3_600_000;
 
@@ -77,7 +77,7 @@ async function createProject(token: string, name: string): Promise<string> {
 
 /**
  * Ten minutes of editing, then an editor heartbeat, the shape api.rs uses for a counted total. The two projects use
- * separate times: activity on two projects at once is a conflict, and strict-v1 credits neither.
+ * separate times: activity on two projects at once is a conflict, and strict-v2 credits neither.
  */
 function activity(
   deviceId: string,
@@ -303,6 +303,27 @@ describe('contract: SDK against tandem-server', () => {
       headers: { authorization: `Bearer ${tokens.accessToken}` },
     });
     assert.equal(denied.status, 403);
+  });
+
+  it('compares only the same exact stored window, even when the two display strings match', async () => {
+    const w = window();
+    const floor = Math.floor(w.from.getTime() / 1000) * 1000;
+    const a = await app.measurements.create({projectId: granted, from: new Date(floor + 100), to: w.to});
+    const b = await app.measurements.create({projectId: granted, from: new Date(floor + 900), to: w.to});
+    const c = await app.measurements.create({projectId: granted, from: new Date(floor + 100), to: w.to});
+    assert.equal(a.from_ms, floor + 100);
+    assert.equal(b.from_ms, floor + 900);
+    assert.equal(c.to_ms, w.to.getTime());
+    const pin = (m: Measurement) => ({measurementId: m.id, projectId: granted, revision: m.revision});
+    assert.deepEqual(await app.measurements.compare(pin(a), pin(b)),
+      {state: 'scope_mismatch', changeMilliseconds: null, displayedChangeSeconds: null});
+    assert.deepEqual(await app.measurements.compare(pin(a), pin(c)),
+      {state: 'comparable', coverage: a.status, changeMilliseconds: 0, displayedChangeSeconds: 0});
+    const other = await authorize(new Tandem({baseUrl: ORIGIN}), s, clientId, [granted]);
+    const otherReader = new Tandem({baseUrl: ORIGIN, accessToken: other.accessToken});
+    const own = await otherReader.measurements.create({projectId: granted, from: new Date(floor + 100), to: w.to});
+    await assert.rejects(otherReader.measurements.compare(pin(own), pin(a)),
+      (e: unknown) => e instanceof TandemError && e.status === 404);
   });
 
   it('measurements: a stale expected_revision is refused with revision_changed', async () => {

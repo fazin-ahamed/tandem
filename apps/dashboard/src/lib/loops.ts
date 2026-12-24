@@ -9,40 +9,43 @@ type Run = Loop['runs'][number];
 /** A run's changes are what happened since the run before it. */
 export function runStory(run: Run, first: boolean): string {
   const result = { fail: 'Failed', pass: 'Passed', ran: 'Ran, result unknown' }[run.result];
-  const by = { you: 'you ran it', agent: 'the agent ran it', unclear: 'unclear who ran it' }[run.by];
+  const by = { you: 'run attributed to you', agent: 'the agent ran it', unclear: 'unclear who ran it' }[run.by];
   if (first) return `${result} first, ${by}`;
   const changes = [
-    run.edits > 0 && 'your hand edits',
+    run.edits > 0 && 'reported hand edits',
     run.prompts > 0 && (run.prompts === 1 ? 'your prompt' : `${run.prompts} of your prompts`),
     run.agent && 'agent work',
   ].filter(Boolean);
-  return `${result} after ${changes.join(' and ') || 'no change'}, ${by}`;
+  const observed = changes.length
+    ? `Seen since the last run: ${changes.join(' and ')}`
+    : 'No change observed since the last run';
+  return `${result}, ${by}. ${observed}`;
 }
 
-export function loopState(loop: Loop): { text: string; tone: 'solved' | 'open' | 'agent' } {
-  const state = loop.solved ? 'Solved' : loop.active ? 'In progress' : 'Left open';
-  if (!loop.your_attempts && loop.attempts) return { text: `${state} by the agent alone`, tone: 'agent' };
-  return { text: state, tone: loop.solved ? 'solved' : 'open' };
+export function loopState(loop: Loop): { text: string; tone: 'solved' | 'open' } {
+  const state = loop.solved ? 'Check passed' : loop.active ? 'Awaiting another check' : 'No recorded pass';
+  const evidence = !loop.your_attempts && loop.attempts ? ' · no human attempt observed' : '';
+  return { text: state + evidence, tone: loop.solved ? 'solved' : 'open' };
 }
 
 export function loopFacts(loop: Loop, duration: (seconds: number) => string): string[] {
   return [
-    loop.your_ms > 0 && `${duration(loop.your_ms / 1000)} of your time`,
-    loop.agent_alone_ms > 0 && `${duration(loop.agent_alone_ms / 1000)} agent alone`,
-    `${loop.attempts} ${loop.attempts === 1 ? 'attempt' : 'attempts'}, ${loop.your_attempts} yours`,
+    loop.your_ms > 0 && `${duration(loop.your_ms / 1000)} counted during these checks`,
+    loop.agent_alone_ms > 0 && `${duration(loop.agent_alone_ms / 1000)} of agent activity without observed human overlap`,
+    `${loop.attempts} ${loop.attempts === 1 ? 'attempt' : 'attempts'}, ${loop.your_attempts} with human activity observed`,
   ].filter((fact) => typeof fact === 'string');
 }
 
 /** `seconds` counts overlapping problems once. It is null when the list is narrowed to one day. */
 export function loopSummary(loops: Loop[], seconds: number | null): string {
-  if (!loops.length) return 'When a test, build or lint check fails, the way you work it through shows up here.';
-  const yours = loops.filter((loop) => loop.your_attempts > 0);
-  const without = loops.length - yours.length;
+  if (!loops.length) return 'No check loops to show for this period. Work without a supported check may not appear here.';
+  const passed = loops.filter((loop) => loop.solved).length;
+  const without = loops.filter((loop) => !loop.your_attempts).length;
   return [
-    seconds !== null && `${duration(seconds)} of your time on problems you worked`,
-    `${yours.filter((loop) => loop.solved).length} solved with you`,
-    `${yours.filter((loop) => !loop.solved).length} still open`,
-    without > 0 && `${without} without an attempt of yours`,
+    seconds !== null && `${duration(seconds)} counted during loops with human activity observed`,
+    `${passed} passed`,
+    `${loops.length - passed} unresolved`,
+    without > 0 && `${without} with no human attempt observed`,
   ]
     .filter(Boolean)
     .join(' · ');

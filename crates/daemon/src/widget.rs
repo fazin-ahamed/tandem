@@ -8,7 +8,7 @@ use crate::store::{DAY_MS, Store};
 use anyhow::Result;
 use chrono::{Local, TimeZone};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use tandem_engine::{Ledger, Policy, Span, compute};
 use tandem_events::{Actor, Event};
 use uuid::Uuid;
@@ -50,7 +50,7 @@ pub fn state(store: &Store, now: i64) -> Result<Value> {
         "SELECT seq, project, body FROM events WHERE occurred_at_ms >= ?1 ORDER BY seq",
         [day.start - DAY_MS],
     )?;
-    let ledger = compute(&events, &Policy::strict(), now);
+    let ledger = compute(&events, &Policy::published_strict(), now);
     let totals = ledger.totals(None, day);
     let segments = segments(&ledger, day);
     let alone: i64 = segments
@@ -133,63 +133,74 @@ fn local_day(now: i64) -> Span {
 
 /// Splits each project's time into you alone, you with an agent, and the agent alone, in time order.
 pub fn segments(ledger: &Ledger, window: Span) -> Vec<Segment> {
-    let projects: BTreeSet<Uuid> = ledger
-        .spans
-        .iter()
-        .map(|c| c.project)
-        .chain(ledger.agent_wall.keys().copied())
-        .collect();
-    let mut out: Vec<Segment> = Vec::new();
-    for project in projects {
-        let human: Vec<Span> = ledger
-            .spans
-            .iter()
-            .filter(|c| c.project == project)
-            .filter_map(|c| c.span.clip(window))
-            .collect();
-        let agent: Vec<Span> = ledger
-            .agent_wall
-            .get(&project)
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s.clip(window))
-            .collect();
-        let mut cuts: Vec<i64> = human
-            .iter()
-            .chain(&agent)
-            .flat_map(|s| [s.start, s.end])
-            .collect();
-        cuts.sort_unstable();
-        cuts.dedup();
-        let covers =
-            |spans: &[Span], a: i64, b: i64| spans.iter().any(|s| s.start <= a && s.end >= b);
-        let mut last: Option<Segment> = None;
-        for pair in cuts.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            let kind = match (covers(&human, a, b), covers(&agent, a, b)) {
-                (true, true) => Kind::WithAgent,
-                (true, false) => Kind::You,
-                (false, true) => Kind::AgentAlone,
-                (false, false) => {
-                    out.extend(last.take());
-                    continue;
-                }
+    // One pass to bucket clipped edges instead of re-scanning all projects for each project.
+    type Edges = Vec<(i64, i8, i8)>;
+    // The usual single-project day needs neither a tree node nor a final sort.
+    let mut first: Option<(Uuid, Edges)> = None;
+    let mut others: BTreeMap<Uuid, Edges> = BTreeMap::new();
+    let mut add = |project, span: Span, human: i8, agent: i8| {
+        if let Some(s) = span.clip(window) {
+            let (first_id, first_edges) = first.get_or_insert_with(|| (project, Vec::new()));
+            let edges = if *first_id == project {
+                first_edges
+            } else {
+                others.entry(project).or_default()
             };
-            match &mut last {
-                Some(seg) if seg.kind == kind && seg.span.end == a => seg.span.end = b,
-                _ => {
-                    out.extend(last.take());
-                    last = Some(Segment {
-                        span: Span::new(a, b),
-                        project,
-                        kind,
-                    });
+            edges.push((s.start, human, agent));
+            edges.push((s.end, -human, -agent));
+        }
+    };
+    for credit in &ledger.spans {
+        add(credit.project, credit.span, 1, 0);
+    }
+    for (&project, wall) in &ledger.agent_wall {
+        for &span in wall {
+            add(project, span, 0, 1);
+        }
+    }
+
+    let mut out: Vec<Segment> = Vec::new();
+    let multiple_projects = !others.is_empty();
+    for (project, mut edges) in first.into_iter().chain(others) {
+        edges.sort_unstable_by_key(|edge| edge.0);
+        let mut previous = edges[0].0; // We only insert a bucket with a nonempty clipped span.
+        let (mut human, mut agent) = (0_i64, 0_i64);
+        for (at, human_delta, agent_delta) in edges {
+            // Emit [previous, at) before applying this instant's edges. Equal-time edges add
+            // no time, so an end meeting a start is independent of the sort's tie order.
+            if previous < at {
+                let kind = match (human > 0, agent > 0) {
+                    (true, true) => Some(Kind::WithAgent),
+                    (true, false) => Some(Kind::You),
+                    (false, true) => Some(Kind::AgentAlone),
+                    (false, false) => None,
+                };
+                if let Some(kind) = kind {
+                    if let Some(last) = out.last_mut()
+                        && last.project == project
+                        && last.kind == kind
+                        && last.span.end == previous
+                    {
+                        last.span.end = at;
+                    } else {
+                        out.push(Segment {
+                            project,
+                            kind,
+                            span: Span::new(previous, at),
+                        });
+                    }
                 }
             }
+            human += i64::from(human_delta);
+            agent += i64::from(agent_delta);
+            previous = at;
         }
-        out.extend(last);
     }
-    out.sort_by_key(|s| (s.span.start, s.span.end));
+    if multiple_projects {
+        // Two pieces within one project cannot share endpoints. Spelling out the old UUID tie
+        // order lets us sort in place, without a second output-sized buffer.
+        out.sort_unstable_by_key(|s| (s.span.start, s.span.end, s.project));
+    }
     out
 }
 
@@ -221,10 +232,13 @@ fn sitting(segments: &[Segment], now: i64) -> Option<(i64, i64, Uuid)> {
 
 /// The agent that reported most recently, if it did so lately.
 fn agent_at(events: &[Event], now: i64) -> Option<String> {
+    // The strict ledger uses this same millisecond cutoff. A timestamp ahead of the clock
+    // cannot identify a current agent, even if only one millisecond ahead.
+    let recent = now.saturating_sub(AGENT_RECENT)..=now;
     events
         .iter()
         .filter(|e| e.envelope.actor == Actor::Agent)
-        .filter(|e| now - e.envelope.occurred_at_ms <= AGENT_RECENT)
+        .filter(|e| recent.contains(&e.envelope.occurred_at_ms))
         .max_by_key(|e| e.envelope.occurred_at_ms)
         .map(|e| e.envelope.source_id.as_str().to_owned())
 }
@@ -254,6 +268,40 @@ mod tests {
         }
     }
 
+    fn agent_event(source: &str, at: i64) -> Event {
+        let project = Uuid::from_u128(1);
+        let envelope = serde_json::from_value(json!({
+            "schema_version": tandem_events::SCHEMA_VERSION, "event_id": Uuid::new_v4(),
+            "boot_id": Uuid::nil(), "device_id": Uuid::nil(), "source_id": source,
+            "source_version":"1", "sequence":1, "event_type":"agent.run.start",
+            "actor":"agent", "actor_basis":"native_agent_event", "project_basis":"local_root",
+            "project_id": project, "run_id":"fixture", "occurred_at_ms":at,
+            "payload":{"harness":"fixture"}
+        }))
+        .unwrap();
+        Event::check(envelope).unwrap()
+    }
+
+    #[test]
+    fn a_future_agent_cannot_appear_or_replace_a_current_agent() {
+        let now = 1_800_000_100_000;
+        let later = agent_event("later", now + 1);
+        assert_eq!(agent_at(std::slice::from_ref(&later), now), None);
+        let events = [agent_event("active", now - 1), later];
+        assert_eq!(agent_at(&events, now).as_deref(), Some("active"));
+        assert_eq!(agent_at(&events, now + 1).as_deref(), Some("later"));
+    }
+
+    #[test]
+    fn agent_recency_has_inclusive_millisecond_boundaries() {
+        let now = 1_800_000_100_000;
+        let oldest = [agent_event("edge", now - AGENT_RECENT)];
+        assert_eq!(agent_at(&oldest, now).as_deref(), Some("edge"));
+        assert_eq!(agent_at(&oldest, now + 1), None);
+        let same_time = [agent_event("first", now), agent_event("last", now)];
+        assert_eq!(agent_at(&same_time, now).as_deref(), Some("last"));
+    }
+
     #[test]
     fn a_sitting_runs_back_until_a_long_gap() {
         let m = 60_000;
@@ -270,3 +318,6 @@ mod tests {
         assert!(sitting(&segments, 75 * m).is_none());
     }
 }
+
+#[cfg(test)]
+mod segment_tests;

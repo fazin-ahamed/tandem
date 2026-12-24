@@ -5,7 +5,6 @@
 use crate::AppState;
 use crate::auth::{Caller, Credential};
 use crate::error::{Problem, Result};
-use crate::reconcile;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -68,6 +67,13 @@ pub(crate) enum Channel {
 }
 
 impl Channel {
+    // Native uploads wake on a new or conflicting identity. The compatibility
+    // route has always woken only when an upload contains a new identity.
+    fn queues(self, fate: &Stored) -> bool {
+        matches!(fate, Stored::New)
+            || (matches!(self, Self::DeviceKey) && matches!(fate, Stored::Conflict))
+    }
+
     fn code(self) -> &'static str {
         match self {
             Self::DeviceKey => "device_key",
@@ -93,15 +99,20 @@ pub(crate) async fn lock_device(
     Ok(())
 }
 
-/// Stores a batch with one lookup and one insert, judging each event as if it had arrived after the ones before it.
+/// One lookup for prior identities; one write round trip for inserted events and their optional recount wake.
+/// Judgments follow input order, including multiple variants of the same identity in a batch.
 /// The transaction holds the device lock; the channel authenticates key possession, not the reported activity.
 pub(crate) async fn store(
+    state: &AppState,
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
     device: Uuid,
     events: &[&Event],
     channel: Channel,
 ) -> sqlx::Result<Vec<Stored>> {
+    if events.is_empty() {
+        return Ok(Vec::new());
+    }
     let ids: Vec<Uuid> = events.iter().map(|e| e.envelope.event_id).collect();
     let mut known: HashMap<Uuid, Vec<Vec<u8>>> = HashMap::new();
     let rows: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
@@ -144,26 +155,51 @@ pub(crate) async fn store(
         fates.push(fate);
     }
     if !id.is_empty() {
-        sqlx::query(
-            "INSERT INTO events (user_id, device_id, event_id, digest, occurred_at_ms, project_id, source_id, event_type, envelope, ingest_channel, observer_root)
-             SELECT $1, $2, t.event_id, t.digest, t.occurred_at_ms, t.project_id, t.source_id, t.event_type, t.envelope, $3, $2
-             FROM unnest($4::uuid[], $5::bytea[], $6::bigint[], $7::uuid[], $8::text[], $9::text[], $10::jsonb[])
-                  AS t(event_id, digest, occurred_at_ms, project_id, source_id, event_type, envelope)",
-        )
-        .bind(user)
-        .bind(device)
-        .bind(channel.code())
-        .bind(id)
-        .bind(digest)
-        .bind(at)
-        .bind(project)
-        .bind(source)
-        .bind(kind)
-        .bind(envelope)
-        .execute(&mut **tx)
-        .await?;
+        let queue_after = fates
+            .iter()
+            .any(|fate| channel.queues(fate))
+            .then_some(state.config.recount_after.as_millis() as i64);
+        sqlx::query("SELECT tandem_append_event_batch($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
+            .bind(user)
+            .bind(device)
+            .bind(channel.code())
+            .bind(id)
+            .bind(digest)
+            .bind(at)
+            .bind(project)
+            .bind(source)
+            .bind(kind)
+            .bind(envelope)
+            .bind(queue_after)
+            .bind(state.config.recompute_on_read)
+            .execute(&mut **tx)
+            .await?;
     }
     Ok(fates)
+}
+
+/// Only load projects actually referenced by this batch. Never use the supplied
+/// UUIDs as proof of ownership; the database still intersects them with the caller.
+async fn owned_batch_projects(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    requested: impl IntoIterator<Item = Uuid>,
+) -> sqlx::Result<BTreeSet<Uuid>> {
+    let mut ids: Vec<Uuid> = requested.into_iter().collect();
+    if ids.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(
+        sqlx::query_scalar("SELECT id FROM projects WHERE user_id = $1 AND id = ANY($2::uuid[])")
+            .bind(user)
+            .bind(ids)
+            .fetch_all(&mut **tx)
+            .await?
+            .into_iter()
+            .collect(),
+    )
 }
 
 #[utoipa::path(post, path = "/api/v1/events/batch", tag = "devices", request_body = Batch,
@@ -185,18 +221,25 @@ pub async fn batch(
     let tolerance = state.config.policy.evidence.clock_tolerance_ms;
     let mut tx = state.db.begin().await?;
     lock_device(&mut tx, caller.user, device).await?;
-    let owned: BTreeSet<Uuid> = sqlx::query_scalar("SELECT id FROM projects WHERE user_id = $1")
-        .bind(caller.user)
-        .fetch_all(&mut *tx)
-        .await?
-        .into_iter()
-        .collect();
-    // Check every event first, then store the good ones together.
-    let checked: Vec<std::result::Result<Event, String>> = batch
+    // Parse once, before selection but still after the device lock/authorization.
+    let parsed: Vec<_> = batch
         .events
         .iter()
-        .map(|value| {
-            let event = Event::parse(value).map_err(|reason| reason.to_string())?;
+        .map(|value| Event::parse(value).map_err(|reason| reason.to_string()))
+        .collect();
+    let owned = owned_batch_projects(
+        &mut tx,
+        caller.user,
+        parsed
+            .iter()
+            .filter_map(|event| event.as_ref().ok()?.envelope.project_id),
+    )
+    .await?;
+    // Keep per-event check order: device, source, project, then timestamps.
+    let checked: Vec<std::result::Result<Event, String>> = parsed
+        .into_iter()
+        .map(|event| {
+            let event = event?;
             let env = &event.envelope;
             let problem = if env.device_id != device {
                 Some("the device ID doesn't match this key")
@@ -219,10 +262,16 @@ pub async fn batch(
         })
         .collect();
     let good: Vec<&Event> = checked.iter().filter_map(|c| c.as_ref().ok()).collect();
-    let mut fates = store(&mut tx, caller.user, device, &good, Channel::DeviceKey)
-        .await?
-        .into_iter();
-    let mut stored = false;
+    let mut fates = store(
+        &state,
+        &mut tx,
+        caller.user,
+        device,
+        &good,
+        Channel::DeviceKey,
+    )
+    .await?
+    .into_iter();
     let results = checked
         .iter()
         .enumerate()
@@ -239,7 +288,6 @@ pub async fn batch(
                     ),
                 },
             };
-            stored |= matches!(status, Outcome::Accepted | Outcome::Conflict);
             EventResult {
                 index,
                 status,
@@ -247,9 +295,6 @@ pub async fn batch(
             }
         })
         .collect();
-    if stored {
-        reconcile::mark_dirty(&state, &mut tx, caller.user).await?;
-    }
     tx.commit().await?;
     Ok((StatusCode::ACCEPTED, Json(BatchResult { results })))
 }
@@ -340,4 +385,54 @@ pub async fn limits(
     .fetch_all(&state.db)
     .await?;
     Ok(Json(rows.into_iter().map(|r| r.0).collect()))
+}
+
+#[cfg(test)]
+mod project_lookup_tests {
+    use super::*;
+
+    // A user's unrelated projects must never be returned to the hot ingest path.
+    #[sqlx::test(migrations = false)]
+    async fn intake_only_loads_owned_projects_requested_in_the_batch(db: sqlx::PgPool) {
+        let owner = Uuid::from_u128(1);
+        let other = Uuid::from_u128(2);
+        let [wanted, unrelated, foreign, absent] = [11, 12, 13, 14].map(Uuid::from_u128);
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("CREATE TEMP TABLE projects (id uuid PRIMARY KEY, user_id uuid NOT NULL)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        for (id, user) in [(wanted, owner), (unrelated, owner), (foreign, other)] {
+            sqlx::query("INSERT INTO projects(id, user_id) VALUES ($1, $2)")
+                .bind(id)
+                .bind(user)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            owned_batch_projects(&mut tx, owner, [wanted, foreign, wanted, absent])
+                .await
+                .unwrap(),
+            BTreeSet::from([wanted])
+        );
+        assert!(
+            owned_batch_projects(&mut tx, owner, [foreign])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // Removing only our temporary fixture table makes an accidental SQL
+        // query fail: the empty iterator must actually skip the DB round trip.
+        sqlx::query("DROP TABLE pg_temp.projects")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        assert!(
+            owned_batch_projects(&mut tx, owner, [])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
 }

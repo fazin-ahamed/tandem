@@ -27,6 +27,24 @@ export function groupByDay(days: { date: Date; sessions: Session[] }[], filter: 
     .sort((a, b) => b.date.getTime() - a.date.getTime());
 }
 
+// Keep the detail panel on a visible sitting. A hidden selection must not trigger another project's breakdown.
+export function pickVisibleSession(groups: readonly DayGroup[], selected: string | null): Session | null {
+  if (selected !== null) {
+    for (const group of groups) {
+      const match = group.sessions.find((session) => keyOf(session) === selected);
+      if (match) return match;
+    }
+  }
+  return groups[0]?.sessions[0] ?? null;
+}
+
+export function sessionActivity(s: Session): string {
+  if (!s.counted) return 'Only agent activity observed';
+  if (s.withAgent) return 'Human and agent activity overlapped';
+  if (s.alone) return 'You and separate agent activity';
+  return 'Your activity';
+}
+
 export function counts(sessions: Session[]): Record<Filter, number> {
   const out: Record<Filter, number> = { all: sessions.length, agent: 0, you: 0, alone: 0 };
   for (const s of sessions) out[kind(s)] += 1;

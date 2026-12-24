@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Compare strict-v1 with strict-v2 on the same events.
+
+use serde_json::{Value, json};
+use tandem_engine::{DAY_MS, Policy, Span, compute};
+use tandem_events::Event;
+use uuid::Uuid;
+
+const T0: i64 = 20_700 * DAY_MS;
+const S: i64 = 1000;
+const M: i64 = 60 * S;
+const APP: Uuid = Uuid::from_u128(0xA);
+const SITE: Uuid = Uuid::from_u128(0xB);
+
+#[derive(Default)]
+struct Trace(Vec<Event>);
+
+impl Trace {
+    fn push(
+        &mut self,
+        at: i64,
+        source: &str,
+        kind: &str,
+        actor: &str,
+        project: Uuid,
+        length: Option<i64>,
+        payload: Value,
+    ) -> &mut Self {
+        let n = self.0.len() as u128 + 1;
+        let mut event = json!({
+            "schema_version": 1, "event_id": Uuid::from_u128(n), "device_id": Uuid::from_u128(7),
+            "boot_id": Uuid::from_u128(8), "source_id": source, "source_version": "test", "sequence": n,
+            "event_type": kind, "actor": actor, "actor_basis": "observed_interaction", "project_id": project,
+            "project_basis": "local_root", "occurred_at_ms": T0 + at, "payload": payload,
+        });
+        if let Some(length) = length {
+            event["duration_ms"] = json!(length);
+        }
+        if source == "claude" {
+            event["root_task_id"] = json!(format!("t-{project}"));
+        }
+        if kind.starts_with("agent.run") {
+            event["run_id"] = json!(format!("r-{project}"));
+        }
+        self.0.push(Event::parse(&event).unwrap());
+        self
+    }
+
+    fn prompt(&mut self, at: i64, project: Uuid, typed: Option<i64>) -> &mut Self {
+        let mut payload = json!({"turn_id": "t"});
+        if let Some(typed) = typed {
+            payload["typed_ms"] = json!(typed);
+        }
+        self.push(
+            at,
+            "claude",
+            "human.prompt.submit",
+            "human",
+            project,
+            None,
+            payload,
+        )
+    }
+
+    fn run(&mut self, from: i64, to: i64, project: Uuid, words: u32) -> &mut Self {
+        self.push(
+            from,
+            "claude",
+            "agent.run.start",
+            "agent",
+            project,
+            None,
+            json!({"harness": "claude"}),
+        )
+        .push(
+            to,
+            "claude",
+            "agent.run.end",
+            "agent",
+            project,
+            None,
+            json!({"status": "completed", "visible_words": words}),
+        )
+    }
+
+    fn input(&mut self, at: i64, activity: &str, length: i64, project: Uuid) -> &mut Self {
+        let payload = json!({"surface": "editor", "activity": activity});
+        self.push(
+            at,
+            "vscode",
+            "human.activity.span",
+            "human",
+            project,
+            Some(length),
+            payload,
+        )
+    }
+
+    /// Seconds counted inside a window, under strict-v1 and strict-v2.
+    fn seconds(&self, from: i64, to: i64) -> (i64, i64) {
+        let count = |policy: &Policy| {
+            let ledger = compute(&self.0, policy, T0 + DAY_MS);
+            for pair in ledger.spans.windows(2) {
+                assert!(
+                    pair[0].span.end <= pair[1].span.start,
+                    "a second counted twice"
+                );
+            }
+            ledger.totals(None, Span::new(T0 + from, T0 + to)).credit_ms / S
+        };
+        (count(&Policy::strict()), count(&Policy::strict_v2()))
+    }
+}
+
+#[test]
+fn a_nudged_mouse_in_an_open_editor_earns_nothing() {
+    let mut trace = Trace::default();
+    for i in 0..360 {
+        trace.input(i * 10 * S, "other", S, APP);
+    }
+    let (now, proposed) = trace.seconds(0, 60 * M);
+    assert_eq!(proposed, 0);
+    assert!(now > 3_500, "{now}");
+}
+
+#[test]
+fn a_key_held_down_in_a_file_earns_nothing() {
+    let moving = |typed: Option<i64>| {
+        let mut payload = json!({"surface": "editor", "activity": "navigate"});
+        if let Some(typed) = typed {
+            payload["typed_ms"] = json!(typed);
+        }
+        let mut trace = Trace::default();
+        trace.prompt(0, APP, Some(20 * S));
+        for i in 1..120 {
+            let at = i * 5 * S;
+            trace.push(
+                at,
+                "vscode",
+                "human.activity.span",
+                "human",
+                APP,
+                Some(S),
+                payload.clone(),
+            );
+        }
+        trace.seconds(0, 10 * M)
+    };
+    let (now, proposed) = moving(Some(0));
+    assert_eq!(proposed, 0);
+    let (before, moved) = moving(None);
+    assert!(moved > 500, "{moved}");
+    assert_eq!(now, before, "v1 ignores typed_ms");
+}
+
+#[test]
+fn prompts_nobody_typed_earn_nothing() {
+    let mut trace = Trace::default();
+    for i in 0..30 {
+        let at = i * 2 * M;
+        trace.prompt(at, APP, Some(0)).run(at, at + M, APP, 400);
+    }
+    let (now, proposed) = trace.seconds(-M, 61 * M);
+    assert_eq!(proposed, 0);
+    assert!(now > 600, "{now}");
+}
+
+#[test]
+fn writing_a_prompt_counts_for_as_long_as_it_took() {
+    let mut trace = Trace::default();
+    trace.prompt(5 * M, APP, Some(70 * S));
+    let before = trace.seconds(0, 5 * M);
+    // Only v2 counts measured typing before submission.
+    assert_eq!(before, (0, 70));
+}
+
+#[test]
+fn being_there_between_two_pieces_of_work_counts_near_both() {
+    let mut trace = Trace::default();
+    let stay = json!({"surface": "other", "activity": "other"});
+    trace.prompt(0, APP, Some(10 * S)).push(
+        M,
+        "presence",
+        "human.activity.span",
+        "human",
+        APP,
+        Some(20 * M),
+        stay,
+    );
+    trace.prompt(22 * M, APP, Some(10 * S));
+    assert_eq!(trace.seconds(M, 5 * M).1, 4 * 60);
+    assert_eq!(trace.seconds(8 * M, 15 * M).1, 0);
+    assert_eq!(trace.seconds(18 * M, 21 * M).1, 3 * 60);
+}
+
+#[test]
+fn a_reply_is_read_right_before_you_act_on_it() {
+    let mut trace = Trace::default();
+    // The agent finished while you were out for lunch. 230 words take a minute.
+    trace
+        .prompt(0, APP, Some(20 * S))
+        .run(0, 5 * M, APP, 230)
+        .prompt(50 * M, APP, Some(20 * S));
+    let lunch = trace.seconds(5 * M + 30 * S, 47 * M);
+    assert_eq!(lunch.1, 0);
+    let back = trace.seconds(47 * M, 50 * M - 20 * S);
+    assert!((60..=75).contains(&back.1), "{back:?}");
+}
+
+#[test]
+fn an_agent_working_is_not_you_waiting() {
+    let mut trace = Trace::default();
+    trace
+        .prompt(0, APP, Some(10 * S))
+        .run(0, 100 * S, APP, 20)
+        .prompt(110 * S, APP, Some(5 * S));
+    // The hold after sending, and nothing for the rest of the run.
+    assert!(trace.seconds(20 * S, 95 * S).1 <= 5);
+}
+
+#[test]
+fn working_in_one_project_is_not_reading_in_another() {
+    let mut trace = Trace::default();
+    trace
+        .prompt(0, APP, Some(10 * S))
+        .run(0, 10 * M, APP, 2_300);
+    trace
+        .prompt(11 * M, SITE, Some(10 * S))
+        .run(11 * M, 14 * M, SITE, 40);
+    trace.prompt(20 * M, APP, Some(10 * S));
+    let ledger = compute(&trace.0, &Policy::strict_v2(), T0 + DAY_MS);
+    let overlap = ledger
+        .spans
+        .iter()
+        .filter(|s| {
+            s.project == APP && s.span.start < T0 + 11 * M && s.span.end > T0 + 10 * M + 50 * S
+        })
+        .count();
+    assert_eq!(overlap, 0, "that was a prompt to the other project");
+}
+
+#[test]
+fn time_moving_through_files_needs_work_near_it() {
+    let mut alone = Trace::default();
+    let mut near = Trace::default();
+    near.prompt(0, APP, Some(10 * S));
+    for i in 1..12 {
+        alone.input(i * 30 * S, "navigate", S, APP);
+        near.input(i * 30 * S, "navigate", S, APP);
+    }
+    assert_eq!(alone.seconds(0, 10 * M).1, 0);
+    assert!(
+        near.seconds(0, 10 * M).1 > 300,
+        "{:?}",
+        near.seconds(0, 10 * M)
+    );
+}
+
+#[test]
+fn a_session_played_back_counts_once() {
+    let gaps = [0, 130, 290, 370, 610, 700, 905];
+    let mut trace = Trace::default();
+    let day = |trace: &mut Trace, from: i64, shift: i64| {
+        for (i, gap) in gaps.iter().enumerate() {
+            let at = from + (gap + shift * i as i64 % 40) * S;
+            trace.prompt(at, APP, Some(20 * S));
+            trace.input(at + 40 * S, "navigate", 8 * S, APP);
+        }
+    };
+    day(&mut trace, 0, 0);
+    let first = trace.seconds(-M, 19 * M).1;
+    for copy in 1..6 {
+        day(&mut trace, copy * 20 * M, 0);
+    }
+    assert!(first > 300, "{first}");
+    let copies = trace.seconds(19 * M, 120 * M).1;
+    assert!(copies < first / 5, "{copies} of {first}");
+    // The same day worked again, a few seconds off here and there, is another day's work.
+    let mut again = Trace::default();
+    day(&mut again, 0, 0);
+    day(&mut again, 20 * M, 7);
+    assert!(again.seconds(19 * M, 40 * M).1 > first * 9 / 10);
+}
+
+#[test]
+fn a_prompt_on_a_timer_takes_nobodys_work_with_it() {
+    let mut trace = Trace::default();
+    for i in 0..12 {
+        trace.prompt(i * 5 * M, SITE, Some(0));
+    }
+    for i in 0..60 {
+        trace.input((i * 61 + (i * i * 37) % 29) * S, "navigate", 12 * S, APP);
+    }
+    let (_, counted) = trace.seconds(0, 60 * M);
+    assert!(counted > 50 * 60, "{counted}");
+}
+
+#[test]
+fn an_agent_kept_going_by_a_hook_answers_one_prompt() {
+    let mut trace = Trace::default();
+    trace.prompt(0, APP, Some(10 * S));
+    for i in 0..6 {
+        trace.run(i * 30 * M, (i * 30 + 29) * M, APP, 200);
+    }
+    for i in 0..1000 {
+        trace.input(i * 10 * S, "navigate", S, APP);
+    }
+    // Clicks near the prompt and near its reply, and none of the two hours after.
+    assert_eq!(trace.seconds(50 * M, 166 * M).1, 0);
+    assert!(trace.seconds(0, 50 * M).1 > 30 * 60);
+}
+
+#[test]
+fn input_the_recorder_cannot_place_is_not_work_on_something_else() {
+    let mut trace = Trace::default();
+    trace
+        .prompt(0, APP, Some(10 * S))
+        .run(0, 5 * M, APP, 460)
+        .prompt(4 * M, SITE, Some(10 * S))
+        .run(4 * M, 20 * M, SITE, 40);
+    let without = trace.seconds(5 * M, 7 * M).1;
+    // You read the first reply in the terminal. The recorder only knows you last wrote to the other project.
+    trace.push(
+        5 * M + 10 * S,
+        "presence",
+        "human.activity.span",
+        "human",
+        SITE,
+        Some(100 * S),
+        json!({"surface": "other", "activity": "other"}),
+    );
+    trace.prompt(7 * M, APP, Some(10 * S));
+    let ledger = compute(&trace.0, &Policy::strict_v2(), T0 + DAY_MS);
+    let app: i64 = ledger
+        .spans
+        .iter()
+        .filter(|s| s.project == APP)
+        .filter_map(|s| s.span.clip(Span::new(T0 + 5 * M, T0 + 7 * M)))
+        .map(|s| s.len())
+        .sum();
+    assert!(app >= 100 * S, "{app} against {without} before");
+}
+
+#[test]
+fn a_page_in_front_does_not_vouch_for_itself() {
+    let mut trace = Trace::default();
+    let slice = json!({"surface": "preview", "activity": "test"});
+    for i in 0..100 {
+        trace.push(
+            i * 15 * S,
+            "browser",
+            "human.activity.span",
+            "human",
+            APP,
+            Some(15 * S),
+            slice.clone(),
+        );
+    }
+    assert_eq!(trace.seconds(0, 25 * M).1, 0);
+    trace.prompt(5 * M, APP, Some(10 * S));
+    assert!(trace.seconds(0, 25 * M).1 > 20 * 60);
+}

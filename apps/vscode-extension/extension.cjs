@@ -71,8 +71,6 @@ async function activate(context) {
   let lastViewport = Number.NEGATIVE_INFINITY;
   let viewportPending = false;
   let presencePending = false;
-  let typed;
-  let lastEdit = Number.NEGATIVE_INFINITY;
   let changing = false;
   let secretRevision = 0;
   let focus;
@@ -147,12 +145,14 @@ async function activate(context) {
       void localRequest(connection, JSON.stringify({ folder: execution.cwd.fsPath, command, exit: exitCode }),
         undefined, "/v1/check");
     }) ?? { dispose() {} },
-    vscode.workspace.onDidChangeTextDocument(({ document }) => {
-      typed = { document, at: performance.now() };
-    }),
     vscode.window.onDidChangeActiveTextEditor(updateWorkspace),
     vscode.window.onDidChangeWindowState(({ focused }) => {
-      if (!focused) resetFocus();
+      if (focused) return;
+      const file = vscode.window.activeTextEditor?.document.uri;
+      if (focus && workspace && file?.scheme === "file" && (connection = connected())) {
+        void localRequest(connection, JSON.stringify({ file: file.fsPath, focused: false }), focus, "/v1/presence");
+      }
+      resetFocus();
     }),
     context.secrets.onDidChange(async event => {
       if (event.key !== secretName) return;
@@ -213,21 +213,16 @@ async function activate(context) {
       if (!updateWorkspace(event.textEditor)) return;
 
       const now = performance.now();
-      // A keystroke that changed this file just now is your own edit. An agent's edit moves no cursor by keyboard.
-      if (event.kind === Keyboard && typed?.document === event.textEditor.document && now - typed.at < 500) {
-        typed = undefined;
-        if (now - lastEdit >= 10_000 && (connection = connected())) {
-          lastEdit = now;
-          void localRequest(connection, JSON.stringify({ file: event.textEditor.document.uri.fsPath }),
-            undefined, "/v1/hand-edit");
-        }
-      }
+      // A keyboard or mouse selection supports interaction only. VS Code document
+      // changes carry no actor: an external write plus navigation is indistinguishable
+      // from typing, even in the same file, position, and instant. Do not emit hand edits.
       if (pending || now - lastSent < 5_000 || !(connection = connected())) return;
       lastSent = now;
       pending = true;
       focus ??= randomBytes(16).toString("hex");
       const file = event.textEditor.document.uri.fsPath;
-      void localRequest(connection, JSON.stringify({ file }), focus).finally(() => { pending = false; });
+      const body = event.kind === Mouse ? { file, mouse: true } : { file };
+      void localRequest(connection, JSON.stringify(body), focus).finally(() => { pending = false; });
     }),
     { dispose: () => clearInterval(presenceTimer) },
   );

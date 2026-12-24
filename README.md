@@ -41,7 +41,7 @@ See the [recorder guide](crates/daemon/README.md) for Claude Code, Codex, Cursor
 
 ## How time counts
 
-The default [counting rules](docs/productive-struggle.md) combine overlapping activity into one timeline. A prompt, a commit or a test result alone earns no time. Unattended agent execution time stay out of your total.
+The default [strict-v2 rules](docs/productive-struggle.md) combine overlapping activity into one timeline. They count measured prompt typing and estimate reading time from your next action. Commits, test results and unattended agent runs add no time on their own.
 
 In **Settings → Learning**, you can tell Tandem how many minutes you worked in a recent ten-minute window. The server tests corrections against reviews from other members. When a correction passes, **Projects → Measurement → Experimental estimates** shows it alongside the original. These experiments leave your counted hours and rankings unchanged. [How the model learns](docs/continual-learning.md#calibrating-the-time-model).
 

@@ -8,8 +8,8 @@ use crate::webhooks;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 use std::time::Duration;
-use tandem_engine::{Kind, Ledger, Policy, Span, compute, share_ms};
-use tandem_events::Event;
+use tandem_engine::{Kind, Ledger, Policy, Span, compute_batch, share_ms};
+use tandem_events::{Envelope, Event};
 use tandem_research::bundle::Mode;
 use uuid::Uuid;
 
@@ -24,9 +24,13 @@ const RETRY: Duration = Duration::from_secs(60);
 /// The published policy, then shadow policies that only their owner may see.
 pub fn policies(state: &AppState) -> Vec<Policy> {
     let mut all = vec![state.config.policy.clone(), Policy::diminishing()];
-    // While a model sets the published figure, the strict one is still kept, so switching back loses nothing.
+    // Retention uses v1 to fill frozen history for a policy that was not running at the time.
+    let legacy = Policy::strict();
+    if state.config.policy.id != legacy.id {
+        all.push(legacy);
+    }
     if state.config.policy.id == Policy::model().id {
-        all.push(Policy::strict());
+        all.push(Policy::published_strict());
     }
     all
 }
@@ -49,18 +53,12 @@ pub async fn mark_dirty(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
 ) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO dirty_users (user_id, due_at) VALUES ($1, now() + $2 * interval '1 millisecond')
-         ON CONFLICT (user_id) DO UPDATE SET seq = dirty_users.seq + 1",
-    )
-    .bind(user)
-    .bind(state.config.recount_after.as_millis() as i64)
-    .execute(&mut **tx)
-    .await?;
-    if state.config.recompute_on_read {
-        // Ask open dashboards to fetch the pending update without waiting for a worker.
-        notify_revision(tx, user).await?;
-    }
+    sqlx::query("SELECT tandem_queue_recount($1,$2,$3)")
+        .bind(user)
+        .bind(state.config.recount_after.as_millis() as i64)
+        .bind(state.config.recompute_on_read)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 
@@ -212,7 +210,7 @@ pub async fn recompute(
         return Ok(());
     }
     // Ordered in memory, not by the database: sorting a long history there spills to disk.
-    let rows: Vec<serde_json::Value> =
+    let rows: Vec<sqlx::types::Json<Envelope>> =
         sqlx::query_scalar("SELECT envelope FROM events WHERE user_id = $1")
             .bind(user)
             .fetch_all(&mut **tx)
@@ -232,16 +230,15 @@ pub async fn recompute(
         .filter(|bundle| state.config.may_publish(bundle));
     // The engine is CPU work over the whole history, so it must not hold up a thread that serves requests.
     let (events, inputs, ledgers, point) = tokio::task::spawn_blocking(move || {
-        let mut events: Vec<Event> = rows.iter().map(Event::parse).collect::<Result<_, _>>()?;
+        let mut events: Vec<Event> = rows
+            .into_iter()
+            .map(|row| Event::check(row.0))
+            .collect::<Result<_, _>>()?;
         events.sort_by_key(|e| {
             let env = &e.envelope;
             (env.occurred_at_ms, env.device_id, env.event_id)
         });
-        let inputs = tandem_engine::input_digest(&events, cutoff);
-        let mut ledgers: Vec<Ledger> = policies
-            .iter()
-            .map(|p| compute(&events, p, cutoff))
-            .collect();
+        let (inputs, mut ledgers) = compute_batch(&events, &policies, cutoff);
         if by_model {
             crate::shadow::official(&mut ledgers[0], user, &events, model.as_deref())?;
         }
@@ -398,6 +395,13 @@ async fn publish(
             return Ok(());
         }
     }
+    // The first v2 count replaces v1. Compare against it even for projects that lost all credit.
+    // A client pins by revision number alone, so never reuse the old number on the switch.
+    let previous = if announce && current.is_none() && ledger.policy_id == Policy::strict_v2().id {
+        Policy::strict().id
+    } else {
+        ledger.policy_id.clone()
+    };
     // Which projects' credit differs from the revision being replaced.
     let changed: Vec<Uuid> = if announce {
         let before: Vec<(Uuid, i64, i64)> = sqlx::query_as(
@@ -405,7 +409,7 @@ async fn publish(
              JOIN current_ledgers c USING (user_id, policy_id, revision) WHERE s.user_id = $1 AND s.policy_id = $2 GROUP BY 1",
         )
         .bind(user)
-        .bind(&ledger.policy_id)
+        .bind(&previous)
         .fetch_all(&mut **tx)
         .await?;
         let mut sums: std::collections::BTreeMap<Uuid, (i64, i64)> =
@@ -429,10 +433,11 @@ async fn publish(
         Vec::new()
     };
     let revision: i64 = sqlx::query_scalar(
-        "SELECT coalesce(max(revision), 0) + 1 FROM ledgers WHERE user_id = $1 AND policy_id = $2",
+        "SELECT coalesce(max(revision), 0) + 1 FROM ledgers WHERE user_id = $1 AND policy_id IN ($2, $3)",
     )
     .bind(user)
     .bind(&ledger.policy_id)
+    .bind(&previous)
     .fetch_one(&mut **tx)
     .await?;
     sqlx::query(

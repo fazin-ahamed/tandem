@@ -25,12 +25,13 @@ pub use weighted::{
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tandem_events::Event;
 use uuid::Uuid;
 
 /// Bump on any change that can alter a ledger. It is part of every ledger digest.
-pub const ENGINE_VERSION: &str = "1.3.1";
+pub const ENGINE_VERSION: &str = "1.3.2";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
@@ -131,7 +132,18 @@ impl Ledger {
                 human.push((credit, part));
             }
         }
-        for (_, wall) in self.agent_wall.iter().filter(|(p, _)| mine(**p)) {
+        // Computed walls are sorted unions. Public/deserialized ledgers need not be, so verify
+        // monotonic endpoints once per wall and keep exact legacy overlap semantics otherwise.
+        let mut unordered = BTreeSet::new();
+        for (project, wall) in self.agent_wall.iter().filter(|(p, _)| mine(**p)) {
+            if !human.is_empty()
+                && wall.len() > 8
+                && !wall
+                    .windows(2)
+                    .all(|pair| pair[0].start <= pair[1].start && pair[0].end <= pair[1].end)
+            {
+                unordered.insert(*project);
+            }
             totals.agent_wall_ms += wall
                 .iter()
                 .filter_map(|s| s.clip(window))
@@ -140,7 +152,16 @@ impl Ledger {
         }
         for (credit, part) in human {
             if let Some(wall) = self.agent_wall.get(&credit.project) {
-                let alongside = wall.iter().filter_map(|w| part.clip(*w));
+                // Tiny walls are cheaper to walk. For ordered walls, exclude everything ending
+                // at/before the credit or beginning at/after it before applying the same rounding.
+                let candidates = if wall.len() <= 8 || unordered.contains(&credit.project) {
+                    wall.as_slice()
+                } else {
+                    let from = wall.partition_point(|s| s.end <= part.start);
+                    let tail = &wall[from..];
+                    &tail[..tail.partition_point(|s| s.start < part.end)]
+                };
+                let alongside = candidates.iter().filter_map(|w| part.clip(*w));
                 totals.agent_alongside_ms +=
                     alongside.map(|part| credit.credit_ms(part)).sum::<i64>();
             }
@@ -178,43 +199,89 @@ pub fn input_digest(events: &[Event], cutoff_ms: i64) -> String {
 /// The same reference from the event digests alone, for a caller that did not load the events.
 pub fn input_digest_of(inputs: impl IntoIterator<Item = [u8; 32]>) -> String {
     let inputs: BTreeSet<[u8; 32]> = inputs.into_iter().collect();
+    input_digest_sorted(inputs)
+}
+
+/// The input reference includes each distinct digest exactly once, in byte order.
+fn input_digest_sorted(inputs: impl IntoIterator<Item = [u8; 32]>) -> String {
     let mut hash = Sha256::new();
     hash.update(b"tandem-input-v1\0");
+    let mut previous = None;
     for input in inputs {
-        hash.update(input);
+        if previous != Some(input) {
+            hash.update(input);
+            previous = Some(input);
+        }
     }
     format!("sha256:{:x}", hash.finalize())
 }
 
-/// One delivery of each event in canonical order, with what was dropped and why.
+/// Observation preparation is policy-independent. The single-policy path need not collect rejected variants.
+struct Prepared<'a> {
+    ordered: Vec<&'a Event>,
+    sorted_kept: Vec<[u8; 32]>,
+    findings: Vec<Finding>,
+}
+
+/// The prior estimator only needs chronological events; do not sort a digest list for it.
 fn ordered_events(events: &[Event], cutoff_ms: i64) -> (Vec<(&Event, [u8; 32])>, Vec<Finding>) {
+    ordered_events_with(events, cutoff_ms, |_, _| {})
+}
+
+fn ordered_events_with(
+    events: &[Event],
+    cutoff_ms: i64,
+    mut on_conflict: impl FnMut([u8; 32], [u8; 32]),
+) -> (Vec<(&Event, [u8; 32])>, Vec<Finding>) {
     let mut findings = Vec::new();
 
     // One delivery of each event. The same ID with different contents is a conflict: neither is trusted.
-    let mut by_id: BTreeMap<(Uuid, Uuid), (&Event, [u8; 32], BTreeSet<Option<Uuid>>, u32)> =
-        BTreeMap::new();
+    struct Copies<'a> {
+        event: &'a Event,
+        digest: [u8; 32],
+        conflicted: BTreeSet<Option<Uuid>>,
+        more: u32,
+    }
+    let mut first: HashMap<(Uuid, Uuid), usize> = HashMap::with_capacity(events.len());
+    let mut distinct: Vec<Copies> = Vec::with_capacity(events.len());
     for event in events
         .iter()
         .filter(|e| e.envelope.occurred_at_ms <= cutoff_ms)
     {
-        let key = (event.envelope.device_id, event.envelope.event_id);
         let digest = event.digest();
-        by_id
-            .entry(key)
-            .and_modify(|(first, seen, conflicted_projects, copies)| {
-                if *seen != digest {
-                    conflicted_projects
-                        .extend([first.envelope.project_id, event.envelope.project_id]);
+        match first.entry((event.envelope.device_id, event.envelope.event_id)) {
+            Entry::Vacant(slot) => {
+                slot.insert(distinct.len());
+                distinct.push(Copies {
+                    event,
+                    digest,
+                    conflicted: BTreeSet::new(),
+                    more: 0,
+                });
+            }
+            Entry::Occupied(slot) => {
+                let copies = &mut distinct[*slot.get()];
+                if copies.digest != digest {
+                    on_conflict(copies.digest, digest);
+                    copies
+                        .conflicted
+                        .extend([copies.event.envelope.project_id, event.envelope.project_id]);
                 }
-                *copies += 1;
-            })
-            .or_insert((event, digest, BTreeSet::new(), 0));
+                copies.more += 1;
+            }
+        }
     }
-    let mut kept: Vec<(&Event, [u8; 32])> = Vec::with_capacity(by_id.len());
-    for (event, digest, conflicted_projects, copies) in by_id.into_values() {
+    let mut kept: Vec<(&Event, [u8; 32])> = Vec::with_capacity(distinct.len());
+    for Copies {
+        event,
+        digest,
+        conflicted,
+        more: copies,
+    } in distinct
+    {
         let project = event.envelope.project_id;
-        if !conflicted_projects.is_empty() {
-            findings.extend(conflicted_projects.into_iter().map(|project| Finding {
+        if !conflicted.is_empty() {
+            findings.extend(conflicted.into_iter().map(|project| Finding {
                 reason: Reason::ConflictingEventPayload,
                 project,
                 span: None,
@@ -244,13 +311,76 @@ fn ordered_events(events: &[Event], cutoff_ms: i64) -> (Vec<(&Event, [u8; 32])>,
     (kept, findings)
 }
 
+fn prepare(
+    events: &[Event],
+    cutoff_ms: i64,
+    on_conflict: impl FnMut([u8; 32], [u8; 32]),
+) -> Prepared<'_> {
+    let (kept, findings) = ordered_events_with(events, cutoff_ms, on_conflict);
+    let (ordered, mut sorted_kept): (Vec<_>, Vec<_>) = kept.into_iter().unzip();
+    sorted_kept.sort_unstable();
+    Prepared {
+        ordered,
+        sorted_kept,
+        findings,
+    }
+}
+
 /// The canonical computation. `events` may repeat and arrive in any order; they belong to one person.
 pub fn compute(events: &[Event], policy: &Policy, cutoff_ms: i64) -> Ledger {
-    let (kept, mut findings) = ordered_events(events, cutoff_ms);
-    findings.extend(clock_conflicts(&kept, policy.evidence.clock_tolerance_ms));
-    let ordered: Vec<&Event> = kept.iter().map(|(e, _)| *e).collect();
+    let Prepared {
+        ordered,
+        sorted_kept,
+        findings,
+    } = prepare(events, cutoff_ms, |_, _| {});
+    compute_prepared(&ordered, &sorted_kept, findings, policy, cutoff_ms)
+}
 
-    let built = reconstruct::reconstruct(&ordered, policy, cutoff_ms);
+/// Exactly `(input_digest(events, cutoff_ms), policies.map(compute))`, preserving policy order.
+/// Fingerprint and canonicalize each eligible delivery once across the review's policy set. The input
+/// reference includes rejected conflicting variants; ledger digests include kept deliveries only.
+/// No score, observation or assumed identity is cached across histories or cutoffs.
+pub fn compute_batch(
+    events: &[Event],
+    policies: &[Policy],
+    cutoff_ms: i64,
+) -> (String, Vec<Ledger>) {
+    if policies.is_empty() {
+        return (input_digest(events, cutoff_ms), Vec::new());
+    }
+    // Only IDs whose payload disagrees are absent from sorted_kept. Collect their distinct variants
+    // here, rather than keeping a second set as large as every ordinary history.
+    let mut rejected = BTreeSet::new();
+    let Prepared {
+        ordered,
+        sorted_kept,
+        findings,
+    } = prepare(events, cutoff_ms, |first, other| {
+        rejected.extend([first, other]);
+    });
+    let input = if rejected.is_empty() {
+        input_digest_sorted(sorted_kept.iter().copied())
+    } else {
+        input_digest_of(sorted_kept.iter().copied().chain(rejected))
+    };
+    let ledgers = policies
+        .iter()
+        .map(|policy| compute_prepared(&ordered, &sorted_kept, findings.clone(), policy, cutoff_ms))
+        .collect();
+    (input, ledgers)
+}
+
+fn compute_prepared(
+    ordered: &[&Event],
+    sorted_kept: &[[u8; 32]],
+    mut findings: Vec<Finding>,
+    policy: &Policy,
+    cutoff_ms: i64,
+) -> Ledger {
+    // Clock tolerance, reconstruction, resolution, evidence and result hashing all remain policy-specific.
+    findings.extend(clock_conflicts(ordered, policy.evidence.clock_tolerance_ms));
+
+    let built = reconstruct::reconstruct(ordered, policy, cutoff_ms);
     let resolution = credit::resolve(
         &built.candidates,
         &built.opportunities,
@@ -347,7 +477,7 @@ pub fn compute(events: &[Event], policy: &Policy, cutoff_ms: i64) -> Ledger {
         projects,
         digest: String::new(),
     };
-    ledger.digest = ledger_digest(&ledger, kept.iter().map(|(_, d)| *d).collect());
+    ledger.digest = ledger_digest_sorted(&ledger, sorted_kept);
     ledger
 }
 
@@ -355,9 +485,9 @@ pub(crate) fn sort_findings(findings: &mut [Finding]) {
     findings.sort_by(|a, b| checkpoint::finding_key(a).cmp(&checkpoint::finding_key(b)));
 }
 
-fn clock_conflicts(events: &[(&Event, [u8; 32])], tolerance: i64) -> Vec<Finding> {
+fn clock_conflicts(events: &[&Event], tolerance: i64) -> Vec<Finding> {
     let mut boots: BTreeMap<(Uuid, Uuid), Vec<(u64, i64, Option<Uuid>)>> = BTreeMap::new();
-    for (event, _) in events {
+    for event in events {
         let env = &event.envelope;
         if let Some(mono) = env.monotonic_ms {
             boots
@@ -437,16 +567,23 @@ fn evidence(
 
 /// An integrity reference over the exact inputs, policy, engine and result. Not proof that anyone worked.
 pub(crate) fn ledger_digest(ledger: &Ledger, mut inputs: Vec<[u8; 32]>) -> String {
+    inputs.sort_unstable();
+    ledger_digest_sorted(ledger, &inputs)
+}
+
+fn ledger_digest_sorted(ledger: &Ledger, inputs: &[[u8; 32]]) -> String {
     let mut hash = Sha256::new();
     for part in [&ledger.engine_version, &ledger.policy_digest] {
         hash.update(part.as_bytes());
         hash.update([0]);
     }
     hash.update(ledger.cutoff_ms.to_be_bytes());
-    inputs.sort_unstable();
     for input in inputs {
         hash.update(input);
     }
     hash.update(serde_json::to_vec(&ledger.spans).expect("spans serialize"));
     format!("sha256:{:x}", hash.finalize())
 }
+
+#[cfg(test)]
+mod totals_tests;

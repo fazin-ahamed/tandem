@@ -412,7 +412,9 @@ impl Store {
             actor_basis: draft.basis,
             // Stands in for the server's project ID, so the schema check sees that there is one.
             project_id: draft.project.map(|_| project_id),
-            project_basis: if draft.project.is_some() {
+            project_basis: if draft.source == tandem_events::PRESENCE_SOURCE {
+                ProjectBasis::Inferred
+            } else if draft.project.is_some() {
                 ProjectBasis::LocalRoot
             } else {
                 ProjectBasis::Unknown

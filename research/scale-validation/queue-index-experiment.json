@@ -1,0 +1,495 @@
+{
+  "base": "b8182a984b6423dc95c9e4b1cb6d23046e67c78a",
+  "postgres": "17.12",
+  "scope": "synthetic local database fixture; not application throughput, user concurrency, or a shipped index",
+  "read_plan_node_columns": [
+    "node",
+    "actual_rows",
+    "removed_by_filter",
+    "heap_fetches_or_null"
+  ],
+  "read": [
+    {
+      "queue": 10,
+      "due": 0,
+      "baseline": {
+        "root_blocks": 1,
+        "plan": [
+          [
+            "Limit",
+            0,
+            0,
+            null
+          ],
+          [
+            "Sort",
+            0,
+            0,
+            null
+          ],
+          [
+            "Seq Scan",
+            0,
+            10,
+            null
+          ]
+        ]
+      },
+      "narrow": {
+        "root_blocks": 1,
+        "plan": [
+          [
+            "Limit",
+            0,
+            0,
+            null
+          ],
+          [
+            "Sort",
+            0,
+            0,
+            null
+          ],
+          [
+            "Seq Scan",
+            0,
+            10,
+            null
+          ]
+        ],
+        "index_bytes": 16384
+      },
+      "cover": {
+        "root_blocks": 1,
+        "plan": [
+          [
+            "Limit",
+            0,
+            0,
+            null
+          ],
+          [
+            "Sort",
+            0,
+            0,
+            null
+          ],
+          [
+            "Seq Scan",
+            0,
+            10,
+            null
+          ]
+        ],
+        "index_bytes": 16384
+      }
+    },
+    {
+      "queue": 10,
+      "due": 10,
+      "baseline": {
+        "root_blocks": 1,
+        "plan": [
+          [
+            "Limit",
+            10,
+            0,
+            null
+          ],
+          [
+            "Sort",
+            10,
+            0,
+            null
+          ],
+          [
+            "Seq Scan",
+            10,
+            0,
+            null
+          ]
+        ]
+      },
+      "narrow": {
+        "root_blocks": 1,
+        "plan": [
+          [
+            "Limit",
+            10,
+            0,
+            null
+          ],
+          [
+            "Sort",
+            10,
+            0,
+            null
+          ],
+          [
+            "Seq Scan",
+            10,
+            0,
+            null
+          ]
+        ],
+        "index_bytes": 16384
+      },
+      "cover": {
+        "root_blocks": 1,
+        "plan": [
+          [
+            "Limit",
+            10,
+            0,
+            null
+          ],
+          [
+            "Sort",
+            10,
+            0,
+            null
+          ],
+          [
+            "Seq Scan",
+            10,
+            0,
+            null
+          ]
+        ],
+        "index_bytes": 16384
+      }
+    },
+    {
+      "queue": 1000,
+      "due": 100,
+      "baseline": {
+        "root_blocks": 8,
+        "plan": [
+          [
+            "Limit",
+            32,
+            0,
+            null
+          ],
+          [
+            "Sort",
+            32,
+            0,
+            null
+          ],
+          [
+            "Seq Scan",
+            100,
+            900,
+            null
+          ]
+        ]
+      },
+      "narrow": {
+        "root_blocks": 16,
+        "plan": [
+          [
+            "Limit",
+            32,
+            0,
+            null
+          ],
+          [
+            "Index Scan",
+            32,
+            0,
+            null
+          ]
+        ],
+        "index_bytes": 40960
+      },
+      "cover": {
+        "root_blocks": 16,
+        "plan": [
+          [
+            "Limit",
+            32,
+            0,
+            null
+          ],
+          [
+            "Index Only Scan",
+            32,
+            0,
+            32
+          ]
+        ],
+        "index_bytes": 57344
+      }
+    },
+    {
+      "queue": 10000,
+      "due": 0,
+      "baseline": {
+        "root_blocks": 74,
+        "plan": [
+          [
+            "Limit",
+            0,
+            0,
+            null
+          ],
+          [
+            "Sort",
+            0,
+            0,
+            null
+          ],
+          [
+            "Seq Scan",
+            0,
+            10000,
+            null
+          ]
+        ]
+      },
+      "narrow": {
+        "root_blocks": 2,
+        "plan": [
+          [
+            "Limit",
+            0,
+            0,
+            null
+          ],
+          [
+            "Index Scan",
+            0,
+            0,
+            null
+          ]
+        ],
+        "index_bytes": 245760
+      },
+      "cover": {
+        "root_blocks": 2,
+        "plan": [
+          [
+            "Limit",
+            0,
+            0,
+            null
+          ],
+          [
+            "Index Only Scan",
+            0,
+            0,
+            0
+          ]
+        ],
+        "index_bytes": 425984
+      }
+    },
+    {
+      "queue": 10000,
+      "due": 100,
+      "baseline": {
+        "root_blocks": 74,
+        "plan": [
+          [
+            "Limit",
+            32,
+            0,
+            null
+          ],
+          [
+            "Sort",
+            32,
+            0,
+            null
+          ],
+          [
+            "Seq Scan",
+            100,
+            9900,
+            null
+          ]
+        ]
+      },
+      "narrow": {
+        "root_blocks": 34,
+        "plan": [
+          [
+            "Limit",
+            32,
+            0,
+            null
+          ],
+          [
+            "Index Scan",
+            32,
+            0,
+            null
+          ]
+        ],
+        "index_bytes": 245760
+      },
+      "cover": {
+        "root_blocks": 34,
+        "plan": [
+          [
+            "Limit",
+            32,
+            0,
+            null
+          ],
+          [
+            "Index Only Scan",
+            32,
+            0,
+            32
+          ]
+        ],
+        "index_bytes": 425984
+      }
+    },
+    {
+      "queue": 10000,
+      "due": 10000,
+      "baseline": {
+        "root_blocks": 74,
+        "plan": [
+          [
+            "Limit",
+            32,
+            0,
+            null
+          ],
+          [
+            "Sort",
+            32,
+            0,
+            null
+          ],
+          [
+            "Seq Scan",
+            10000,
+            0,
+            null
+          ]
+        ]
+      },
+      "narrow": {
+        "root_blocks": 34,
+        "plan": [
+          [
+            "Limit",
+            32,
+            0,
+            null
+          ],
+          [
+            "Index Scan",
+            32,
+            0,
+            null
+          ]
+        ],
+        "index_bytes": 245760
+      },
+      "cover": {
+        "root_blocks": 34,
+        "plan": [
+          [
+            "Limit",
+            32,
+            0,
+            null
+          ],
+          [
+            "Index Only Scan",
+            32,
+            0,
+            32
+          ]
+        ],
+        "index_bytes": 425984
+      }
+    }
+  ],
+  "write_operations_per_case": 32,
+  "write": {
+    "columns": [
+      "wal_records",
+      "wal_full_page_images",
+      "wal_bytes",
+      "shared_buffer_visits"
+    ],
+    "variants": {
+      "baseline": {
+        "new_native_queue": [
+          96,
+          0,
+          6624,
+          196
+        ],
+        "repeat_distinct_seq": [
+          112,
+          0,
+          7472,
+          256
+        ],
+        "repeat_hot_seq": [
+          84,
+          0,
+          5295,
+          197
+        ],
+        "retry_due_at": [
+          90,
+          0,
+          6796,
+          290
+        ],
+        "worker_delete": [
+          36,
+          0,
+          1952,
+          128
+        ]
+      },
+      "indexed": {
+        "online_build": {
+          "size_bytes": 245760,
+          "wal_delta": 205704,
+          "seconds_local_shared_host": 0.09255
+        },
+        "new_native_queue": [
+          128,
+          0,
+          8672,
+          261
+        ],
+        "repeat_distinct_seq": [
+          128,
+          0,
+          8496,
+          288
+        ],
+        "repeat_hot_seq": [
+          85,
+          0,
+          5359,
+          199
+        ],
+        "retry_due_at": [
+          133,
+          0,
+          13188,
+          382
+        ],
+        "worker_delete": [
+          36,
+          0,
+          1952,
+          128
+        ]
+      }
+    }
+  }
+}

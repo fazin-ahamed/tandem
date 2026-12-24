@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Problems you worked through: the recorder dashboard's card. A loop shows how a failing check was worked on.
+     Observed check activity: the recorder dashboard's card. A loop shows signals reported near a failing check.
      It adds no time. -->
 <script lang="ts">
   import type { Schemas } from '#lib/api/client.ts';
@@ -21,8 +21,8 @@
 
 <section class="card problems" aria-labelledby="problems-title">
   <div class="card-head">
-    <h2 id="problems-title">Problems you worked through</h2>
-    <p class="loop-key"><span class="pip is-ran is-mine"><span class="pip-mark" aria-hidden="true"></span></span> Ringed runs end an attempt of yours</p>
+    <h2 id="problems-title">Observed check activity</h2>
+    <p class="loop-key"><span class="pip is-ran is-mine"><span class="pip-mark" aria-hidden="true"></span></span> Ringed runs have human activity observed since the prior run</p>
   </div>
   <p class="problem-summary">{loopSummary(newest, seconds)}</p>
   <ul class="loops">

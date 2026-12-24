@@ -22,6 +22,10 @@ use uuid::Uuid;
 
 #[derive(Args, Clone, Debug, Serialize)]
 pub struct ConcurrentArgs {
+    /// Refuse non-loopback databases, large fixture budgets and catch-up sends after the load window.
+    /// This starts a private server on loopback; it never tests an existing HTTP deployment.
+    #[arg(long)]
+    pub bounded_local: bool,
     /// Builders working at the same time.
     #[arg(long, default_value_t = 1_000)]
     pub builders: usize,
@@ -69,7 +73,26 @@ struct Report {
     backfill_members_per_second: f64,
     requests_planned: u64,
     requests_sent: u64,
+    /// Planned under the driver schedule, not the number of live sockets.
+    planned_senders: usize,
+    distinct_senders: usize,
+    fully_acknowledged_senders: usize,
+    socket_connections_measured: Option<usize>,
+    scheduled_events: u64,
+    submitted_events: u64,
+    accepted_events: u64,
+    durable_new_event_rows: i64,
+    distinct_durable_senders: usize,
+    senders_with_ack_row_mismatch: usize,
+    incomplete_driver_tasks: usize,
+    accounting_matches: bool,
+    /// Includes work queueing and generation before dispatch (including failed attempts).
+    scheduled_to_reply: Latency,
+    /// Only successful, fully accepted batches; coverage must be read alongside it.
+    scheduled_to_ack: Latency,
     statuses: BTreeMap<String, u64>,
+    /// Wall time through the last reply/measurement, not the offered window.
+    elapsed_through_replies_seconds: f64,
     events_accepted_per_second: f64,
     ingest: Latency,
     /// Members waiting past their debounce, sampled every two seconds.
@@ -77,6 +100,8 @@ struct Report {
     backlog_at_end: i64,
     /// Samples the database was too busy to answer. Backlog figures are from the ones it did.
     samples_missed: u64,
+    /// Fixed-phase slots; unavailable/late queries remain null rather than becoming zero.
+    queue_samples: Vec<QueueSample>,
     /// How long the longest-waiting member had been due, sampled every two seconds.
     oldest_due: Latency,
     counts_completed: i64,
@@ -89,6 +114,13 @@ struct Report {
     generator_cpu_cores: Option<f64>,
     database: DatabaseCounters,
     database_bytes: i64,
+}
+
+#[derive(Debug, Serialize)]
+struct QueueSample {
+    planned_second: u64,
+    due_members: Option<i64>,
+    oldest_due_ms: Option<f64>,
 }
 
 struct Builder {
@@ -293,38 +325,137 @@ struct Sent {
     latencies: Vec<f64>,
     statuses: BTreeMap<String, u64>,
     accepted: u64,
+    submitted: u64,
+    scheduled_reply: Vec<f64>,
+    scheduled_ack: Vec<f64>,
+    /// Actual (including zero-ack) senders, indexed only in memory.
+    per_user: BTreeMap<Uuid, u64>,
+}
+
+/// Exact deterministic phasing: latency is relative to a common experiment origin, not task startup.
+/// Equal spacing is a smooth reference workload, not a claim about bursty real clients.
+#[derive(Clone, Copy)]
+struct Schedule {
+    offset: Duration,
+    ticks: u64,
+    carry: f64,
+    per_tick: f64,
+}
+impl Schedule {
+    fn for_user(index: usize, users: usize, seconds: u64, cadence_seconds: u64, eps: f64) -> Self {
+        let cadence_ns = u128::from(cadence_seconds) * 1_000_000_000;
+        let horizon_ns = u128::from(seconds) * 1_000_000_000;
+        let offset_ns = cadence_ns * index as u128 / users as u128;
+        let ticks = horizon_ns.saturating_sub(offset_ns).div_ceil(cadence_ns) as u64;
+        Self {
+            offset: Duration::from_nanos(offset_ns as u64),
+            ticks,
+            // Stagger fractional event credits across people as well as upload phases.
+            carry: (index as f64 + 0.5) / users as f64,
+            per_tick: eps * cadence_seconds as f64,
+        }
+    }
+    fn through(&self, ticks: u64) -> u64 {
+        (self.carry + ticks as f64 * self.per_tick).floor() as u64
+    }
+    fn counts(&self) -> (u64, u64) {
+        let events = self.through(self.ticks);
+        (self.ticks.min(events), events)
+    }
+}
+
+fn check_local_admin(admin: &str) -> Result<()> {
+    let u = url::Url::parse(admin).map_err(|_| anyhow::anyhow!("invalid local database URL"))?;
+    // Non-special URL schemes can expose an IPv4 literal as a domain. Parse it as an IP,
+    // never resolve a hostname. Query parameters that could select another host are refused.
+    let local = u
+        .host_str()
+        .unwrap_or("")
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|address| address.is_loopback());
+    anyhow::ensure!(
+        matches!(u.scheme(), "postgres" | "postgresql")
+            && local
+            && u.fragment().is_none()
+            && u.query_pairs()
+                .all(|(k, v)| k == "sslmode" && v == "disable"),
+        "--bounded-local requires a numeric loopback PostgreSQL address without override parameters"
+    );
+    Ok(())
+}
+
+/// A malformed response cannot certify a full acknowledgment (even if it repeats "accepted").
+fn accepted_indices(body: &Value, expected: usize) -> usize {
+    let Some(results) = body["results"].as_array().filter(|r| r.len() == expected) else {
+        return 0;
+    };
+    let mut seen = vec![false; expected];
+    let mut accepted = 0;
+    for entry in results {
+        let Some(index) = entry["index"]
+            .as_u64()
+            .and_then(|i| usize::try_from(i).ok())
+            .filter(|&i| i < expected && !seen[i])
+        else {
+            return 0;
+        };
+        seen[index] = true;
+        accepted += usize::from(entry["status"] == "accepted");
+    }
+    accepted
+}
+
+#[derive(Clone, Copy)]
+struct UploadPlan {
+    index: usize,
+    schedule: Schedule,
+    start: Instant,
+    until: Instant,
+    cadence_seconds: u64,
+    history: usize,
+    bounded: bool,
 }
 
 async fn upload(
     client: reqwest::Client,
     url: Arc<str>,
-    builder: Arc<Builder>,
-    index: usize,
-    args: ConcurrentArgs,
-    until: Instant,
+    builder: Builder,
+    plan: UploadPlan,
     sent: Arc<Mutex<Sent>>,
 ) {
-    let cadence = Duration::from_secs(args.cadence_seconds);
-    let per_upload = args.events_per_second * args.cadence_seconds as f64;
+    let UploadPlan {
+        index,
+        schedule,
+        start,
+        until,
+        cadence_seconds,
+        history,
+        bounded,
+    } = plan;
+    let cadence = Duration::from_secs(cadence_seconds);
     let address = format!(
         "10.{}.{}.{}",
         index >> 16 & 255,
         index >> 8 & 255,
         index & 255
     );
-    let mut next = tokio::time::Instant::now() + cadence.mul_f64(rand::random::<f64>());
-    let (mut owed, mut sequence) = (rand::random::<f64>(), args.history_events as u64);
-    while next.into_std() < until {
-        tokio::time::sleep_until(next).await;
-        next += cadence;
-        owed += per_upload;
-        let count = (owed as usize).min(200);
-        owed -= count as f64;
+    let first = start + schedule.offset;
+    let mut sequence = history as u64;
+    for tick in 0..schedule.ticks {
+        let deadline = first + cadence.mul_f64(tick as f64);
+        tokio::time::sleep_until(deadline.into()).await;
+        // Do not hide saturation by delivering a burst of missed slots minutes after the run.
+        if bounded && Instant::now() >= until {
+            break;
+        }
+        let count = (schedule.through(tick + 1) - schedule.through(tick)) as usize;
         if count == 0 {
             continue;
         }
         let now = chrono::Utc::now().timestamp_millis();
-        let gap = (args.cadence_seconds as i64 * 1_000) / count as i64;
+        let gap = (cadence_seconds as i64 * 1_000) / count as i64;
         let events: Vec<Value> = (0..count)
             .map(|n| {
                 sequence += 1;
@@ -349,17 +480,27 @@ async fn upload(
                     .ok()
                     .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                     .unwrap_or_default();
-                let accepted = body["results"].as_array().map_or(0, |r| {
-                    r.iter().filter(|r| r["status"] == "accepted").count()
-                });
+                let accepted = if status == reqwest::StatusCode::ACCEPTED {
+                    accepted_indices(&body, count)
+                } else {
+                    0
+                };
                 (status.as_u16().to_string(), accepted as u64)
             }
             Err(error) if error.is_timeout() => ("timeout".to_owned(), 0),
             Err(_) => ("transport_error".to_owned(), 0),
         };
+        let finished = Instant::now();
+        let since_due = finished.saturating_duration_since(deadline).as_secs_f64() * 1000.0;
         let mut sent = sent.lock().expect("no upload panics holding it");
+        sent.submitted += count as u64;
+        *sent.per_user.entry(builder.user).or_default() += accepted;
+        sent.scheduled_reply.push(since_due);
+        if accepted == count as u64 && status == "202" {
+            sent.scheduled_ack.push(since_due);
+        }
         sent.latencies
-            .push(started.elapsed().as_secs_f64() * 1000.0);
+            .push(finished.duration_since(started).as_secs_f64() * 1000.0);
         *sent.statuses.entry(status).or_default() += 1;
         sent.accepted += accepted;
     }
@@ -370,6 +511,46 @@ pub async fn run(args: ConcurrentArgs) -> Result<()> {
         args.builders > 0 && args.cadence_seconds > 0 && args.seconds > 0,
         "builders, cadence and seconds must be above zero"
     );
+    anyhow::ensure!(
+        args.seconds <= 86_400
+            && args.cadence_seconds <= 3_600
+            && args.builders <= 100_000
+            && args.events_per_second.is_finite()
+            && args.events_per_second > 0.0
+            && args.events_per_second * args.cadence_seconds as f64 <= 200.0,
+        "workload exceeds valid timing, builder, or 200-event per-upload bounds"
+    );
+    if args.bounded_local {
+        anyhow::ensure!(
+            args.builders <= 15_000
+                && args.seconds <= 120
+                && args.builders.saturating_mul(args.history_events) <= 1_000_000
+                && args.builders as u64 * args.seconds.div_ceil(args.cadence_seconds) <= 200_000,
+            "bounded-local fixture cap exceeded"
+        );
+        let offered_events: u64 = (0..args.builders)
+            .map(|i| {
+                Schedule::for_user(
+                    i,
+                    args.builders,
+                    args.seconds,
+                    args.cadence_seconds,
+                    args.events_per_second,
+                )
+                .counts()
+                .1
+            })
+            .sum();
+        anyhow::ensure!(
+            (1..=500_000).contains(&offered_events),
+            "bounded-local requires 1..=500,000 planned live events"
+        );
+        check_local_admin(
+            args.database_url
+                .as_deref()
+                .context("--bounded-local needs an explicit synthetic local test database URL")?,
+        )?;
+    }
     let binary = server::server_binary(args.server_bin.as_deref())?;
     let admin = match &args.database_url {
         Some(url) => url.clone(),
@@ -378,12 +559,28 @@ pub async fn run(args: ConcurrentArgs) -> Result<()> {
     let mut server = Server::start(
         &binary,
         &admin,
-        &format!("tandem_concurrent_{}", std::process::id()),
+        &format!("tandem_concurrent_{}", Uuid::new_v4().simple()),
         false,
         args.server_log.as_deref(),
     )
     .await?;
-    let result = measure_run(&args, &server).await;
+    // On cancellation, dropping JoinSet aborts outstanding uploads. Teardown still kills the
+    // private server and removes only this run's randomly named database.
+    let result = if args.bounded_local {
+        match tokio::time::timeout(
+            Duration::from_secs(args.seconds + 240),
+            measure_run(&args, &server),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(anyhow::anyhow!(
+                "bounded-local measurement exceeded its wall-clock budget"
+            )),
+        }
+    } else {
+        measure_run(&args, &server).await
+    };
     server.teardown().await;
     let report = result?;
     let text = serde_json::to_string_pretty(&report)?;
@@ -412,9 +609,12 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         sqlx::query("INSERT INTO dirty_users (user_id) SELECT id FROM users")
             .execute(&db)
             .await?;
-        drain(&db, Duration::from_secs(1_800))
-            .await?
-            .context("the history was not counted within 30 minutes")?;
+        drain(
+            &db,
+            Duration::from_secs(if args.bounded_local { 120 } else { 1_800 }),
+        )
+        .await?
+        .context("the history backlog did not drain within the allowed time")?;
     }
     let backfill_seconds = backfill_from.elapsed().as_secs_f64();
     eprintln!("counted the history in {backfill_seconds:.0} s");
@@ -423,6 +623,8 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
 
     let url: Arc<str> = format!("{}/api/v1/events/batch", server.origin).into();
     let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
         .build()?;
     let sent = Arc::new(Mutex::new(Sent::default()));
@@ -431,35 +633,87 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
     let mut sampler = Sampler::new(server.pid());
     let database_cpu = cgroup_cpu_seconds(args.db_cpu_stat.as_ref());
     let generator_cpu = measure::process_usage(std::process::id()).0;
+    // Seeding is committed before this database-clock anchor; the private database has no other writers.
+    let db_anchor: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&db)
+        .await?;
     let load_from = Instant::now();
     let until = load_from + Duration::from_secs(args.seconds);
     let mut tasks = tokio::task::JoinSet::new();
+    let mut expected = BTreeMap::new();
+    let mut requests_planned = 0;
+    let mut scheduled_events = 0;
     for (index, builder) in builders.into_iter().enumerate() {
+        let schedule = Schedule::for_user(
+            index,
+            args.builders,
+            args.seconds,
+            args.cadence_seconds,
+            args.events_per_second,
+        );
+        let (requests, events) = schedule.counts();
+        if requests > 0 {
+            expected.insert(builder.user, events);
+        }
+        requests_planned += requests;
+        scheduled_events += events;
         tasks.spawn(upload(
             client.clone(),
             url.clone(),
-            Arc::new(builder),
-            index,
-            args.clone(),
-            until,
+            builder,
+            UploadPlan {
+                index,
+                schedule,
+                start: load_from,
+                until,
+                cadence_seconds: args.cadence_seconds,
+                history: args.history_events,
+                bounded: args.bounded_local,
+            },
             sent.clone(),
         ));
     }
     let (mut ages, mut backlog_peak, mut samples_missed) = (Vec::new(), 0, 0);
-    while Instant::now() < until {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        // A saturated database is a result, not a reason to lose the run.
-        match waiting(&db).await {
-            Ok((backlog, age)) => {
-                backlog_peak = backlog_peak.max(backlog);
-                ages.push(age * 1000.0);
-            }
-            Err(_) => samples_missed += 1,
+    let mut queue_samples = Vec::new();
+    for slot in 1..=args.seconds / 2 {
+        let planned_second = 2 * slot;
+        let due = load_from + Duration::from_secs(planned_second);
+        tokio::time::sleep_until(due.into()).await;
+        let deadline = due + Duration::from_secs(1);
+        // A blocked sampler must not silently skip slots or call late answers on-time.
+        let observation = if Instant::now() < deadline {
+            tokio::time::timeout_at(deadline.into(), waiting(&db))
+                .await
+                .ok()
+                .and_then(Result::ok)
+        } else {
+            None
+        };
+        if let Some((backlog, age)) = observation {
+            backlog_peak = backlog_peak.max(backlog);
+            ages.push(age * 1000.0);
+        } else {
+            samples_missed += 1;
         }
+        queue_samples.push(QueueSample {
+            planned_second,
+            due_members: observation.map(|(n, _)| n),
+            oldest_due_ms: observation.map(|(_, seconds)| seconds * 1000.0),
+        });
         sampler.tick(None);
     }
-    let backlog_at_end = waiting(&db).await.map_or(-1, |w| w.0);
-    while tasks.join_next().await.is_some() {}
+    tokio::time::sleep_until(until.into()).await;
+    let backlog_at_end = tokio::time::timeout(Duration::from_secs(1), waiting(&db))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .map_or(-1, |w| w.0);
+    let mut incomplete_driver_tasks = 0;
+    while let Some(result) = tasks.join_next().await {
+        if result.is_err() {
+            incomplete_driver_tasks += 1;
+        }
+    }
     let load_seconds = load_from.elapsed().as_secs_f64();
     let resources = sampler.finish();
     let per_second =
@@ -470,11 +724,46 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         per_second(measure::process_usage(std::process::id()).0, generator_cpu);
     let counted_during = completed(&db).await? - completed_before;
     let after = DatabaseCounters::read(&db).await?;
-    let drain_seconds = drain(&db, Duration::from_secs(300)).await?;
+    let drain_seconds = drain(
+        &db,
+        Duration::from_secs(if args.bounded_local { 60 } else { 300 }),
+    )
+    .await?;
     let database_bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
         .fetch_one(&db)
         .await?;
     let sent = std::mem::take(&mut *sent.lock().expect("uploads finished"));
+    let durable: BTreeMap<Uuid, i64> = sqlx::query_as::<_, (Uuid, i64)>(
+        "SELECT user_id, count(*) FROM events WHERE received_at >= $1 GROUP BY user_id",
+    )
+    .bind(db_anchor)
+    .fetch_all(&db)
+    .await?
+    .into_iter()
+    .collect();
+    let mismatched = sent
+        .per_user
+        .iter()
+        .filter(|(user, count)| durable.get(*user).copied().unwrap_or(0) != **count as i64)
+        .count()
+        + durable
+            .keys()
+            .filter(|user| !sent.per_user.contains_key(*user))
+            .count();
+    let fully_acknowledged_senders = expected
+        .iter()
+        .filter(|(user, count)| sent.per_user.get(*user) == Some(*count))
+        .count();
+    let requests_sent: u64 = sent.statuses.values().sum();
+    let accounting_matches = requests_planned > 0
+        && scheduled_events > 0
+        && incomplete_driver_tasks == 0
+        && requests_sent == requests_planned
+        && sent.scheduled_ack.len() as u64 == requests_planned
+        && sent.submitted == scheduled_events
+        && sent.accepted == scheduled_events
+        && fully_acknowledged_senders == expected.len()
+        && mismatched == 0;
     Ok(Report {
         settings: args.clone(),
         host: measure::host(),
@@ -498,14 +787,30 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         } else {
             0.0
         },
-        requests_planned: (args.builders as u64 * args.seconds) / args.cadence_seconds,
-        requests_sent: sent.statuses.values().sum(),
+        requests_planned,
+        requests_sent,
+        planned_senders: expected.len(),
+        distinct_senders: sent.per_user.len(),
+        fully_acknowledged_senders,
+        socket_connections_measured: None,
+        scheduled_events,
+        submitted_events: sent.submitted,
+        accepted_events: sent.accepted,
+        durable_new_event_rows: durable.values().sum(),
+        distinct_durable_senders: durable.len(),
+        senders_with_ack_row_mismatch: mismatched,
+        incomplete_driver_tasks,
+        accounting_matches,
+        scheduled_to_reply: Latency::of(sent.scheduled_reply),
+        scheduled_to_ack: Latency::of(sent.scheduled_ack),
         statuses: sent.statuses,
+        elapsed_through_replies_seconds: load_seconds,
         events_accepted_per_second: sent.accepted as f64 / load_seconds,
         ingest: Latency::of(sent.latencies),
         backlog_peak,
         backlog_at_end,
         samples_missed,
+        queue_samples,
         oldest_due: Latency::of(ages),
         counts_completed: counted_during,
         counts_per_second: counted_during as f64 / load_seconds,
@@ -517,4 +822,84 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         database: after.since(&before),
         database_bytes,
     })
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use super::*;
+
+    #[test]
+    fn balanced_ten_thousand_reference_and_event_headroom() {
+        for (eps, desired) in [(0.15, 30_000), (0.225, 45_000)] {
+            let mut actual = (0, 0);
+            for ix in 0..10_000 {
+                let p = Schedule::for_user(ix, 10_000, 20, 10, eps);
+                assert_eq!(p.ticks, 2);
+                let planned = p.counts();
+                let mut enumerated = (0, 0);
+                for tick in 0..p.ticks {
+                    let count = p.through(tick + 1) - p.through(tick);
+                    enumerated.0 += u64::from(count > 0);
+                    enumerated.1 += count;
+                }
+                assert_eq!(planned, enumerated);
+                actual.0 += planned.0;
+                actual.1 += planned.1;
+            }
+            assert_eq!(actual, (20_000, desired));
+        }
+    }
+    #[test]
+    fn incomplete_windows_and_sub_event_rates_report_real_plans() {
+        assert_eq!(Schedule::for_user(0, 2, 5, 10, 0.15).ticks, 1);
+        assert_eq!(Schedule::for_user(1, 2, 5, 10, 0.15).ticks, 0);
+        let p = Schedule::for_user(0, 1, 20, 10, 0.025);
+        assert_eq!(p.counts(), (1, 1));
+    }
+    #[test]
+    fn acknowledgment_must_cover_distinct_input_positions() {
+        let response = |x| json!({"results": x});
+        let a = json!({"index":0,"status":"accepted"});
+        let b = json!({"index":1,"status":"accepted"});
+        assert_eq!(
+            accepted_indices(&response(vec![b.clone(), a.clone()]), 2),
+            2
+        );
+        assert_eq!(
+            accepted_indices(&response(vec![a.clone(), a.clone()]), 2),
+            0
+        );
+        assert_eq!(accepted_indices(&response(vec![a.clone()]), 2), 0);
+        assert_eq!(
+            accepted_indices(
+                &response(vec![a.clone(), json!({"index":1,"status":"rejected"})]),
+                2
+            ),
+            1
+        );
+        assert_eq!(
+            accepted_indices(
+                &response(vec![a, json!({"index":4,"status":"accepted"})]),
+                2
+            ),
+            0
+        );
+    }
+    #[test]
+    fn bounded_local_will_not_drive_remote_or_parameter_redirected_database() {
+        for url in [
+            "postgres://bench@127.0.0.1:55443/postgres",
+            "postgresql://[::1]/postgres?sslmode=disable",
+        ] {
+            assert!(check_local_admin(url).is_ok());
+        }
+        for url in [
+            "postgres://remote.example/db",
+            "postgres://127.0.0.1/db?host=remote.example",
+            "https://127.0.0.1/db",
+            "postgres://localhost/db",
+        ] {
+            assert!(check_local_admin(url).is_err());
+        }
+    }
 }

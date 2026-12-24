@@ -742,3 +742,144 @@ fn check_outcomes_never_take_your_time_away() {
         assert!(worked(outcomes) >= alone, "{outcomes:?}");
     }
 }
+
+/// Concurrent machine work is normal. Fanning out must not change what the person earned,
+/// the coverage shown for either project, or the attribution of either project's agent.
+fn two_agents_one_operator(first: &str, second: &str) {
+    let mut t = Trace::default();
+    for p in [a(), b()] {
+        t.push(
+            1,
+            T0 - S,
+            "focus.sample",
+            "unknown",
+            Some(p),
+            json!({"surface":"editor","focused":false}),
+        );
+    }
+    t.typing(T0 + 7 * M, 3 * M, a());
+    t.typing(T0 + 12 * M, 7 * M, b());
+    let control = t.compute();
+    for (p, id, from, to) in [(a(), first, 0, 30), (b(), second, 5, 20)] {
+        t.run(T0 + from * M, T0 + to * M, id, p);
+        t.agent(
+            T0 + (from + 1) * M,
+            "artifact.change",
+            id,
+            json!({"category":"source"}),
+            p,
+        );
+    }
+    // A queue in B does not stop A, or imply that the person was waiting.
+    t.agent(
+        T0 + 8 * M,
+        "agent.wait.start",
+        second,
+        json!({"reason":"approval"}),
+        b(),
+    );
+    t.agent(T0 + 10 * M, "agent.wait.end", second, json!({}), b());
+    let ledger = t.compute();
+    assert_eq!(
+        ledger.runs.len(),
+        2,
+        "both explicitly scoped runs must remain visible"
+    );
+    assert!(ledger.conflicts.is_empty());
+    assert_eq!(ledger.findings, control.findings);
+    assert_eq!(ledger.projects, control.projects);
+    assert_eq!(ledger.spans, control.spans);
+    assert_eq!(ledger.totals(None, everything()).direct_ms, 10 * M);
+    for (p, human, machine) in [(a(), 3 * M, 30 * M), (b(), 7 * M, 13 * M)] {
+        let totals = ledger.totals(Some(p), everything());
+        assert_eq!(ledger.projects[&p].status, Status::Supported);
+        assert_eq!((totals.credit_ms, totals.agent_wall_ms), (human, machine));
+    }
+}
+
+#[test]
+fn parallel_projects_do_not_change_human_credit_or_evidence_status() {
+    two_agents_one_operator("first-run", "second-run");
+}
+
+#[test]
+fn parallel_projects_with_the_same_local_run_name_remain_independent() {
+    two_agents_one_operator("worker-1", "worker-1");
+}
+
+#[test]
+fn parallel_children_inherit_only_their_own_projects_parent() {
+    let mut t = Trace::default();
+    for (p, task, shift) in [(a(), "task-a", 0), (b(), "task-b", 1)] {
+        t.agent(
+            T0 + shift * M,
+            "agent.run.start",
+            "parent",
+            json!({"harness":"codex"}),
+            p,
+        );
+        t.with(&[("root_task_id", json!(task))]);
+        t.agent(
+            T0 + (shift + 2) * M,
+            "agent.run.start",
+            "child",
+            json!({"harness":"codex"}),
+            p,
+        );
+        t.with(&[("parent_run_id", json!("parent"))]);
+        t.agent(
+            T0 + (shift + 3) * M,
+            "agent.run.end",
+            "child",
+            json!({"status":"completed"}),
+            p,
+        );
+        t.agent(
+            T0 + (shift + 4) * M,
+            "agent.run.end",
+            "parent",
+            json!({"status":"completed"}),
+            p,
+        );
+    }
+    let ledger = t.compute();
+    assert_eq!(ledger.runs.len(), 4);
+    for (p, task) in [(a(), "task-a"), (b(), "task-b")] {
+        assert!(
+            ledger
+                .runs
+                .iter()
+                .filter(|r| r.project == p)
+                .all(|r| r.task == task)
+        );
+        assert_eq!(ledger.runs.iter().filter(|r| r.project == p).count(), 2);
+    }
+    assert!(ledger.spans.is_empty() && ledger.conflicts.is_empty());
+}
+
+#[test]
+fn a_stop_from_another_project_cannot_complete_a_missing_run() {
+    let mut t = Trace::default();
+    t.agent(
+        T0,
+        "agent.run.start",
+        "local",
+        json!({"harness":"codex"}),
+        a(),
+    );
+    let control = t.compute();
+    t.agent(
+        T0 + 30 * M,
+        "agent.run.end",
+        "local",
+        json!({"status":"completed"}),
+        b(),
+    );
+    let ledger = t.compute();
+    assert_eq!(
+        ledger.runs, control.runs,
+        "a stop for B does not close a run from A"
+    );
+    assert_eq!(ledger.agent_wall, control.agent_wall);
+    assert!(ledger.spans.is_empty() && ledger.conflicts.is_empty());
+}

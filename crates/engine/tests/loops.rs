@@ -217,14 +217,17 @@ fn a_rerun_with_nothing_changed_is_not_an_attempt() {
 }
 
 #[test]
-fn an_editor_command_during_an_agent_turn_or_while_away_has_no_clear_author() {
+fn a_terminal_command_during_an_agent_turn_or_while_away_has_no_clear_author() {
     let mut trace = Trace::default();
     trace.check(0, "fail").start(1).check(2, "fail").stop(3);
     let payload = json!({"outcome": "fail", "tool": "npm test", "target": "all", "broad": true});
-    trace.push(4, A, "vscode-unclear", "test.result", "unknown", payload);
+    for (minute, source) in [(4, "vscode-unclear"), (5, "shell"), (6, "shell-unclear")] {
+        trace.push(minute, A, source, "test.result", "unknown", payload.clone());
+    }
     let loops = trace.loops(&[], &[]);
     let by: Vec<By> = loops[0].runs.iter().map(|r| r.by).collect();
-    assert_eq!(by, [By::You, By::Unclear, By::Unclear]);
+    let (you, unclear) = (By::You, By::Unclear);
+    assert_eq!(by, [you, unclear, unclear, you, unclear]);
 }
 
 #[test]
@@ -239,6 +242,76 @@ fn a_targeted_pass_clears_only_its_target() {
     assert!(!trace.loops(&[], &[])[0].solved);
     trace.edit(5).check(6, "pass");
     assert!(trace.loops(&[], &[])[0].solved);
+}
+
+#[test]
+fn checking_something_else_does_not_drag_out_a_loop_you_gave_up_on() {
+    let mut trace = Trace::default();
+    trace
+        .tool(0, "fail", "npm test", "one", false)
+        .prompt(1)
+        .tool(3, "fail", "npm test", "one", false)
+        .prompt(10)
+        .tool(20, "pass", "npm test", "two", false);
+    let loops = trace.loops(&[], &[]);
+    assert_eq!(
+        (loops.len(), loops[0].end_ms, loops[0].your_attempts),
+        (1, 3 * M, 1)
+    );
+    // Coming back to it is still the same loop, with everything in between.
+    trace.tool(25, "pass", "npm test", "one", false);
+    let loops = trace.loops(&[], &[]);
+    assert_eq!(
+        (loops.len(), loops[0].end_ms, loops[0].solved),
+        (1, 25 * M, true)
+    );
+    assert_eq!(loops[0].your_attempts, 2);
+}
+
+#[test]
+fn a_test_you_gave_up_on_does_not_swallow_the_next_one() {
+    let mut trace = Trace::default();
+    trace
+        .tool(0, "fail", "npm test", "one", false)
+        .prompt(1)
+        .tool(3, "fail", "npm test", "one", false)
+        .tool(10, "fail", "npm test", "two", false)
+        .edit(12)
+        .tool(14, "pass", "npm test", "two", false);
+    let found: Vec<_> = trace
+        .loops(&[], &[])
+        .iter()
+        .map(|l| (l.start_ms, l.end_ms, l.solved, l.your_attempts))
+        .collect();
+    assert_eq!(found, [(0, 3 * M, false, 1), (10 * M, 14 * M, true, 1)]);
+    // A test picked out of a failing suite is still the suite's problem.
+    let mut suite = Trace::default();
+    suite
+        .check(0, "fail")
+        .edit(1)
+        .tool(2, "fail", "npm test", "one", false)
+        .edit(3)
+        .check(4, "pass");
+    let loops = suite.loops(&[], &[]);
+    assert_eq!(
+        (loops.len(), loops[0].solved, loops[0].your_attempts),
+        (1, true, 2)
+    );
+}
+
+#[test]
+fn typing_between_two_runs_is_your_attempt_and_a_click_is_not() {
+    for (length, attempts) in [(12_000, 1), (1_000, 0)] {
+        let mut trace = Trace::default();
+        trace.check(0, "fail").edit(2);
+        let mut span = serde_json::to_value(&trace.0[1].envelope).unwrap();
+        span["event_type"] = json!("human.activity.span");
+        span["duration_ms"] = json!(length);
+        span["payload"] = json!({"surface": "editor", "activity": "navigate"});
+        trace.0[1] = Event::parse(&span).unwrap();
+        trace.check(4, "pass");
+        assert_eq!(trace.loops(&[], &[])[0].your_attempts, attempts);
+    }
 }
 
 #[test]

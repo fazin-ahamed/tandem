@@ -16,6 +16,73 @@ async fn ledger(db: &PgPool, user: Uuid) -> Value {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn full_reconcile_stores_each_policy_and_shared_input_identity(db: PgPool) {
+    let h = Harness::new(db.clone());
+    let member = h.sign_in("policy-replay").await;
+    let user: Uuid = h.get("/api/v1/me", &member).await.body["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let (device, id) = h.pair(&member).await;
+    let project = h.project(&device, "app").await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let start = recent(20);
+    let mut batch = events.run(start, start + 4 * M, project, "example", "codex", None);
+    batch.push(events.typing(start + M, M, project));
+    let parsed: Vec<_> = batch.iter().map(|row| Event::parse(row).unwrap()).collect();
+    let uploaded = h
+        .post("/api/v1/events/batch", &device, json!({"events": batch}))
+        .await;
+    assert_eq!(statuses(&uploaded), ["accepted", "accepted", "accepted"]);
+    h.drain().await;
+
+    let stored: Vec<(String, i64, String, String, String)> = sqlx::query_as(
+        "SELECT l.policy_id, l.cutoff_ms, l.ledger_digest, l.input_digest, c.input_digest
+         FROM ledgers l JOIN current_ledgers c USING (user_id, policy_id, revision)
+         WHERE l.user_id = $1 ORDER BY l.policy_id",
+    )
+    .bind(user)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let policies = [
+        tandem_engine::Policy::diminishing(),
+        tandem_engine::Policy::strict(),
+    ];
+    assert_eq!(stored.len(), policies.len());
+    assert_eq!(stored[0].1, stored[1].1, "one cutoff for this reconcile");
+    assert_eq!(stored[0].3, stored[1].3, "one observed input reference");
+    for ((id, cutoff, digest, frozen_input, current_input), policy) in
+        stored.into_iter().zip(policies)
+    {
+        assert_eq!(id, policy.id);
+        assert_eq!(
+            digest,
+            tandem_engine::compute(&parsed, &policy, cutoff).digest
+        );
+        assert_eq!(frozen_input, tandem_engine::input_digest(&parsed, cutoff));
+        assert_eq!(current_input, frozen_input);
+    }
+    let official = h
+        .get(
+            &format!(
+                "/api/v1/projects/{project}/time?from={}&to={}",
+                iso(start),
+                iso(start + 5 * M)
+            ),
+            &member,
+        )
+        .await;
+    assert_eq!(official.status, 200, "{}", official.body);
+    assert_eq!(official.body["policy_id"], "strict-v1");
+    assert_eq!(official.body["total_seconds"], 60);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn new_inputs_without_changed_outputs_keep_the_revision_and_frozen_identity(db: PgPool) {
     let h = Harness::new(db.clone());
     let member = h.sign_in("input-owner").await;
@@ -388,4 +455,86 @@ async fn additive_migrations_do_not_relabel_populated_history(db: PgPool) {
         .unwrap();
     assert!(current["input_digest"].is_null());
     assert!(current["input_cutoff_ms"].is_null());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn switching_to_v2_keeps_frozen_time_and_pins_but_recounts_recent_work(db: PgPool) {
+    use tandem_server::{AppState, Config, app};
+
+    let old = Harness::new(db.clone());
+    let member = old.sign_in("policy-switch").await;
+    let (device, id) = old.pair(&member).await;
+    let project = old.project(&device, "app").await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let at = recent(10) / 1000 * 1000;
+    let batch = [
+        events.typing(at - 120 * M, M, project),
+        events.event(
+            at,
+            "human.prompt.submit",
+            "human",
+            Some(project),
+            json!({"turn_id": "typed", "typed_ms": 70_000}),
+        ),
+    ];
+    let upload = old
+        .post("/api/v1/events/batch", &device, json!({"events": batch}))
+        .await;
+    assert_eq!(statuses(&upload), ["accepted", "accepted"]);
+    old.drain().await;
+    let from = iso(at - 150 * M);
+    let to = iso(at);
+    let path = format!("/api/v1/projects/{project}/time?from={from}&to={to}");
+    let before = old.get(&path, &member).await.body;
+    assert_eq!(before["total_seconds"], 60, "{before}");
+    let request = json!({"project_id": project, "from": from, "to": to,
+        "expected_revision": before["revision"]});
+    let pin = old
+        .post("/api/v1/measurements", &member, request.clone())
+        .await;
+    assert_eq!(pin.status, 201, "{}", pin.body);
+
+    // Only the prompt is still available to replay.
+    sqlx::query("INSERT INTO retention (user_id, frozen_before_ms) SELECT id, $1 FROM users")
+        .bind(at - 60 * M)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM events WHERE occurred_at_ms < $1")
+        .bind(at - 60 * M)
+        .execute(&db)
+        .await
+        .unwrap();
+    let state = AppState::new(
+        db,
+        Config::new(ORIGIN, tandem_engine::Policy::published_strict()).unwrap(),
+    );
+    let new = Harness {
+        app: app(state.clone()),
+        state,
+    };
+    assert_eq!(reconcile::queue_unpublished(&new.state).await.unwrap(), 1);
+    new.drain().await;
+    let after = new.get(&path, &member).await.body;
+    assert_eq!(after["policy_id"], "strict-v2", "{after}");
+    assert_eq!(after["total_seconds"], 130, "{after}");
+    assert_ne!(after["revision"], before["revision"]);
+    assert_eq!(
+        new.post("/api/v1/measurements", &member, request)
+            .await
+            .status,
+        409
+    );
+    let kept = new
+        .get(
+            &format!("/api/v1/measurements/{}", pin.body["id"].as_str().unwrap()),
+            &member,
+        )
+        .await;
+    assert_eq!(kept.body["policy_id"], "strict-v1");
+    assert_eq!(kept.body["total_seconds"], 60);
+    assert_eq!(reconcile::queue_unpublished(&new.state).await.unwrap(), 0);
 }

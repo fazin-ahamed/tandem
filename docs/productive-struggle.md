@@ -4,21 +4,27 @@
 
 Tandem defines productive struggle as the time a builder personally spends making progress on a project problem: implementing, investigating, deciding or checking. A failed attempt counts. A beginner and an expert get the same rule.
 
-A tracker can't see someone think. It can see a problem get worked through: a check fails, something changes, the check runs again. Tandem records that, and calls it a problem loop.
+A tracker can't see someone think. It can record a failure, changes seen on that project, and a later run of the check. Tandem calls this a problem loop. It is evidence about activity, not proof that the person or agent solved the underlying problem. A design decision, investigation, or useful dead end can be productive without leaving a check trace.
+
+## Counted time
+
+The server, recorder and tray use [strict-v2](../policies/strict-v2.toml) by default. It counts measured typing before you submit a prompt and estimates reading time back from your next action on the project. Presence alone and unattended agent runs earn zero. A pasted or dictated prompt with zero measured typing can go uncounted.
+
+When the server switches from `strict-v1`, it recounts recent activity from retained events. Totals can rise or fall. Time frozen by retention carries forward, and saved measurements keep their original policy and total. Install the server first so it can accept the new recorder fields.
 
 ## Problem loops
 
 | Term | What Tandem observes |
 | --- | --- |
 | Problem | A test, build or lint check fails |
-| Attempt | Something changed, then the same check ran again. Your hand edit, your prompt or the agent's work all count as a change. Running it again with no change doesn't |
-| Your attempt | You did part of it: you edited by hand, sent your agent a prompt, or ran the check on the change yourself |
-| Agent's loop | The agent changed things and ran the check with nothing from you. It's shown as the agent's |
-| Solved | What failed now passes. A pass of the whole suite clears every failure of that tool. A pass of one target clears only that target |
-| Left open | The check didn't run again for 30 minutes. It still shows, and it can still count in review |
-| Time on a problem | Your counted time, on that project, from the first failure to the last run. Loops that overlap share it |
+| Attempt | Something changed, then the same check ran again. Your hand edit, five seconds or more of typing in the editor, your prompt or the agent's work all count as a change. Running it again with no change doesn't |
+| Attempt with human activity observed | Tandem saw an edit signal, a prompt, or a human-run check. It does not prove which activity caused the result |
+| No human attempt observed | No human attempt is in the available evidence. This does not prove the agent worked alone |
+| Solved | What failed now passes. A pass of the whole suite clears every failure of that tool. A pass of one target clears only that target. A pass of something that wasn't failing is other work, and doesn't make the loop longer. A different target that starts failing is a loop of its own, unless the whole suite was failing |
+| Left open | The check didn't run again for 30 minutes. Loops with repeated checks remain visible. A lone failure can age out; its absence does not imply a lack of effort |
+| Counted during checks | Your counted time on that project overlapping the first failure through the last run. This overlap is not a claim of causation |
 
-A problem loop adds no time and changes no credit rate. It's context for time Tandem already counted: what you were working out, what you tried, and whether you or the agent did it.
+A problem loop adds no time and changes no credit rate. It is context for time Tandem already counted. Same-project activity can be associated with unrelated checks or concurrent loops. Use it alongside the project, not as an ownership or eligibility verdict.
 
 ## What counts as a check
 
@@ -32,18 +38,19 @@ An exit status only shows a result when it belongs to the check. In `npm test | 
 | --- | --- | --- |
 | Claude Code, also inside T3 Code | Hooks on shell commands, running in the background | The agent |
 | VS Code family terminals | Commands that finish, from VS Code's shell integration. **Tandem: Check Results** turns this off | You, unless an agent turn is open or this computer had no input for a minute. Then it's marked unclear |
+| Other terminals, once you add the shell hook: `tandem shell zsh`, `bash` or `fish` prints it, and the line to add | Commands that finish at the prompt | The same rule |
 | VS Code build and test tasks, with **Tandem: Project Signals** on | Pass or fail | The same rule as terminals |
 
-Hand edits come from the VS Code extension: a keystroke that changed the file you're in. An agent writing a file doesn't count as one.
+The revised VS Code extension no longer infers hand edits from a file change paired with cursor movement. VS Code does not identify who made the change in that signal. The extension still reports supported editor interactions. Previously recorded edit signals may appear in history and are not proof of authorship.
 
 ## Privacy
 
-The command is read in the process that saw it, either the hook or your local recorder. Tandem keeps the tool's name from its list, a hash that tells targets apart (made with a key only your device has), pass, fail or ran, and the time. It stores no command text or output. The server uses synced check results to show problem loops to their owner.
+The command is read on your computer, in the hook, your local recorder or, for the shell hook, a short-lived `tandem ran`. Tandem keeps the tool's name from its list, a hash that tells targets apart (made with a key only your device has), pass, fail or ran, and the time. It stores no command text or output. The server uses synced check results to show problem loops to their owner.
 
 ## What it misses
 
 - Work with no check: reading docs, design, and UI work you judge by eye. That time still counts as usual. It just has no loop.
-- Terminals outside a VS Code family editor, and other coding agents' own shell commands.
+- Terminals outside a VS Code family editor without the shell hook, and other coding agents' own shell commands.
 - Commands run in the background, or piped without `pipefail`.
 - Whether an attempt was a good idea. A loop shows activity around a failure, not its quality.
 - Proof. The builder's own computer reports these results, and a changed recorder could fake them. Reviewers should weigh them with the project itself.
@@ -51,3 +58,5 @@ The command is read in the process that saw it, either the hook or your local re
 ## Before anyone relies on it
 
 The 30-minute limit and the rules above are starting choices, not measured ones. Check them in a pilot: have observers mark when builders were stuck on a problem and who made each attempt, then compare. Count missed loops, false loops and wrong authors, for beginners and experienced builders alike.
+
+For the separate synthetic decision/verification experiment (not official hours), see [offline work-evidence replay](shadow-work-evidence.md).

@@ -9,24 +9,25 @@
 //! Loops add no time and change no credit. They say what happened during time a ledger already counted.
 
 use crate::credit::share_ms;
+use crate::reconstruct::{SUSTAINED_MS, typing_ms};
 use crate::span::{Span, measure, subtract, union};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use tandem_events::payload::{CheckResult, Outcome};
+use tandem_events::payload::{CheckResult, Outcome, Surface};
 use tandem_events::{Actor, Event, Payload};
 use uuid::Uuid;
 
 pub const LOOP_GAP_MS: i64 = 30 * 60_000;
-/// A recorder's name for an editor command run while nobody had touched the computer.
-const UNATTENDED_EDITOR: &str = "vscode-unclear";
-const EDITOR: &str = "vscode";
+/// A recorder's names for a command run in an editor or a shell while nobody had touched the computer.
+const UNATTENDED: [&str; 2] = ["vscode-unclear", "shell-unclear"];
+const TERMINALS: [&str; 2] = ["vscode", "shell"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum By {
     You,
     Agent,
-    /// An editor command that either of you could have run.
+    /// A command in a terminal that either of you could have run.
     Unclear,
 }
 
@@ -73,13 +74,16 @@ pub struct Loop {
 #[derive(Default)]
 struct Changes {
     edits: u32,
+    /// Typing in the editor went on for a while. Its extension can't say which of a file's changes were yours.
+    typed: bool,
     prompts: u32,
     agent: bool,
 }
 
 struct Open {
     loop_: Loop,
-    failing: BTreeSet<String>,
+    /// What fails, and whether each is a whole suite.
+    failing: BTreeMap<String, bool>,
     since: Changes,
 }
 
@@ -87,8 +91,19 @@ enum Seen<'a> {
     AgentStopped,
     AgentStarted,
     Edited,
+    Typed,
     Prompted,
     Checked(&'a CheckResult),
+}
+
+fn opened(
+    current: &mut BTreeMap<(Uuid, String), Vec<Open>>,
+    project: Uuid,
+) -> impl Iterator<Item = &mut Open> {
+    current
+        .iter_mut()
+        .filter(move |(key, _)| key.0 == project)
+        .flat_map(|(_, open)| open)
 }
 
 fn close(mut open: Open, solved: bool, until: i64, out: &mut Vec<Loop>) {
@@ -118,6 +133,11 @@ pub fn problem_loops(
                 // An agent's own edits are part of its run.
                 Payload::ArtifactChange(_) if event.envelope.actor == Actor::Human => Seen::Edited,
                 Payload::Prompt(_) if event.envelope.actor == Actor::Human => Seen::Prompted,
+                Payload::HumanSpan(span)
+                    if span.surface == Surface::Editor && typing_ms(event) >= SUSTAINED_MS =>
+                {
+                    Seen::Typed
+                }
                 Payload::Test(check) | Payload::Build(check) => Seen::Checked(check),
                 _ => return None,
             };
@@ -142,7 +162,8 @@ pub fn problem_loops(
     // A delivery repeated exactly is one observation.
     let mut delivered = BTreeSet::new();
 
-    let mut current: BTreeMap<(Uuid, String), Open> = BTreeMap::new();
+    // A check can have more than one open: giving up on one test and breaking another is two problems.
+    let mut current: BTreeMap<(Uuid, String), Vec<Open>> = BTreeMap::new();
     let mut running: BTreeMap<Uuid, BTreeMap<(Uuid, String), i64>> = BTreeMap::new();
     let mut loops = Vec::new();
     for (now, _, event, project, seen) in wanted {
@@ -162,17 +183,17 @@ pub fn problem_loops(
             }
             Seen::AgentStarted => {
                 turns.insert(run(), now);
-                for open in current.iter_mut().filter(|(k, _)| k.0 == project) {
-                    open.1.since.agent = true;
+                for open in opened(&mut current, project) {
+                    open.since.agent = true;
                 }
                 continue;
             }
-            Seen::Edited | Seen::Prompted => {
-                for (_, open) in current.iter_mut().filter(|(k, _)| k.0 == project) {
-                    if matches!(seen, Seen::Edited) {
-                        open.since.edits += 1;
-                    } else {
-                        open.since.prompts += 1;
+            Seen::Edited | Seen::Typed | Seen::Prompted => {
+                for open in opened(&mut current, project) {
+                    match seen {
+                        Seen::Edited => open.since.edits += 1,
+                        Seen::Typed => open.since.typed = true,
+                        _ => open.since.prompts += 1,
                     }
                 }
                 continue;
@@ -182,9 +203,10 @@ pub fn problem_loops(
         let busy = turns.values().any(|&started| now - started <= LOOP_GAP_MS);
         let by = match (envelope.actor, envelope.source_id.as_str()) {
             (Actor::Agent, _) => By::Agent,
-            (_, UNATTENDED_EDITOR) => By::Unclear,
+            (_, source) if UNATTENDED.contains(&source) => By::Unclear,
             // Agents also run commands in editor terminals.
-            (Actor::Human, _) | (_, EDITOR) if !busy => By::You,
+            (Actor::Human, _) if !busy => By::You,
+            (_, source) if !busy && TERMINALS.contains(&source) => By::You,
             _ => By::Unclear,
         };
         let tool = check
@@ -193,65 +215,80 @@ pub fn problem_loops(
             .map_or("check", |t| t.as_str())
             .to_owned();
         let target = check.target.as_ref().map_or("", |t| t.as_str()).to_owned();
-        let key = (project, tool.clone());
-        if current
-            .get(&key)
-            .is_some_and(|open| now - open.loop_.end_ms > LOOP_GAP_MS)
-        {
-            let stale = current.remove(&key).expect("just found");
+        let open = current.entry((project, tool.clone())).or_default();
+        for stale in open.extract_if(.., |o| now - o.loop_.end_ms > LOOP_GAP_MS) {
             close(stale, false, until, &mut loops);
         }
-        let known = current.contains_key(&key);
-        if !known && check.outcome != Outcome::Fail {
-            continue;
-        }
-        let open = current.entry(key.clone()).or_insert_with(|| Open {
-            loop_: Loop {
-                project,
-                tool,
-                start_ms: now,
-                end_ms: now,
-                solved: false,
-                active: false,
-                runs: Vec::new(),
-                attempts: 0,
-                your_attempts: 0,
-                your_ms: 0,
-                agent_alone_ms: 0,
-            },
-            failing: BTreeSet::new(),
-            since: Changes::default(),
-        });
-        let changes = std::mem::take(&mut open.since);
-        open.loop_.runs.push(CheckRun {
-            at_ms: now,
-            result: check.outcome,
-            by,
-            edits: changes.edits,
-            prompts: changes.prompts,
-            agent: changes.agent || (known && busy),
-        });
-        open.loop_.end_ms = now;
-        match check.outcome {
-            Outcome::Fail => {
-                open.failing.insert(target);
+        let failed = check.outcome == Outcome::Fail;
+        // One that fails belongs to the loop it already failed in, or to the suite it is part of. A suite that fails
+        // carries on the latest. A narrow run of something that wasn't failing is other work: it neither starts a
+        // loop nor drags one out.
+        let suite = |o: &Open| o.failing.values().any(|broad| *broad);
+        let mut seen_by: Vec<usize> = match check.broad {
+            true if !failed => (0..open.len()).collect(),
+            true => (0..open.len())
+                .max_by_key(|&i| open[i].loop_.end_ms)
+                .into_iter()
+                .collect(),
+            false => (0..open.len())
+                .find(|&i| open[i].failing.contains_key(&target))
+                .or_else(|| (0..open.len()).find(|&i| failed && suite(&open[i])))
+                .into_iter()
+                .collect(),
+        };
+        let known = !seen_by.is_empty();
+        if !known {
+            if !failed {
+                continue;
             }
-            Outcome::Pass => {
+            seen_by.push(open.len());
+            open.push(Open {
+                loop_: Loop {
+                    project,
+                    tool,
+                    start_ms: now,
+                    end_ms: now,
+                    solved: false,
+                    active: false,
+                    runs: Vec::new(),
+                    attempts: 0,
+                    your_attempts: 0,
+                    your_ms: 0,
+                    agent_alone_ms: 0,
+                },
+                failing: BTreeMap::new(),
+                since: Changes::default(),
+            });
+        }
+        for i in seen_by {
+            let open = &mut open[i];
+            let changes = std::mem::take(&mut open.since);
+            open.loop_.runs.push(CheckRun {
+                at_ms: now,
+                result: check.outcome,
+                by,
+                edits: changes.edits.max(u32::from(changes.typed)),
+                prompts: changes.prompts,
+                agent: changes.agent || (known && busy),
+            });
+            open.loop_.end_ms = now;
+            match check.outcome {
+                Outcome::Fail => {
+                    open.failing.insert(target.clone(), check.broad);
+                }
                 // A pass of the whole suite clears everything. A narrower one clears only its own target.
-                if check.broad {
-                    open.failing.clear();
-                } else {
+                Outcome::Pass if check.broad => open.failing.clear(),
+                Outcome::Pass => {
                     open.failing.remove(&target);
                 }
-                if open.failing.is_empty() {
-                    let done = current.remove(&key).expect("it is open");
-                    close(done, true, until, &mut loops);
-                }
+                Outcome::Ran => {}
             }
-            Outcome::Ran => {}
+        }
+        for done in open.extract_if(.., |o| o.failing.is_empty()) {
+            close(done, true, until, &mut loops);
         }
     }
-    for (_, open) in current {
+    for open in current.into_values().flatten() {
         close(open, false, until, &mut loops);
     }
 

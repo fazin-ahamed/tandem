@@ -13,27 +13,29 @@ const loop = (patch: Partial<Schemas['ProblemLoop']> = {}): Schemas['ProblemLoop
 });
 
 describe('problem loops', () => {
-  it('says what changed before each run', () => {
-    expect(runStory(run(), true)).toBe('Failed first, you ran it');
+  it('describes observations without claiming they changed the outcome', () => {
+    expect(runStory(run(), true)).toBe('Failed first, run attributed to you');
     expect(runStory(run({ result: 'pass', by: 'agent', prompts: 2, agent: true }), false)).toBe(
-      'Passed after 2 of your prompts and agent work, the agent ran it',
+      'Passed, the agent ran it. Seen since the last run: 2 of your prompts and agent work',
     );
-    expect(runStory(run({ by: 'unclear' }), false)).toBe('Failed after no change, unclear who ran it');
+    expect(runStory(run({ by: 'unclear' }), false)).toBe('Failed, unclear who ran it. No change observed since the last run');
   });
 
-  it('never calls the agent’s loop yours', () => {
-    expect(loopState(loop())).toEqual({ text: 'Solved', tone: 'solved' });
-    expect(loopState(loop({ your_attempts: 0 }))).toEqual({ text: 'Solved by the agent alone', tone: 'agent' });
-    expect(loopState(loop({ solved: false, active: true }))).toEqual({ text: 'In progress', tone: 'open' });
-    expect(loopFacts(loop(), duration)).toEqual(['6m of your time', '2 attempts, 1 yours']);
+  it('does not turn missing human evidence into proof of agent-only work', () => {
+    expect(loopState(loop())).toEqual({ text: 'Check passed', tone: 'solved' });
+    expect(loopState(loop({ your_attempts: 0 }))).toEqual({ text: 'Check passed · no human attempt observed', tone: 'solved' });
+    expect(loopState(loop({ solved: false, active: true }))).toEqual({ text: 'Awaiting another check', tone: 'open' });
+    expect(loopState(loop({ solved: false, active: false, your_attempts: 0, attempts: 0 }))).toEqual({ text: 'No recorded pass', tone: 'open' });
+    expect(loopFacts(loop(), duration)).toEqual(['6m counted during these checks', '2 attempts, 1 with human activity observed']);
   });
 
   it('sums up a week, and a day without a total that could count twice', () => {
     const week = [loop(), loop({ solved: false }), loop({ your_attempts: 0 })];
     expect(loopSummary(week, 360)).toBe(
-      '6m of your time on problems you worked · 1 solved with you · 1 still open · 1 without an attempt of yours',
+      '6m counted during loops with human activity observed · 2 passed · 1 unresolved · 1 with no human attempt observed',
     );
-    expect(loopSummary(week, null)).toBe('1 solved with you · 1 still open · 1 without an attempt of yours');
-    expect(loopSummary([], 0)).toContain('shows up here');
+    expect(loopSummary(week, null)).toBe('2 passed · 1 unresolved · 1 with no human attempt observed');
+    expect(loopSummary([week[2]], null)).toBe('1 passed · 0 unresolved · 1 with no human attempt observed');
+    expect(loopSummary([], 0)).toContain('No check loops to show');
   });
 });

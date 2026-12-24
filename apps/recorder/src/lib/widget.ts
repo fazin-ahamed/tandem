@@ -149,6 +149,16 @@ const AGENTS: Record<string, string> = {
 
 export const agentName = (id: string) => AGENTS[id] ?? id;
 
+/** A source reported on this computer, not proof of an active run or participation in this project. */
+export function recentAgentReport(id: string | null) {
+  if (!id) return null;
+  const name = agentName(id);
+  return {
+    visible: `${name} reported recently on this computer`,
+    accessible: `${name} reported activity on this computer within the last five minutes. An active run on this project is not confirmed.`,
+  };
+}
+
 export type Mark = 'claude' | 'codex' | 'cursor' | 'gemini';
 
 export function markOf(id: string): Mark | null {

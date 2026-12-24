@@ -2,22 +2,16 @@
      One day on a clock, in two lanes: you and your agent. Green in both lanes is the time you rode together.
      The exact times sit in each stretch's tip. -->
 <script lang="ts">
-  import { createQuery } from '@tanstack/svelte-query';
-  import { api, unwrap } from '#lib/api/client.ts';
+  import type { CreateQueryResult } from '@tanstack/svelte-query';
+  import type { Schemas } from '#lib/api/client.ts';
   import { clockTime, dayLong, duration, spokenDuration } from '#lib/format.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
   import { frame, place, ticks, totals, type Segment } from '#lib/timeline.ts';
-  import { edgeParam } from '#lib/week.ts';
 
-  let { from, to, names }: { from: Date; to: Date; names: Map<string, string> } = $props();
-
-  const edges = $derived(edgeParam([from, to]));
-  const timeline = createQuery(() => ({
-    queryKey: ['overview', 'timeline', edges],
-    queryFn: () => unwrap(api.GET('/api/v1/timeline', { params: { query: { edges } } })),
-    refetchInterval: 60_000,
-  }));
+  let { from, to, names, timeline }: {
+    from: Date; to: Date; names: Map<string, string>; timeline: CreateQueryResult<Schemas['Timeline']>;
+  } = $props();
 
   const segments = $derived(timeline.data?.segments ?? []);
   const view = $derived(frame(segments, from.getTime(), to.getTime()));

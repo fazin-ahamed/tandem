@@ -649,6 +649,7 @@ fn reports(
         Some(crate::idle::Reading {
             idle_ms: 0,
             proves_input: true,
+            lately: None,
         })
     };
     crate::observe::hook(

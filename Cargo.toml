@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/events", "crates/features", "crates/engine", "crates/inference", "crates/server", "crates/daemon", "crates/research", "crates/research-jobs", "crates/loadtest", "crates/manifest"]
+exclude = ["research/peer-benchmark"]
 
 [workspace.package]
 version = "0.1.0"

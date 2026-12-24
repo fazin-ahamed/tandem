@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-A learned estimate is experimental and shown only to its owner, and `strict-v1` is the counted figure, unless the
+A learned estimate is experimental and shown only to its owner, and `strict-v2` is the counted figure, unless the
 operator [lets a model set it](#letting-a-model-set-the-official-hours). No model trained on made-up data says
 anything about real work.
 
@@ -39,7 +39,7 @@ python3 research/evaluate.py data --bundle bundle --trust key/trust.json --split
 ```
 
 It replays each held-out day through the server's code, up to the dataset's cutoff, and compares every way of
-counting with the labels: `strict-v1`, `delegated-v2`, both model lanes, and a plain timeout rule whose length is
+counting with the labels, including `strict-v1`, `strict-v2`, `delegated-v2`, both model lanes, and a plain timeout rule whose length is
 chosen on the calibration days. Only labelled time is judged; unlabelled time and time labelled `unknown` are
 neither right nor wrong, and the report says what share of the observed span was labelled. It stops if any count
 breaks its own invariants. Settle settings with `--split calibration` and look at `--split test` once.
@@ -129,7 +129,7 @@ Partial credit is stored as it was estimated: each interval carries the share of
 (`weight_ppm`), and any range reads its own share, so half of an hour is fifteen minutes of each half hour.
 
 - The dashboard says the hours are estimates, and that the model was trained on made-up data when it was.
-- `strict-v1` is still computed and kept, so turning the setting off returns to the strict figure. History frozen by
+- The server keeps both strict ledgers. Turning the setting off returns to `strict-v2`. History frozen by
   retention is carried over. A stretch the model policy never counted (before it was switched on, or while it was
   off) is taken from `strict-v1`, and the revision records which (`rules_counted_ms`).
 - Where no model answers (none loaded, expired, it failed, or the history passes 200,000 events) the strict rules

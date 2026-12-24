@@ -1,0 +1,8 @@
+scenario,returned,old_interval_checks,new_interval_checks
+all-selected,3,12000,3
+one-per-100,3,12000,201
+only-last-three,3,12000,12000
+none,1,12000,12000
+overlapping-finding,3,12000,3
+adjacent-finding,1,12000,12000
+invalid-date,1,12000,12000

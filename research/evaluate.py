@@ -37,6 +37,7 @@ BOTH = ("eligible_human", "eligible_delegated")
 # The name shown, the key in a replay's output, and the classes that method is meant to count.
 METHODS = (
     ("strict-v1", "strict-v1", HUMAN),
+    ("strict-v2", "strict-v2", HUMAN),
     ("delegated-v2", "delegated-v2", BOTH),
     ("model, person only", "learned_human", HUMAN),
     ("model, with delegated", "learned_delegated", BOTH),

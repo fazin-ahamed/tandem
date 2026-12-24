@@ -147,7 +147,10 @@ body!(Heartbeat {
 body!(HumanSpan {
     #[serde(default, skip_serializing_if = "Option::is_none")] language: Option<Label>,
     surface: Surface,
-    activity: Activity
+    activity: Activity,
+    /// How long the typing that ended with this went on, which can start before it. Zero for a key held down. Only for
+    /// policies that ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")] typed_ms: Option<u32>,
 });
 body!(Focus {
     surface: Surface,
@@ -158,7 +161,13 @@ body!(Presence {
 });
 body!(Prompt {
     turn_id: Opaque,
+    /// How long it took to write, as measured where it was written. Every policy counts it.
     #[serde(default, skip_serializing_if = "Option::is_none")] composition_ms: Option<u32>,
+    /// How long there was typing on the computer before it was sent, zero for none. A desktop can't say what was typed
+    /// where, so only policies that ask count it.
+    #[serde(default, skip_serializing_if = "Option::is_none")] typed_ms: Option<u32>,
+    /// How long you had been at the computer when you sent it, with no minute without input. At most 15 minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")] present_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")] length_bucket: Option<Bucket>,
 });
 body!(Intervention {
@@ -302,7 +311,7 @@ payloads!(
 );
 
 fn decode<T: DeserializeOwned>(value: &Value) -> Result<T, Rejected> {
-    serde_json::from_value(value.clone()).map_err(|_| Rejected::Payload)
+    T::deserialize(value).map_err(|_| Rejected::Payload)
 }
 
 impl Payload {

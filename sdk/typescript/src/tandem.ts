@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { TandemError } from './errors.js';
+import { compareAuthorizedMeasurements, type MeasurementPin, type MeasurementComparison } from './compare.js';
+import { makeReviewSummary, type ReviewPin, type ReviewSummary } from './review.js';
 import { OAuth } from './oauth.js';
 import { type FetchLike, type TransportOptions, Transport } from './transport.js';
 import { webhooks } from './webhooks.js';
@@ -97,6 +99,8 @@ export class Tandem {
   readonly measurements: {
     create(input: MeasurementInput, call?: CallOptions): Promise<Measurement>;
     get(id: string, call?: CallOptions): Promise<Measurement>;
+    /** Two independent, freshly authorized pin reads; no evidence extras, raw rows or credit decisions. */
+    compare(before: MeasurementPin, after: MeasurementPin, call?: CallOptions): Promise<MeasurementComparison>;
   };
   readonly evidence: {
     summary(
@@ -111,11 +115,14 @@ export class Tandem {
         call?: CallOptions,
       ): Promise<EvidenceRequest>;
       get(id: string, call?: CallOptions): Promise<EvidenceRequest>;
+      /** Reads the exact authorized request afresh; exposes a small, non-adjudicating review view. */
+      review(pin: ReviewPin, call?: CallOptions): Promise<ReviewSummary>;
     };
   };
 
   readonly #transport: Transport;
   #accessToken: string | undefined;
+  #grantEpoch = 0;
 
   constructor(options: TandemOptions) {
     this.#accessToken = options.accessToken;
@@ -156,6 +163,29 @@ export class Tandem {
         ) as Promise<Measurement>;
       },
       get: async (id, call) => get<Measurement>(`/api/v1/measurements/${assertUuid(id, 'measurement id')}`, undefined, call),
+      compare: async (before, after, call) => {
+        const copyPin = (p: MeasurementPin): MeasurementPin => {
+          const {measurementId, projectId, revision} = p ?? {};
+          if (typeof measurementId !== 'string' || typeof projectId !== 'string' ||
+              typeof revision !== 'string' || !revision.trim()) {
+            throw new TandemError({code: 'invalid_argument', message: 'A measurement ID, project ID, and expected revision are required.'});
+          }
+          return {measurementId: assertUuid(measurementId, 'measurement id'), projectId: assertUuid(projectId, 'project id'), revision};
+        };
+        const left = copyPin(before), right = copyPin(after);
+        const epoch = this.#grantEpoch;
+        const assertSameGrant = () => {
+          if (epoch !== this.#grantEpoch) {
+            throw new TandemError({code: 'authorization_changed', message: 'The access token changed. Start a new comparison.'});
+          }
+        };
+        const read = (pin: MeasurementPin) => this.#transport.send({
+          method: 'GET', path: `/api/v1/measurements/${pin.measurementId}`, retryable: true, assertSameGrant,
+        }, call) as Promise<Measurement>;
+        const [a, b] = await Promise.all([read(left), read(right)]);
+        assertSameGrant();
+        return compareAuthorizedMeasurements(left, a, right, b);
+      },
     };
     this.evidence = {
       summary: async (target, call) => {
@@ -182,6 +212,14 @@ export class Tandem {
             call,
           ) as Promise<EvidenceRequest>;
         },
+        review: async (pin, call) => {
+          assertUuid(pin.measurementId, 'measurement id'); assertUuid(pin.projectId, 'project id');
+          if (typeof pin.revision !== 'string' || !pin.revision.trim()) {
+            throw new TandemError({ code: 'invalid_argument', message: 'An expected pinned revision is required.' });
+          }
+          const reply = await get<EvidenceRequest>(`/api/v1/evidence-requests/${assertUuid(pin.requestId, 'evidence request id')}`, undefined, call);
+          return makeReviewSummary(reply, pin);
+        },
         get: async (id, call) => get<EvidenceRequest>(`/api/v1/evidence-requests/${assertUuid(id, 'evidence request id')}`, undefined, call),
       },
     };
@@ -189,6 +227,7 @@ export class Tandem {
 
   /** Replace the token after a refresh. The SDK keeps it in memory only and never logs it. */
   setAccessToken(token: string | undefined): void {
+    if (this.#accessToken !== token) this.#grantEpoch++;
     this.#accessToken = token;
   }
 }

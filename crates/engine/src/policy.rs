@@ -36,6 +36,27 @@ pub struct Evidence {
     pub liveness_ms: i64,
     pub liveness_tolerance_ms: i64,
     pub clock_tolerance_ms: i64,
+    /// Absent from the policies that came before it, whose digests must not move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attention: Option<Attention>,
+}
+
+/// Ties time to what a person did, not only to signs that somebody was at the computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attention {
+    /// While an agent works on the project, a quiet gap of yours closes only when it is this short.
+    pub run_bridge_ms: i64,
+    /// Leaving for another window this briefly, with no agent at work, isn't leaving.
+    pub trip_ms: i64,
+    /// Input with nothing done counts only this close to something you did.
+    pub presence_reach_ms: i64,
+    /// Moving through files counts only this close to a prompt, an edit, a check or an agent's reply.
+    pub navigation_reach_ms: i64,
+    /// Reading time for each line the agent changed, on top of its reply.
+    pub line_read_ms: i64,
+    /// A reply can wait this long for you to come back and read it.
+    pub reply_expiry_ms: i64,
 }
 
 /// What, if anything, a policy adds for time no person occupied.
@@ -113,6 +134,21 @@ impl Policy {
                 "evidence windows must be at most an hour",
             ));
         }
+        if let Some(a) = &e.attention {
+            let windows = [
+                a.run_bridge_ms,
+                a.trip_ms,
+                a.presence_reach_ms,
+                a.navigation_reach_ms,
+                a.line_read_ms,
+            ];
+            if windows.iter().any(|v| !(0..=3_600_000).contains(v))
+                // A history is cut where nothing reaches across.
+                || !(0..crate::checkpoint::QUIET_MS).contains(&a.reply_expiry_ms)
+            {
+                return Err(PolicyError::Range("attention windows"));
+            }
+        }
         if e.reading_words_per_minute <= 0 {
             return Err(PolicyError::Range("reading speed"));
         }
@@ -144,6 +180,17 @@ impl Policy {
 
     pub fn strict() -> Self {
         Self::from_toml(include_str!("../../../policies/strict-v1.toml"))
+            .expect("built-in policy is valid")
+    }
+
+    /// Shared default for the server, recorder and tray. Keep strict() pinned to v1 for replay and models.
+    pub fn published_strict() -> Self {
+        Self::strict_v2()
+    }
+
+    /// Human time with measured typing and evidence of attention.
+    pub fn strict_v2() -> Self {
+        Self::from_toml(include_str!("../../../policies/strict-v2.toml"))
             .expect("built-in policy is valid")
     }
 
@@ -192,6 +239,16 @@ mod tests {
         assert_eq!(model.evidence, strict.evidence);
         assert_eq!(model.allowance, strict.allowance);
         assert_ne!(model.digest(), strict.digest());
+        assert!(
+            !serde_json::to_string(&strict)
+                .unwrap()
+                .contains("attention")
+        );
+        let published = Policy::published_strict();
+        assert_eq!(published.id, "strict-v2");
+        assert_eq!(published.approval, Approval::Pilot);
+        assert_eq!(published.allowance, Allowance::None);
+        assert_ne!(published.digest(), strict.digest());
         for shadow in [
             Policy::attended(),
             Policy::delegated(),

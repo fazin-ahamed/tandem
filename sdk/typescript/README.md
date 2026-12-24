@@ -98,6 +98,32 @@ Without `idempotencyKey` the SDK sends a random key, which protects retries insi
 make a retry after a crash return the same measurement. A reused key with a different request gets 409
 `idempotency_mismatch`. A replay returns 201 with the same record.
 
+### What changed between two pinned totals?
+
+Pass the project, revision and measurement ID you already know for each pin. Do not pass cached responses.
+The call reads each aggregate separately using the same OAuth access token (`time:read`). The server checks the
+member, creating grant, visible project and expiration for each. No evidence request or owner-approved detail is
+read, and a failed read returns no partial result. If the token changes mid-call, retry the whole comparison.
+
+```ts
+const change = await tandem.measurements.compare(
+  { measurementId: first.id, projectId, revision: first.revision },
+  { measurementId: next.id, projectId, revision: next.revision },
+);
+if (change.state === 'comparable') {
+  // Going from 1,999 ms to 2,001 ms: +2 exact milliseconds, but the two displayed seconds differ by +1.
+  console.log(change.changeMilliseconds, change.displayedChangeSeconds, change.coverage);
+}
+```
+
+The actual millisecond window, project, policy ID and digest, metric definition, and estimator version must match.
+The authenticated measurement adds `from_ms` and `to_ms` from the stored pin, including older records. Older
+server responses without these fields abstain rather than guess from the whole-second display. Pending, unknown,
+expired and inconsistent evidence yields no number. `limited` comparisons are labeled, and changes in coverage
+are not time differences. This is the net difference between two snapshots, not an explanation, a fraud finding
+or a change to official hours. Parallel projects are not a reason to flag anyone. A fresh read cannot retract a
+copy already exported. The two GETs are independently authorized, not a single database transaction.
+
 ## Evidence requests
 
 A program asks the owner of one of its pins for the evidence behind a figure. `requestKey` is yours, and repeating it
@@ -116,6 +142,14 @@ const answered = await tandem.evidence.requests.get(asked.id);
 and `seed` arrives with the result, so you can check the sample was drawn before the answer. The owner's own list and
 their approval are session-only routes (`GET /api/v1/evidence-requests`, `POST /api/v1/evidence-requests/{id}/decision`)
 and have no SDK method: they happen in the dashboard.
+
+For a small reviewer view, read the same request by exact pin. The SDK adds no new route or scope and does not cache the result:
+```ts
+const review = await tandem.evidence.requests.review({
+  requestId: asked.id, measurementId: pinned.id, projectId, revision: pinned.revision,
+});
+```
+`pinnedSeconds: null` means unavailable. `sample.selectedForReview` is a sampling choice (it can be the longest interval), not a fraud finding. `disclosedFindingRows` is null unless findings were requested, disclosed, and approved until a future time. Zero means the authorized response included an empty list. Findings are not verdicts. A baseline sample can be readable while extra fields await approval. Refetch before display; revocation cannot erase an already exported copy.
 
 ## Webhooks
 

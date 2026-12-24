@@ -10,6 +10,7 @@
 //! Full replay stays the reference. Anything this module is unsure of, it refuses.
 
 use crate::policy::{Allowance, Policy};
+use crate::reconstruct::typing_ms;
 use crate::{Finding, Ledger, compute};
 use std::collections::{BTreeMap, BTreeSet};
 use tandem_events::payload::PresenceState;
@@ -22,7 +23,8 @@ pub const QUIET_MS: i64 = 2 * 3_600_000;
 /// What a later event must not share with the earlier side.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reach {
-    /// `(device, run or session)`.
+    /// `(device, run or session)`. Deliberately broader than a reconstructed run: a matching
+    /// name in another project can force full replay, never permit an unsafe checkpoint split.
     pub runs: BTreeSet<(Uuid, String)>,
     /// The furthest each `(device, boot)` monotonic clock has gone.
     pub clocks: BTreeMap<String, u64>,
@@ -59,16 +61,24 @@ fn clock_key(event: &Event) -> Option<(String, u64)> {
 }
 
 fn focused(event: &Event) -> Option<Uuid> {
-    matches!(event.payload, Payload::Focus(_))
+    // The recorder's own reports say that you left, not from which project.
+    (matches!(event.payload, Payload::Focus(_))
+        && event.envelope.source_id.as_str() != tandem_events::PRESENCE_SOURCE)
         .then_some(event.envelope.project_id)
         .flatten()
 }
 
-/// Where an event's own measurement starts: only prompt composition is measured backwards.
+/// Where an event's own measurement starts: a prompt's and typing are measured backwards.
 fn claims_from(event: &Event) -> i64 {
     let at = event.envelope.occurred_at_ms;
     match &event.payload {
-        Payload::Prompt(prompt) => at - prompt.composition_ms.map_or(0, i64::from),
+        Payload::Prompt(prompt) => {
+            let back = prompt.composition_ms.max(prompt.typed_ms);
+            at - i64::from(back.max(prompt.present_ms).unwrap_or(0))
+        }
+        Payload::HumanSpan(_) => {
+            at + event.envelope.duration_ms.unwrap_or(0) as i64 - typing_ms(event)
+        }
         _ => at,
     }
 }
@@ -239,7 +249,7 @@ impl Checkpoint {
         ledger.runs.extend(prefix.runs.iter().cloned());
         ledger
             .runs
-            .sort_by(|a, b| (a.device, &a.run).cmp(&(b.device, &b.run)));
+            .sort_by(|a, b| (a.device, &a.run, a.project).cmp(&(b.device, &b.run, b.project)));
         for (project, wall) in &prefix.agent_wall {
             let entry = ledger.agent_wall.entry(*project).or_default();
             *entry = crate::span::union(wall.iter().chain(entry.iter()).copied());

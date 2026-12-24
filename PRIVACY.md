@@ -48,8 +48,8 @@ A record holds labels from fixed lists, for example what kind of request it was 
 
 The extension is for VS Code (and VS Code Insiders), VSCodium, Cursor's editor, Windsurf, Antigravity, Trae, Kiro and Positron. It only talks to the recorder on your own computer. The recorder decides what, if anything, goes to the server.
 
-- **Focus (on by default).** Every 10 seconds, while the VS Code window is focused on a file inside a tracked project, Tandem records a "you were here" sample. The file path goes to your recorder, not the server.
-- **Edits and cursor moves (on by default).** Tandem records that you typed in, or moved the cursor in, a project file, as a timing signal. It does not record what you typed.
+- **Focus (on by default).** Every 10 seconds, while the VS Code window is focused on a file inside a tracked project, Tandem samples which project file is in focus. Focus alone does not establish that someone is present. The file path goes to your recorder, not the server.
+- **Editor interaction (on by default).** Tandem reports keyboard- or mouse-driven selection changes in a focused project editor as timing signals. Each says whether it came from the mouse, so clicking isn't taken for typing. It does not record what you typed or infer authorship of a document change from these signals.
 - **Terminal results (on by default).** Pass or fail for recognised test, build and lint commands. Turn it off with the setting **Tandem: Check Results** (`tandem.checkResults`).
 - **Reading time and task results (off by default).** Scrolling and build or test task results. Turn it on with **Tandem: Project Signals** (`tandem.projectSignals`).
 
@@ -71,6 +71,23 @@ There are two ways to connect a WakaTime plugin, and they behave differently:
 ### Idle check
 
 Tandem reads only how many seconds it has been since your last keyboard or mouse input. It does not read which keys, and it does not read where the mouse is. The number stays in memory. It tells Tandem whether you were there. `tandem setup --remote` turns it off, for example when you work on this computer through SSH.
+
+The recorder looks once a second and remembers, in memory only, which of the last 15 minutes' seconds had input. When you send a prompt, two lengths worked out from that go with it: how long there had been steady input, which is usually you typing it but can be a busy mouse in any app, and how long you had been at the computer. An editor interaction from the keyboard carries how long you had been typing, up to 20 seconds. Input in every second for two minutes is taken for a key held down: nothing counts as typing until it is forgotten, and an editor interaction during it says so. The seconds themselves are never stored or sent.
+
+### Shell hook (only if you add it)
+
+`tandem shell` prints a hook for bash, zsh or fish. With it in your startup file, each command you run is handed to a short-lived Tandem process on your computer when it finishes. Unless it is a test, build or lint command from Tandem's list, it is dropped there.
+
+- **Sent:** the tool's name, a keyed hash that tells targets apart, pass, fail or ran, the project and the time. Never the command or its output.
+
+### Window check (off by default)
+
+`tandem windows on` lets the recorder also look at which app is in front, so input in a browser, a chat or a game isn't taken for work. The app's name is compared on your computer with a list of terminals, editors and agent apps, and dropped. On Wayland the desktop reports every open window, so the names of all their apps stay in memory while the check is on. Titles arrive with them and are never looked at or kept.
+
+- The recorder sends input intervals, when you left or came back, and an inferred project ID. The app name stays on your device.
+- To **estimate the project**, the recorder uses the last prompt you sent within the previous four hours. Without a recent prompt it skips the report. The server can reassign input to the project of your next action within five minutes. Switching projects in a terminal can still put time on the wrong project.
+- **Works on:** Linux, on X11 and on Wayland desktops that say which window is in front, such as Hyprland, Sway and niri. Not on GNOME, Windows or macOS yet.
+- **Turn off:** `tandem windows off`.
 
 ### Screen lock (Linux only)
 
@@ -155,7 +172,7 @@ These are never read, or never sent, by the code in this version:
 - file contents, prompts, AI replies, and the text of terminal commands,
 - tool arguments (only a hash, which the server cannot reverse),
 - which keys you press, where the mouse is, and typing speed,
-- window titles and lists of running apps,
+- window titles, lists of running apps, and the name of the app in front,
 - web addresses and page titles,
 - the clipboard, screenshots, camera, microphone and location,
 - your email address. The server does not store one.
@@ -232,6 +249,7 @@ The data export is made when you ask for it and is not stored by the server.
 | Pause only the browser | Click the Tandem icon, then **Pause in this browser**. |
 | Keep recording here, but stop sending | `tandem unpair`. Then remove the key in the dashboard: **Settings → Computers & editors, Remove**. |
 | Stop sending repo links | `tandem repo-links off`. Turn back on with `tandem repo-links on`. |
+| Stop looking at which app is in front | `tandem windows off`. It is off unless you turned it on. |
 | Forget one folder | `tandem ignore <folder>`. It deletes what was recorded there on this computer. Events already sent stay on the server. |
 | Record only folders I add | `tandem setup --no-auto-projects`, then add folders with `tandem add <folder>`. |
 | Stop connecting new tools on their own | `tandem auto-connect off`. |

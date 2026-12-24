@@ -11,7 +11,7 @@ test("workspace switches break capture and focused polls report presence", async
   let activeChanged, selectionChanged, windowChanged, viewportChanged, settingsChanged, taskEnded, presencePoll, now = 0;
   let enabled = false;
   const disposable = { dispose() {} };
-  const posts = [];
+  const posts = [], left = [];
   const window = {
     state: { focused: true },
     onDidChangeWindowState: callback => { windowChanged = callback; return disposable; },
@@ -36,7 +36,8 @@ test("workspace switches break capture and focused polls report presence", async
       request(options, receive) {
         const request = new EventEmitter();
         request.end = body => {
-          posts.push({ body: JSON.parse(body), focus: options.headers["X-Tandem-Focus"], path: options.path });
+          const post = { body: JSON.parse(body), focus: options.headers["X-Tandem-Focus"], path: options.path };
+          (post.body.focused === false ? left : posts).push(post);
           const response = new EventEmitter();
           response.statusCode = 201;
           response.resume = () => {};
@@ -96,6 +97,9 @@ test("workspace switches break capture and focused polls report presence", async
   window.state.focused = false;
   windowChanged({ focused: false });
   await presencePoll();
+  assert.deepEqual(left, [{ body: { file: "/a/one.txt", focused: false }, focus: selectedFocus, path: "/v1/presence" }]);
+  windowChanged({ focused: false });
+  assert.equal(left.length, 1);
   window.activeTextEditor = undefined;
   window.state.focused = true;
   windowChanged({ focused: true });
@@ -196,15 +200,15 @@ test("connects to the local recorder without a pasted code, and stays off after 
   assert.equal(posts.length, 1);
 });
 
-test("reports your own edits and terminal check results, and nothing an agent typed", async () => {
-  let selectionChanged, documentChanged, commandEnded, now = 0, checks = true;
+async function editorHarness() {
+  let selectionChanged, documentChanged, commandEnded, windowChanged, now = 0, checks = true;
   const disposable = { dispose() {} };
   const posts = [];
   const document = { uri: { scheme: "file", fsPath: "/a/one.js" } };
   const textEditor = { document };
   const window = {
     state: { focused: true }, activeTextEditor: textEditor,
-    onDidChangeWindowState: () => disposable,
+    onDidChangeWindowState: callback => { windowChanged = callback; return disposable; },
     onDidChangeActiveTextEditor: () => disposable,
     onDidChangeTextEditorSelection: callback => { selectionChanged = callback; return disposable; },
     onDidChangeTextEditorVisibleRanges: () => disposable,
@@ -244,31 +248,82 @@ test("reports your own edits and terminal check results, and nothing an agent ty
   await module.exports.activate({ subscriptions: [], secrets: {
     get: async () => `8765:${"a".repeat(64)}`, onDidChange: () => disposable,
   } });
-  async function keyboard(time, { changed, kind = 1 } = {}) {
-    now = time;
-    if (changed) documentChanged({ document });
-    selectionChanged({ textEditor, kind });
-    await new Promise(setImmediate);
-  }
-  await keyboard(20_000);                       // moving the cursor is not an edit
-  await keyboard(30_000, { changed: true });    // typing is
-  await keyboard(31_000, { changed: true });    // spaced to one every 10 seconds
-  documentChanged({ document });                // an agent edits the file
-  await keyboard(45_000);                       // and you move the cursor a while later
-  await keyboard(60_000, { changed: true, kind: 3 });
-  assert.deepEqual(posts.filter(post => post.path === "/v1/hand-edit").map(post => post.body),
-    [{ file: "/a/one.js" }]);
+  return {
+    posts, document, textEditor,
+    change(time, details = {}) {
+      now = time;
+      documentChanged?.({ document, ...details });
+    },
+    focus(focused) {
+      window.state.focused = focused;
+      windowChanged({ focused });
+    },
+    async select(time, kind = 1, selections = []) {
+      now = time;
+      selectionChanged({ textEditor, kind, selections });
+      await new Promise(setImmediate);
+    },
+    check(value, exitCode, cwd = { scheme: "file", fsPath: "/a" }) {
+      commandEnded({ execution: { commandLine: { value }, cwd }, exitCode });
+    },
+    disableChecks() { checks = false; },
+  };
+}
 
-  const before = posts.length;
-  const run = (value, exitCode, cwd = { scheme: "file", fsPath: "/a" }) =>
-    commandEnded({ execution: { commandLine: { value }, cwd }, exitCode });
-  run("npm test", 1);
-  run("git status", 0);                          // not a check: never sent
-  run("pytest", undefined);
-  run("pytest", 0, { scheme: "vscode-remote", fsPath: "/a" });
-  checks = false;
-  run("npm test", 0);
+test("document and navigation notifications describe interaction, not the author of a change", async t => {
+  const caret = character => ({ line: 0, character });
+  const selection = position => ({ anchor: position, active: position, start: position, end: position, isEmpty: true });
+  // Neither API supplies actor identity. In both of these histories the file gains "x"
+  // at offset 7 and a keyboard selection ends at offset 8: typing, or external
+  // insertion plus Right. Record the navigation, never a human-owned artifact change.
+  const insertion = [{ range: { start: caret(7), end: caret(7) }, rangeOffset: 7, rangeLength: 0, text: "x" }];
+  for (const [name, changes, reason, refocus, end] of [
+    ["typing and the indistinguishable external-edit-plus-navigation twin", insertion, undefined, false, 8],
+    ["agent edited another location, then arrow key", insertion, undefined, false, 12],
+    ["external formatting, then arrow key", [{ ...insertion[0], rangeLength: 3, text: "  " }], undefined, false, 8],
+    ["undo, then arrow key", insertion, 1, false, 8],
+    ["redo, then arrow key", insertion, 2, false, 8],
+    ["dirty-state notification without a text change", [], undefined, false, 8],
+    ["blur then refocus the same file", insertion, undefined, true, 8],
+  ]) {
+    await t.test(name, async () => {
+      const h = await editorHarness();
+      h.document.version = 3;
+      h.textEditor.selections = [selection(caret(7))];
+      await h.select(0, 1, h.textEditor.selections);
+      h.document.version++;
+      h.change(12_000, { contentChanges: changes, reason });
+      if (refocus) { h.focus(false); h.focus(true); }
+      h.textEditor.selections = [selection(caret(end))];
+      await h.select(12_001, 1, h.textEditor.selections);
+      assert.deepEqual(h.posts.map(({ path, body }) => [path, body]), [
+        ["/v1/editor-activity", { file: "/a/one.js" }],
+        ...(refocus ? [["/v1/presence", { file: "/a/one.js", focused: false }]] : []),
+        ["/v1/editor-activity", { file: "/a/one.js" }],
+      ]);
+    });
+  }
+});
+
+test("unfocused or command-only changes add no human activity", async () => {
+  const h = await editorHarness();
+  h.focus(false);
+  h.change(10, { contentChanges: [] });
+  await h.select(20);
+  h.focus(true);
+  await h.select(21, 3);
+  assert.deepEqual(h.posts, []);
+});
+
+test("reports enabled terminal check results without treating them as human authorship", async () => {
+  const h = await editorHarness();
+  h.check("npm test", 1);
+  h.check("git status", 0); // not a check: never sent
+  h.check("pytest", undefined);
+  h.check("pytest", 0, { scheme: "vscode-remote", fsPath: "/a" });
+  h.disableChecks();
+  h.check("npm test", 0);
   await new Promise(setImmediate);
-  assert.deepEqual(posts.slice(before),
+  assert.deepEqual(h.posts,
     [{ path: "/v1/check", body: { folder: "/a", command: "npm test", exit: 1 } }]);
 });

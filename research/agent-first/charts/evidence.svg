@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Agent activity is not human time" viewBox="0 0 900 265" style="font-family:system-ui,sans-serif">
+<title>Agent activity is not human time</title>
+<rect width="900" height="265" rx="14" fill="#f6f9f8"/>
+<text x="28" y="42" font-size="26" font-weight="700" fill="#1d2b32">Agent activity is not human time</text>
+<text x="28" y="70" font-size="14" font-weight="400" fill="#4f6165">Pinned, independently scored synthetic examples.</text>
+<text x="28" y="111" font-size="17" font-weight="700" fill="#1d2b32">Three overlapping child runs</text>
+<line x1="286" y1="123" x2="286" y2="205" stroke="#bac9c4" stroke-width="1"/>
+<text x="28" y="144" font-size="15" font-weight="400" fill="#1d2b32">Elapsed agent window</text>
+<rect x="286" y="128" width="255.56" height="20" rx="3" fill="#14776d"/>
+<text x="765" y="144" font-size="16" font-weight="650" fill="#1d2b32">75 s</text>
+<text x="28" y="174" font-size="15" font-weight="400" fill="#1d2b32">Summed worker runtime</text>
+<rect x="286" y="158" width="460.00" height="20" rx="3" fill="#859c9d"/>
+<text x="765" y="174" font-size="16" font-weight="650" fill="#1d2b32">135 s</text>
+<text x="28" y="204" font-size="15" font-weight="400" fill="#1d2b32">Proved human duration</text>
+<rect x="286" y="188" width="0.00" height="20" rx="3" fill="#a76324"/>
+<text x="765" y="204" font-size="16" font-weight="650" fill="#1d2b32">0 s</text>
+<text x="28" y="239" font-size="13" font-weight="400" fill="#4f6165">The zero reflects lack of measured duration, not proof nobody worked.</text>
+</svg>

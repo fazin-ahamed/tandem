@@ -7,7 +7,9 @@ mod autostart;
 mod browser;
 mod checks;
 mod codex;
+mod composing;
 mod features;
+mod front;
 mod harness;
 mod idle;
 mod json;
@@ -45,6 +47,8 @@ use tandem_events::Actor;
 
 /// A hook payload can carry a whole file the agent wrote.
 const MAX_HOOK_INPUT: u64 = 16 * 1024 * 1024;
+/// Nobody types a longer one, and the end of a command decides what its exit status means.
+const MAX_COMMAND: u64 = 64 * 1024;
 
 /// The tag a build came from, so `tandem --version` names the release. Without one, the crate version.
 pub fn release_version() -> &'static str {
@@ -148,6 +152,21 @@ enum Do {
         #[arg(value_enum)]
         setting: Switch,
     },
+    /// Whether the recorder also looks at which kind of app is in front, so time in a browser, a chat or a game isn't
+    /// taken for work. Off until you say so. It keeps only yes or no: a terminal, an editor or an agent's app.
+    Windows {
+        #[arg(value_enum)]
+        setting: Switch,
+    },
+    /// Print a hook for your shell that reports the tests, builds and lint checks you run in a terminal. Add the line
+    /// shown at its top to your shell's startup file. The command itself is never stored.
+    Shell {
+        #[arg(value_enum)]
+        shell: Shell,
+    },
+    /// Called by that hook after each command, which it reads on standard input.
+    #[command(hide = true)]
+    Ran { exit: i64 },
     /// Whether tools installed later are connected by themselves, checked every few minutes.
     AutoConnect {
         #[arg(value_enum)]
@@ -207,6 +226,13 @@ enum Do {
 enum Switch {
     On,
     Off,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Shell {
+    Bash,
+    Zsh,
+    Fish,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -473,6 +499,31 @@ fn hook(state: Option<PathBuf>, source: &str) {
     }
 }
 
+/// A command that finished in a shell with Tandem's hook. Anything but a check ends here, and nothing is ever printed.
+fn ran(state: Option<PathBuf>, exit: i64) {
+    std::panic::set_hook(Box::new(|_| {}));
+    let _ = std::panic::catch_unwind(|| -> Result<()> {
+        let mut command = String::new();
+        std::io::stdin()
+            .take(MAX_COMMAND + 1)
+            .read_to_string(&mut command)?;
+        if command.len() as u64 > MAX_COMMAND {
+            bail!("too long");
+        }
+        let Some(found) = checks::observed(&command, Some(exit)) else {
+            return Ok(());
+        };
+        let home = user_home()?;
+        let state = state.unwrap_or_else(|| data_folder(&home).join("state"));
+        let folder = std::env::current_dir()?;
+        let store = Store::open(&state, &home)?;
+        let idle = daemon_reading(&store);
+        atomically(&store, || {
+            observe::shell(&store, found, &folder.to_string_lossy(), idle, now_ms())
+        })
+    });
+}
+
 fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -726,6 +777,22 @@ fn run(cli: Cli) -> Result<bool> {
                 }
             );
         }
+        Do::Windows { setting } => {
+            let store = open()?;
+            let on = matches!(setting, Switch::On);
+            store.set_meta("window_check", Some(if on { "on" } else { "off" }))?;
+            println!(
+                "{}",
+                match front::Front::open() {
+                    _ if !on => "The app in front is not looked at.".to_owned(),
+                    Ok(_) =>
+                        "Within a minute, input counts only with a terminal, an editor or an agent's app in \
+                         front. App names stay on this computer and titles are never read."
+                            .to_owned(),
+                    Err(why) => format!("Saved, but it does nothing here: {why}."),
+                }
+            );
+        }
         Do::Features { setting } => {
             let store = open()?;
             let now = now_ms();
@@ -801,7 +868,7 @@ fn run(cli: Cli) -> Result<bool> {
         Do::Widget => {
             let store = open()?;
             let now = now_ms();
-            atomically(&store, || pause::tick(&store, now))?;
+            pause::tick_for_widget(&store, now)?;
             println!("{}", widget::state(&store, now)?);
         }
         Do::Add { folder } => {
@@ -830,14 +897,22 @@ fn run(cli: Cli) -> Result<bool> {
         }
         Do::Idle { seconds } => {
             let monitor = idle::Monitor::default();
+            let checked = open()?.meta("window_check")?.as_deref() == Some("on");
+            let mut front = checked.then(front::Front::open);
             for second in 0..=seconds {
                 if second > 0 {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }
                 match monitor.read() {
                     Ok((reading, source)) => println!(
-                        "{source}: idle {} ms{}",
+                        "{source}: idle {} ms{}{}",
                         reading.idle_ms,
+                        match front.as_mut().map(|f| f.as_mut().map(front::Front::works)) {
+                            None => "",
+                            Some(Ok(Ok(true))) => ", a place you work in front",
+                            Some(Ok(Ok(false))) => ", something else in front",
+                            Some(_) => ", can't tell what is in front",
+                        },
                         if reading.proves_input {
                             ""
                         } else {
@@ -852,7 +927,16 @@ fn run(cli: Cli) -> Result<bool> {
             }
         }
         Do::Daemon => runtime()?.block_on(local::serve(open()?, context()))?,
+        Do::Shell { shell } => print!(
+            "{}",
+            match shell {
+                Shell::Bash => include_str!("shell/tandem.bash"),
+                Shell::Zsh => include_str!("shell/tandem.zsh"),
+                Shell::Fish => include_str!("shell/tandem.fish"),
+            }
+        ),
         Do::Hook { source, .. } => hook(Some(state), &source),
+        Do::Ran { exit } => ran(Some(state), exit),
     }
     Ok(true)
 }
@@ -879,6 +963,10 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     if let Do::Hook { source, .. } = &cli.command {
         hook(cli.state.clone(), source);
+        return ExitCode::SUCCESS;
+    }
+    if let Do::Ran { exit } = &cli.command {
+        ran(cli.state.clone(), *exit);
         return ExitCode::SUCCESS;
     }
     match run(cli) {

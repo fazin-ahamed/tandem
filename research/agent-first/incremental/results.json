@@ -1,0 +1,13 @@
+{
+  "comparisons": 3200,
+  "full_identity_variants": 632500,
+  "dirty_identity_variants": 23772,
+  "full_run_rows": 295253,
+  "dirty_run_rows": 13221,
+  "full_runs": 243267,
+  "dirty_runs": 13589,
+  "tick_crossed": 1731,
+  "dup": 4480,
+  "removed": 2449,
+  "ambiguous": 5471
+}

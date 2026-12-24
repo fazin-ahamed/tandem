@@ -1,0 +1,679 @@
+{
+  "notice": "Frozen gold projected to normalized rows; raw clock uncertainty, direct action points, transport identity and diagnostics remain in gold.json. Comparison window is per-case; no vouchers, policy or official credit.",
+  "cases": [
+    {
+      "id": "cli-supervised",
+      "window_ms": [
+        0,
+        120000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 30000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 40000,
+          "end": 70000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 30000,
+          "end": 40000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 70000,
+          "end": 80000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 50000,
+        "execution_run_ms": 50000,
+        "wait_only_ms": 20000,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "web-silent-review",
+      "window_ms": [
+        0,
+        120000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 30000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 30000,
+          "end": 90000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 20000,
+        "execution_run_ms": 20000,
+        "wait_only_ms": 60000,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "web-away",
+      "window_ms": [
+        0,
+        120000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 30000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 30000,
+          "end": 90000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 20000,
+        "execution_run_ms": 20000,
+        "wait_only_ms": 60000,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "headless-scheduled",
+      "window_ms": [
+        0,
+        120000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 70000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 70000,
+          "end": 80000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 60000,
+        "execution_run_ms": 60000,
+        "wait_only_ms": 10000,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "nested-3-workers",
+      "window_ms": [
+        0,
+        120000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 20000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 75000,
+          "end": 85000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 20000,
+          "end": 75000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 85000,
+          "end": 100000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:a/e1",
+          "start": 20000,
+          "end": 70000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:b/e1",
+          "start": 30000,
+          "end": 85000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:c/e1",
+          "start": 50000,
+          "end": 60000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 75000,
+        "execution_run_ms": 135000,
+        "wait_only_ms": 15000,
+        "peak_runs": 3,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "two-devices-project-overlap",
+      "window_ms": [
+        0,
+        120000
+      ],
+      "rows": [
+        {
+          "kind": "human",
+          "project": "B",
+          "start": 40000,
+          "end": 55000
+        },
+        {
+          "kind": "work",
+          "project": "B",
+          "run": "beta:secondary/e2",
+          "start": 40000,
+          "end": 110000
+        },
+        {
+          "kind": "wait",
+          "project": "B",
+          "run": "beta:secondary/e2",
+          "start": 110000,
+          "end": 115000
+        },
+        {
+          "kind": "human",
+          "project": "A",
+          "start": 20000,
+          "end": 50000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 0,
+          "end": 90000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 90000,
+          "end": 120000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 110000,
+        "execution_run_ms": 160000,
+        "wait_only_ms": 10000,
+        "peak_runs": 2,
+        "human_union_ms": 35000,
+        "manual_project_overlap_ms": 10000
+      }
+    },
+    {
+      "id": "headless-crash-no-end",
+      "window_ms": [
+        0,
+        120000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 5000,
+          "end": 9000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 83000,
+          "end": 85000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 6000,
+        "execution_run_ms": 6000,
+        "wait_only_ms": 0,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "offline-no-anchor",
+      "window_ms": [
+        0,
+        120000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 40000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 30000,
+        "execution_run_ms": 30000,
+        "wait_only_ms": 0,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "offline-anchored-later",
+      "window_ms": [
+        0,
+        120000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 40000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:b/e1",
+          "start": 35000,
+          "end": 75000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 65000,
+        "execution_run_ms": 70000,
+        "wait_only_ms": 0,
+        "peak_runs": 2,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "mirrored-browser-cli",
+      "window_ms": [
+        0,
+        100000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 50000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 40000,
+        "execution_run_ms": 40000,
+        "wait_only_ms": 0,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "conflicting-origin-key",
+      "window_ms": [
+        0,
+        100000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:two/e1",
+          "start": 40000,
+          "end": 60000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 20000,
+        "execution_run_ms": 20000,
+        "wait_only_ms": 0,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "one-specific-steer",
+      "window_ms": [
+        0,
+        100000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 90000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 90000,
+          "end": 100000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 80000,
+        "execution_run_ms": 80000,
+        "wait_only_ms": 10000,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "six-short-steers",
+      "window_ms": [
+        0,
+        100000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 90000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 90000,
+          "end": 100000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 80000,
+        "execution_run_ms": 80000,
+        "wait_only_ms": 10000,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "late-callback-midnight",
+      "window_ms": [
+        0,
+        60000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 0,
+          "end": 20000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 55000,
+          "end": 60000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 20000,
+          "end": 55000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 25000,
+        "execution_run_ms": 25000,
+        "wait_only_ms": 35000,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "restart-epoch",
+      "window_ms": [
+        0,
+        60000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 15000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 15000,
+          "end": 25000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 5000,
+        "execution_run_ms": 5000,
+        "wait_only_ms": 10000,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "accessibility-input",
+      "window_ms": [
+        0,
+        100000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:unrelated/e1",
+          "start": 55000,
+          "end": 80000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 25000,
+        "execution_run_ms": 25000,
+        "wait_only_ms": 0,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "same-run-nested-work",
+      "window_ms": [
+        0,
+        60000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 10000,
+          "end": 20000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 5000,
+          "end": 50000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:b/e1",
+          "start": 40000,
+          "end": 55000
+        },
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:b/e1",
+          "start": 55000,
+          "end": 60000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 50000,
+        "execution_run_ms": 60000,
+        "wait_only_ms": 5000,
+        "peak_runs": 2,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "actor-unknown-vs-user",
+      "window_ms": [
+        0,
+        60000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 20000,
+          "end": 30000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 10000,
+        "execution_run_ms": 10000,
+        "wait_only_ms": 0,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "explicit-wait-vs-idle-gap",
+      "window_ms": [
+        0,
+        60000
+      ],
+      "rows": [
+        {
+          "kind": "wait",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 15000,
+          "end": 50000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 0,
+        "execution_run_ms": 0,
+        "wait_only_ms": 35000,
+        "peak_runs": 0,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    },
+    {
+      "id": "adjacent-jobs",
+      "window_ms": [
+        0,
+        20000
+      ],
+      "rows": [
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:primary/e1",
+          "start": 0,
+          "end": 10000
+        },
+        {
+          "kind": "work",
+          "project": "A",
+          "run": "alpha:two/e1",
+          "start": 10000,
+          "end": 20000
+        }
+      ],
+      "expected": {
+        "execution_wall_ms": 20000,
+        "execution_run_ms": 20000,
+        "wait_only_ms": 0,
+        "peak_runs": 1,
+        "human_union_ms": 0,
+        "manual_project_overlap_ms": 0
+      }
+    }
+  ]
+}

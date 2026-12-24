@@ -1,0 +1,17 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {summarize}=require('./headless.cjs');
+const f=(at_ms,type,extra={})=>({at_ms,event:{type,...extra}});
+const tool=(id,priv='private:the-secret')=>({item:{id,type:'command_execution',command:priv,aggregated_output:priv}});
+const a=[f(0,'thread.started',{thread_id:'private:thread'}),f(1,'turn.started'),f(2,'item.started',tool('private:item1')),f(5,'item.started',tool('private:item2')),f(8,'item.completed',tool('private:item1')),f(10,'item.completed',tool('private:item2')),f(11,'item.completed',{item:{id:'reason',type:'reasoning',text:'private:thinking'}}),f(13,'turn.completed')];
+const z=summarize(a);
+assert.equal(z.toolInFlight.length,2);
+assert.deepEqual(z.toolInFlight.map(x=>[x.start,x.end]),[[2,8],[5,10]]);
+assert.equal(z.elapsedEnvelopes[0].end-z.elapsedEnvelopes[0].start,12);
+assert.equal(z.toolWallByClock[0].ms,8);
+assert.deepEqual(z.humanActions,[]);
+assert.equal(JSON.stringify(z).includes('private:'),false);
+assert.equal(summarize(a.slice(0,4)).incompleteOperations,3);
+assert.throws(()=>summarize([...a,f(15,'thread.started')]),/one invocation/);
+assert.equal(summarize([...a,f(5,'item.completed',tool('private:item2'))]).diagnostics.malformed,1);
+console.log('PASS 9 headless replay assertions including two parallel tools, partial capture, and output redaction');

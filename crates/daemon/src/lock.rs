@@ -96,7 +96,7 @@ pub fn heal(store: &Store, at: i64) -> Result<()> {
     }
 }
 
-fn open_since(store: &Store) -> Result<Option<i64>> {
+pub fn open_since(store: &Store) -> Result<Option<i64>> {
     Ok(store.meta(OPEN)?.and_then(|v| v.parse().ok()))
 }
 
