@@ -101,8 +101,8 @@ fn opened(
     project: Uuid,
 ) -> impl Iterator<Item = &mut Open> {
     current
-        .iter_mut()
-        .filter(move |(key, _)| key.0 == project)
+        .range_mut((project, String::new())..)
+        .take_while(move |(key, _)| key.0 == project)
         .flat_map(|(_, open)| open)
 }
 
@@ -134,7 +134,12 @@ pub fn problem_loops(
                 Payload::ArtifactChange(_) if event.envelope.actor == Actor::Human => Seen::Edited,
                 Payload::Prompt(_) if event.envelope.actor == Actor::Human => Seen::Prompted,
                 Payload::HumanSpan(span)
-                    if span.surface == Surface::Editor && typing_ms(event) >= SUSTAINED_MS =>
+                    if event.envelope.actor == Actor::Human
+                        && span.surface == Surface::Editor
+                        && event.envelope.duration_ms
+                            <= Some(u64::from(tandem_events::EDITOR_TYPING_MS))
+                        && span.typed_ms != Some(0)
+                        && typing_ms(event) >= SUSTAINED_MS =>
                 {
                     Seen::Typed
                 }
@@ -292,28 +297,45 @@ pub fn problem_loops(
         close(open, false, until, &mut loops);
     }
 
+    if loops.is_empty() {
+        return loops;
+    }
+    // Ledger spans are disjoint, but callers need not pass them in time order.
+    let mut sorted;
+    let credit = if credit.is_sorted_by_key(|c| c.1) {
+        credit
+    } else {
+        sorted = credit.to_vec();
+        sorted.sort_unstable_by_key(|c| c.1);
+        &sorted
+    };
     let counted = union(credit.iter().map(|c| c.1));
+    let mut walls = BTreeMap::new();
     for found in &mut loops {
         let inside = Span::new(found.start_ms, found.end_ms);
         // The first run found the problem; the ones after it can be attempts.
         let after = found.runs.iter().skip(1);
         found.attempts = after.clone().filter(|r| r.attempted()).count() as u32;
         found.your_attempts = after.filter(|r| r.yours()).count() as u32;
-        found.your_ms = credit
+        let start = credit.partition_point(|c| c.1.end <= inside.start);
+        found.your_ms = credit[start..]
             .iter()
+            .take_while(|c| c.1.start < inside.end)
             .filter(|c| c.0 == found.project)
             .map(|c| share_ms(c.1, c.2, inside))
             .sum();
-        found.agent_alone_ms = union(
-            agent_wall
-                .get(&found.project)
-                .into_iter()
-                .flatten()
-                .filter_map(|s| s.clip(inside)),
-        )
-        .into_iter()
-        .map(|s| measure(&subtract(s, &counted)))
-        .sum();
+        if let Some(raw) = agent_wall.get(&found.project) {
+            let wall = walls
+                .entry(found.project)
+                .or_insert_with(|| union(raw.iter().copied()));
+            let start = wall.partition_point(|s| s.end <= inside.start);
+            found.agent_alone_ms = wall[start..]
+                .iter()
+                .take_while(|s| s.start < inside.end)
+                .filter_map(|s| s.clip(inside))
+                .map(|s| measure(&subtract(s, &counted)))
+                .sum();
+        }
     }
     loops.sort_by(|a, b| (a.start_ms, a.project, &a.tool).cmp(&(b.start_ms, b.project, &b.tool)));
     loops
@@ -332,17 +354,22 @@ pub fn struggle_ms(
             worked.entry(found.project).or_default().push(inside);
         }
     }
-    worked
-        .into_iter()
-        .map(|(project, spans)| {
-            let spans = union(spans);
-            let ms = credit
-                .iter()
-                .filter(|c| c.0 == project)
-                .flat_map(|c| spans.iter().map(|s| share_ms(c.1, c.2, *s)))
-                .sum();
-            (project, ms)
-        })
-        .filter(|(_, ms)| *ms > 0)
-        .collect()
+    for spans in worked.values_mut() {
+        *spans = union(spans.drain(..));
+    }
+    let mut totals = BTreeMap::new();
+    for &(project, span, weight) in credit {
+        let Some(spans) = worked.get(&project) else {
+            continue;
+        };
+        let start = spans.partition_point(|s| s.end <= span.start);
+        for &inside in spans[start..].iter().take_while(|s| s.start < span.end) {
+            // Preserve the original span origin for fractional credits.
+            let ms = share_ms(span, weight, inside);
+            if ms > 0 {
+                *totals.entry(project).or_default() += ms;
+            }
+        }
+    }
+    totals
 }

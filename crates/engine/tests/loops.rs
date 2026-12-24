@@ -387,3 +387,95 @@ fn overlapping_loops_never_count_a_second_twice_and_repeats_change_nothing() {
     twice.0.reverse();
     assert_eq!(twice.loops(&credit, &[]), loops);
 }
+
+#[test]
+#[ignore = "manual release performance check"]
+fn many_independent_check_loops() {
+    let mut trace = Trace::default();
+    let mut credit = Vec::new();
+    let mut wall = Vec::new();
+    for i in 0..4_000 {
+        let at = i * 4;
+        trace.check(at, "fail").edit(at + 1).check(at + 3, "pass");
+        credit.push((A, span(at, at + 2), 500_000));
+        wall.push(span(at + 1, at + 4));
+    }
+    let runtime = BTreeMap::from([(A, wall)]);
+    let window = span(0, 16_000);
+    let mut times = Vec::new();
+    for _ in 0..7 {
+        let start = std::time::Instant::now();
+        let loops = problem_loops(&trace.0, &credit, &runtime, window.end);
+        let ms = struggle_ms(&loops, &credit, window);
+        times.push(start.elapsed());
+        assert_eq!(loops.len(), 4_000);
+        assert_eq!(ms[&A], 4_000 * M);
+        assert!(
+            loops
+                .iter()
+                .all(|l| l.your_ms == M && l.agent_alone_ms == M)
+        );
+    }
+    times.sort();
+    println!("4000 loops, median of seven: {:?}", times[3]);
+}
+
+#[test]
+fn only_credible_human_typing_can_turn_an_agent_attempt_into_a_human_attempt() {
+    let mut t = Trace::default();
+    t.agent_check(0, "fail")
+        .start(1)
+        .edit(2)
+        .agent_check(3, "pass");
+    let mut event = serde_json::to_value(&t.0[2].envelope).unwrap();
+    event["event_type"] = json!("human.activity.span");
+    for (duration, typed, expected) in [(10_000, 0, 0), (60_000, 10_000, 0), (10_000, 10_000, 1)] {
+        event["duration_ms"] = json!(duration);
+        event["payload"] = json!({"surface":"editor","activity":"navigate","typed_ms":typed});
+        t.0[2] = Event::parse(&event).unwrap();
+        let found = t.loops(&[], &[]);
+        assert_eq!((found[0].attempts, found[0].your_attempts), (1, expected));
+    }
+}
+
+#[test]
+fn unsorted_fractional_credit_and_overlapping_agents_match_a_millisecond_oracle() {
+    let mut t = Trace::default();
+    t.check(1, "fail")
+        .edit(2)
+        .tool(3, "fail", "tsc", "all", true)
+        .edit(4)
+        .check(5, "pass")
+        .tool(6, "pass", "tsc", "all", true);
+    let credit = [
+        (A, Span::new(4 * M + 1, 7 * M), 333_333),
+        (B, span(2, 3), 1_000_000),
+        (A, Span::new(17, 2 * M), 500_000),
+    ];
+    let wall = BTreeMap::from([(A, vec![span(4, 7), span(1, 5)])]);
+    let loops = problem_loops(&t.0, &credit, &wall, 8 * M);
+    assert_eq!(loops.len(), 2);
+    let counted = |window: Span| {
+        (window.start..window.end)
+            .filter(|&at| {
+                credit.iter().any(|&(p, s, w)| {
+                    let n = at - s.start;
+                    let w = i64::from(w);
+                    p == A && s.contains(at) && (n + 1) * w / 1_000_000 > n * w / 1_000_000
+                })
+            })
+            .count() as i64
+    };
+    for l in &loops {
+        assert_eq!(l.your_ms, counted(Span::new(l.start_ms, l.end_ms)));
+        let alone = (l.start_ms..l.end_ms)
+            .filter(|&at| !credit.iter().any(|c| c.1.contains(at)))
+            .count();
+        assert_eq!(l.agent_alone_ms, alone as i64);
+    }
+    let window = Span::new(M + 11, 6 * M - 13);
+    assert_eq!(
+        struggle_ms(&loops, &credit, window),
+        BTreeMap::from([(A, counted(window))])
+    );
+}
