@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
+import feed from '../../static/recorder-update.txt?raw';
 import shell from '../../static/install.sh?raw';
 import windows from '../../static/windows.txt?raw';
 import { attempt, detect, editorCommand, download, RELEASE } from './setup.ts';
@@ -17,6 +18,7 @@ describe('setup', () => {
   });
 
   it('serves scripts that pin the release the page names', () => {
+    expect(feed.split('\n')[1]).toBe(RELEASE);
     expect(shell).toContain(`version=${RELEASE}\n`);
     expect(windows).toContain(`'${RELEASE}'`);
   });

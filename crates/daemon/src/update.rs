@@ -265,6 +265,14 @@ mod tests {
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
     #[test]
+    fn published_feed_is_signed_for_this_platform() {
+        let Some(file) = archive() else { return };
+        let feed = include_str!("../../../apps/dashboard/static/recorder-update.txt");
+        let key = STANDARD.decode(KEY).unwrap();
+        assert!(candidate(&key, feed, file, "v3.0.0-0").unwrap().is_some());
+    }
+
+    #[test]
     fn automatic_only_for_hosted_pairings_unless_explicitly_enabled() {
         assert!(policy(Some("https://tandem.fazin.surf"), None));
         assert!(policy(Some("https://app.tandem.fazin.surf/"), None));
