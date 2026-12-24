@@ -456,3 +456,85 @@ async fn additive_migrations_do_not_relabel_populated_history(db: PgPool) {
     assert!(current["input_digest"].is_null());
     assert!(current["input_cutoff_ms"].is_null());
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn switching_to_v2_keeps_frozen_time_and_pins_but_recounts_recent_work(db: PgPool) {
+    use tandem_server::{AppState, Config, app};
+
+    let old = Harness::new(db.clone());
+    let member = old.sign_in("policy-switch").await;
+    let (device, id) = old.pair(&member).await;
+    let project = old.project(&device, "app").await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let at = recent(10) / 1000 * 1000;
+    let batch = [
+        events.typing(at - 120 * M, M, project),
+        events.event(
+            at,
+            "human.prompt.submit",
+            "human",
+            Some(project),
+            json!({"turn_id": "typed", "typed_ms": 70_000}),
+        ),
+    ];
+    let upload = old
+        .post("/api/v1/events/batch", &device, json!({"events": batch}))
+        .await;
+    assert_eq!(statuses(&upload), ["accepted", "accepted"]);
+    old.drain().await;
+    let from = iso(at - 150 * M);
+    let to = iso(at);
+    let path = format!("/api/v1/projects/{project}/time?from={from}&to={to}");
+    let before = old.get(&path, &member).await.body;
+    assert_eq!(before["total_seconds"], 60, "{before}");
+    let request = json!({"project_id": project, "from": from, "to": to,
+        "expected_revision": before["revision"]});
+    let pin = old
+        .post("/api/v1/measurements", &member, request.clone())
+        .await;
+    assert_eq!(pin.status, 201, "{}", pin.body);
+
+    // Only the prompt is still available to replay.
+    sqlx::query("INSERT INTO retention (user_id, frozen_before_ms) SELECT id, $1 FROM users")
+        .bind(at - 60 * M)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM events WHERE occurred_at_ms < $1")
+        .bind(at - 60 * M)
+        .execute(&db)
+        .await
+        .unwrap();
+    let state = AppState::new(
+        db,
+        Config::new(ORIGIN, tandem_engine::Policy::published_strict()).unwrap(),
+    );
+    let new = Harness {
+        app: app(state.clone()),
+        state,
+    };
+    assert_eq!(reconcile::queue_unpublished(&new.state).await.unwrap(), 1);
+    new.drain().await;
+    let after = new.get(&path, &member).await.body;
+    assert_eq!(after["policy_id"], "strict-v2", "{after}");
+    assert_eq!(after["total_seconds"], 130, "{after}");
+    assert_ne!(after["revision"], before["revision"]);
+    assert_eq!(
+        new.post("/api/v1/measurements", &member, request)
+            .await
+            .status,
+        409
+    );
+    let kept = new
+        .get(
+            &format!("/api/v1/measurements/{}", pin.body["id"].as_str().unwrap()),
+            &member,
+        )
+        .await;
+    assert_eq!(kept.body["policy_id"], "strict-v1");
+    assert_eq!(kept.body["total_seconds"], 60);
+    assert_eq!(reconcile::queue_unpublished(&new.state).await.unwrap(), 0);
+}

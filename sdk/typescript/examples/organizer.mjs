@@ -18,7 +18,7 @@ const accessToken = process.env.TANDEM_ACCESS_TOKEN;
 if (!baseUrl || !accessToken) throw new Error('TANDEM_BASE_URL and TANDEM_ACCESS_TOKEN are required');
 
 // Policies your program accepts. A figure under any other policy is refused, never converted.
-const ACCEPTED_POLICIES = new Set(['strict-v1']);
+const ACCEPTED_POLICIES = new Set(['strict-v2']);
 // This example never compares allocations. Overlapping date windows are not evidence of duplicate work.
 const tandem = new Tandem({ baseUrl, accessToken });
 

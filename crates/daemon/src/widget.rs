@@ -50,7 +50,7 @@ pub fn state(store: &Store, now: i64) -> Result<Value> {
         "SELECT seq, project, body FROM events WHERE occurred_at_ms >= ?1 ORDER BY seq",
         [day.start - DAY_MS],
     )?;
-    let ledger = compute(&events, &Policy::strict(), now);
+    let ledger = compute(&events, &Policy::published_strict(), now);
     let totals = ledger.totals(None, day);
     let segments = segments(&ledger, day);
     let alone: i64 = segments

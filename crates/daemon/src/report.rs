@@ -17,7 +17,7 @@ pub fn today(store: &Store, now: i64) -> Result<Totals> {
         "SELECT seq, project, body FROM events WHERE occurred_at_ms >= ?1 ORDER BY seq",
         [start - DAY_MS],
     )?;
-    let ledger = compute(&events, &Policy::strict(), now);
+    let ledger = compute(&events, &Policy::published_strict(), now);
     Ok(ledger.totals(None, Span::new(start, start + DAY_MS)))
 }
 

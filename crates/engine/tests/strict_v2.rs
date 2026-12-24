@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the proposed strict rules count, next to what today's count for the same events.
+//! Compare strict-v1 with strict-v2 on the same events.
 
 use serde_json::{Value, json};
 use tandem_engine::{DAY_MS, Policy, Span, compute};
@@ -96,7 +96,7 @@ impl Trace {
         )
     }
 
-    /// Seconds counted inside a window, by today's rules and the proposed ones.
+    /// Seconds counted inside a window, under strict-v1 and strict-v2.
     fn seconds(&self, from: i64, to: i64) -> (i64, i64) {
         let count = |policy: &Policy| {
             let ledger = compute(&self.0, policy, T0 + DAY_MS);
@@ -150,7 +150,7 @@ fn a_key_held_down_in_a_file_earns_nothing() {
     assert_eq!(proposed, 0);
     let (before, moved) = moving(None);
     assert!(moved > 500, "{moved}");
-    assert_eq!(now, before, "today's rules don't look");
+    assert_eq!(now, before, "v1 ignores typed_ms");
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn writing_a_prompt_counts_for_as_long_as_it_took() {
     let mut trace = Trace::default();
     trace.prompt(5 * M, APP, Some(70 * S));
     let before = trace.seconds(0, 5 * M);
-    // Nobody approved counting it by today's rules.
+    // Only v2 counts measured typing before submission.
     assert_eq!(before, (0, 70));
 }
 

@@ -1,4 +1,4 @@
-# Canonical until Hack Club approves anything else. Counts supported human time only; agent runtime is recorded
+# Previous pilot, kept for replay and frozen history. Counts supported human time only; agent runtime is recorded
 # but never credited while nobody is there. Parameters are the PRD v3 section 7.2 experimental defaults.
 id = "strict-v1"
 approval = "pilot"

@@ -273,7 +273,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let published = match cli.official_model && !refused {
         true => Policy::model(),
-        false => Policy::strict(),
+        false => Policy::published_strict(),
     };
     match cli.command {
         Command::Openapi | Command::ExportFeatures { .. } | Command::Replay { .. } => {

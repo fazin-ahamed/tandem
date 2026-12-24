@@ -183,7 +183,12 @@ impl Policy {
             .expect("built-in policy is valid")
     }
 
-    /// The proposed strict rules. Shadow until someone approves them for official figures.
+    /// Shared default for the server, recorder and tray. Keep strict() pinned to v1 for replay and models.
+    pub fn published_strict() -> Self {
+        Self::strict_v2()
+    }
+
+    /// Human time with measured typing and evidence of attention.
     pub fn strict_v2() -> Self {
         Self::from_toml(include_str!("../../../policies/strict-v2.toml"))
             .expect("built-in policy is valid")
@@ -239,8 +244,12 @@ mod tests {
                 .unwrap()
                 .contains("attention")
         );
+        let published = Policy::published_strict();
+        assert_eq!(published.id, "strict-v2");
+        assert_eq!(published.approval, Approval::Pilot);
+        assert_eq!(published.allowance, Allowance::None);
+        assert_ne!(published.digest(), strict.digest());
         for shadow in [
-            Policy::strict_v2(),
             Policy::attended(),
             Policy::delegated(),
             Policy::diminishing(),

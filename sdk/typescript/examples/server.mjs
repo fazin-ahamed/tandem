@@ -21,7 +21,7 @@ const config = {
 };
 
 // Policies your program accepts. Check every total against this list before you count it.
-const ACCEPTED_POLICIES = new Set(['strict-v1']);
+const ACCEPTED_POLICIES = new Set(['strict-v2']);
 const SCOPES = ['projects:read', 'time:read'];
 
 // In-memory stores for the example only. Use a database with encryption at rest in production.

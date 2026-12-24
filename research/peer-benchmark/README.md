@@ -6,7 +6,7 @@ Runs the scoring code of [Kairos](https://github.com/hackclub/kairos) (`d61f8e5`
 
 ## Results
 
-25 days of 4 hours a family. Tandem uses `strict-v2`, a proposed policy that does not set official hours. Lower is better, except F1.
+25 days of 4 hours a family. Tandem uses `strict-v2`, the default counting policy. Lower is better, except F1.
 
 "Opt-ins on" is the window check (`tandem windows on`) plus the browser extension. The window check works on Linux with X11 or a wlroots-style Wayland desktop. It does not work on GNOME, macOS or Windows.
 
@@ -27,9 +27,9 @@ On days nobody tuned for, Tandem is somewhat closer on time than either, given b
 
 `blind`, an earlier set made the same way, scored 1225 / 934 / 1464 on honest days, 3269 / 2884 / 2567 with nobody working and 0.685 / none / 0.481 on problems when first run with the opt-ins on. (The Kairos adapter then had a fault, fixed since, that made it look worse.)
 
-### Today's official policy
+### Previous policy
 
-`strict-v1` sets official hours today, and `strict-v2` does not. On the same worlds, at default settings, `strict-v1` is behind both peers on honest days in every set but `blind`, where it ties Hindsight:
+On the same worlds, at default settings, `strict-v1` is behind both peers on honest days in every set but `blind`, where it ties Hindsight:
 
 | Set | Honest: Tandem v1 / Kairos / Hindsight | Nobody working: Tandem v1 / Kairos / Hindsight |
 |---|---:|---:|
@@ -97,4 +97,4 @@ Tandem's `strict-v2` has one more gap of its own: a prompt that was dictated or 
 cargo run --release -- 25 fresh windows browser
 ```
 
-Sets are `held-out`, `blind`, `fresh` and `sealed`, or none for the tuning set. Add `v1` for today's official policy, `why` for where the wrong seconds come from, `sums` for the arithmetic checks, and `speed` for timings. The peers are AGPL-3.0 and are fetched, not copied here.
+Sets are `held-out`, `blind`, `fresh` and `sealed`, or none for the tuning set. Add `v1` for the previous policy, `why` for where the wrong seconds come from, `sums` for the arithmetic checks, and `speed` for timings. The peers are AGPL-3.0 and are fetched, not copied here.

@@ -135,7 +135,7 @@ pub fn held(store: &Store, now: i64) -> Result<Option<Held>> {
     let (Some(from), Some(to)) = (times.clone().min(), times.max()) else {
         return Ok(None);
     };
-    let ledger = compute(&events, &Policy::strict(), now);
+    let ledger = compute(&events, &Policy::published_strict(), now);
     let window = Span::new(from, now.max(to + 1));
     let counted_ms = ledger.totals(None, window).credit_ms;
     let mut by_project = std::collections::BTreeMap::new();

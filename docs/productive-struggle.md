@@ -6,6 +6,12 @@ Tandem defines productive struggle as the time a builder personally spends makin
 
 A tracker can't see someone think. It can record a failure, changes seen on that project, and a later run of the check. Tandem calls this a problem loop. It is evidence about activity, not proof that the person or agent solved the underlying problem. A design decision, investigation, or useful dead end can be productive without leaving a check trace.
 
+## Counted time
+
+The server, recorder and tray use [strict-v2](../policies/strict-v2.toml) by default. It counts measured typing before you submit a prompt and estimates reading time back from your next action on the project. Presence alone and unattended agent runs earn zero. A pasted or dictated prompt with zero measured typing can go uncounted.
+
+When the server switches from `strict-v1`, it recounts recent activity from retained events. Totals can rise or fall. Time frozen by retention carries forward, and saved measurements keep their original policy and total. Install the server first so it can accept the new recorder fields.
+
 ## Problem loops
 
 | Term | What Tandem observes |

@@ -1,7 +1,7 @@
-# Proposed successor to strict-v1. Still human time only. It credits writing a prompt as measured, reading a reply right
-# before you act on it, and nothing for being at the computer without doing anything. Shadow until it is approved.
+# Default pilot for human time. It credits writing a prompt as measured, reading a reply right
+# before you act on it, and nothing for being at the computer without doing anything.
 id = "strict-v2"
-approval = "shadow"
+approval = "pilot"
 metric_definition = "human_productive_time_estimate"
 
 [evidence]
