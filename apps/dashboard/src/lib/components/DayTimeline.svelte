@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     One day on a clock, in two lanes: you and your agent. Yellow in both lanes is the time you rode together. -->
+     One day on a clock, in two lanes: you and your agent. Green in both lanes is the time you rode together.
+     The exact times sit in each stretch's tip. -->
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
-  import { clockTime, dayLong, duration, shortDuration, spokenDuration } from '#lib/format.ts';
+  import { clockTime, dayLong, duration, spokenDuration } from '#lib/format.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
   import { frame, place, ticks, totals, type Segment } from '#lib/timeline.ts';
@@ -26,10 +27,11 @@
   const marker = $derived(now >= view[0] && now <= view[1] && now < to.getTime() ? ((now - view[0]) / (view[1] - view[0])) * 100 : null);
   const hour = new Intl.DateTimeFormat(undefined, { hour: 'numeric' });
 
-  const lanes = [
+  const lanes: { label: string; kinds: Segment['kind'][] }[] = [
     { label: 'You', kinds: ['you', 'with_agent'] },
     { label: 'Agent', kinds: ['with_agent', 'agent_alone'] },
   ];
+  const TIME = { you: 'you', with_agent: 'with', agent_alone: 'alone' } as const;
   const words = { you: 'You', with_agent: 'With your agent', agent_alone: 'Agent running without you, not counted' };
   const seconds = (s: Segment) => (s.end_ms - s.start_ms) / 1000;
   const detail = (s: Segment) =>
@@ -46,7 +48,7 @@
       <h2 id="timeline-title">Timeline</h2>
       <p class="rule">{dayLong.format(from)}</p>
     </div>
-    <p class="timeline-total">{timeline.data ? `${duration(sums.counted)} counted` : ''}</p>
+    <p class="timeline-total">{#if timeline.data}{duration(sums.counted)} <small>counted</small>{/if}</p>
   </div>
   <Problem error={timeline.error} retry={() => timeline.refetch()} />
   {#if timeline.data}
@@ -59,9 +61,7 @@
         <div class="lane" role="img" aria-label={spoken(lane.label)}>
           {#each segments.filter((s) => lane.kinds.includes(s.kind)) as s (`${s.kind}-${s.project_id}-${s.start_ms}`)}
             {@const at = place(s, view)}
-            <i class="seg seg--{s.kind}" style:left={`${at.left}%`} style:width={`${at.width}%`} title={detail(s)}>
-              {#if at.width > 9}<b>{shortDuration(seconds(s))}</b>{/if}
-            </i>
+            <i class="seg seg--{s.kind} time-{TIME[s.kind]}" style:left={`${at.left}%`} style:width={`${at.width}%`} title={detail(s)}></i>
           {/each}
         </div>
       {/each}
@@ -70,7 +70,7 @@
     <div class="legend">
       <span class="key">Your time</span>
       <span class="key key--tandem">With your agent</span>
-      <span class="key key--hatch">Agent without you</span>
+      <span class="key key--solo">Agent without you</span>
       {#if !segments.length}<span>Nothing on this day.</span>{/if}
     </div>
   {:else if !timeline.error}

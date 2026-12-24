@@ -11,7 +11,7 @@
   import { goto } from '$app/navigation';
   import { ymd } from '#lib/week.ts';
   import FortnightChart from '#lib/components/FortnightChart.svelte';
-  import WeekChart from '#lib/components/WeekChart.svelte';
+  import Meter, { type Zone } from '#lib/components/Meter.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
   import { dayLong, duration, when } from '#lib/format.ts';
   import { money, perHour, plans, setPlan, supportsPlan, tierName, TIERS } from '#lib/plans.svelte.ts';
@@ -43,10 +43,12 @@
   // The chart draws only agent time: with you, then without you.
   const days = $derived((data.view?.days ?? Array(7).fill(empty)).map((d) => ({ counted: d.withAgent, withAgent: d.withAgent, alone: d.alone })));
   const withYou = $derived(days.slice(first, last).reduce((a, d) => a + d.withAgent, 0));
-  const range = $derived(data.period ? (data.dates.length > 400 ? ymd(from) + ' – ' + ymd(data.dates[last - 1]) : data.period.label) : chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : chosen.week === 0 ? 'This week' : 'That week');
+  const range = $derived(data.period ? (data.dates.length > 400 ? ymd(from) + ' to ' + ymd(data.dates[last - 1]) : data.period.label) : chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : chosen.week === 0 ? 'This week' : 'That week');
   const count = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
   const tokens = (n: number | null | undefined) => (n == null ? '–' : count.format(n));
   const loading = $derived(!breakdown.data);
+  // The solid part is the share of an agent’s run you were there for.
+  const shareOf = (share: number | null): Zone[] => [{ kind: 'with', value: share ?? 0 }, { kind: 'alone', value: share == null ? 0 : 1 - share }];
   // On a phone one agent is shown in full; the rest sit in a short list under it. Desktop shows every card.
   let picked = $state<string | null>(page.url.searchParams.get('tool'));
   const featured = $derived(rows.find((r) => r.id === picked) ?? rows[0]);
@@ -79,9 +81,7 @@
 <svelte:head><title>Tools · Tandem</title></svelte:head>
 
 <main class="view" id="main" tabindex="-1">
-  <WeekHead title="Tools" dates={data.dates}>
-    <p>Agent runs, editor activity and languages.</p>
-  </WeekHead>
+  <WeekHead title="Tools" dates={data.dates} />
 
   {#if data.dates.length > 400}
     <div class="actions">
@@ -92,25 +92,25 @@
   {/if}
   <Problem error={breakdown.error ?? overview.error} retry={() => breakdown.refetch()} />
 
-  <section class="card strip strip--four" aria-label="Agent totals">
-    <div class="strip-cell">
-      <p class="strip-label"><i class="swatch swatch--solo"></i>Agent time</p>
-      <p class="strip-big">{loading ? '–' : duration(breakdown.data?.agent.total_seconds ?? 0)}</p>
+  <section class="tally" aria-label="Agent totals">
+    <div class="tally-cell">
+      <p class="tally-label">Agent time</p>
+      <p class="tally-big">{loading ? '–' : duration(breakdown.data?.agent.total_seconds ?? 0)}</p>
       <p class="rule">{range}, overlapping runs once</p>
     </div>
-    <div class="strip-cell">
-      <p class="strip-label"><i class="swatch swatch--tandem"></i>Counted with you</p>
-      <p class="strip-big">{data.view ? duration(withYou) : '–'}</p>
+    <div class="tally-cell">
+      <p class="tally-label">Counted with you</p>
+      <p class="tally-big">{data.view ? duration(withYou) : '–'}</p>
       <p class="rule">Your time while an agent ran</p>
     </div>
-    <div class="strip-cell">
-      <p class="strip-label">Runs ended</p>
-      <p class="strip-big">{loading ? '–' : (breakdown.data?.produced.runs_ended ?? 0)}</p>
+    <div class="tally-cell">
+      <p class="tally-label">Runs ended</p>
+      <p class="tally-big">{loading ? '–' : (breakdown.data?.produced.runs_ended ?? 0)}</p>
       <p class="rule">{breakdown.data ? `${breakdown.data.produced.runs_with_tokens} reported tokens` : ''}</p>
     </div>
-    <div class="strip-cell">
-      <p class="strip-label">Tokens in · out</p>
-      <p class="strip-big">{tokens(breakdown.data?.produced.input_tokens)} · {tokens(breakdown.data?.produced.output_tokens)}</p>
+    <div class="tally-cell">
+      <p class="tally-label">Tokens in · out</p>
+      <p class="tally-big">{tokens(breakdown.data?.produced.input_tokens)} · {tokens(breakdown.data?.produced.output_tokens)}</p>
       <p class="rule">Cache reads left out</p>
     </div>
   </section>
@@ -132,33 +132,32 @@
       </div>
     {/if}
     <ul class="agents" aria-label="Agents">
-      {#each rows as row (row.id)}
-        <li id={"tool-"+row.id} class="card agent" class:is-picked={row === featured}>
-          <div class="agent-cap is-{row.material}">
-            <div class="agent-cap-top">
-              <h2 class="agent-name"><AgentMark material={row.material} name={row.name} />{row.name}</h2>
-              {#if supportsPlan(row.id)}<button type="button" class="plan-edit" onclick={() => (editing === row.id ? (editing = null) : edit(row.id))} aria-expanded={editing === row.id}>
-                {plans[row.id] ? 'Edit plan' : detected(row.id) ? 'Set price' : 'Add plan'}
-              </button>{/if}
+      {#each rows as row, i (row.id)}
+        <li id={"tool-"+row.id} class="card agent" class:on-green={i === 0} class:is-picked={row === featured}>
+          <div class="agent-top">
+            <span class="logo-tile" aria-hidden="true"><AgentMark material={row.material} name={row.name} /></span>
+            <div>
+              <h2 class="agent-name">{row.name}</h2>
+              <p class="agent-meta">{supportsPlan(row.id) && plans[row.id] ? `${detected(row.id) || plans[row.id].tier} · ${money(plans[row.id].price)}/mo` : detected(row.id) || (row.lastAt ? `Last report ${when(row.lastAt)}` : 'Activity tracked')}</p>
             </div>
-            <p class="agent-meta">{supportsPlan(row.id) && plans[row.id] ? `${detected(row.id) || plans[row.id].tier} · ${money(plans[row.id].price)}/mo` : detected(row.id) || (row.lastAt ? `Last report ${when(row.lastAt)}` : 'Activity tracked')}</p>
+            {#if supportsPlan(row.id)}<button type="button" class="plan-edit" onclick={() => (editing === row.id ? (editing = null) : edit(row.id))} aria-expanded={editing === row.id}>
+              {plans[row.id] ? 'Edit plan' : detected(row.id) ? 'Set price' : 'Add plan'}
+            </button>{/if}
           </div>
-          <div class="agent-rail" aria-hidden="true"><i></i><i></i></div>
           <div class="agent-body">
-            <div class="agent-share">
-              <span>With you</span>
-              <strong>{row.share == null ? '–' : percent(row.share)}</strong>
-            </div>
-            <div class="tube" aria-hidden="true"><i style:width="{(row.share ?? 0) * 100}%"></i></div>
-            <UsageLimits snapshot={snapshot(row.id)} />
+            <div class="agent-time">
+            <p class="agent-share"><strong>{row.share == null ? '–' : percent(row.share)}</strong> with you</p>
+            <Meter bar zones={shareOf(row.share)} of={1} />
             <dl class="agent-figures">
-              <div><dt>Agent time</dt><dd>{duration(row.ran)}</dd></div>
-              <div><dt>Counted with you</dt><dd>{duration(row.withYou)}</dd></div>
-              <div><dt>This month with you</dt><dd>{month.data ? duration(monthRows.get(row.id)?.withYou ?? 0) : '–'}</dd></div>
+              <div><dt>Agent ran</dt><dd>{duration(row.ran)}</dd></div>
+              <div><dt>With you</dt><dd>{duration(row.withYou)}</dd></div>
+              <div><dt>You, this month</dt><dd>{month.data ? duration(monthRows.get(row.id)?.withYou ?? 0) : '–'}</dd></div>
               {#if supportsPlan(row.id) && plans[row.id]}
-                <div><dt>Monthly fee / shared hour</dt><dd>{rate(row.id) != null ? money(rate(row.id) ?? 0) : 'After 1h'}</dd></div>
+                <div><dt>Per shared hour</dt><dd>{rate(row.id) != null ? money(rate(row.id) ?? 0) : 'After 1h'}</dd></div>
               {/if}
             </dl>
+            </div>
+            <div><UsageLimits snapshot={snapshot(row.id)} /></div>
             {#if editing === row.id}
               <form class="plan-form" onsubmit={(e) => (e.preventDefault(), save(row.id))}>
                 <label class="field">
@@ -193,10 +192,11 @@
           {#each others as row (row.id)}
             <li>
               <button type="button" class="agent-row" onclick={() => (picked = row.id)}>
-                <span class="agent-tile is-{row.material}"><AgentMark material={row.material} name={row.name} /></span>
+                <span class="logo-tile"><AgentMark material={row.material} name={row.name} /></span>
                 <span class="agent-row-main">
                   <span class="agent-row-top"><strong>{row.name}</strong><span>{row.share == null ? '–' : percent(row.share)}</span></span>
-                  <span class="tube tube--thin" aria-hidden="true"><i style:width="{(row.share ?? 0) * 100}%"></i></span>
+                  <Meter bar zones={shareOf(row.share)} of={1} />
+
                   <span class="agent-row-sub">{duration(row.ran)} agent time · {duration(row.withYou)} with you</span>
                 </span>
               </button>
@@ -214,7 +214,7 @@
           <FortnightChart ranged agentOnly days={days.slice(first,last)} dates={data.dates.slice(first,last)} onpick={i=>goto('/agents?day='+ymd(data.dates[first+i]))} />
         {/if}
       {:else}
-        <WeekChart {days} dates={data.dates} loading={!data.view} agentOnly bind:selected={chosen.day} />
+        <FortnightChart ranged agentOnly {days} dates={data.dates.slice(0, 7)} selected={chosen.day} loading={!data.view} onpick={(i) => (chosen.day = chosen.day === i ? -1 : i)} />
       {/if}
       {#each breakdown.data?.counted.filter(d=>['editor','language'].includes(d.name)) ?? [] as dimension (dimension.name)}
         <section class="card panel">

@@ -318,9 +318,3 @@
   </form>
 </Dialog>
 
-<style>
-  .bars { display: grid; grid-template-columns: repeat(var(--count), minmax(0, 1fr)); align-items: end; gap: clamp(0px, 0.35vw, 4px); height: 9rem; margin-top: 0.5rem; }
-  .bar { display: flex; align-items: flex-end; height: 100%; border-radius: 4px; background: #eef1f9; }
-  .bar i { display: flex; flex-direction: column-reverse; width: 100%; border-radius: 4px; background: var(--brand-pale); overflow: hidden; }
-  .bar b { display: block; width: 100%; background: var(--brand); }
-</style>

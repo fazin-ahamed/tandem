@@ -5,7 +5,6 @@
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
   import Onboard from '#lib/components/Onboard.svelte';
-  import TandemBike from '#lib/components/TandemBike.svelte';
   import { route, signUpFirst } from '#lib/onboard.ts';
   import { keys, me as meQuery } from '#lib/queries.ts';
   import { attempt, detect, download, editorCommand, HOSTED, releasePage, RELEASE, systems, type System } from '#lib/setup.ts';
@@ -73,7 +72,7 @@
 
 <svelte:head><title>Add this computer · Tandem</title></svelte:head>
 
-<Onboard wide steps={route(signUpFirst, progress.state === 'waiting' ? 1 : signUpFirst.length)}>
+<Onboard wide riders={progress.state === 'active' ? 'both' : 'agent'} steps={route(signUpFirst, progress.state === 'waiting' ? 1 : signUpFirst.length)}>
   {#if progress.state === 'active'}
     <div class="onboard-head">
       <h1>You’re connected.</h1>
@@ -81,7 +80,6 @@
     </div>
     <section class="card arrival" data-state="active">
       <p>There’s no timer to start. Work as usual and your time appears on your dashboard.</p>
-      <TandemBike riders="both" moving />
     </section>
     <p><a class="pill pill--primary" href="/dashboard">Open dashboard</a></p>
   {:else}
@@ -99,7 +97,6 @@
       </p>
       <Problem error={devices.error ?? health.error} />
     </div>
-    <TandemBike riders={progress.state === 'paired' ? 'you' : 'agent'} />
   </section>
 
   <div class="range-tabs" role="group" aria-label="Your system">

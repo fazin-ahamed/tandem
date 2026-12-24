@@ -43,7 +43,7 @@
 {#snippet links(items: Item[])}
   <ul>
     {#each items as item (item.label)}
-      <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}><Icon name={item.icon} size={19} />{item.label}</a></li>
+      <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}><Icon name={item.icon} size={19} /><span>{item.label}</span></a></li>
     {/each}
   </ul>
 {/snippet}

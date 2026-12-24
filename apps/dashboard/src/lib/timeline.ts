@@ -63,18 +63,3 @@ export function sessions(segments: Segment[], gap = 10 * 60_000): Session[] {
   }
   return out.sort((a, b) => b.start - a.start);
 }
-
-export type Slot = { start: number; you: boolean; agent: '' | 'with' | 'alone' };
-
-/** The frame cut into equal slots, for square lanes. A slot shows a kind once at least a third of it was that kind;
- *  with-agent time fills both lanes, and the agent alone shows hollow only where it ran without you. */
-export function slots(segments: Segment[], [start, end]: [number, number], size = 30 * 60_000): Slot[] {
-  const overlap = (s: Segment, a: number, b: number) => Math.max(0, Math.min(s.end_ms, b) - Math.max(s.start_ms, a));
-  const out: Slot[] = [];
-  for (let a = start; a < end; a += size) {
-    const b = a + size;
-    const of = (kinds: Segment['kind'][]) => segments.filter((s) => kinds.includes(s.kind)).reduce((sum, s) => sum + overlap(s, a, b), 0) >= size / 3;
-    out.push({ start: a, you: of(['you', 'with_agent']), agent: of(['with_agent']) ? 'with' : of(['agent_alone']) ? 'alone' : '' });
-  }
-  return out;
-}

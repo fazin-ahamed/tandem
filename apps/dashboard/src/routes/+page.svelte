@@ -12,13 +12,14 @@
   import ResearchInvite from '#lib/components/ResearchInvite.svelte';
   import TandemBike from '#lib/components/TandemBike.svelte';
   import TopProjects from '#lib/components/TopProjects.svelte';
+  import WeekWheel from '#lib/components/WeekWheel.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
-  import { dayLong, duration } from '#lib/format.ts';
+  import { dayLong, duration, weekdayShort } from '#lib/format.ts';
   import { sessions } from '#lib/timeline.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import { weekData } from '#lib/week-data.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
-  import { edgeParam, weekEdges, ymd } from '#lib/week.ts';
+  import { edgeParam, ymd } from '#lib/week.ts';
 
   const data = weekData();
   const { overview, projects } = data;
@@ -71,17 +72,28 @@
   });
   const range = $derived(data.period?.label ?? (chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : chosen.week === 0 ? 'this week' : 'that week'));
 
-  // Today's sittings, from the read the recent list makes too.
-  const todayEdges = edgeParam(weekEdges(0).slice((new Date().getDay() + 6) % 7, ((new Date().getDay() + 6) % 7) + 2));
-  const today = createQuery(() => ({
-    queryKey: ['overview', 'timeline', todayEdges],
-    queryFn: () => unwrap(api.GET('/api/v1/timeline', { params: { query: { edges: todayEdges } } })),
-    enabled: !data.period && chosen.week === 0 && chosen.day < 0,
-  }));
-  const soFar = $derived(!data.period && chosen.week === 0 && chosen.day < 0 && data.view ? data.view.days[data.timelineDay] : null);
-  const sittings = $derived(sessions(today.data?.segments ?? []).filter((s) => s.counted).length);
+  // The day open on the wheel, from the read the recent list makes too.
+  const dialDay = $derived<[Date, Date] | null>(data.period ? null : [data.dates[data.timelineDay], data.dates[data.timelineDay + 1]]);
+  const dial = createQuery(() => {
+    const edges = dialDay ? edgeParam(dialDay) : '';
+    return {
+      queryKey: ['overview', 'timeline', edges],
+      queryFn: () => unwrap(api.GET('/api/v1/timeline', { params: { query: { edges } } })),
+      enabled: !!dialDay,
+    };
+  });
+  const rides = $derived(dialDay ? (dial.data?.segments ?? []) : []);
+  const sittings = $derived(sessions(rides).filter((s) => s.counted).length);
+  const dialName = $derived(dialDay?.[0].toDateString() === new Date().toDateString() ? 'today' : weekdayShort.format(dialDay?.[0]));
 
   const kinds = $derived({ you: Math.max(0, shown.counted - shown.withAgent), withAgent: shown.withAgent, alone: shown.alone });
+  const zones = $derived([
+    { kind: 'you' as const, value: kinds.you },
+    { kind: 'with' as const, value: kinds.withAgent },
+    { kind: 'alone' as const, value: kinds.alone },
+  ]);
+  const total = $derived(loading ? '–' : duration(shown.counted));
+  const ridden = $derived(data.view?.days.filter((d) => d.counted).length ?? 0);
 
   // The shown week as a spreadsheet, made here from what's already on screen.
   function exportWeek() {
@@ -104,111 +116,83 @@
 
 <svelte:head><title>Overview · Tandem</title></svelte:head>
 
-<main class="view" id="main" tabindex="-1">
-  <WeekHead compact title="Overview" dates={data.dates} nav={!never}>
-    <p>Your coding time, and the share you spent building with agents.</p>
-    {#snippet actions()}
-      {#if !never}
-        <button type="button" class="pill only-wide" onclick={exportWeek} disabled={!overview.data}><Icon name="download" size={16} />Export</button>
-      {/if}
-      <a class="pill pill--primary only-wide" href="/setup"><Icon name="plus" size={16} />Pair device</a>
-    {/snippet}
-  </WeekHead>
+{#snippet head()}
+  <WeekHead compact title="Overview" dates={data.dates} nav={!never} />
+{/snippet}
 
-  <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
-
+<main class="view overview-page" id="main" tabindex="-1">
   {#if never}
-    <section class="card welcome" aria-labelledby="welcome-title">
+    {@render head()}
+    <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
+    <section class="card on-green welcome" aria-labelledby="welcome-title">
       <div>
-        <h2 id="welcome-title">Nothing counted yet</h2>
-        <p>Add this computer and your hours show up here a few minutes after you start working. Your agent has already taken the back seat.</p>
+        <h2 id="welcome-title">Your agent’s already on the back seat.</h2>
+        <p>Add this computer and your hours show up here a few minutes after you start working.</p>
         <div class="actions">
           <a class="pill pill--primary" href="/setup">Add this computer</a>
           <a class="pill" href="/settings?section=devices">Use a WakaTime plugin</a>
         </div>
       </div>
-      <TandemBike riders="agent" />
+      <TandemBike riders="agent" ground="green" moving />
     </section>
   {:else}
-    <section class="card strip stats" aria-label="Totals">
-      <div class="strip-cell stat">
-        <span class="stat-icon"><Icon name="clock" /></span>
-        <div>
-          <p class="strip-label">Coding time {range}</p>
-          <p class="stat-line">
-            <strong class="strip-big">{loading ? '–' : duration(shown.counted)}</strong>
-            {#if change != null}<span class="stat-change" class:is-down={change < 0}>{change > 0 ? '+' : ''}{change}%</span> vs last week{/if}
-          </p>
-        </div>
-      </div>
-      <div class="strip-cell stat">
-        <span class="stat-icon"><Icon name="pair" /></span>
-        <div>
-          <p class="strip-label">With your agents</p>
-          <p class="stat-line">
-            <strong class="strip-big">{loading ? '–' : duration(shown.withAgent)}</strong>
-            {#if shown.counted}{Math.round((shown.withAgent / shown.counted) * 100)}%{/if}
-          </p>
-        </div>
-      </div>
-      {#if soFar}
-        <div class="strip-cell stat">
-          <span class="stat-icon"><Icon name="sunrise" /></span>
-          <div>
-            <p class="strip-label">Today so far</p>
-            <p class="stat-line">
-              <strong class="strip-big">{duration(soFar.counted)}</strong>
-              {#if today.data}{sittings} {sittings === 1 ? 'session' : 'sessions'}{/if}
-            </p>
+    <section class="hero" aria-label="Totals">
+      {@render head()}
+      <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
+      <div class="hero-sum stat">
+        <p class="hero-big" data-size={total.length > 7 ? 'long' : total.length < 6 ? 'short' : undefined}>{total}</p>
+        <p class="hero-line">
+          {range}
+          {#if change != null}<span class="stat-change" class:is-down={change < 0}>{change > 0 ? '+' : ''}{change}%</span> vs last week{/if}
+        </p>
+        {#if shown.inferred >= 60}<p class="hero-note">{duration(shown.inferred)} of it is estimated</p>{/if}
+        {#if !data.period}
+          <div class="day-pick" role="group" aria-label="Day">
+            {#each data.dates.slice(0, 7) as date, i (i)}
+              <button type="button" aria-label={dayLong.format(date)} aria-pressed={chosen.day === i} disabled={date.getTime() > Date.now()} onclick={() => (chosen.day = chosen.day === i ? -1 : i)}>{weekdayShort.format(date)}</button>
+            {/each}
           </div>
-        </div>
-      {:else}
-        <div class="strip-cell stat">
-          <span class="stat-icon"><Icon name="moon" /></span>
-          <div>
-            <p class="strip-label">Agent without you</p>
-            <p class="stat-line"><strong class="strip-big">{loading ? '–' : duration(shown.alone)}</strong> not counted</p>
-          </div>
-        </div>
-      {/if}
+        {/if}
+      </div>
+      <WeekWheel dates={data.period ? null : data.dates} day={data.timelineDay} ready={!!dial.data} {zones} onpick={(i) => (chosen.day = chosen.day === i ? -1 : i)}>
+        {#if dialDay}
+          <strong>{data.view ? duration(data.view.days[data.timelineDay].counted) : '–'}</strong>
+          <span>{dialName}{#if dial.data}, {sittings} {sittings === 1 ? 'session' : 'sessions'}{/if}</span>
+        {:else}
+          <strong>{ridden} of {data.view?.days.length ?? 0}</strong><span>days ridden</span>
+        {/if}
+      </WeekWheel>
+      <div class="hero-foot">
+      <dl class="hero-kinds">
+        <div><dt class="key">You</dt><dd>{loading ? '–' : duration(kinds.you)}</dd></div>
+        <div><dt class="key key--tandem">With an agent</dt><dd>{loading ? '–' : duration(kinds.withAgent)}</dd></div>
+        <div class="is-quiet"><dt class="key key--solo">Agent alone, not counted</dt><dd>{loading ? '–' : duration(kinds.alone)}</dd></div>
+      </dl>
+      <div class="actions only-wide">
+        <button type="button" class="pill pill--small" onclick={exportWeek} disabled={!overview.data}><Icon name="download" size={16} />Export</button>
+        <a class="pill pill--small pill--primary" href="/setup"><Icon name="plus" size={16} />Pair device</a>
+      </div>
+      </div>
     </section>
 
     <div class="layout overview">
       <div class="col-main">
         <FortnightChart ranged={!!data.period} days={fortnight} dates={fortnightDates} selected={chosen.day < 0 ? -1 : chosen.day + data.weekStart} {loading} onpick={pick} />
-        <RecentSessions dates={data.period?.dates} names={data.names} href="/sessions{chosen.query}" />
-        <section class="card panel top-projects" aria-labelledby="top-projects">
+        <RecentSessions dates={data.period?.dates} names={data.names} href="/sessions{chosen.query}" limit={7} />
+      </div>
+      <div class="col-side">
+        <AgentFuel />
+        <section class="card on-ivory panel top-projects" aria-labelledby="top-projects">
           <div class="card-head">
             <h2 id="top-projects">Projects</h2>
             <a class="pill pill--small" href="/projects{chosen.query}">All projects</a>
           </div>
-          <TopProjects rows={data.rows} selected={chosen.day} limit={4} />
-        </section>
-      </div>
-      <div class="col-side">
-        <AgentFuel />
-        <section class="card panel kinds" aria-labelledby="kinds-title">
-          <h2 id="kinds-title">Time by kind</h2>
-          <div>
-            <p class="rule">Counted {range}</p>
-            <p class="big">{loading ? '–' : duration(shown.counted)}</p>
-          </div>
-          <div class="kind-bar" aria-hidden="true">
-            <i class="is-you" style:flex-grow={kinds.you}></i>
-            <i class="is-tandem" style:flex-grow={kinds.withAgent}></i>
-            <i class="is-solo" style:flex-grow={kinds.alone}></i>
-          </div>
-          <dl class="figures">
-            <div><dt><i class="swatch"></i>Your time</dt><dd>{loading ? '–' : duration(kinds.you)}</dd></div>
-            <div><dt><i class="swatch swatch--tandem"></i>With your agent</dt><dd>{loading ? '–' : duration(kinds.withAgent)}</dd></div>
-            <div><dt><i class="swatch swatch--inferred"></i>Estimated</dt><dd>{loading ? '–' : duration(shown.inferred)}</dd></div>
-            <div class="is-apart"><dt><i class="swatch swatch--solo"></i>Agent alone, not counted</dt><dd class="is-quiet">{loading ? '–' : duration(kinds.alone)}</dd></div>
-          </dl>
+          <TopProjects rows={data.rows} selected={chosen.day} limit={5} />
         </section>
       </div>
     </div>
 
     <ResearchInvite />
-    <p class="rule"><a href="/settings?section=learning">Shared model</a> · See training progress and manage participation</p>
+    <p class="rule"><a href="/settings?section=learning">How the shared model is doing</a></p>
   {/if}
 </main>

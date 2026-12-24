@@ -6,7 +6,6 @@
   import { keys } from '#lib/queries.ts';
   import { preferences } from '#lib/research.ts';
   import Problem from '#lib/ui/Problem.svelte';
-  import ResearchHelp from './ResearchHelp.svelte';
 
   const client = useQueryClient();
   const chosen = createQuery(() => ({ ...preferences(), staleTime: 300_000 }));
@@ -18,15 +17,17 @@
 </script>
 
 {#if chosen.data?.invite}
-  <section class="card panel" aria-labelledby="research-invite">
-    <h2 id="research-invite">Help Tandem understand how we build.</h2>
-    <p>Say what you’d count in a few made-up situations. It’s optional and shares none of your own work.</p>
-    <div class="actions" style="justify-content: flex-start">
-      <button type="button" class="pill" onclick={() => (open = true)}>See how I can help</button>
+  <section class="card invite" aria-labelledby="research-invite">
+    <div>
+      <h2 id="research-invite">Help Tandem understand how we build.</h2>
+      <p>Say what you’d count in a few made-up situations. It’s optional and shares none of your own work.</p>
+    </div>
+    <div class="actions">
+      <button type="button" class="pill pill--primary" onclick={() => (open = true)}>See how I can help</button>
       <button type="button" class="pill" disabled={decline.isPending} onclick={() => decline.mutate()}>No thanks</button>
     </div>
     <Problem error={decline.error} />
   </section>
 {/if}
 <!-- Outside the condition: agreeing ends the invitation, and the examples must stay open. -->
-{#if open}<ResearchHelp bind:open />{/if}
+{#if open}{#await import('./ResearchHelp.svelte') then { default: ResearchHelp }}<ResearchHelp bind:open />{/await}{/if}

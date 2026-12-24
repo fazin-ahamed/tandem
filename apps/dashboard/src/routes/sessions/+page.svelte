@@ -5,6 +5,7 @@
   import { createQueries, createQuery } from '@tanstack/svelte-query';
   import { agentRows } from '#lib/agents.ts';
   import { api, unwrap } from '#lib/api/client.ts';
+  import Meter, { type Zone } from '#lib/components/Meter.svelte';
   import Breakdown from '#lib/components/Breakdown.svelte';
   import DaySquares from '#lib/components/DaySquares.svelte';
   import DayTimeline from '#lib/components/DayTimeline.svelte';
@@ -78,6 +79,14 @@
   const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
   const figure = (n: number | null | undefined) => (n == null ? '–' : compact.format(n));
 
+  // Every row's bar is measured against the longest sitting listed.
+  const longest = $derived(Math.max(1, ...all.map((s) => s.counted + s.alone)));
+  const zonesOf = (s: Session): Zone[] => [
+    { kind: 'you', value: s.counted - s.withAgent },
+    { kind: 'with', value: s.withAgent },
+    { kind: 'alone', value: s.alone },
+  ];
+
   const name = (s: Session) => data.names.get(s.project) ?? 'Project';
   const dayName = (date: Date) => {
     const today = new Date();
@@ -112,11 +121,7 @@
 <!-- On a phone the picked sitting opens in place of the side panel. -->
 {#snippet inline(session: Session)}
   <div class="session-inline">
-    <div class="kind-bar" aria-hidden="true">
-      <i class="is-you" style:flex-grow={Math.max(0, session.counted - session.withAgent)}></i>
-      <i class="is-tandem" style:flex-grow={session.withAgent}></i>
-      <i class="is-solo" style:flex-grow={session.alone}></i>
-    </div>
+    <Meter zones={zonesOf(session)} of={session.counted + session.alone} />
     <p class="inline-split">
       {#if session.counted}<span><i class="swatch"></i>Just you <b>{duration(Math.max(0, session.counted - session.withAgent))}</b></span>{/if}
       {#if session.withAgent}<span><i class="swatch swatch--tandem"></i>With your agent <b>{duration(session.withAgent)}</b></span>{/if}
@@ -135,14 +140,13 @@
 
 <main class="view" id="main" tabindex="-1">
   <WeekHead title="Sessions" dates={data.dates}>
-    <p>When you sat down, on which project, and who was working.</p>
     {#if chosen.day >= 0}<button type="button" class="pill pill--small" onclick={() => (chosen.day = -1)}>Show the whole week</button>{/if}
   </WeekHead>
 
   {#if data.period}
     <div class="actions">
       <button class="pill" disabled={lastDay<7} onclick={()=>older+=7}>Earlier</button>
-      <span>{dayLong.format(pageDates[0])} – {dayLong.format(pageDates[pageDates.length-2])}</span>
+      <span>{dayLong.format(pageDates[0])} to {dayLong.format(pageDates[pageDates.length-2])}</span>
       <button class="pill" disabled={!older} onclick={()=>older-=7}>Newer</button>
     </div>
   {/if}
@@ -174,15 +178,14 @@
                 {#each group.sessions as session (keyOf(session))}
                   <li class:is-selected={selected === session}>
                     <button type="button" class="session-row" aria-pressed={selected === session} onclick={() => (picked = keyOf(session))}>
-                      <span class="session-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg></span>
                       <span class="session-when">{range(session)}</span>
                       <span class="session-what">
                         <strong>{name(session)}<span class="session-when-inline">{range(session)}</span></strong>
                         <small>{who(session)}</small>
                         {#if session.alone && session.counted}<small class="session-note">{duration(session.alone)} of agent time without you, not counted</small>{/if}
                       </span>
-                      <span class="session-tag" data-kind={kind(session)}>{kind(session) === 'alone' ? 'Agent alone' : 'Counted'}</span>
-                      <span class="session-time">{duration(session.counted || session.alone)}</span>
+                      <Meter zones={zonesOf(session)} of={longest} />
+                      <span class="session-time" class:is-quiet={kind(session) === 'alone'}>{duration(session.counted || session.alone)}</span>
                     </button>
                     {#if selected === session}{@render inline(session)}{/if}
                   </li>
@@ -198,7 +201,7 @@
 
     <div class="col-side">
       {#if selected}
-        <section class="card panel session-detail" aria-labelledby="detail-title">
+        <section class="card on-ivory panel session-detail" aria-labelledby="detail-title">
           <p class="rule">Selected sitting</p>
           <h2 id="detail-title"><a href="/projects/{selected.project}">{name(selected)}</a></h2>
           <p class="rule">{dayName(new Date(selected.start))}, {range(selected)}</p>
@@ -206,11 +209,7 @@
             <span>{kind(selected) === 'alone' ? 'Agent alone, not counted' : 'Counted'}</span>
             <strong>{duration(selected.counted || selected.alone)}</strong>
           </div>
-          <div class="kind-bar" aria-hidden="true">
-            <i class="is-you" style:flex-grow={Math.max(0, selected.counted - selected.withAgent)}></i>
-            <i class="is-tandem" style:flex-grow={selected.withAgent}></i>
-            <i class="is-solo" style:flex-grow={selected.alone}></i>
-          </div>
+          <Meter bar zones={zonesOf(selected)} of={selected.counted + selected.alone} />
           <dl class="figures">
             <div><dt><i class="swatch"></i>Just you</dt><dd>{duration(Math.max(0, selected.counted - selected.withAgent))}</dd></div>
             <div><dt><i class="swatch swatch--tandem"></i>With your agent</dt><dd>{selected.withAgent ? duration(selected.withAgent) : 'None'}</dd></div>

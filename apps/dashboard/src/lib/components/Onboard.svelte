@@ -1,18 +1,21 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     The way-in pages: the brand and the route on one side, the thing to do on the other. -->
+     The way-in pages: the brand, the route and the bike on green, the thing to do on ivory. The agent is already
+     pedalling; the front seat stays free until this computer is connected. -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { Step } from '#lib/onboard.ts';
+  import type { Riders } from '#lib/drivetrain.ts';
+  import TandemBike from './TandemBike.svelte';
   import Brand from './Brand.svelte';
 
-  let { steps = [], wide = false, children }: { steps?: Step[]; wide?: boolean; children: Snippet } = $props();
+  let { steps = [], wide = false, riders = 'agent', children }: { riders?: Riders; steps?: Step[]; wide?: boolean; children: Snippet } = $props();
 </script>
 
 <div class="onboard" class:onboard--wide={wide}>
-  <header class="onboard-side">
+  <header class="onboard-side on-green">
     <Brand />
     <div>
-      <p class="onboard-line">You steer, your agent pedals, <b>your time counts.</b></p>
+      <p class="onboard-line">You pedal in front, your agent pedals in back.</p>
       {#if steps.length}
         <ol class="route" aria-label="Getting started">
           {#each steps as step, i (step.title)}
@@ -24,9 +27,9 @@
         </ol>
       {/if}
     </div>
-    <svg class="onboard-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M14.5 2h3a5.5 5.5 0 0 1 0 11H16a1 1 0 0 0-1 1v2.500a5.500 5.500 0 0 1-5.500 5.500h-3a5.5 5.5 0 0 1 0-11H8a1 1 0 0 0 1-1V7.500A5.500 5.500 0 0 1 14.500 2Zm.7 5.500a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Zm-11 9a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z" /></svg>
+    <TandemBike hill moving {riders} ground="green" />
   </header>
-  <main class="onboard-main" id="main" tabindex="-1">
+  <main class="onboard-main on-ivory" id="main" tabindex="-1">
     <div class="onboard-column">{@render children()}</div>
   </main>
 </div>

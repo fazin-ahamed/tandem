@@ -7,6 +7,7 @@
   import { duration } from '#lib/format.ts';
   import { keys, me as meQuery } from '#lib/queries.ts';
   import Problem from '#lib/ui/Problem.svelte';
+  import Meter from '#lib/components/Meter.svelte';
   import Segmented from '#lib/ui/Segmented.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
 
@@ -45,7 +46,7 @@
   </header>
 
   {#if board.data}
-    <section class="card standing" aria-label="Your place">
+    <section class="card on-green standing" aria-label="Your place">
       {#if board.data.me}
         <div>
           <p class="rule">Your place</p>
@@ -79,7 +80,7 @@
               {#if entry.public}<a href="/u/{entry.handle}">{entry.display_name}</a>{:else}{entry.display_name}{/if}
               {#if i === mine}<small>You</small>{/if}
             </span>
-            <span class="board-bar" aria-hidden="true"><i style:width="{(entry.seconds / top) * 100}%"></i></span>
+            <Meter zones={[{ kind: i === mine ? 'with' : 'plain', value: entry.seconds }]} of={top} />
             <strong>{duration(entry.seconds)}</strong>
           </li>
         {/each}

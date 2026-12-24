@@ -46,10 +46,10 @@
   <p class="sr-only">{summary}</p>
   {#if rows.length}
     <ul class="ranking" aria-label={label}>
-      {#each rows as row, i (row.id)}
+      {#each rows as row (row.id)}
         <li class="row">
           <span class="track">
-            <span class="fill" aria-hidden="true" style:--bar="{width(row.value)}%" style:--n="{i}"></span>
+            <span class="fill" aria-hidden="true" style:--bar="{width(row.value)}%"></span>
             <span class="name">
               {#if row.href}<a href={row.href}>{row.label}</a>{:else}{row.label}{/if}
             </span>
@@ -90,10 +90,9 @@
     display: flex;
     align-items: center;
     min-inline-size: 0;
-    block-size: 2rem;
-    border-radius: 7px;
+    block-size: 2.25rem;
+    border-radius: 0.6rem;
     background: var(--shell);
-    box-shadow: inset 0 0 0 1px var(--line);
     overflow: hidden;
   }
   .fill {
@@ -101,24 +100,23 @@
     inset-block: 0;
     inset-inline-start: 0;
     inline-size: var(--bar, 0%);
-    border-radius: 7px;
-    background: linear-gradient(90deg, #1f1f1f, #34342f);
+    background: #0a5c43;
   }
   .name {
     position: relative;
-    padding-inline: 0.55rem;
+    padding-inline: .85rem;
     min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--ink);
-    font-size: 0.86rem;
+    font-size: 0.95rem;
     font-weight: 600;
   }
   .value {
     text-align: end;
     color: var(--ink);
-    font-size: 0.86rem;
+    font-size: 0.95rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -129,29 +127,13 @@
     font-weight: 500;
   }
   .nothing {
-    padding: 0.9rem 1rem;
-    border: 1px dashed var(--line-strong);
-    border-radius: 0.85rem;
-    background: repeating-linear-gradient(135deg, var(--line) 0 5px, var(--shell) 5px 10px);
+    padding-block: 0.9rem;
     color: var(--muted);
-    font-size: 0.86rem;
-    text-align: center;
+    font-size: 0.95rem;
   }
   a {
     color: inherit;
     text-decoration: underline;
     text-underline-offset: 0.2em;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .fill {
-      transform-origin: left;
-      animation: grow 420ms var(--ease) both;
-      animation-delay: calc(min(var(--n, 0), 8) * 45ms);
-    }
-    @keyframes grow {
-      from {
-        transform: scaleX(0);
-      }
-    }
   }
 </style>
