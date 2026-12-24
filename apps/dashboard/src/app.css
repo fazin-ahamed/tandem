@@ -320,7 +320,7 @@ h2 + .rule { margin-block-start: .4rem; }
 .invite { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem 2rem; padding: 1.5rem 2rem; }
 .invite p { margin-block-start: .3rem; color: var(--muted); }
 .welcome { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 26rem); align-items: center; gap: 2rem; padding: clamp(1.75rem, 5vw, 4rem); }
-.welcome h2 { font-family: var(--display); font-weight: 850; font-size: clamp(2.2rem, 4.2vw, 3.8rem); line-height: .96; font-stretch: 112%; }
+.welcome :is(h1, h2) { font-family: var(--display); font-weight: 850; font-size: clamp(2.2rem, 4.2vw, 3.8rem); line-height: .96; font-stretch: 112%; }
 .welcome p { max-width: 30em; margin-block: 1.25rem 2rem; color: var(--muted); font-size: 1.1rem; }
 .welcome .actions { justify-content: flex-start; }
 .bike { width: 100%; aspect-ratio: 7.4 / 6.1; }
@@ -532,9 +532,6 @@ input[type='checkbox'], input[type='radio'] { width: 1.2rem; height: 1.2rem; acc
 .skeleton { display: block; border-radius: 1.4rem; background: var(--shell); }
 .spinner { display: inline-block; width: 1rem; height: 1rem; border-radius: 50%; border: 3px solid currentColor; border-top-color: transparent; }
 .toast { position: fixed; z-index: 50; left: 50%; bottom: 1.5rem; translate: -50% 0; width: max-content; max-width: calc(100vw - 2rem); padding: .85rem 1.6rem; border-radius: 1.6rem; background: #f5f3de; color: #131313; font-weight: 600; }
-.center { display: grid; justify-items: center; gap: 1.1rem; max-width: 34rem; margin: clamp(1.5rem, 7vh, 5rem) auto; text-align: center; }
-.center form, .center .stack-form, .center .rows { width: 100%; text-align: start; }
-.center .bike { max-width: 24rem; }
 
 /* Settings: computers and editors. */
 .card.track { display: flex; align-items: flex-start; gap: 1.1rem; padding: 1.75rem 2rem; }
@@ -578,50 +575,87 @@ input[type='checkbox'], input[type='radio'] { width: 1.2rem; height: 1.2rem; acc
 .board-who small { padding: .1rem .7rem; border-radius: 100px; background: #4ade80; color: #131313; font-size: .82rem; font-weight: 700; }
 .board strong { font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 
-/* The way in: green with the bike on one side, ivory with the thing to do on the other. */
-.onboard { display: grid; grid-template-columns: minmax(20rem, 5fr) minmax(0, 7fr); min-height: 100vh; background: #4ade80; }
-.onboard-side { position: sticky; top: 0; display: flex; flex-direction: column; gap: clamp(1.5rem, 5vh, 3.5rem); height: 100vh; padding: 1.5rem clamp(1.5rem, 3.5vw, 3.5rem); overflow: hidden; isolation: isolate; }
-.onboard-line { max-width: 11em; font-family: var(--display); font-weight: 850; font-stretch: 108%; font-size: clamp(2.2rem, 3.7vw, 4rem); line-height: .98; letter-spacing: -.03em; text-wrap: balance; }
-.bike--hill { position: absolute; z-index: -1; inset: auto 0 0; height: 48%; aspect-ratio: auto; }
-.onboard-side:has(ol.route) .bike--hill { height: 38%; }
-ol.route { display: grid; margin-block-start: clamp(1.25rem, 3.5vh, 2.25rem); }
-ol.route li { position: relative; display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); gap: 1rem; padding-block-end: 1rem; }
-ol.route li:not(:last-child)::before, .onboard .steps li:not(:last-child)::before { content: ''; position: absolute; top: 2.25rem; bottom: 0; left: calc(1.125rem - 1.5px); width: 3px; background: var(--ink); }
-.route-dot, .step-number { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; font-weight: 700; }
-.route-dot { box-shadow: inset 0 0 0 3px var(--ink); }
+/* The way in, laid out as the landing page is: a green hero with the drivetrain, an ivory band under it. */
+.gate { display: flex; flex-direction: column; min-height: 100vh; }
+.gate-bar { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: .9rem clamp(1.5rem, 4vw, 3.5rem); min-height: 5rem; padding: .75rem var(--side) 0; }
+.gate-main { display: flex; flex: 1; flex-direction: column; }
+.gate-hero { display: grid; flex: 1; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 2rem; min-height: min(40rem, calc(100vh - 11rem)); padding-inline: var(--side) 0; overflow-x: clip; }
+.gate-main--solo .gate-hero { min-height: calc(100vh - 5rem); }
+.gate-copy { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; justify-items: start; gap: 1.5rem; width: min(100%, 42rem); padding-block: 2rem 3rem; }
+.gate-copy > * { max-width: 100%; }
+.gate-copy > :is(.card, .decide, form) { justify-self: stretch; }
+.gate-art { position: relative; min-height: 20rem; margin-block-start: -6rem; }
+.gate-art canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gate-body { padding: clamp(2.5rem, 6vw, 5rem) var(--side) clamp(3rem, 7vw, 6rem); }
+.gate-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.5rem; width: min(100%, 76rem); margin-inline: auto; }
+.gate .stack-form { max-width: 44rem; }
+ol.route { display: flex; align-items: center; gap: .6rem; }
+ol.route li { display: flex; align-items: center; gap: .55rem; }
+ol.route .route-link { align-items: stretch; --h: .75rem; --with: var(--ink); width: clamp(2rem, 9vw, 4rem); }
+ol.route strong { font-weight: 700; }
+.route-dot { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; box-shadow: inset 0 0 0 3px var(--ink); font-weight: 700; }
 ol.route li:is([data-state='now'], [data-state='done']) .route-dot { background: var(--ink); color: var(--ground); }
-ol.route strong { display: block; padding-block-start: .3rem; font-size: 1.08rem; font-weight: 700; line-height: 1.5; }
-ol.route small { display: block; color: var(--muted); font-size: .95rem; }
-.onboard-main { display: flex; justify-content: center; align-items: center; min-width: 0; padding: 3.5rem clamp(1.25rem, 5vw, 5rem); }
-.onboard-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.75rem; width: min(100%, 30rem); }
-.onboard--wide .onboard-main { align-items: flex-start; }
-.onboard--wide .onboard-column { width: min(100%, 46rem); }
-.onboard-head { display: grid; gap: .9rem; }
-.onboard-head p { color: var(--muted); font-size: 1.1rem; }
+.onboard-head { display: grid; gap: 1.25rem; }
+.gate-copy h1 { font-size: clamp(2.5rem, 6.2vw, 5.6rem); line-height: .94; }
+.onboard-head p { max-width: 30em; color: var(--muted); font-size: 1.15rem; }
 .onboard-head strong { color: var(--ink); overflow-wrap: anywhere; }
-.hc-button { display: flex; align-items: center; justify-content: center; gap: .75rem; min-height: 4rem; padding-inline: 1.5rem; border-radius: 100px; background: var(--ink); color: var(--ground); font-size: 1.15rem; font-weight: 700; text-decoration: none; }
-.hc-button svg { flex: none; width: 1.75rem; height: 1.75rem; }
-.shares h2 { font-size: 1.2rem; }
-.shares ul { display: grid; gap: 1.1rem; margin-block-start: 1.1rem; }
-.shares li { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); gap: 1rem; align-items: center; color: var(--muted); font-size: .98rem; line-height: 1.4; }
-.shares li strong { display: block; color: var(--ink); font-size: 1.05rem; font-weight: 600; }
-.shares-mark { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; background: #4ade80; color: #131313; font-weight: 700; }
-.decide { display: grid; grid-template-columns: 1fr 2fr; gap: .75rem; }
-.decide p { grid-column: 1 / -1; }
-.decide .pill { min-height: 3.5rem; }
 .onboard-foot { color: var(--muted); font-size: .95rem; }
+/* Buttons that share a pin, as on the landing page. */
+.plates { display: flex; }
+.plate, .hc-button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: .75rem; min-height: 4rem; padding-inline: 3rem; border-radius: 100px; background: var(--ink); color: var(--ground); font-size: 1.15rem; font-weight: 700; line-height: 1.2; text-align: center; text-decoration: none; }
+.plate { z-index: 1; flex: 0 1 12rem; min-width: 0; }
+.plate::before, .plate::after, .hc-button::before, .hc-button::after { content: ''; position: absolute; top: calc(50% - .3rem); width: .6rem; height: .6rem; border-radius: 50%; background: var(--ground); }
+.plate::before, .hc-button::before { left: 1.2rem; }
+.plate::after, .hc-button::after { right: 1.2rem; }
+.plate--hollow { z-index: 0; flex-basis: 9rem; margin-inline-start: -1.5rem; background: transparent; color: var(--ink); box-shadow: inset 0 0 0 2.5px var(--ink); }
+.plate--hollow::before { content: none; }
+.plate--hollow::after { background: var(--ink); }
+.plate:disabled { opacity: 1; background: var(--line); }
+.plate--hollow:disabled { background: transparent; opacity: .4; }
+.hc-button svg { flex: none; width: 1.75rem; height: 1.75rem; }
+.decide { display: grid; gap: .9rem; }
+.decide p { font-weight: 600; }
 .arrival { padding: 1.5rem 1.75rem; }
 .arrival p { margin-block-start: .5rem; color: var(--muted); }
-.steps { display: grid; }
-.onboard .steps li { position: relative; padding: 0 0 2.25rem 3.5rem; background: none; --on: var(--ground); }
-.onboard .steps li:last-child { padding-block-end: .25rem; }
-.onboard .steps li > h2 { margin: 0; padding-block-start: .3rem; }
-.onboard .steps li > * + * { margin-block-start: .9rem; }
-.onboard .steps .step-number { position: absolute; left: 0; top: 0; background: var(--ink); color: var(--ground); }
+/* What goes across, as the landing page's saddlebag: big words, a lock beside what stays behind. */
+.saddlebag { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 2.5rem 4rem; }
+:is(.saddlebag, .shares) h2 { font-family: inherit; font-size: 1.05rem; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.bag { display: grid; gap: .8rem; margin-block-start: 1.25rem; }
+.bag li { font-family: var(--display); font-weight: 850; font-stretch: 108%; font-size: clamp(1.35rem, 2.4vw, 2rem); line-height: 1.1; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.bag small { display: block; margin-block-start: .25rem; font: 400 .98rem/1.45 Allo, ui-sans-serif, system-ui, sans-serif; letter-spacing: 0; color: var(--muted); }
+.bag--kept li { display: flex; align-items: center; gap: .8rem; }
+.bag-lock { display: grid; flex: none; place-items: center; width: 2rem; height: 2rem; border-radius: .6rem; background: #131313; color: #4ade80; }
+/* Three steps on one chain, each numbered in a cog. */
+.steps { display: grid; gap: 2.5rem; }
+.steps li { position: relative; padding-inline-start: 4rem; }
+.steps li > h2 { margin: 0; padding-block-start: .55rem; }
+.steps li > * + * { margin-block-start: .9rem; }
+.steps li > h2 + * { color: var(--muted); }
+.step-number { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 2.9rem; height: 2.9rem; margin: 0 !important; color: var(--ground); font-weight: 700; isolation: isolate; }
+.step-number::before { content: ''; position: absolute; z-index: -1; inset: 0; background: var(--ink); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M21.48 10.50L23.95 10.93L23.95 13.07L21.48 13.50L20.96 15.44L22.88 17.05L21.82 18.90L19.46 18.04L18.04 19.46L18.90 21.82L17.05 22.88L15.44 20.96L13.50 21.48L13.07 23.95L10.93 23.95L10.50 21.48L8.56 20.96L6.95 22.88L5.10 21.82L5.96 19.46L4.54 18.04L2.18 18.90L1.12 17.05L3.04 15.44L2.52 13.50L0.05 13.07L0.05 10.93L2.52 10.50L3.04 8.56L1.12 6.95L2.18 5.10L4.54 5.96L5.96 4.54L5.10 2.18L6.95 1.12L8.56 3.04L10.50 2.52L10.93 0.05L13.07 0.05L13.50 2.52L15.44 3.04L17.05 1.12L18.90 2.18L18.04 4.54L19.46 5.96L21.82 5.10L22.88 6.95L20.96 8.56Z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M21.48 10.50L23.95 10.93L23.95 13.07L21.48 13.50L20.96 15.44L22.88 17.05L21.82 18.90L19.46 18.04L18.04 19.46L18.90 21.82L17.05 22.88L15.44 20.96L13.50 21.48L13.07 23.95L10.93 23.95L10.50 21.48L8.56 20.96L6.95 22.88L5.10 21.82L5.96 19.46L4.54 18.04L2.18 18.90L1.12 17.05L3.04 15.44L2.52 13.50L0.05 13.07L0.05 10.93L2.52 10.50L3.04 8.56L1.12 6.95L2.18 5.10L4.54 5.96L5.96 4.54L5.10 2.18L6.95 1.12L8.56 3.04L10.50 2.52L10.93 0.05L13.07 0.05L13.50 2.52L15.44 3.04L17.05 1.12L18.90 2.18L18.04 4.54L19.46 5.96L21.82 5.10L22.88 6.95L20.96 8.56Z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.step-link { display: none !important; }
+.steps li:not(:last-child)::before { content: ''; position: absolute; top: 3.25rem; bottom: -2.25rem; left: calc(1.45rem - 1.5px); width: 3px; background: var(--ink); }
+@media (min-width: 64rem) {
+  .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3rem; }
+  .steps li { padding: 4.5rem 0 0; }
+  .steps li > h2 { padding: 0; }
+  .steps li::before { content: none !important; }
+  .steps li:not(:last-child) .step-link { display: flex !important; position: absolute; left: 3.6rem; right: -2.35rem; top: 1.05rem; margin: 0; --h: .8rem; --line-strong: var(--ink); }
+}
+/* A public profile: the hours as large as anything on the site. */
+.profile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; width: min(100% - 2 * var(--side), 56rem); margin: 0 auto; padding-block: 1rem 4rem; }
+.profile-hero { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: .75rem; padding: clamp(1.25rem, 5vw, 3.5rem); overflow-wrap: anywhere; }
+.profile-hero h1 { font-size: clamp(1.9rem, 9vw, 4.8rem); }
+.profile-handle { color: var(--muted); }
+.profile-hours { margin-block-start: 1rem; color: var(--muted); }
+.profile-hours span { display: block; color: var(--ink); font-family: var(--display); font-weight: 850; font-stretch: 112%; font-size: clamp(3.5rem, 19vw, 11rem); line-height: .95; letter-spacing: -.04em; }
+.profile-chain { display: flex; --h: 1.3rem; --you: var(--ink); width: 100%; margin-block-start: 1.5rem; }
+.profile-projects { padding: clamp(1.75rem, 5vw, 3.5rem); }
+.profile-projects h2 { font-size: 1.2rem; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .pill, .hc-button { transition: transform 140ms var(--ease), opacity 120ms; }
-  .pill:not(:disabled):active, .hc-button:active { transform: scale(.98); }
+  .pill, .plate, .hc-button { transition: transform 140ms var(--ease), opacity 120ms; }
+  .pill:not(:disabled):active, .plate:not(:disabled):active, .hc-button:active { transform: scale(.98); }
   .switch-thumb { transition: transform 220ms var(--ease); }
   .skeleton { animation: breathe 1.5s ease-in-out infinite alternate; }
   .spinner { animation: spin 700ms linear infinite; }
@@ -666,15 +700,13 @@ ol.route small { display: block; color: var(--muted); font-size: .95rem; }
   .wheel-spot strong { font-size: clamp(1.3rem, 6.5vw, 2rem); }
   .welcome { grid-template-columns: minmax(0, 1fr); }
   .welcome .bike { justify-self: center; max-width: 20rem; }
-  .onboard { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  .onboard-side { position: static; gap: .75rem; height: auto; padding: .6rem 1.25rem 1.1rem; }
-  .onboard-line, .bike--hill, ol.route small { display: none; }
-  .onboard-side > div:not(:has(.route)) { display: none; }
-  ol.route { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; }
-  ol.route li { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: .2rem; padding: 0; text-align: center; }
-  ol.route li:not(:last-child)::before { top: calc(1.125rem - 1.5px); bottom: auto; left: calc(50% + 1.125rem); width: calc(100% - 2.25rem); height: 3px; }
-  ol.route strong { font-size: .9rem; }
-  .onboard-main { align-items: flex-start; padding: 2.25rem 1.25rem 3rem; }
+  .gate-hero, .gate-main--solo .gate-hero { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0; min-height: 0; padding-inline: var(--side); }
+  .gate-main--solo .gate-hero { min-height: calc(100vh - 8rem); }
+  .gate-copy { padding-block: 1.5rem 1rem; }
+  .gate-art { min-height: 17rem; margin: 0 calc(-1 * var(--side)); }
+  .gate-bar { min-height: 4.5rem; }
+  .hc-button { gap: .6rem; padding-inline: 2.25rem; font-size: 1.05rem; }
+  ol.route li:not([data-state='now']) strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (max-width: 47.99rem) {
   :root { --radius: 1.25rem; }
@@ -762,5 +794,4 @@ ol.route small { display: block; color: var(--muted); font-size: .95rem; }
   .hero .page-head h1 { font-size: 1.15rem; }
   .tally-big { font-size: 1.2rem; }
 }
-@media (max-height: 46rem) { .bike--hill { height: 38%; } }
 }

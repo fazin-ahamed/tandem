@@ -17,29 +17,37 @@
 
 <svelte:head><title>{profile.data?.display_name ?? handle} · Tandem</title></svelte:head>
 
-<main class="center" id="main" tabindex="-1">
+<main class="profile" id="main" tabindex="-1">
   {#if profile.data}
-    <Avatar name={profile.data.display_name} url={profile.data.avatar_url} size={72} />
-    <h1>{profile.data.display_name}</h1>
-    {#if profile.data.display_name !== profile.data.handle}<p class="text-muted">@{profile.data.handle}</p>{/if}
-    {#if profile.data.total_hours !== undefined && profile.data.total_hours !== null}
-      <p><span class="big">{profile.data.total_hours}h</span><br /><span class="text-muted">Counted in the last year, up to yesterday</span></p>
-    {/if}
-    {#if profile.data.projects.length}
-      <ul class="card panel rows w-full text-left">
-        {#each profile.data.projects as name (name)}<li><b>{name}</b></li>{/each}
-      </ul>
-    {:else}
-      <p class="text-muted">No public projects.</p>
-    {/if}
+    <section class="card on-green profile-hero">
+      <Avatar name={profile.data.display_name} url={profile.data.avatar_url} size={72} />
+      <h1>{profile.data.display_name}</h1>
+      {#if profile.data.display_name !== profile.data.handle}<p class="profile-handle">@{profile.data.handle}</p>{/if}
+      {#if profile.data.total_hours !== undefined && profile.data.total_hours !== null}
+        <p class="profile-hours"><span>{profile.data.total_hours}h</span> Counted in the last year, up to yesterday</p>
+      {/if}
+      <span class="profile-chain chain" aria-hidden="true"><i class="time-you" style:--part="100%"></i></span>
+    </section>
+    <section class="card on-ivory profile-projects" aria-labelledby="public-projects">
+      <h2 id="public-projects">{profile.data.projects.length ? 'Public projects' : 'No public projects.'}</h2>
+      {#if profile.data.projects.length}
+        <ul class="bag">
+          {#each profile.data.projects as name (name)}<li>{name}</li>{/each}
+        </ul>
+      {/if}
+    </section>
   {:else if missing}
-    <h1>No public profile</h1>
-    <p class="text-muted">This handle doesn’t exist, or its owner keeps it private.</p>
+    <section class="card on-green profile-hero">
+      <h1>No public profile</h1>
+      <p>This handle doesn’t exist, or its owner keeps it private.</p>
+    </section>
   {:else if profile.error}
-    <h1>Couldn’t load this profile</h1>
-    <p class="text-muted">{profile.error.message}</p>
+    <section class="card on-green profile-hero">
+      <h1>Couldn’t load this profile</h1>
+      <p>{profile.error.message}</p>
+    </section>
   {:else}
-    <Skeleton height="2.5rem" width="12rem" />
-    <Skeleton height="6rem" index={1} />
+    <Skeleton height="16rem" />
+    <Skeleton height="8rem" index={1} />
   {/if}
 </main>

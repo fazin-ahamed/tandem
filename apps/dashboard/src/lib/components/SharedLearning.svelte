@@ -39,7 +39,7 @@
 
 <Problem error={status.error ?? choice.error} />
 {#if model}
-  <section class="card panel" aria-labelledby="shared-title">
+  <section class="card panel on-ivory" aria-labelledby="shared-title">
     <h2 id="shared-title">Improve time estimates</h2>
     <p>How many minutes did you spend actively working, including reading or thinking? Leave out unattended agent runs. Your answer helps calibrate the time model across members. It never edits your hours or ranking.</p>
     {#if model.participating}

@@ -37,46 +37,59 @@
 
 <svelte:head><title>{joining ? 'Sign up' : 'Sign in'} · Tandem</title></svelte:head>
 
-<Onboard {steps}>
-  <div class="onboard-head">
-    <h1>{joining ? 'Sign up for Tandem' : 'Sign in to Tandem'}</h1>
-    <p>{joining ? 'Free, with your Hack Club account. Already have one here? The same button signs you in.' : 'New here? The same button creates your account.'}</p>
-  </div>
-  <Problem error={failure} />
-  {#if methods.data?.hackclub}
-    <a class="hc-button" href="/api/v1/auth/hackclub/start?next={encodeURIComponent(next)}" data-sveltekit-reload>
-      <!-- Hack Club's mark, from Simple Icons (CC0). -->
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#fff" /><path fill="#ec3750" d="M12 0C2.4 0 0 2.4 0 12s2.4 12 12 12 12-2.4 12-12S21.6 0 12 0zm4.5 19.5094h-3.3094V13.003c0-.975-.1875-1.6218-.8343-1.6218-.7125 0-1.575 1.003-1.575 2.625v5.503H7.5V4.9689l3.2906-.5625v5.428c.7125-.6468 1.7063-.928 2.7188-.928 2.1562 0 2.9906 1.4156 2.9906 3.628z" /></svg>
-      {joining ? 'Continue with Hack Club' : 'Sign in with Hack Club'}
-    </a>
-    <section class="shares" aria-labelledby="shares-title">
+{#snippet details()}
+  <div class="saddlebag">
+    <section aria-labelledby="shares-title">
       <h2 id="shares-title">What comes over from Hack Club</h2>
-      <ul>
-        <li><span class="shares-mark" aria-hidden="true">@</span><span><strong>Your Slack name</strong>Shown as your name, and kept current at each sign-in. Your link handle comes from it too, and you can change that in Settings.</span></li>
-        <li><span class="shares-mark" aria-hidden="true"><Icon name="shield-check" size={20} /></span><span><strong>Account ID and verification</strong>So you can sign back in.</span></li>
-        <li><span class="shares-mark" aria-hidden="true"><Icon name="key-round" size={20} /></span><span><strong>No email, address or birthday</strong>Tandem doesn’t ask for them.</span></li>
+      <ul class="bag">
+        <li>Your Slack name<small>Your link handle comes from it, and you can change that in Settings.</small></li>
+        <li>Account ID<small>So you can sign back in.</small></li>
+        <li>Verification status</li>
       </ul>
     </section>
-  {:else if methods.isPending && !asksCode}
-    <Skeleton height="3.5rem" />
-  {/if}
-  {#if asksCode}
-    <form
-      class="card panel stack-form"
-      onsubmit={(event) => {
-        event.preventDefault();
-        signIn.mutate();
-      }}
-    >
-      <p>Paste your one-time sign-in code. Each code works once and lasts 15 minutes.</p>
-      <label class="field">Sign-in code
-        <input class="input code" bind:value={code} required type="password" autocomplete="one-time-code" spellcheck="false" />
-      </label>
-      <Problem error={signIn.error} />
-      <button class="pill pill--primary" type="submit" disabled={signIn.isPending || !code.trim()}>
-        {#if signIn.isPending}<span class="spinner" aria-hidden="true"></span>{/if}Sign in
-      </button>
-    </form>
-  {/if}
-  <p class="onboard-foot">Tandem is free and in beta, so expect rough edges. <a href="https://github.com/fazin-ahamed/tandem/blob/main/PRIVACY.md" rel="noreferrer">How your data is handled</a></p>
+    <section aria-labelledby="never-title">
+      <h2 id="never-title">Never asked for</h2>
+      <ul class="bag bag--kept">
+        {#each ['Email', 'Address', 'Birthday'] as item (item)}<li><span class="bag-lock" aria-hidden="true"><Icon name="shield-check" size={18} /></span>{item}</li>{/each}
+      </ul>
+    </section>
+  </div>
+{/snippet}
+
+<Onboard {steps} art="crank" children={methods.data?.hackclub ? details : undefined}>
+  {#snippet head()}
+    <div class="onboard-head">
+      <h1>{joining ? 'Sign up for Tandem' : 'Sign in to Tandem'}</h1>
+      <p>{joining ? 'Free, with your Hack Club account. Already have one here? The same button signs you in.' : 'New here? The same button creates your account.'}</p>
+    </div>
+    <Problem error={failure} />
+    {#if methods.data?.hackclub}
+      <a class="hc-button" href="/api/v1/auth/hackclub/start?next={encodeURIComponent(next)}" data-sveltekit-reload>
+        <!-- Hack Club's mark, from Simple Icons (CC0). -->
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#fff" /><path fill="#ec3750" d="M12 0C2.4 0 0 2.4 0 12s2.4 12 12 12 12-2.4 12-12S21.6 0 12 0zm4.5 19.5094h-3.3094V13.003c0-.975-.1875-1.6218-.8343-1.6218-.7125 0-1.575 1.003-1.575 2.625v5.503H7.5V4.9689l3.2906-.5625v5.428c.7125-.6468 1.7063-.928 2.7188-.928 2.1562 0 2.9906 1.4156 2.9906 3.628z" /></svg>
+        {joining ? 'Continue with Hack Club' : 'Sign in with Hack Club'}
+      </a>
+    {:else if methods.isPending && !asksCode}
+      <Skeleton height="3.5rem" />
+    {/if}
+    {#if asksCode}
+      <form
+        class="card panel stack-form on-ivory"
+        onsubmit={(event) => {
+          event.preventDefault();
+          signIn.mutate();
+        }}
+      >
+        <p>Paste your one-time sign-in code. Each code works once and lasts 15 minutes.</p>
+        <label class="field">Sign-in code
+          <input class="input code" bind:value={code} required type="password" autocomplete="one-time-code" spellcheck="false" />
+        </label>
+        <Problem error={signIn.error} />
+        <button class="pill pill--primary" type="submit" disabled={signIn.isPending || !code.trim()}>
+          {#if signIn.isPending}<span class="spinner" aria-hidden="true"></span>{/if}Sign in
+        </button>
+      </form>
+    {/if}
+    <p class="onboard-foot">Tandem is free and in beta, so expect rough edges. <a href="https://github.com/fazin-ahamed/tandem/blob/main/PRIVACY.md" rel="noreferrer">How your data is handled</a></p>
+  {/snippet}
 </Onboard>

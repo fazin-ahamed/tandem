@@ -15,7 +15,7 @@
   const path = $derived(page.url.pathname);
   const bare = $derived(path === '/login' || path.startsWith('/u/') || path.startsWith('/oauth/'));
   // The way-in pages bring their own frame, so the account app's navigation stays out of their way.
-  const framed = $derived(!['/login', '/pair', '/setup'].includes(path));
+  const framed = $derived(!['/login', '/pair', '/setup', '/oauth/authorize'].includes(path));
   const member = createQuery(() => ({ ...me(), enabled: !bare }));
   const client = useQueryClient();
   // Whether the hours on every page are a model's estimate, which a reader has to know before trusting them.

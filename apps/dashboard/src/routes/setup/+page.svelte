@@ -72,33 +72,7 @@
 
 <svelte:head><title>Add this computer · Tandem</title></svelte:head>
 
-<Onboard wide riders={progress.state === 'active' ? 'both' : 'agent'} steps={route(signUpFirst, progress.state === 'waiting' ? 1 : signUpFirst.length)}>
-  {#if progress.state === 'active'}
-    <div class="onboard-head">
-      <h1>You’re connected.</h1>
-      <p><strong>{progress.label}</strong> has sent its first activity.</p>
-    </div>
-    <section class="card arrival" data-state="active">
-      <p>There’s no timer to start. Work as usual and your time appears on your dashboard.</p>
-    </section>
-    <p><a class="pill pill--primary" href="/dashboard">Open dashboard</a></p>
-  {:else}
-  <div class="onboard-head">
-    <h1>Add this computer</h1>
-    <p>{#if who.data}Signed in as <strong>{who.data.display_name}</strong>.{/if} <a href="/dashboard">Go to your dashboard</a></p>
-  </div>
-
-  <section class="card arrival" data-state={progress.state} aria-live="polite">
-    <div>
-      <h2>{progress.state === 'paired' ? `${progress.label} is paired` : 'Waiting for this computer'}</h2>
-      <p>
-        {#if progress.state === 'paired'}Now work for a few minutes in your editor or with your agent. This page waits for something from that computer.
-        {:else}Follow the steps below. This page updates by itself, no need to reload.{/if}
-      </p>
-      <Problem error={devices.error ?? health.error} />
-    </div>
-  </section>
-
+{#snippet details()}
   <div class="range-tabs" role="group" aria-label="Your system">
     {#each systems as option (option.id)}
       <button type="button" class="range-tab" aria-pressed={system === option.id} onclick={() => (system = option.id)}>{option.label}</button>
@@ -106,7 +80,8 @@
   </div>
 
   <ol class="steps">
-    <li class="card panel">
+    <li>
+      <span class="step-link chain" aria-hidden="true"><i class="time-plain" style:--part="100%"></i></span>
       <span class="step-number" aria-hidden="true">1</span>
       <h2>Install the recorder</h2>
       {#if !HOSTED.includes(location.origin)}
@@ -133,13 +108,15 @@
       {/if}
       <p class="text-muted">Version {RELEASE}. <a href={releasePage} rel="noreferrer">Checksums and other downloads</a></p>
     </li>
-    <li class="card panel">
+    <li>
+      <span class="step-link chain" aria-hidden="true"><i class="time-plain" style:--part="100%"></i></span>
       <span class="step-number" aria-hidden="true">2</span>
       <h2>Approve it in your browser</h2>
       <p>Setup opens this site in your browser. Check the name and choose <strong>Approve</strong>.</p>
       <p>It also connects the editors and coding agents it finds. It lists every change and asks first{system === 'mac' ? ', in a dialog when opened from the disk image' : ''}. Tools you install later are connected within minutes unless you say no. Running <span class="code">tandem uninstall</span> removes them.</p>
     </li>
-    <li class="card panel">
+    <li>
+      <span class="step-link chain" aria-hidden="true"><i class="time-plain" style:--part="100%"></i></span>
       <span class="step-number" aria-hidden="true">3</span>
       <h2>Work as usual</h2>
       <p>There’s no timer to start. Open a project in your editor or run your agent. Check what’s connected any time with <span class="code">tandem doctor</span>.</p>
@@ -165,5 +142,34 @@
       <p class="notice">This key is shown once. The command keeps a copy of your old settings as <span class="code">.wakatime.cfg.bak</span>.</p>
     {/if}
   </details>
-  {/if}
+{/snippet}
+
+<Onboard riders={progress.state === 'active' ? 'both' : 'agent'} steps={route(signUpFirst, progress.state === 'waiting' ? 1 : signUpFirst.length)} children={progress.state === 'active' ? undefined : details}>
+  {#snippet head()}
+    {#if progress.state === 'active'}
+      <div class="onboard-head">
+        <h1>You’re connected.</h1>
+        <p><strong>{progress.label}</strong> has sent its first activity.</p>
+      </div>
+      <section class="card arrival on-ivory" data-state="active">
+        <p>There’s no timer to start. Work as usual and your time appears on your dashboard.</p>
+      </section>
+      <p><a class="pill pill--primary" href="/dashboard">Open dashboard</a></p>
+    {:else}
+      <div class="onboard-head">
+        <h1>Add this computer</h1>
+        <p>{#if who.data}Signed in as <strong>{who.data.display_name}</strong>.{/if} <a href="/dashboard">Go to your dashboard</a></p>
+      </div>
+      <section class="card arrival on-ivory" data-state={progress.state} aria-live="polite">
+        <div>
+          <h2>{progress.state === 'paired' ? `${progress.label} is paired` : 'Waiting for this computer'}</h2>
+          <p>
+            {#if progress.state === 'paired'}Now work for a few minutes in your editor or with your agent. This page waits for something from that computer.
+            {:else}Follow the steps below. This page updates by itself, no need to reload.{/if}
+          </p>
+          <Problem error={devices.error ?? health.error} />
+        </div>
+      </section>
+    {/if}
+  {/snippet}
 </Onboard>

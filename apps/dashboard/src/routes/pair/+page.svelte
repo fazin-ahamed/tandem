@@ -35,37 +35,44 @@
 
 <svelte:head><title>Pair this computer · Tandem</title></svelte:head>
 
-<Onboard steps={pairing ? route(installFirst, 2) : []}>
-  {#if !pairing}
-    <div class="onboard-head">
-      <h1>This link can’t be used</h1>
-      <p>Run <span class="code">tandem login</span> on the computer again, and open the address it shows.</p>
-    </div>
-  {:else if who.data}
-    <div class="onboard-head">
-      <h1>Pair this computer?</h1>
-      <p>A program on a computer is asking to connect to your account, <strong>{who.data.handle}</strong>.</p>
-    </div>
-    <label class="field">Device name
-      <input class="input" value={label} oninput={(event) => (typed = event.currentTarget.value)} required maxlength="80" />
-      <small>Shown in Settings. Use a name that tells you which computer it is.</small>
-    </label>
-    <section class="shares" aria-labelledby="can-title">
-      <h2 id="can-title">It will be able to</h2>
-      <ul>
-        <li><span class="shares-mark" aria-hidden="true">✓</span><span><strong>Send your activity</strong></span></li>
-        <li><span class="shares-mark" aria-hidden="true">✓</span><span><strong>Create and list your projects</strong>Including their repository links.</span></li>
-      </ul>
-    </section>
-    <Problem error={approve.error} />
-    <div class="decide">
-      <p>Only approve if you just started this on this computer.</p>
-      <button type="button" class="pill" disabled={approve.isPending} onclick={deny}>Deny</button>
-      <button type="button" class="pill pill--primary" disabled={approve.isPending || !label.trim()} onclick={() => approve.mutate()}>Approve</button>
-    </div>
-    <p class="onboard-foot">If nothing happens after you approve, the sign-in on that computer has timed out. Run <span class="code">tandem login</span> there again.</p>
-  {:else}
-    <Skeleton height="2.5rem" width="16rem" />
-    <Skeleton height="14rem" index={1} />
-  {/if}
+{#snippet details()}
+  <section class="shares" aria-labelledby="can-title">
+    <h2 id="can-title">It will be able to</h2>
+    <ul class="bag">
+      <li>Send your activity</li>
+      <li>Create and list your projects<small>Including their repository links.</small></li>
+    </ul>
+  </section>
+  <p class="onboard-foot">If nothing happens after you approve, the sign-in on that computer has timed out. Run <span class="code">tandem login</span> there again.</p>
+{/snippet}
+
+<Onboard steps={pairing ? route(installFirst, 2) : []} children={pairing && who.data ? details : undefined}>
+  {#snippet head()}
+    {#if !pairing}
+      <div class="onboard-head">
+        <h1>This link can’t be used</h1>
+        <p>Run <span class="code">tandem login</span> on the computer again, and open the address it shows.</p>
+      </div>
+    {:else if who.data}
+      <div class="onboard-head">
+        <h1>Pair this computer?</h1>
+        <p>A program on a computer is asking to connect to your account, <strong>{who.data.handle}</strong>.</p>
+      </div>
+      <label class="field on-ivory card arrival">Device name
+        <input class="input" value={label} oninput={(event) => (typed = event.currentTarget.value)} required maxlength="80" />
+        <small>Shown in Settings. Use a name that tells you which computer it is.</small>
+      </label>
+      <Problem error={approve.error} />
+      <div class="decide">
+        <p>Only approve if you just started this on this computer.</p>
+        <div class="plates">
+          <button type="button" class="plate" disabled={approve.isPending || !label.trim()} onclick={() => approve.mutate()}>Approve</button>
+          <button type="button" class="plate plate--hollow" disabled={approve.isPending} onclick={deny}>Deny</button>
+        </div>
+      </div>
+    {:else}
+      <Skeleton height="2.5rem" width="16rem" />
+      <Skeleton height="14rem" index={1} />
+    {/if}
+  {/snippet}
 </Onboard>

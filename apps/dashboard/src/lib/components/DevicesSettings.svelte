@@ -85,7 +85,7 @@
   }));
 </script>
 
-<section class="card track" data-state={tracking} aria-live="polite">
+<section class="card track on-green" data-state={tracking} aria-live="polite">
   <span class="track-light" aria-hidden="true"></span>
   <div class="track-main">
     {#if tracking === 'loading'}
