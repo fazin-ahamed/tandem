@@ -10,7 +10,7 @@ For a separate Linux host, point your domain at the server and export `TANDEM_HO
 docker compose -f deploy/v3/compose.yaml up -d
 ```
 
-The [Compose file](v3/compose.yaml) configures PostgreSQL, the [server](v3/Dockerfile) and [Caddy](v3/Caddyfile). The [landing page](../apps/site/README.md) ships separately with `proxies.Dockerfile`. Test using synthetic accounts before accepting real activity. See [privacy](../PRIVACY.md) and [capacity](../docs/capacity.md).
+The [Compose file](v3/compose.yaml) configures PostgreSQL, the [server](v3/Dockerfile) and [Caddy](v3/Caddyfile). The [landing page](../site/) ships separately with `proxies.Dockerfile`. Test using synthetic accounts before accepting real activity. See [privacy](../PRIVACY.md) and [capacity](../docs/capacity.md).
 
 ## Sign-in
 

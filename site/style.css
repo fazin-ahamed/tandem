@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-@font-face{font-family:Anybody;src:url(anybody.woff2) format("woff2");font-weight:100 900;font-stretch:50% 150%;font-display:swap}
-@font-face{font-family:Allo;src:url(../assets/fonts/allo.woff2) format("woff2");font-weight:100 900;font-display:swap}
-@font-face{font-family:Mono;src:url(../assets/fonts/mono.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:Anybody;src:url(assets/fonts/anybody.woff2) format("woff2");font-weight:800 850;font-stretch:50% 150%;font-display:swap}
+@font-face{font-family:Allo;src:url(assets/fonts/allo.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:Mono;src:url(assets/fonts/mono.woff2) format("woff2");font-weight:400 700;font-display:swap}
 
 /* One chain drives the whole page. Each section is a flat ground, and the chain changes colour as it crosses.
    Solid counts, hollow doesn't. */

@@ -59,7 +59,7 @@ The recorder keeps a local journal and syncs activity metadata, including timest
 | Integrations | [VS Code](apps/vscode-extension/) · [Browser](apps/browser-extension/) · [Agent adapters](apps/adapters/) |
 | Time accounting | [Events](crates/events/) · [Engine](crates/engine/) · [Policies](policies/) · [Models](models/) |
 | Service | [Rust API](crates/server/) · [PostgreSQL migrations](migrations/) · [TypeScript SDK](sdk/typescript/) |
-| Web | [Dashboard](apps/dashboard/) · [Landing page source](apps/site/) · [Published site](site/) |
+| Web | [Dashboard](apps/dashboard/) · [Landing page](site/) |
 
 [Local development](CONTRIBUTING.md#run-the-checks) · [Self-hosting](deploy/README.md) · [Nest releases](deploy/nest/README.md#releasing) · [Model pipeline](docs/model-pipeline.md)
 

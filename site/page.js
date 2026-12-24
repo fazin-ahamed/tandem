@@ -6,7 +6,7 @@ const AGENTS = [['Claude Code', 'claude-code'], ['Codex', 'codex'], ['Cursor', '
 const AMBIENT = 1.3;   // links a second while only the agent pedals
 const HELD = 5.4;      // links a second while the button is down
 
-const sections = $$('[data-ground]').map(el => ({ el, canvas: el.firstElementChild, pal: PALETTE[el.dataset.ground], seen: false }));
+const sections = $$('[data-ground]').map(el => ({ el, pal: PALETTE[el.dataset.ground], top: 0, height: 0, width: 0 }));
 const run = $('#run'), leave = $('#leave'), you = $('#you'), agent = $('#agent'), pedal = $('#pedal');
 let pitch, cogs, path, ring;
 const shapes = new Map();
@@ -17,7 +17,7 @@ function layout() {
   const W = document.documentElement.clientWidth;
   const was = pitch;
   pitch = Math.min(46, Math.max(23, W * .0262));
-  if (pitch !== was) shapes.clear();
+  if (pitch !== was) { shapes.clear(); forgetStamps(); }
   const y0 = scrollY, runBox = run.getBoundingClientRect(), runY = runBox.top + y0;
   const elements = $$('.cog');
   for (const el of elements) {
@@ -56,16 +56,32 @@ function layout() {
   tally();
   for (const s of sections) {
     const box = s.el.getBoundingClientRect();
-    const same = s.ctx && s.width === box.width && s.height === box.height;
     s.top = box.top + scrollY; s.width = box.width; s.height = box.height;
-    if (!same) s.ctx = fitCanvas(s.canvas, s.width, s.height);
-    const dpr = Math.min(2, devicePixelRatio || 1);
-    s.ctx.setTransform(dpr, 0, 0, dpr, 0, -s.top * dpr);
   }
+  fitSheet(W);
   rimBox = $('#rim').offsetWidth;
-  draw(0);
+  draw();
 }
 let rimBox = 0;
+
+/* One sheet, a little taller than the window, carries the whole drivetrain and follows the page down. */
+const SPARE = 240;
+const sheet = { el: $('#drivetrain'), ctx: null, top: 0, width: 0, height: 0, page: 0 };
+function fitSheet(width) {
+  const last = sections[sections.length - 1], page = last.top + last.height, height = Math.min(page, innerHeight + SPARE * 2);
+  if (!sheet.ctx || width !== sheet.width || height !== sheet.height) {
+    sheet.el.style.height = height + 'px';
+    sheet.ctx = fitCanvas(sheet.el, width, height);
+  }
+  Object.assign(sheet, { width, height, page });
+  moveSheet();
+}
+function moveSheet() {
+  sheet.top = Math.round(Math.max(0, Math.min(sheet.page - sheet.height, scrollY - SPARE)));
+  sheet.el.style.transform = `translateY(${sheet.top}px)`;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  sheet.ctx.setTransform(dpr, 0, 0, dpr, 0, -sheet.top * dpr);
+}
 
 /* Minutes */
 function tally() {
@@ -73,7 +89,7 @@ function tally() {
   $('#theirs').textContent = leave.max + ' min';
   leave.setAttribute('aria-valuetext', `${leave.value} minutes are yours, the agent rides for ${leave.max}`);
 }
-leave.addEventListener('input', () => { tally(); draw(0); });
+leave.addEventListener('input', () => { tally(); draw(); });
 
 /* Week */
 let day = 5;
@@ -91,12 +107,12 @@ function pickDay(i) {
   dayButtons.forEach((b, k) => b.setAttribute('aria-pressed', k === i));
   $('#cassette .time').textContent = hm(minutesOf(WEEK[i], 'yw'));
   $('#cassette .who').textContent = WEEK[i][0];
-  if (path) draw(0);
+  if (path) draw();
 }
 pickDay(day);
 
 /* Stokers */
-const tiles = AGENTS.map(([, file]) => Object.assign(new Image(), { src: `../assets/agents/${file}.svg`, alt: '' }));
+const tiles = AGENTS.map(([, file]) => Object.assign(new Image(), { src: `assets/agents/${file}.svg`, alt: '' }));
 $('#rim').append(...tiles);
 const picks = AGENTS.map(([name], i) => {
   const b = document.createElement('button');
@@ -262,22 +278,28 @@ function drawArm(ctx, cog, angle, color) {
 function drawCog(ctx, cog, pal) {
   const angle = turnOf(cog);
   if (cog.kind === 'cassette') return drawCassette(ctx, cog.x, cog.y, cog.shapes, angle, day, pal);
+  const key = `${cog.kind}${cog.n} ${cog.r}`;
+  ctx.save(); ctx.translate(cog.x, cog.y);
   if (cog.kind === 'wheel') {
     const R = rimBox / 2;
-    ctx.save(); ctx.translate(cog.x, cog.y); ctx.rotate(angle);
-    ctx.strokeStyle = pal.outer; ctx.lineWidth = 1.6; ctx.beginPath();
-    for (let i = 0; i < 36; i++) {
-      const a = i / 36 * TAU, b = a + (i % 2 ? .55 : -.55);
-      ctx.moveTo(cog.r * .6 * Math.cos(b), cog.r * .6 * Math.sin(b)); ctx.lineTo(R * .84 * Math.cos(a), R * .84 * Math.sin(a));
-    }
-    ctx.stroke();
-    ctx.lineWidth = R * .055; ctx.strokeStyle = pal.cog; ctx.beginPath(); ctx.arc(0, 0, R * .84, 0, TAU); ctx.stroke();
-    ctx.lineWidth = R * .035; ctx.strokeStyle = pal.outer; ctx.beginPath(); ctx.arc(0, 0, R * .89, 0, TAU); ctx.stroke();
+    ctx.save(); ctx.rotate(angle);
+    stick(ctx, stamp(`rim${R}${pal.outer}`, R * 1.84, R * 1.84, c => {
+      c.strokeStyle = pal.outer; c.lineWidth = 1.6; c.beginPath();
+      for (let i = 0; i < 36; i++) {
+        const a = i / 36 * TAU, b = a + (i % 2 ? .55 : -.55);
+        c.moveTo(cog.r * .6 * Math.cos(b), cog.r * .6 * Math.sin(b)); c.lineTo(R * .84 * Math.cos(a), R * .84 * Math.sin(a));
+      }
+      c.stroke();
+      c.lineWidth = R * .055; c.strokeStyle = pal.cog; c.beginPath(); c.arc(0, 0, R * .84, 0, TAU); c.stroke();
+      c.lineWidth = R * .035; c.strokeStyle = pal.outer; c.beginPath(); c.arc(0, 0, R * .89, 0, TAU); c.stroke();
+    }));
     ctx.restore();
   }
-  ctx.save(); ctx.translate(cog.x, cog.y);
   if (cog.kind === 'crank') { ctx.fillStyle = pal.ground; ctx.beginPath(); ctx.arc(0, 0, cog.r * .9, 0, TAU); ctx.fill(); }
-  ctx.rotate(angle); ctx.fillStyle = pal.cog; ctx.fill(cog.shape, 'evenodd'); ctx.restore();
+  // The hill is wider than the page, so it is cheaper to draw the part that shows.
+  if (cog.kind === 'hill') { ctx.rotate(angle); ctx.fillStyle = pal.cog; ctx.fill(cog.shape, 'evenodd'); }
+  else drawShape(ctx, key, cog.shape, pal.cog, cog.r * 2 + pitch, angle);
+  ctx.restore();
 }
 
 function drawCrank(ctx, cog, pal) {
@@ -347,9 +369,10 @@ function drawBike(ctx, x, y, u) {
   }
 }
 
-function drawSection(s, pins) {
-  const { ctx, pal, top, height, width } = s, bottom = top + height, near = { top, bottom };
-  ctx.clearRect(0, top, width, height);
+function drawSection(s, pins, from, to) {
+  const { ctx } = sheet, { pal, width } = s, top = Math.max(from, s.top), bottom = Math.min(to, s.top + s.height), near = { top, bottom };
+  if (top >= bottom) return;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, top, width, bottom - top); ctx.clip();
   const here = cogs.filter(c => { const R = Math.max(c.r * 1.1 + pitch, c.kind === 'wheel' ? rimBox / 2 : 0); return c.y + R > top && c.y - R < bottom; });
   for (const cog of here) drawCog(ctx, cog, pal);
   if (s.el.id === 'minutes') {
@@ -367,13 +390,19 @@ function drawSection(s, pins) {
     const hill = cogs[cogs.length - 1];
     drawBike(ctx, hill.x, hill.y - hill.r - pitch * .36, Math.min(46, Math.max(29, width * .031)));
   }
+  ctx.restore();
 }
 
-function draw() {
+const inView = s => s.top < scrollY + innerHeight && s.top + s.height > scrollY;
+/* At rest only the window is painted. Moving, the whole sheet is, so scrolling never meets an empty edge. */
+function draw(resting = false) {
   if (!path) return;
+  if (!resting && Math.abs(scrollY - SPARE - sheet.top) > SPARE / 2) moveSheet();
+  const from = resting ? scrollY : sheet.top, to = resting ? scrollY + innerHeight : sheet.top + sheet.height;
+  sheet.ctx.clearRect(0, from, sheet.width, to - from);
   const pins = chainPins(path, pitch, pos, calm.matches ? 0 : Math.min(5, speed * .22), clock);
-  for (const s of sections) if (s.seen) drawSection(s, pins);
-  if (sections[0].seen) {
+  for (const s of sections) drawSection(s, pins, from, to);
+  if (inView(sections[0])) {
     const L = ring.r * .8;
     pedal.style.transform = `translate(${ring.r + L * Math.cos(crank)}px,${ring.r + L * Math.sin(crank)}px)`;
     const a = hm(mine), b = hm(theirs);
@@ -381,7 +410,7 @@ function draw() {
     if (label.agent.textContent !== b) label.agent.textContent = b;
   }
   const hub = cogs.find(c => c.kind === 'wheel');
-  if (sections[3].seen) {
+  if (inView(sections[3])) {
     const turn = turnOf(hub), R = rimBox / 2 * .87;
     tiles.forEach((t, i) => {
       const a = turn + i / tiles.length * TAU;
@@ -390,19 +419,24 @@ function draw() {
   }
 }
 
-const watch = new IntersectionObserver(entries => {
-  for (const e of entries) sections.find(s => s.el === e.target).seen = e.isIntersecting;
-  draw();
-}, { rootMargin: '120px' });
-
-let then = 0;
+/* Full rate while something is being moved. Alone, the agent pedals at half of it and the page sleeps in between.
+   With reduced motion it sleeps until something is moved. */
+let then = 0, nap = 0;
 function frame(now) {
+  const busy = dragging || holding || held > 0 || scrollY !== lastY;
   const dt = Math.min(.05, (now - then) / 1000); then = now; clock += dt;
-  step(dt); draw();
+  step(dt); draw(!busy);
+  if (busy) requestAnimationFrame(frame);
+  else nap = setTimeout(rouse, calm.matches ? 2 ** 30 : 28);
+}
+function rouse() {
+  if (!nap) return;
+  clearTimeout(nap); nap = 0;
   requestAnimationFrame(frame);
 }
+for (const type of ['scroll', 'pointerdown', 'keydown']) addEventListener(type, rouse, { passive: true });
+calm.addEventListener('change', rouse);
 layout();
-sections.forEach(s => watch.observe(s.el));
 requestAnimationFrame(t => { then = t; frame(t); });
 let resizing;
 addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(layout, 80); });

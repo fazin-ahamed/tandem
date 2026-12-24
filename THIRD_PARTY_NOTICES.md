@@ -4,9 +4,9 @@ Tandem's own code is released under the [GNU AGPLv3](LICENSE). The files below c
 
 | Files | Source | License |
 | --- | --- | --- |
-| JetBrains Mono, in `site/assets/fonts/` | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | [SIL OFL 1.1](site/assets/fonts/JetBrains-Mono-OFL.txt) |
-| Allo, bundled into the dashboard from the `allo-font` package and in `site/assets/fonts/` | [Allo](https://github.com/joshpuckett/allo) | [SIL OFL 1.1](apps/dashboard/static/licenses/Allo-OFL.txt) |
-| Anybody (Latin subset), in `site/test-page/` | [Anybody](https://github.com/Etcetera-Type-Co/Anybody) | [SIL OFL 1.1](site/test-page/Anybody-OFL.txt) |
+| JetBrains Mono, in `site/assets/fonts/` and `apps/dashboard/src/lib/fonts/` | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | [SIL OFL 1.1](site/assets/fonts/JetBrains-Mono-OFL.txt) |
+| Allo, cut down to fewer characters and weights, in `site/assets/fonts/` and `apps/dashboard/src/lib/fonts/` | [Allo](https://github.com/joshpuckett/allo) | [SIL OFL 1.1](apps/dashboard/static/licenses/Allo-OFL.txt) |
+| Anybody (Latin subset), in `site/assets/fonts/` and `apps/dashboard/src/lib/fonts/` | [Anybody](https://github.com/Etcetera-Type-Co/Anybody) | [SIL OFL 1.1](site/assets/fonts/Anybody-OFL.txt) |
 | Agent logos in `site/assets/agents/` | [gilbarbara/logos](https://github.com/gilbarbara/logos), listed in `credits.json` | CC0 1.0. The marks are their makers' trademarks |
 | `site/assets/hackclub.svg` | [Hack Club](https://hackclub.com/brand/) | Hack Club's mark, shown to say Tandem is built for Hack Club |
 | `apps/dashboard/src/lib/ui/icons/`, `apps/recorder/src/lib/Kubai.svelte` | [Kubai Icons](https://github.com/kubai087/kubai-icons) line set ([icons.kubai.design](https://icons.kubai.design/)), path data from `icons-line/` | MIT, full text below |

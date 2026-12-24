@@ -104,15 +104,48 @@ function plates(ctx, pins, parity, pitch, top, bottom) {
   }
 }
 
+/* Links and small cogs keep their shape and only move, so each is drawn once and stamped from then on. */
+const stamps = new Map();
+const forgetStamps = () => { stamps.forEach(s => s.close()); stamps.clear(); };
+function stamp(key, width, height, paint) {
+  let image = stamps.get(key);
+  if (!image) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const sheet = new OffscreenCanvas(Math.ceil(width * dpr), Math.ceil(height * dpr)), box = [sheet.width / dpr, sheet.height / dpr];
+    const ctx = sheet.getContext('2d');
+    ctx.scale(dpr, dpr); ctx.translate(box[0] / 2, box[1] / 2);
+    paint(ctx);
+    image = Object.assign(sheet.transferToImageBitmap(), { box });
+    stamps.set(key, image);
+  }
+  return image;
+}
+const stick = (ctx, image) => ctx.drawImage(image, -image.box[0] / 2, -image.box[1] / 2, ...image.box);
+function drawShape(ctx, key, shape, color, size, angle) {
+  ctx.save(); ctx.rotate(angle);
+  const paint = c => { c.fillStyle = color; c.fill(shape, 'evenodd'); };
+  // A big picture costs more to turn than its outline does to fill.
+  if (size > 160) paint(ctx);
+  else stick(ctx, stamp(key + color, size, size, paint));
+  ctx.restore();
+}
+
 /* Solid links count. Hollow links don't. */
 function drawChain(ctx, pins, pitch, pal, { hollow = false, top = -1e9, bottom = 1e9 } = {}) {
   for (const parity of [1, 0]) {
-    plates(ctx, pins, parity, pitch, top, bottom);
-    if (hollow) {
-      ctx.fillStyle = pal.ground; ctx.fill();
-      ctx.strokeStyle = pal.outer; ctx.lineWidth = Math.max(1.4, pitch * .055); ctx.stroke();
-    } else {
-      ctx.fillStyle = parity ? pal.inner : pal.outer; ctx.fill();
+    const color = parity && !hollow ? pal.inner : pal.outer;
+    const link = stamp(`link${parity}${hollow}${color}${pitch}`, pitch * 1.9, pitch, c => {
+      plates(c, [{ x: -pitch / 2, y: 0, id: parity }, { x: pitch / 2, y: 0, id: parity + 1 }], parity, pitch, -1e9, 1e9);
+      c.fillStyle = hollow ? pal.ground : color; c.fill();
+      if (hollow) { c.strokeStyle = color; c.lineWidth = Math.max(1.4, pitch * .055); c.stroke(); }
+    });
+    for (let i = 1; i < pins.length; i++) {
+      const a = pins[i - 1], b = pins[i];
+      if ((a.id & 1) !== parity || Math.max(a.y, b.y) < top - pitch || Math.min(a.y, b.y) > bottom + pitch) continue;
+      ctx.save();
+      ctx.translate((a.x + b.x) / 2, (a.y + b.y) / 2); ctx.rotate(Math.atan2(b.y - a.y, b.x - a.x));
+      stick(ctx, link);
+      ctx.restore();
     }
   }
   ctx.beginPath();
@@ -149,7 +182,7 @@ function cassetteShapes(r, pitch) {
     drive: cogShape(Math.round(TAU * r / pitch), pitch, [[0, 0, r * .905]]),
     rings: WEEK.map((_, i) => {
       const R = inner + w * (i + .8), n = Math.round(TAU * R / Math.max(8, w * .5));
-      return { mid: R - w * .4, disc: cogShape(n, TAU * R / n), hole: R - w * .8 };
+      return { mid: R - w * .4, disc: cogShape(n, TAU * R / n, [[0, 0, R - w * .8]]), size: R * 2 + w };
     }),
   };
 }
@@ -157,9 +190,7 @@ function drawCassette(ctx, x, y, shapes, angle, selected, pal) {
   const { r, w } = shapes;
   ctx.save();
   ctx.translate(x, y);
-  ctx.save(); ctx.rotate(angle);
-  ctx.fillStyle = pal.cog; ctx.fill(shapes.drive, 'evenodd');
-  ctx.restore();
+  drawShape(ctx, 'drive' + r, shapes.drive, pal.cog, r * 2.3, angle);
   ctx.fillStyle = '#a9ab9b';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.font = `500 ${Math.max(11, r * .043)}px Allo, sans-serif`;
@@ -168,10 +199,8 @@ function drawCassette(ctx, x, y, shapes, angle, selected, pal) {
     ctx.fillText(label, 0, 0); ctx.restore();
   });
   for (let i = 6; i >= 0; i--) {
-    ctx.save(); ctx.rotate(angle * (1 + (6 - i) * .12));
-    ctx.fillStyle = i === selected ? '#31493c' : '#1f2b25'; ctx.fill(shapes.rings[i].disc);
-    ctx.restore();
-    ctx.fillStyle = pal.ground; ctx.beginPath(); ctx.arc(0, 0, shapes.rings[i].hole, 0, TAU); ctx.fill();
+    const { disc, size } = shapes.rings[i];
+    drawShape(ctx, `ring${i} ${r}`, disc, i === selected ? '#31493c' : '#1f2b25', size, angle * (1 + (6 - i) * .12));
   }
   WEEK.forEach((day, i) => {
     const R = shapes.rings[i].mid, wide = w * .42, plate = i === selected ? '#31493c' : '#1f2b25';
