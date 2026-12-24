@@ -237,32 +237,43 @@ async fn deliver(state: &AppState, row: PgRow) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Sends one wave; a slow receiver doesn't hold up the other leased deliveries.
-async fn run_wave(state: &AppState) -> sqlx::Result<bool> {
-    let mut sending = tokio::task::JoinSet::new();
-    for row in claim_due(&state.db, CONCURRENCY).await? {
+/// Lease only enough deliveries to fill free slots. Never cancel other sends on a claim error.
+async fn refill(
+    state: &AppState,
+    sending: &mut tokio::task::JoinSet<sqlx::Result<()>>,
+) -> sqlx::Result<()> {
+    let free = CONCURRENCY - sending.len() as i64;
+    for row in claim_due(&state.db, free).await? {
         let state = state.clone();
         sending.spawn(async move { deliver(&state, row).await });
     }
-    let mut progressed = false;
-    while let Some(done) = sending.join_next().await {
-        match done {
-            Ok(Ok(())) => progressed = true,
-            Ok(Err(error)) => tracing::error!(%error, "webhook delivery failed"),
-            Err(error) => tracing::error!(%error, "webhook task failed"),
-        }
-    }
-    Ok(progressed)
+    Ok(())
 }
 
 pub async fn work(state: AppState) {
+    let mut sending = tokio::task::JoinSet::new();
     loop {
-        match run_wave(&state).await {
-            Ok(true) => continue,
-            Ok(false) => {}
-            Err(error) => tracing::error!(%error, "webhook claim failed"),
+        if let Err(error) = refill(&state, &mut sending).await {
+            tracing::error!(%error, "webhook claim failed");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // Poll for new work even when the only outstanding delivery is slow.
+        tokio::select! {
+            Some(first) = sending.join_next() => {
+                // Batch all slots that finished together, without waiting for the rest.
+                let mut finished = Some(first);
+                while let Some(done) = finished {
+                    match done {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => tracing::error!(%error, "webhook delivery failed"),
+                        Err(error) => tracing::error!(%error, "webhook task failed"),
+                    }
+                    finished = sending.try_join_next();
+                }
+            }
+            _ = tokio::time::sleep(Duration::from_secs(1)), if sending.len() < CONCURRENCY as usize => {}
+        }
     }
 }
 
@@ -590,7 +601,7 @@ mod tests {
     use super::*;
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn one_idle_worker_wave_uses_one_claim(db: PgPool) -> sqlx::Result<()> {
+    async fn an_idle_worker_uses_one_claim(db: PgPool) -> sqlx::Result<()> {
         // A statement-level trigger fires even when no rows qualify. Count DB work, not wall-clock sleeps.
         sqlx::raw_sql(
             "CREATE TABLE claim_calls (n integer);
@@ -603,7 +614,9 @@ mod tests {
         let config =
             crate::Config::new("https://example.invalid", tandem_engine::Policy::strict()).unwrap();
         let state = AppState::new(db.clone(), config);
-        assert!(!run_wave(&state).await?);
+        let mut sending = tokio::task::JoinSet::new();
+        refill(&state, &mut sending).await?;
+        assert!(sending.is_empty());
         let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM claim_calls")
             .fetch_one(&db)
             .await?;
@@ -611,17 +624,70 @@ mod tests {
         Ok(())
     }
 
-    #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn batch_claims_skip_locked_and_ineligible_rows(db: PgPool) -> sqlx::Result<()> {
-        let hook: Uuid = sqlx::query_scalar(
+    async fn test_hook(db: &PgPool, url: &str) -> sqlx::Result<Uuid> {
+        sqlx::query_scalar(
             "WITH u AS (INSERT INTO users (id, handle) VALUES (gen_random_uuid(), 'queue-test') RETURNING id),
              a AS (INSERT INTO oauth_apps (id, owner_id, name, redirect_uris)
                    SELECT gen_random_uuid(), id, 'fixture', ARRAY['https://example.invalid'] FROM u RETURNING id)
              INSERT INTO webhooks (id, app_id, url, secret)
-             SELECT gen_random_uuid(), id, 'https://example.invalid', 'fixture' FROM a RETURNING id",
+             SELECT gen_random_uuid(), id, $1, 'fixture' FROM a RETURNING id",
         )
-        .fetch_one(&db)
+        .bind(url)
+        .fetch_one(db)
+        .await
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn a_slow_delivery_does_not_block_the_next_claim(db: PgPool) -> anyhow::Result<()> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let hook = test_hook(&db, &format!("http://{}/", listener.local_addr()?)).await?;
+        sqlx::query(
+            "INSERT INTO deliveries (id, webhook_id, event_type, body, next_attempt_at)
+             SELECT gen_random_uuid(), $1, 'ping', to_jsonb(n), now() - n * interval '1 second'
+             FROM generate_series(1, $2::int) n",
+        )
+        .bind(hook)
+        .bind(CONCURRENCY as i32 + 1)
+        .execute(&db)
         .await?;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::post(move |Json(body): Json<Value>| async move {
+                let n = body["data"].as_i64().unwrap();
+                tx.send(n).unwrap();
+                if n == CONCURRENCY + 1 {
+                    // The oldest item stays in flight until the test ends.
+                    std::future::pending::<()>().await;
+                }
+                StatusCode::OK
+            }),
+        );
+        let mut config = crate::Config::new(
+            "https://example.invalid",
+            tandem_engine::Policy::published_strict(),
+        )?;
+        config.webhooks_allow_local = true;
+        let state = AppState::new(db, config);
+        tokio::select! {
+            _ = axum::serve(listener, app) => panic!("receiver stopped"),
+            _ = work(state) => panic!("worker stopped"),
+            _ = tokio::time::sleep(TIMEOUT / 2) => panic!("delivery waited for the slow receiver"),
+            _ = async {
+                let mut received = Vec::new();
+                for _ in 0..=CONCURRENCY {
+                    received.push(rx.recv().await.unwrap());
+                }
+                received.sort_unstable();
+                assert_eq!(received, (1..=CONCURRENCY + 1).collect::<Vec<_>>());
+            } => {}
+        }
+        Ok(())
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn batch_claims_skip_locked_and_ineligible_rows(db: PgPool) -> sqlx::Result<()> {
+        let hook = test_hook(&db, "https://example.invalid").await?;
         sqlx::query(
             "INSERT INTO deliveries (id, webhook_id, event_type, body, next_attempt_at, delivered_at, dead_at)
              SELECT gen_random_uuid(), $1, 'ping', to_jsonb(n),

@@ -50,7 +50,7 @@ const LINK_MS: i64 = 86_400_000;
 /// A keypress or click shows you were there for at least this moment.
 const INTERACTION_MS: i64 = 1_000;
 /// The editor reports typing every five seconds. Typing elsewhere before that isn't this file's.
-const LONGEST_TYPING_SECS: u32 = 20;
+const LONGEST_TYPING_SECS: u32 = tandem_events::EDITOR_TYPING_MS / 1000;
 /// A focus sample stays valid for 30 s, and the editor reports every 10 s.
 const FOCUS_EVERY_MS: i64 = 20_000;
 const CLOCK_TOLERANCE_MS: i64 = 120_000;
@@ -3410,6 +3410,7 @@ mod tests {
             )
         };
         assert_eq!(spans.len(), 2);
+        assert!(spans.iter().all(|span| span["project_basis"] == "inferred"));
         assert_eq!(length(0), (3 * MINUTE, Some(MINUTE)));
         assert_eq!(length(1), (4 * MINUTE, Some(2 * MINUTE)));
         assert_eq!(bodies(&session, "focus.sample").len(), 1);

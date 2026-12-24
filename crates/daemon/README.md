@@ -141,7 +141,7 @@ Hooks write to the local journal and never wait for the network, so recording wo
 
 ## Problem loops
 
-Test, build and lint results become the dashboard's "Problems you worked through". They come from Claude Code's shell commands and from VS Code terminals and tasks. A VS Code command that finishes after more than 60 seconds without input is marked as unclear who ran it. See [the rules](../../docs/productive-struggle.md#problem-loops); they're unchanged.
+The dashboard's **Observed check activity** card groups failed tests, builds and lint checks with later attempts. It uses Claude Code shell commands, VS Code terminals and tasks, and the optional shell hook. Five seconds of editor typing between runs can count as an attempt. Each failing target has its own [problem loop](../../docs/productive-struggle.md#problem-loops). A VS Code command that finishes after more than 60 seconds without input has an unclear author.
 
 ## The idle check
 
@@ -152,8 +152,10 @@ It uses the number five ways:
 - A prompt sent after more than 60 seconds without input is treated as sent by software.
 - A focused VS Code window counts as you being there only with input in the last 30 seconds. Input is counted at the moment it happened.
 - Scrolling in VS Code counts only with input in the last 2 seconds.
-- Once a second it notes, in memory, whether that second had input, and forgets it after 15 minutes. From those seconds a prompt gets how long it was typed (`typed_ms`, at most 5 seconds plus 2.5 for each word) and how long you had been there (`present_ms`). Typing fills most seconds; a hand resting on the mouse, or a device that nudges it, doesn't. GNOME on Wayland has no such seconds yet, because asking it each time starts a program.
+- Once a second it notes whether you gave any input and remembers the answer in memory for 15 minutes. It uses that pattern to estimate typing and presence. GNOME on Wayland skips these samples because each query starts a program.
 - A WakaTime heartbeat from a moment when nobody had touched the computer for a minute is dropped: a program saved that file.
+
+The server accepts up to 20 seconds of editor typing per interaction and up to 15 minutes of prompt typing (`typed_ms`) or presence (`present_ms`). The recorder also caps prompt typing at 5 seconds plus 2.5 seconds per word. The word count stays on your device. The engine credits at most 10 minutes of typing per prompt.
 
 | Desktop | How it reads | State |
 | --- | --- | --- |
@@ -167,6 +169,8 @@ On Wayland, a short idle time is trusted only after the recorder has seen your i
 ## The window check
 
 Off by default. `tandem windows on` makes input count only with a terminal, an editor or an agent's app in front. The list is in [front.rs](src/front.rs). The recorder sends stretches of input and moments you left or came back, under the source name `presence`, and never an app's name. Only `strict-v2` reads them; `strict-v1` ignores that source. `tandem idle` shows what it sees. Tried on Hyprland; X11 is untested; GNOME, KDE, Windows and macOS are not supported.
+
+The active window tells Tandem the app type, but cannot identify the project. For each stretch the recorder looks back four hours for your most recent human prompt. It marks that project as inferred, splits the stretch when you prompt in another project, and skips input without a recent prompt. Under `strict-v2`, the next action on the same device within five minutes can move the input to its project. Otherwise the original estimate can be wrong if you switched projects. Presence alone earns no time.
 
 ## Prompt and patch labels
 

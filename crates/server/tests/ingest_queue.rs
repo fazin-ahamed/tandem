@@ -36,6 +36,22 @@ async fn upload_and_recount_wake_stay_atomic_and_idempotent(db: PgPool) {
         device: d,
         sequence: 0,
     };
+    // Unsupported measurements must not enter the journal or schedule a recount.
+    let mut span = events.typing(recent(12), 1000, p);
+    span["payload"]["typed_ms"] = json!(20_001);
+    let prompt = events.event(
+        recent(11),
+        "human.prompt.submit",
+        "human",
+        Some(p),
+        json!({"turn_id": "t", "present_ms": 900_001}),
+    );
+    let invalid = h
+        .post(BATCH, &device, json!({"events": [span, prompt]}))
+        .await;
+    assert_eq!(common::statuses(&invalid), ["rejected", "rejected"]);
+    assert_eq!(counters(&db, u).await, (0, 0, 0));
+
     let first = events.typing(recent(10), M, p);
     let second = events.typing(recent(8), M, p);
     let payload = json!({"events":[first,second]});

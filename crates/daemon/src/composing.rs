@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 /// How far back the seconds go. A prompt that took longer counts this much.
-pub const REMEMBERED_SECS: usize = 15 * 60;
+pub const REMEMBERED_SECS: usize = tandem_events::INPUT_HISTORY_MS as usize / 1000;
 /// A pause to think inside a prompt.
 const PAUSE_SECS: usize = 20;
 /// Typing fills most seconds. Reading with a hand on the mouse, or a device that nudges it, fills few.
