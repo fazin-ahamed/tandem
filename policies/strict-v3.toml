@@ -1,0 +1,29 @@
+# Research candidate. No agent allowance. Durations are hypotheses to validate.
+id = "strict-v3"
+approval = "shadow"
+metric_definition = "human_productive_time_estimate"
+
+[evidence]
+direct_hold_ms = 0
+bridge_gap_ms = 90_000
+heartbeat_gap_ms = 0
+reading_cap_ms = 240_000
+reading_words_per_minute = 230
+reading_base_ms = 5_000
+focus_validity_ms = 30_000
+liveness_ms = 60_000
+liveness_tolerance_ms = 5_000
+clock_tolerance_ms = 120_000
+
+[evidence.attention]
+run_bridge_ms = 0
+trip_ms = 45_000
+presence_reach_ms = 300_000
+navigation_reach_ms = 1_200_000
+line_read_ms = 0
+reply_expiry_ms = 1_800_000
+# Caps review, bridge length and support radius per second of input.
+review_multiple = 18
+
+[allowance]
+model = "none"

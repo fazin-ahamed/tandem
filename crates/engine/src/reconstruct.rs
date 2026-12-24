@@ -2,6 +2,8 @@
 //! Turns observations into bounded candidates (PRD §7). Nothing here fills a gap that isn't closed on both
 //! sides, and no agent event ever becomes evidence that a person was there.
 
+mod scoped;
+
 use crate::checkpoint::QUIET_MS;
 use crate::credit::{Candidate, Lane, Opportunity, Role, TaskKey, Tier};
 use crate::policy::{Allowance, Attention, Evidence, Policy};
@@ -133,6 +135,8 @@ struct Device {
     windows: Vec<i64>,
     /// When prompts were sent from it.
     prompts: Vec<i64>,
+    /// Even an unmatched completion interrupts inferred work.
+    completions: BTreeMap<Uuid, Vec<i64>>,
 }
 
 /// A source that reported this recently is still there. Asking whether it ever did would let today's setup change what
@@ -254,6 +258,10 @@ fn task_of(event: &Event) -> Option<String> {
 /// `events` must already be deduplicated and sorted by time.
 pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstruction {
     let rules = &policy.evidence;
+    let scoped = rules
+        .attention
+        .as_ref()
+        .is_some_and(|a| a.review_multiple.is_some());
     let mut devices: BTreeMap<Uuid, Device> = BTreeMap::new();
     let mut open: BTreeMap<(Uuid, u8), i64> = BTreeMap::new();
 
@@ -298,6 +306,16 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                     device.focus.push((at, project, focus.focused));
                 }
             }
+            // A save can be automated. A prompt with no measured input cannot
+            // renew a bridge, claim a hold, or establish a review.
+            Payload::RunEnd(_) if scoped => {
+                if let Some(project) = env.project_id {
+                    device.completions.entry(project).or_default().push(at);
+                }
+            }
+            Payload::Heartbeat(_) if scoped => {}
+            Payload::Prompt(_) if scoped && unplaced => {}
+            Payload::HumanSpan(_) if scoped && !scoped::plausible(event) => {}
             Payload::Heartbeat(_) => {
                 if let (Some(project), Actor::Human | Actor::Unknown) = (env.project_id, env.actor)
                 {
@@ -322,11 +340,15 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                     continue;
                 };
                 let measured = match &event.payload {
+                    Payload::Prompt(p) if scoped => scoped::effort(p),
                     Payload::Prompt(p) if rules.attention.is_some() => {
                         p.typed_ms.map(i64::from).or(measured)
                     }
                     _ => measured,
                 };
+                if scoped && measured.unwrap_or(0) == 0 {
+                    continue;
+                }
                 let span = match (&event.payload, measured) {
                     (Payload::HumanSpan(_), Some(ms)) if rules.attention.is_some() => {
                         Span::new(at + ms - typing_ms(event), at + ms)
@@ -381,17 +403,32 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                 .filter(|p| *p != ANY_PROJECT),
         );
     }
+    // Keep observed absence separate from any later replay exclusions.
+    let absent = union(devices.values().flat_map(|d| d.absent.iter().copied()));
     let runs = agent_runs(events, &devices, rules, cutoff);
     let mut busy: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
     if let Some(attention) = &rules.attention {
         place(&mut devices, attention.presence_reach_ms);
-        keep_near_work(&mut devices, events, attention);
+        if !scoped {
+            keep_near_work(&mut devices, events, attention);
+        }
         for run in &runs {
             busy.entry(run.project).or_default().extend(&run.active);
         }
         for spans in busy.values_mut() {
             *spans = union(spans.drain(..));
         }
+    }
+    if let Some(a) = rules.attention.as_ref().filter(|_| scoped) {
+        scoped::prepare(
+            events,
+            &mut devices,
+            rules,
+            a,
+            &busy,
+            cutoff,
+            &mut candidates,
+        );
     }
     for device in devices.values() {
         let mut push = |span: Span, project, tier, reason, task, role, click| {
@@ -429,6 +466,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                 anchor.span
             };
             let tier = match rules.attention {
+                Some(_) if scoped && anchor.grade != Grade::Act => Tier::Corroborated,
                 Some(_) if anchor.grade == Grade::Presence => Tier::Corroborated,
                 _ => Tier::Direct,
             };
@@ -446,6 +484,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
     }
 
     match &rules.attention {
+        Some(_) if scoped => {}
         Some(attention) => {
             reading_before_acts(events, &devices, rules, attention, cutoff, &mut candidates)
         }
@@ -461,7 +500,6 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
         ),
         _ => Default::default(),
     };
-    let absent = union(devices.values().flat_map(|d| d.absent.iter().copied()));
     let mut focus: Vec<(i64, Uuid, bool)> = devices
         .values()
         .flat_map(|d| d.focus.iter().copied())
@@ -487,6 +525,7 @@ fn bridges(
     push: &mut impl FnMut(Span, Uuid, Tier, Reason, Option<String>, Role, bool),
 ) {
     let mut last: Option<&Anchor> = None;
+    let multiple = rules.attention.as_ref().and_then(|a| a.review_multiple);
     for anchor in device.anchors.iter().filter(|a| !a.click) {
         if let Some(prev) = last.filter(|p| p.project == anchor.project) {
             let (from, to) = (prev.span.end, anchor.span.start);
@@ -499,6 +538,16 @@ fn bridges(
             if to > from
                 && to - from <= limit
                 && !touches(&device.absent, from, to)
+                // A bridge across a run would bypass the review budget, even
+                // if we subtracted the agent's own seconds afterwards.
+                && multiple.is_none_or(|m| {
+                    to - from <= (prev.span.len() + anchor.span.len()) * m
+                        && !busy.get(&anchor.project).is_some_and(|b| touches(b, from, to - 1))
+                        && !device.completions.get(&anchor.project).is_some_and(|ends| {
+                            since(ends, |t| *t, from).first().is_some_and(|t| *t < to)
+                        })
+                        && !matches!((&prev.task, &anchor.task), (Some(x), Some(y)) if x != y)
+                })
                 && match &rules.attention {
                     None => !device.left(prev.project, from, to),
                     // Leaving at the very moment the last input ended is still leaving.

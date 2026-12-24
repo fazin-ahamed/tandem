@@ -57,6 +57,9 @@ pub struct Attention {
     pub line_read_ms: i64,
     /// A reply can wait this long for you to come back and read it.
     pub reply_expiry_ms: i64,
+    /// Enables device-scoped corroboration and bounds inferred review by measured input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_multiple: Option<i64>,
 }
 
 /// What, if anything, a policy adds for time no person occupied.
@@ -144,6 +147,7 @@ impl Policy {
             ];
             if windows.iter().any(|v| !(0..=3_600_000).contains(v))
                 // A history is cut where nothing reaches across.
+                || a.review_multiple.is_some_and(|n| !(1..=60).contains(&n))
                 || !(0..crate::checkpoint::QUIET_MS).contains(&a.reply_expiry_ms)
             {
                 return Err(PolicyError::Range("attention windows"));
@@ -191,6 +195,12 @@ impl Policy {
     /// Human time with measured typing and evidence of attention.
     pub fn strict_v2() -> Self {
         Self::from_toml(include_str!("../../../policies/strict-v2.toml"))
+            .expect("built-in policy is valid")
+    }
+
+    /// Experimental. Never select this through published_strict without validation.
+    pub fn strict_v3() -> Self {
+        Self::from_toml(include_str!("../../../policies/strict-v3.toml"))
             .expect("built-in policy is valid")
     }
 
@@ -250,6 +260,7 @@ mod tests {
         assert_eq!(published.allowance, Allowance::None);
         assert_ne!(published.digest(), strict.digest());
         for shadow in [
+            Policy::strict_v3(),
             Policy::attended(),
             Policy::delegated(),
             Policy::diminishing(),

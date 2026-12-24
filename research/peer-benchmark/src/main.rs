@@ -135,11 +135,12 @@ fn main() {
     let held_out = args.iter().any(|a| a == "held-out");
     let days: u64 = args.iter().find_map(|a| a.parse().ok()).unwrap_or(40);
     let salt = if held_out { 0x5EED_0000 } else { 0x0DE7_0000 };
-    let policy = if args.iter().any(|a| a == "v1") { Policy::strict() } else { Policy::strict_v2() };
+    let v3 = args.iter().any(|a| a == "v3");
+    let policy = if v3 { Policy::strict_v3() } else if args.iter().any(|a| a == "v1") { Policy::strict() } else { Policy::strict_v2() };
     // For trying a change to the policy without touching the file that ships.
     let policy = match std::env::var("POLICY_EDIT") {
         Ok(edits) => {
-            let mut text = include_str!("../../../policies/strict-v2.toml").to_owned();
+            let mut text = if v3 { include_str!("../../../policies/strict-v3.toml") } else { include_str!("../../../policies/strict-v2.toml") }.to_owned();
             for edit in edits.split(',') {
                 let (key, value) = edit.split_once('=').expect("key=value");
                 let line = text.lines().find(|l| l.starts_with(&format!("{key} "))).expect("a policy key").to_owned();

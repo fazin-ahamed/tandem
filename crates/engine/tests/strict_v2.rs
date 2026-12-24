@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Compare strict-v1 with strict-v2 on the same events.
+//! Compare strict policies on the same events.
 
 use serde_json::{Value, json};
 use tandem_engine::{DAY_MS, Policy, Span, compute};
@@ -359,4 +359,249 @@ fn a_page_in_front_does_not_vouch_for_itself() {
     assert_eq!(trace.seconds(0, 25 * M).1, 0);
     trace.prompt(5 * M, APP, Some(10 * S));
     assert!(trace.seconds(0, 25 * M).1 > 20 * 60);
+}
+
+mod strict_v3 {
+    use super::*;
+    use tandem_engine::Reason;
+
+    fn score(t: &Trace, from: i64, to: i64) -> i64 {
+        let ledger = compute(&t.0, &Policy::strict_v3(), T0 + DAY_MS);
+        ledger.totals(None, Span::new(T0 + from, T0 + to)).credit_ms
+    }
+
+    fn read(t: &Trace) -> i64 {
+        compute(&t.0, &Policy::strict_v3(), T0 + DAY_MS)
+            .spans
+            .iter()
+            .filter(|s| s.reason == Reason::BoundedRead)
+            .map(|s| s.span.len())
+            .sum()
+    }
+
+    fn set(t: &mut Trace, index: usize, key: &str, value: Value) {
+        let mut event = serde_json::to_value(&t.0[index].envelope).unwrap();
+        event[key] = value;
+        t.0[index] = Event::parse(&event).unwrap();
+    }
+
+    #[test]
+    fn an_unrequested_response_or_a_different_task_cannot_bill_a_followup() {
+        let mut t = Trace::default();
+        t.run(0, M, APP, 5000).prompt(10 * M, APP, Some(10 * S));
+        assert_eq!(read(&t), 0);
+        assert_eq!(score(&t, 0, 10 * M), 10 * S);
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(20 * S))
+            .run(0, M, APP, 5000)
+            .prompt(10 * M, APP, Some(2 * S));
+        assert_eq!(read(&t), 36 * S);
+        set(&mut t, 3, "root_task_id", json!("other"));
+        assert_eq!(read(&t), 0);
+        set(&mut t, 3, "root_task_id", json!(format!("t-{APP}")));
+        set(&mut t, 3, "device_id", json!(Uuid::from_u128(22)));
+        assert_eq!(read(&t), 0);
+    }
+
+    #[test]
+    fn one_prompt_cannot_sponsor_a_chain_of_automatic_turns() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(10 * S))
+            .run(0, M, APP, 1000)
+            .run(M, 8 * M, APP, 1000)
+            .prompt(9 * M, APP, Some(20 * S));
+        for i in [3, 4] {
+            set(&mut t, i, "run_id", json!("automatic"));
+        }
+        assert_eq!(score(&t, 0, 8 * M), 0);
+        assert_eq!(read(&t), 0);
+    }
+
+    #[test]
+    fn keep_parallel_measured_edits_but_never_a_click_stream_or_the_wait() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(10 * S)).run(0, 10 * M, APP, 3000);
+        for i in 1..60 {
+            t.input(i * 10 * S, "other", S, APP);
+        }
+        assert_eq!(score(&t, 0, 10 * M), 0);
+        t.input(M, "edit", 10 * S, APP)
+            .input(2 * M, "edit", 10 * S, APP);
+        assert_eq!(score(&t, 0, 10 * M), 20 * S);
+        t.input(3 * M, "edit", 15 * S, SITE);
+        assert_eq!(score(&t, 0, 10 * M), 35 * S);
+    }
+
+    #[test]
+    fn neither_unmeasured_prompts_nor_save_timers_sustain_credit() {
+        let mut t = Trace::default();
+        for i in 0..60 {
+            t.prompt(i * M, APP, None).push(
+                i * M + 5 * S,
+                "wakatime",
+                "editor.heartbeat",
+                "unknown",
+                APP,
+                None,
+                json!({"editor":"vim","write":true}),
+            );
+        }
+        t.input(0, "edit", DAY_MS, APP);
+        assert_eq!(score(&t, 0, DAY_MS), 0);
+    }
+
+    #[test]
+    fn a_weak_signal_cannot_renew_its_own_reach() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(5 * S));
+        for i in 1..360 {
+            t.input(i * 10 * S, "navigate", S, APP);
+        }
+        assert_eq!(score(&t, 2 * M, 60 * M), 0);
+    }
+
+    #[test]
+    fn aliases_and_reordering_do_not_multiply_evidence() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(20 * S))
+            .run(0, M, APP, 400)
+            .prompt(4 * M, APP, Some(30 * S));
+        let first = score(&t, -M, 6 * M);
+        t.0.extend(t.0.clone());
+        t.0.reverse();
+        assert_eq!(score(&t, -M, 6 * M), first);
+        t.0.truncate(4);
+        t.0.reverse();
+        set(&mut t, 1, "project_id", json!(SITE));
+        assert_eq!(read(&t), 0);
+    }
+
+    #[test]
+    fn even_short_runs_interrupt_a_bridge_and_reading_needs_output() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(5 * S))
+            .run(0, 3 * S, APP, 0)
+            .prompt(10 * S, APP, Some(2 * S));
+        assert_eq!(score(&t, 0, 8 * S), 0);
+    }
+
+    #[test]
+    fn only_the_review_tail_after_unlock_is_eligible() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(20 * S))
+            .run(0, M, APP, 400)
+            .prompt(3 * M, APP, Some(20 * S));
+        for (at, state) in [(M + 5 * S, "lock"), (2 * M, "unlock")] {
+            t.push(
+                at,
+                "tandem",
+                "presence.change",
+                "human",
+                APP,
+                None,
+                json!({"state":state}),
+            );
+        }
+        assert_eq!(read(&t), 40 * S);
+        assert_eq!(score(&t, 0, 2 * M), 0);
+    }
+
+    #[test]
+    fn window_reports_cannot_claim_an_editor_burst() {
+        let mut t = Trace::default();
+        t.push(
+            0,
+            "presence",
+            "human.activity.span",
+            "human",
+            APP,
+            Some(3 * M),
+            json!({"surface":"editor","activity":"edit"}),
+        );
+        assert_eq!(score(&t, 0, 4 * M), 0);
+    }
+
+    #[test]
+    fn sparse_taps_do_not_fill_a_minute_or_reach_through_a_lock() {
+        let mut t = Trace::default();
+        t.input(0, "edit", S, APP).input(M, "edit", S, APP);
+        assert_eq!(score(&t, 0, 2 * M), 2 * S);
+        t.push(
+            62 * S,
+            "tandem",
+            "presence.change",
+            "human",
+            APP,
+            None,
+            json!({"state":"lock"}),
+        )
+        .push(
+            64 * S,
+            "tandem",
+            "presence.change",
+            "human",
+            APP,
+            None,
+            json!({"state":"unlock"}),
+        )
+        .input(65 * S, "navigate", S, APP);
+        assert_eq!(score(&t, 0, 2 * M), 2 * S);
+    }
+
+    #[test]
+    fn mismatched_source_and_missing_run_start_cannot_back_a_read() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(20 * S))
+            .run(0, 5 * S, APP, 400)
+            .prompt(30 * S, APP, Some(5 * S));
+        assert_eq!(read(&t), 20 * S);
+        set(&mut t, 2, "source_id", json!("codex"));
+        assert_eq!(score(&t, 0, 25 * S), 0);
+        t.0.remove(1);
+        assert_eq!(score(&t, 0, 25 * S), 0);
+    }
+
+    #[test]
+    fn a_reply_can_only_sponsor_one_review_after_focus_returns() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(15 * S))
+            .run(0, M, APP, 500)
+            .prompt(3 * M, APP, Some(10 * S))
+            .prompt(6 * M, APP, Some(20 * S));
+        t.push(
+            M + 10 * S,
+            "vscode",
+            "focus.sample",
+            "unknown",
+            APP,
+            None,
+            json!({"surface":"editor", "focused":false}),
+        );
+        assert_eq!(read(&t), 0);
+        t.push(
+            2 * M,
+            "vscode",
+            "focus.sample",
+            "unknown",
+            APP,
+            None,
+            json!({"surface":"editor", "focused":true}),
+        );
+        assert_eq!(read(&t), 50 * S);
+    }
+
+    #[test]
+    fn cross_device_overlap_counts_once_or_is_contested_across_projects() {
+        let mut t = Trace::default();
+        t.run(0, M, APP, 500)
+            .input(10 * S, "edit", 15 * S, APP)
+            .input(15 * S, "edit", 15 * S, SITE);
+        set(&mut t, 3, "device_id", json!(Uuid::from_u128(22)));
+        // Only the two five-second tails have an uncontested project.
+        assert_eq!(score(&t, 0, M), 10 * S);
+        t.input(10 * S, "edit", 15 * S, APP);
+        assert_eq!(score(&t, 0, M), 10 * S);
+        set(&mut t, 3, "project_id", json!(APP));
+        assert_eq!(score(&t, 0, M), 20 * S);
+    }
 }

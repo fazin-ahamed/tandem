@@ -12,6 +12,8 @@ The server, recorder and tray use [strict-v2](../policies/strict-v2.toml) by def
 
 When the server switches from `strict-v1`, it recounts recent activity from retained events. Totals can rise or fall. Time frozen by retention carries forward, and saved measurements keep their original policy and total. Install the server first so it can accept the new recorder fields.
 
+The [experimental evidence policy](attention-evidence.md) tests stricter limits on reading estimates and gaps during agent runs. It leaves official time unchanged.
+
 ## Problem loops
 
 | Term | What Tandem observes |
