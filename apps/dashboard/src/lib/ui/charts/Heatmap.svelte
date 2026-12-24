@@ -111,7 +111,7 @@
               class:is-none={level === 0}
               class:is-shown={is(shown, r, c)}
               class:is-pinned={is(pin ?? { r: -1, c: -1 }, r, c)}
-              class:is-deep={level >= 0.6}
+              class:is-deep={level >= 0.5}
               style:--level={pct(level)}
               data-r={r}
               data-c={c}
@@ -193,14 +193,14 @@
     align-items: center;
     background: var(--card);
     color: var(--muted);
-    font-size: 0.72rem;
+    font-size: 0.85rem;
     font-weight: 600;
     padding-inline-end: 0.4rem;
     white-space: nowrap;
   }
   .head {
     color: var(--muted);
-    font-size: 0.66rem;
+    font-size: 0.78rem;
     font-variant-numeric: tabular-nums;
     text-align: center;
     white-space: nowrap;
@@ -208,21 +208,22 @@
   .tile {
     display: grid;
     place-content: center;
-    block-size: 1.7rem;
-    border-radius: 0.4rem;
-    background: color-mix(in oklab, var(--brand) var(--level, 0%), var(--shell));
+    block-size: 2.1rem;
+    border-radius: 0.5rem;
+    background: color-mix(in oklab, var(--accent) var(--level, 0%), var(--shell));
     color: var(--ink);
-    font-size: 0.62rem;
+    font-size: 0.85rem;
     font-variant-numeric: tabular-nums;
     font-weight: 600;
   }
   /* Past the halfway tint the figure turns light, which is where dark ink stops holding contrast. */
   .tile.is-deep {
-    color: var(--card);
+    color: #0a0d0b;
   }
-  /* A cell with no count is hatched, so "nothing" is not just a pale colour. */
+  /* A cell with no count is hollow, so "nothing" is not just a pale colour. */
   .tile.is-none {
-    background: repeating-linear-gradient(135deg, var(--line) 0 3px, var(--shell) 3px 6px);
+    background: none;
+    box-shadow: inset 0 0 0 2px var(--line-strong);
   }
   .tile.is-shown {
     box-shadow: inset 0 0 0 2px var(--card), 0 0 0 2px var(--brand);
@@ -260,20 +261,21 @@
     align-items: center;
     gap: 0.25rem 0.35rem;
     color: var(--muted);
-    font-size: 0.72rem;
+    font-size: 0.85rem;
   }
   .swatch {
-    inline-size: 0.9rem;
-    block-size: 0.9rem;
+    inline-size: 1.1rem;
+    block-size: 0.75rem;
     border-radius: 0.25rem;
-    background: color-mix(in oklab, var(--brand) var(--level, 0%), var(--shell));
+    background: color-mix(in oklab, var(--accent) var(--level, 0%), var(--shell));
   }
   .scale-none {
     margin-inline-start: 0.35rem;
-    inline-size: 0.9rem;
-    block-size: 0.9rem;
+    inline-size: 1.1rem;
+    block-size: 0.75rem;
     border-radius: 0.25rem;
-    background: repeating-linear-gradient(135deg, var(--line) 0 3px, var(--shell) 3px 6px);
+    background: none;
+    box-shadow: inset 0 0 0 2px var(--line-strong);
   }
   @media (prefers-reduced-motion: no-preference) {
     .tile,

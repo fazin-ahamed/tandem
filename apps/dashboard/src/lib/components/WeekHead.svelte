@@ -43,12 +43,12 @@
           <label class="week-picker range-picker">
             <Icon name="calendar" size={15} />
             <select aria-label="Choose time range" value={current === 'custom' ? 'picked' : current ?? 'w'+chosen.week} onchange={(e) => choose(e.currentTarget)}>
-              {#if current==='custom'}<option value="picked" disabled>{page.url.searchParams.get('from')} – {page.url.searchParams.get('to')}</option>{/if}
+              {#if current==='custom'}<option value="picked" disabled>{page.url.searchParams.get('from')} to {page.url.searchParams.get('to')}</option>{/if}
               {#each Object.entries(presets) as [key,label]}<option value={key}>{label}</option>{/each}
               <option value="w0">This week</option>
               <option value="w1">Last week</option>
               {#if chosen.week > 2}<option value={"w"+(chosen.week - 1)}>Next week</option>{/if}
-              {#if chosen.week > 1}<option value={"w"+(chosen.week)}>{monthDay.format(dates[0])} – {monthDay.format(dates[6])}</option>{/if}
+              {#if chosen.week > 1}<option value={"w"+(chosen.week)}>{monthDay.format(dates[0])} to {monthDay.format(dates[6])}</option>{/if}
               {#if chosen.week > 0}<option value={"w"+(chosen.week + 1)}>Earlier week</option>{/if}
             </select>
           </label>
@@ -63,20 +63,11 @@
   {/if}
 </header>
 
-<dialog bind:this={dialog} class="card panel" aria-label="Custom range">
+<dialog bind:this={dialog} class="dialog range-dialog" aria-label="Custom range">
   <form method="dialog" onsubmit={() => goto(page.url.pathname + '?range=custom&from='+from+'&to='+to)}>
     <h2>Custom range</h2>
-    <label>From <input class="input" type="date" required min="1970-01-01" max={to} bind:value={from} /></label>
-    <label>Through <input class="input" type="date" required min={from} max={ymd(new Date())} bind:value={to} /></label>
+    <label class="field">From <input class="input" type="date" required min="1970-01-01" max={to} bind:value={from} /></label>
+    <label class="field">Through <input class="input" type="date" required min={from} max={ymd(new Date())} bind:value={to} /></label>
     <div class="actions"><button type="button" class="pill" onclick={()=>dialog?.close()}>Cancel</button><button class="pill pill--primary">Apply</button></div>
   </form>
 </dialog>
-<style>
-.range-picker { display:flex; position:relative; align-items:center; }
-.range-picker :global(svg) { position:absolute; left:.65rem; pointer-events:none; }
-select { border:1px solid var(--line-strong); border-radius:.5rem; background:var(--card); color:var(--ink); font:inherit; padding:.55rem .5rem .55rem 2rem; max-width:48vw; }
-dialog { margin:auto; color:var(--ink); }
-dialog:not([open]) { display:none }
-dialog::backdrop { background:#0009 }
-form { display:grid; gap:1rem; }
-</style>

@@ -207,7 +207,7 @@
   </nav>
 
   {#if section === 'profile'}
-  <section class="card panel" id="account" aria-labelledby="account-title">
+  <section class="card panel on-ivory" id="account" aria-labelledby="account-title">
     <h2 id="account-title">Profile</h2>
     {#if member.data}
       <p><Avatar name={member.data.display_name} url={member.data.avatar_url} size={36} /> You show up as <strong>{member.data.display_name}</strong>. Your handle, used in links, is <strong>{member.data.handle}</strong>.</p>
@@ -254,7 +254,7 @@
   <DevicesSettings />
 
   {:else if section === 'apps'}
-  <section class="card panel" id="apps" aria-labelledby="apps-title">
+  <section class="card panel on-ivory" id="apps" aria-labelledby="apps-title">
     <h2 id="apps-title">Apps with access</h2>
     <p>Programs read your hours only after you allow them, and only what you allowed.</p>
     <Problem error={revokeGrant.error ?? grants.error} />
@@ -278,7 +278,7 @@
     <SharedLearning />
 
   {:else if section === 'privacy'}
-  <section class="card panel" id="visibility" aria-labelledby="visibility-title">
+  <section class="card panel on-ivory" id="visibility" aria-labelledby="visibility-title">
     <h2 id="visibility-title">What others can see</h2>
     {#if member.data}
       <Switch label="Public profile" hint="Shows your name and the projects you mark public." checked={member.data.public ?? true} disabled={profile.isPending} onchange={(value) => change({ public: value })} />
@@ -384,7 +384,7 @@
     {#if needsRecentSignIn(download.error)}{@render signAgain('/settings?section=privacy')}{:else}<Problem error={download.error} />{/if}
   </section>
   {:else}
-  <section class="card panel" aria-labelledby="developer-title">
+  <section class="card panel on-ivory" aria-labelledby="developer-title">
     <h2 id="developer-title">Developer</h2>
     <ul class="rows">
       <li><span><b><a href="/developers">Developer apps</a></b><small>Register a program that reads hours with its owner’s permission.</small></span></li>

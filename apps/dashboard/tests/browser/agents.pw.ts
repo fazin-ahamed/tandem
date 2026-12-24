@@ -89,8 +89,7 @@ test('coding time ends today and shows uncounted agent time on earlier days', as
   await expect(days.last()).toContainText('Today');
   await expect(page.locator('.stat').first()).toContainText('1h 0m');
   await expect(page.locator('.stat-change')).toContainText('+100%');
-  const hollow = days.first().locator('.is-solo').first();
-  await expect(hollow).not.toHaveCSS('box-shadow', 'none');
+  await expect(days.first().locator('.time-alone')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await days.first().hover();
   await expect(page.locator('.fn-tip')).toContainText('1h 0m agent alone');
   await days.first().click();
@@ -138,11 +137,9 @@ test('overview opens reported limits and links to tool details without inflating
   const tool = page.getByRole('button',{name:'Codex',exact:true});
   await expect(tool).toContainText('Pro Lite');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await tool.hover();
+  await tool.click();
+  await expect(tool).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByText('88% left')).toBeVisible();
-  const cap = await tool.boundingBox();
-  const rail = await page.locator('.fuel .agent-rail').boundingBox();
-  expect(cap!.y + cap!.height).toBeCloseTo(rail!.y, 0);
   await page.getByRole('link',{name:/More details/}).click();
   await expect(page).toHaveURL(/agents\?tool=codex/);
   await expect(page.getByText('After 1h')).toBeVisible();

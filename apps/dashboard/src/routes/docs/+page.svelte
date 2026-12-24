@@ -196,20 +196,20 @@
   .route-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
   .route-path { font-weight: 600; overflow-wrap: anywhere; }
   .method {
-    padding: .18rem .5rem;
-    border-radius: .4rem;
-    font: 700 .72rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: .25rem .8rem;
+    border-radius: 100px;
+    font: 700 .72rem/1.4 var(--mono);
     letter-spacing: .04em;
     background: var(--ink);
-    color: #fff;
+    color: #131313;
   }
-  .method--get { background: var(--brand); }
+  .method--get { background: var(--agent); }
   .method--post { background: var(--mint-ink); }
   .method--put, .method--patch { background: var(--sun-ink); }
   .method--delete { background: var(--coral-ink); }
   .prose { display: grid; gap: .4rem; }
   .prose p { max-width: 62rem; color: var(--muted); }
-  .doc-h { font-size: .82rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .doc-h { font-size: .95rem; }
   .doc-rows { display: grid; gap: .35rem; }
   .doc-row {
     display: grid;
@@ -219,22 +219,22 @@
     padding-block: .3rem;
     border-top: 1px solid var(--line);
   }
-  .doc-name { font: 600 .84rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
-  .doc-type { font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
-  .doc-where { font-size: .74rem; color: var(--muted); }
-  .doc-note { display: grid; gap: .2rem; font-size: .84rem; color: var(--muted); }
+  .doc-name { font: 600 .92rem/1.4 var(--mono); overflow-wrap: anywhere; }
+  .doc-type { font-size: .9rem; color: var(--muted); overflow-wrap: anywhere; }
+  .doc-where { font-size: .85rem; color: var(--muted); }
+  .doc-note { display: grid; gap: .2rem; font-size: .92rem; color: var(--muted); }
   .doc-type-block { border-top: 1px solid var(--line); padding-top: .4rem; }
-  .doc-type-block summary { cursor: pointer; font-size: .84rem; }
+  .doc-type-block summary { cursor: pointer; font-size: .92rem; }
   /* A schema name or a media type is one long word: it has to break rather than push the page sideways on a phone. */
   .doc-type-block summary, .doc-note, .prose p { overflow-wrap: anywhere; }
   .doc-type-block[open] summary { margin-block-end: .4rem; }
   .doc-nav { display: flex; flex-wrap: wrap; gap: .4rem; }
   .doc-link {
-    padding: .15rem .7rem;
+    padding: .35rem 1rem;
     border-radius: 100px;
-    border: 1px solid var(--line-strong);
+    background: var(--shell);
     color: var(--ink);
-    font-size: .82rem;
+    font-size: .92rem;
     text-decoration: none;
   }
   .doc-link:hover { background: var(--brand-soft); }

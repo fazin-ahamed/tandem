@@ -26,7 +26,7 @@ To run the API, keep the database running and use `cargo run -p tandem-server --
 | --- | --- |
 | Dashboard | In `apps/dashboard`, run `pnpm install --frozen-lockfile`, then `pnpm check && pnpm test && pnpm build && pnpm test:browser`. Install Chromium with `pnpm exec playwright install chromium` if needed. |
 | API | Run `pnpm api` in `apps/dashboard` and commit both generated files. Run `pnpm install && pnpm test` in `sdk/typescript`. |
-| Landing page | Run `node apps/site/build.js` and commit the [source and generated site](apps/site/README.md). |
+| Landing page | Edit the files in [`site/`](site/) by hand. There is no build step. Raise the `?v=` numbers in the HTML when a script or stylesheet changes. |
 | Browser extension | In `apps/browser-extension`, run `pnpm install && pnpm typecheck && pnpm test && pnpm build`. |
 | VS Code | Run `node --test apps/vscode-extension/test_extension.cjs`. When `extension.cjs` changes, run `npx @vscode/vsce package --no-dependencies` in `apps/vscode-extension`. The recorder embeds the VSIX. |
 

@@ -2,6 +2,7 @@
      The week's projects, longest first. The bar compares counted time; agent time alone is written, never drawn into it. -->
 <script lang="ts">
   import { duration } from '#lib/format.ts';
+  import Meter from './Meter.svelte';
   import type { ProjectWeek } from '#lib/overview.ts';
 
   let { rows, selected, limit = 6 }: { rows: ProjectWeek[]; selected: number; limit?: number } = $props();
@@ -9,7 +10,7 @@
   const pick = (values: number[]) => (selected < 0 ? values.reduce((a, b) => a + b, 0) : values[selected]);
   const ranked = $derived(
     rows
-      .map((row) => ({ id: row.id, name: row.name, counted: pick(row.counted), alone: pick(row.alone) }))
+      .map((row) => ({ id: row.id, name: row.name, counted: pick(row.counted), withAgent: pick(row.withAgent), alone: pick(row.alone) }))
       .filter((row) => row.counted || row.alone)
       .sort((a, b) => b.counted - a.counted || b.alone - a.alone),
   );
@@ -22,8 +23,8 @@
       <li>
         <a href="/projects/{row.id}">{row.name}</a>
         <span class="ranked-time">{duration(row.counted)}</span>
-        <span class="ranked-bar" aria-hidden="true"><i style:width="{(row.counted / longest) * 100}%"></i></span>
-        <small>{row.alone ? `${duration(row.alone)} agent without you` : ''}</small>
+        <Meter zones={[{ kind: 'you', value: row.counted - row.withAgent }, { kind: 'with', value: row.withAgent }]} of={longest} />
+        {#if row.alone}<small>{duration(row.alone)} agent without you</small>{/if}
       </li>
     {/each}
   </ul>
