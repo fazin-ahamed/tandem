@@ -405,7 +405,7 @@ impl Store {
             device_id: Uuid::nil(),
             boot_id: self.boot,
             source_id: Slug::new(draft.source).context("invalid source name")?,
-            source_version: Label::new(env!("CARGO_PKG_VERSION")).context("invalid version")?,
+            source_version: Label::new(crate::release_version()).context("invalid version")?,
             sequence: 0,
             event_type: draft.event_type.to_owned(),
             actor: draft.actor,

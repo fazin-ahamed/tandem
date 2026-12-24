@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Only the installed daemon updates itself. The site announces a signed tag and
+//! checksums. Downloads always come from the matching GitHub release.
+use crate::{local::App, release_version, setup, store::Store, upload::lock};
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use ring::signature::{ED25519, UnparsedPublicKey};
+use semver::Version;
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path, process::Command, time::Duration};
+
+const KEY: &str = "qesFU860wspUT2SryLhZ/Aa7pJn9bfzpa479GuffzvE=";
+const FEED: &str = "https://tandem.fazin.surf/recorder-update.txt";
+const DAY: i64 = 86_400_000;
+
+fn archive() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some("tandem-recorder-x86_64-unknown-linux-gnu.tar.gz"),
+        ("linux", "aarch64") => Some("tandem-recorder-aarch64-unknown-linux-gnu.tar.gz"),
+        ("macos", "x86_64") => Some("tandem-recorder-x86_64-apple-darwin.tar.gz"),
+        ("macos", "aarch64") => Some("tandem-recorder-aarch64-apple-darwin.tar.gz"),
+        ("windows", "x86_64") => Some("tandem-recorder-x86_64-pc-windows-msvc.zip"),
+        _ => None,
+    }
+}
+
+fn policy(server: Option<&str>, setting: Option<&str>) -> bool {
+    match server {
+        None => false,
+        Some(url) => match setting {
+            Some(value) => value == "on",
+            None => matches!(
+                url.trim_end_matches('/'),
+                "https://tandem.fazin.surf" | "https://app.tandem.fazin.surf"
+            ),
+        },
+    }
+}
+
+fn enabled(store: &Store) -> Result<bool> {
+    Ok(policy(
+        store.meta("server")?.as_deref(),
+        store.meta("auto_update")?.as_deref(),
+    ))
+}
+
+pub fn status(store: &Store) -> Result<()> {
+    let state = if !release_version().starts_with('v') || archive().is_none() {
+        "unavailable in this build"
+    } else if store.meta("server")?.is_none() {
+        "inactive while unpaired"
+    } else if enabled(store)? {
+        "on, checked daily (tandem auto-update off to disable)"
+    } else {
+        "off (tandem auto-update on to enable)"
+    };
+    println!("  updates    {state}");
+    Ok(())
+}
+
+fn version(tag: &str) -> Result<Version> {
+    let v = Version::parse(tag.strip_prefix('v').context("missing release prefix")?)?;
+    ensure!(v.major == 3 && v.build.is_empty(), "unsupported release");
+    Ok(v)
+}
+
+fn candidate<'a>(
+    key: &[u8],
+    feed: &'a str,
+    file: &str,
+    current: &str,
+) -> Result<Option<(&'a str, &'a str)>> {
+    let (signature, body) = feed.split_once('\n').context("missing signed update")?;
+    UnparsedPublicKey::new(&ED25519, key)
+        .verify(body.as_bytes(), &STANDARD.decode(signature)?)
+        .map_err(|_| anyhow::anyhow!("invalid update signature"))?;
+    let (tag, sums) = body.split_once('\n').context("missing checksums")?;
+    let new = version(tag)?;
+    let old = version(current)?;
+    if new <= old || (old.pre.is_empty() && !new.pre.is_empty()) {
+        return Ok(None);
+    }
+    let sum = sums
+        .lines()
+        .filter_map(|line| line.split_once("  "))
+        .find(|(_, name)| *name == file)
+        .context("missing platform archive")?
+        .0;
+    ensure!(
+        sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid checksum"
+    );
+    Ok(Some((tag, sum)))
+}
+
+async fn fetch(client: &reqwest::Client, url: &str, limit: usize) -> Result<Vec<u8>> {
+    let mut response = client.get(url).send().await?.error_for_status()?;
+    ensure!(
+        response.status() == reqwest::StatusCode::OK,
+        "incomplete response"
+    );
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        ensure!(
+            chunk.len() <= limit - bytes.len(),
+            "update exceeds size limit"
+        );
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+fn command(path: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(path);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    cmd
+}
+
+fn stage(ctx: &setup::Context, bytes: &[u8], sum: &str, tag: &str) -> Result<tempfile::TempDir> {
+    ensure!(
+        format!("{:x}", Sha256::digest(bytes)) == sum,
+        "archive checksum mismatch"
+    );
+    let tmp = tempfile::Builder::new()
+        .prefix(".update-")
+        .tempdir_in(ctx.data.join("bin"))?;
+    let dir = tmp.path();
+    fs::write(dir.join("archive"), bytes)?;
+    #[cfg(windows)]
+    let tar = std::path::PathBuf::from(std::env::var_os("SystemRoot").context("no SystemRoot")?)
+        .join("System32/tar.exe");
+    #[cfg(not(windows))]
+    let tar = Path::new("/usr/bin/tar").to_owned();
+    let program = ctx.program();
+    let tray = ctx.tray();
+    let names = [program.file_name().unwrap(), tray.file_name().unwrap()];
+    ensure!(
+        command(&tar)
+            .current_dir(dir)
+            .args(["-xf", "archive"])
+            .args(names)
+            .status()?
+            .success(),
+        "could not unpack release"
+    );
+    for name in names {
+        ensure!(
+            fs::symlink_metadata(dir.join(name))?.is_file(),
+            "invalid release file"
+        );
+    }
+    let output = command(&dir.join(names[0])).arg("--version").output()?;
+    ensure!(
+        output.status.success()
+            && String::from_utf8(output.stdout)?.trim() == format!("tandem {tag}"),
+        "wrong recorder version"
+    );
+    Ok(tmp)
+}
+
+// Unix can replace an open executable atomically. Windows needs the running
+// image renamed first. Keep the previous pair for recovery until the next update.
+fn replace(from: &Path, to: &Path) -> Result<()> {
+    let old = to.with_extension("previous");
+    if old.exists() {
+        fs::remove_file(&old)?;
+    }
+    #[cfg(unix)]
+    fs::hard_link(to, &old)?;
+    #[cfg(windows)]
+    fs::rename(to, &old)?;
+    if let Err(error) = fs::rename(from, to) {
+        #[cfg(windows)]
+        fs::rename(old, to)?;
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+fn install(ctx: &setup::Context, dir: &Path) -> Result<()> {
+    let tray = ctx.tray();
+    let program = ctx.program();
+    let has_tray = tray.is_file();
+    if has_tray {
+        replace(&dir.join(tray.file_name().unwrap()), &tray)?;
+    }
+    if let Err(error) = replace(&dir.join(program.file_name().unwrap()), &program) {
+        if has_tray {
+            fs::rename(tray.with_extension("previous"), tray)?;
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+async fn check(app: &App, ctx: &setup::Context, file: &'static str) -> Result<bool> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .timeout(Duration::from_secs(180))
+        .build()?;
+    let feed = String::from_utf8(fetch(&client, FEED, 16384).await?)?;
+    let Some((tag, sum)) = candidate(&STANDARD.decode(KEY)?, &feed, file, release_version())?
+    else {
+        return Ok(false);
+    };
+    let url = format!("https://github.com/fazin-ahamed/tandem/releases/download/{tag}/{file}");
+    let bytes = fetch(&client, &url, 128 * 1024 * 1024).await?;
+    let (copy, sum, tag) = (ctx.clone(), sum.to_owned(), tag.to_owned());
+    let staged = tokio::task::spawn_blocking(move || stage(&copy, &bytes, &sum, &tag)).await??;
+    // Recheck after download. No network or unpacking while holding the journal.
+    let store = lock(&app.store);
+    if !enabled(&store)? || !managed(ctx) {
+        return Ok(false);
+    }
+    install(ctx, staged.path())?;
+    Ok(true)
+}
+
+fn managed(ctx: &setup::Context) -> bool {
+    ctx.data.join("bin").join(setup::INSTALLED).is_file()
+        && std::env::current_exe().is_ok_and(|p| p == ctx.program())
+}
+
+/// Returns only when the listener should close and hand over to the new binary.
+pub async fn watch(app: &App, ctx: &setup::Context) {
+    let Some(file) = archive().filter(|_| version(release_version()).is_ok() && managed(ctx))
+    else {
+        return std::future::pending().await;
+    };
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    loop {
+        let due = {
+            let store = lock(&app.store);
+            let last = store
+                .meta("update_checked_ms")
+                .ok()
+                .flatten()
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or_default();
+            enabled(&store).unwrap_or(false)
+                && !(0..DAY).contains(&crate::now_ms().saturating_sub(last))
+        };
+        if due {
+            match check(app, ctx, file).await {
+                Ok(updated) => {
+                    let _ = lock(&app.store)
+                        .set_meta("update_checked_ms", Some(&crate::now_ms().to_string()));
+                    if updated {
+                        return;
+                    }
+                }
+                Err(error) => eprintln!("Tandem update deferred: {error}"),
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn automatic_only_for_hosted_pairings_unless_explicitly_enabled() {
+        assert!(policy(Some("https://tandem.fazin.surf"), None));
+        assert!(policy(Some("https://app.tandem.fazin.surf/"), None));
+        assert!(!policy(Some("https://tandem.fazin.surf"), Some("off")));
+        assert!(!policy(None, Some("on")));
+        assert!(!policy(Some("https://tandem.fazin.surf.example"), None));
+        assert!(policy(Some("https://self.example"), Some("on")));
+    }
+
+    #[test]
+    fn only_accept_signed_newer_matching_releases() {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let public = key.public_key().as_ref();
+        let sum = "ad".repeat(32);
+        let body = format!("v3.0.0-beta.12\n{sum}  linux\n");
+        let feed = format!("{}\n{body}", STANDARD.encode(key.sign(body.as_bytes())));
+        let verify = |value: &str, name, old| {
+            candidate(public, value, name, old)
+                .map(|r| r.map(|(tag, hash)| (tag.to_owned(), hash.to_owned())))
+        };
+        assert_eq!(
+            verify(&feed, "linux", "v3.0.0-beta.9").unwrap(),
+            Some(("v3.0.0-beta.12".into(), sum))
+        );
+        for current in ["v3.0.0-beta.12", "v3.0.0-beta.13", "v3.0.0"] {
+            assert!(verify(&feed, "linux", current).unwrap().is_none());
+        }
+        assert!(verify(&feed, "mac", "v3.0.0-beta.9").is_err());
+        assert!(
+            verify(
+                &feed.replace("beta.12", "beta.13"),
+                "linux",
+                "v3.0.0-beta.9"
+            )
+            .is_err()
+        );
+        assert!(verify(&feed.replace("adad", "0000"), "linux", "v3.0.0-beta.9").is_err());
+        assert!(version("v3.0.1/other").is_err());
+        assert!(version("v4.0.0").is_err());
+        assert_eq!(STANDARD.decode(KEY).unwrap().len(), 32);
+    }
+
+    #[test]
+    fn a_failed_replacement_restores_the_old_pair() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let ctx = setup::Context::new(dir.into(), dir.into(), dir.join("state"));
+        fs::create_dir(dir.join("bin")).unwrap();
+        for target in [ctx.program(), ctx.tray()] {
+            fs::write(target, b"old").unwrap();
+        }
+        let new_tray = dir.join(ctx.tray().file_name().unwrap());
+        fs::write(&new_tray, b"new").unwrap();
+        assert!(install(&ctx, dir).is_err());
+        assert!(stage(&ctx, b"bad", "not-a-digest", "v3.0.0").is_err());
+        for target in [ctx.program(), ctx.tray()] {
+            assert_eq!(fs::read(target).unwrap(), b"old");
+        }
+        fs::write(new_tray, b"new").unwrap();
+        fs::write(dir.join(ctx.program().file_name().unwrap()), b"new").unwrap();
+        install(&ctx, dir).unwrap();
+        for target in [ctx.program(), ctx.tray()] {
+            assert_eq!(fs::read(&target).unwrap(), b"new");
+            assert_eq!(fs::read(target.with_extension("previous")).unwrap(), b"old");
+        }
+    }
+}

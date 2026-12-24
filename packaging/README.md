@@ -149,3 +149,9 @@ sh packaging/test-install.sh
 - **Code signing and notarization.** Needs certificates and an account that the project doesn't have yet. Without them, the first run on macOS and Windows gives a warning. The macOS disk images carry an ad-hoc signature, which says nothing about who built them.
 - **A Homebrew formula, WinGet manifest or other package manager entry.** None exists.
 - **Reproducible builds.** The archives are not byte-for-byte reproducible across runs. The attestation records what was built and from which commit.
+
+## Publishing automatic updates
+
+Starting with beta.12, hosted recorders check the signed desktop release once a day. After publishing a verified desktop release, run `sh packaging/sign-update.sh v3.0.0-beta.12` with the new tag from the repository root. This requires GitHub CLI, OpenSSL 3 and the separate Ed25519 release key at `~/.local/share/tandem-release/desktop.pem` or `TANDEM_SIGNING_KEY` pointing to its file. Keep an encrypted backup outside the repository. Losing the signing key requires a manual upgrade to establish trust in a new key.
+
+The script verifies the release workflow's attestation for the tagged checksums and signs the exact tag, newline and SHA256SUMS bytes. Commit `apps/dashboard/static/recorder-update.txt` together with the installer version changes and deploy the dashboard. Check the live file against the committed bytes. Until then the last signed version remains active. Publish a higher patch or beta to correct a bad release. Clients refuse downgrades and stable clients skip beta builds.

@@ -27,6 +27,7 @@ mod setup;
 #[cfg(test)]
 mod standin;
 mod store;
+mod update;
 mod upload;
 mod usage;
 mod widget;
@@ -167,6 +168,11 @@ enum Do {
     /// Called by that hook after each command, which it reads on standard input.
     #[command(hide = true)]
     Ran { exit: i64 },
+    /// Allow signed desktop updates from Tandem while paired.
+    AutoUpdate {
+        #[arg(value_enum)]
+        setting: Switch,
+    },
     /// Whether tools installed later are connected by themselves, checked every few minutes.
     AutoConnect {
         #[arg(value_enum)]
@@ -428,6 +434,7 @@ pub fn print_status(store: &Store) -> Result<()> {
         println!("  paused     work is held on this computer until `tandem resume`");
     }
     println!("{}", features::describe(store, now)?);
+    update::status(store)?;
     for line in setup::describe_automatic(store, now)? {
         println!("{line}");
     }
@@ -746,6 +753,16 @@ fn run(cli: Cli) -> Result<bool> {
                 println!("{waiting} are still waiting. `tandem status` says why.");
             }
         }
+        Do::AutoUpdate { setting } => {
+            let store = open()?;
+            let value = if matches!(setting, Switch::On) {
+                "on"
+            } else {
+                "off"
+            };
+            store.set_meta("auto_update", Some(value))?;
+            update::status(&store)?;
+        }
         Do::AutoConnect { setting } => {
             let store = open()?;
             let on = matches!(setting, Switch::On);
@@ -926,7 +943,21 @@ fn run(cli: Cli) -> Result<bool> {
                 }
             }
         }
-        Do::Daemon => runtime()?.block_on(local::serve(open()?, context()))?,
+        Do::Daemon => {
+            if runtime()?.block_on(local::serve(open()?, context()))? {
+                // The listener is closed. Keep the same PID under Unix service managers.
+                #[cfg(unix)]
+                return Err(std::os::unix::process::CommandExt::exec(
+                    std::process::Command::new(context().program())
+                        .arg("--state")
+                        .arg(&state)
+                        .arg("daemon"),
+                )
+                .into());
+                #[cfg(windows)]
+                return runtime()?.block_on(setup::start(&context()));
+            }
+        }
         Do::Shell { shell } => print!(
             "{}",
             match shell {

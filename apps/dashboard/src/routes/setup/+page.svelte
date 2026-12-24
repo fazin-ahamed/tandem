@@ -106,6 +106,8 @@
         </div>
         <p class="notice">This beta isn’t notarized. macOS may show a warning.</p>
       {/if}
+      <p>Already installed beta.11 or earlier? Quit the tray and run setup once more. Your pairing and queued activity stay on this computer.</p>
+      <p class="text-muted">Hosted recorders check daily for signed updates. Run <span class="code">tandem auto-update off</span> to opt out.</p>
       <p class="text-muted">Version {RELEASE}. <a href={releasePage} rel="noreferrer">Checksums and other downloads</a></p>
     </li>
     <li>

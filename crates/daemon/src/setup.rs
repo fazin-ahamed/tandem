@@ -23,7 +23,7 @@ use std::time::Duration;
 
 /// Marks a file as Tandem's from first byte to last. The Python recorder uses the same words.
 pub const OURS: &str = "Managed by tandem setup";
-const INSTALLED: &str = ".installed-by-tandem-setup";
+pub(crate) const INSTALLED: &str = ".installed-by-tandem-setup";
 const BEGIN: &str = "# tandem setup (begin)";
 const END: &str = "# tandem setup (end)";
 const EXTENSION_ID: &str = "tandem.tandem-recorder";
@@ -1419,7 +1419,7 @@ async fn stop(ctx: &Context) -> bool {
     false
 }
 
-async fn start(ctx: &Context) -> Result<bool> {
+pub(crate) async fn start(ctx: &Context) -> Result<bool> {
     let log = std::fs::File::create(ctx.state.join("recorder.log"))?;
     let mut command = Command::new(ctx.program());
     command
@@ -1526,6 +1526,11 @@ fn launcher(ctx: &Context) -> Option<PathBuf> {
         return None;
     }
     let path = folder.join("tandem");
+    // The shell installer placed this very executable on PATH. Replace it with
+    // the normal launcher so CLI calls follow the managed copy after updates.
+    if !path.is_symlink() && std::env::current_exe().is_ok_and(|p| p == path) {
+        return Some(path);
+    }
     match read(&path) {
         Ok(None) if !path.exists() => Some(path),
         Ok(Some(text)) if text.contains(OURS) => Some(path),
@@ -1666,6 +1671,11 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     } else {
         println!("  pairing    off, so nothing leaves this computer until you pair it");
     }
+    if server.is_some() && crate::release_version().starts_with('v') {
+        println!(
+            "  updates    daily signed updates on hosted Tandem. Use tandem auto-update off to disable."
+        );
+    }
     println!("\nFound on this computer:");
     for tool in &found {
         println!("  {:40} {}", tool.label, tool.describe(ctx));
@@ -1768,11 +1778,12 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     }
     if let Some(path) = launcher(ctx) {
         let argv = command_line(&[ctx.program().to_string_lossy().into_owned()]);
-        write(
-            ctx,
-            &path,
-            &format!("#!/bin/sh\n# {OURS}\nexec {argv} \"$@\"\n"),
-        )?;
+        let script = format!("#!/bin/sh\n# {OURS}\nexec {argv} \"$@\"\n");
+        if std::env::current_exe().is_ok_and(|p| p == path) {
+            write_private(&path, &script)?;
+        } else {
+            write(ctx, &path, &script)?;
+        }
         #[cfg(unix)]
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     }
@@ -2061,6 +2072,9 @@ pub async fn uninstall(ctx: &mut Context, yes: bool, purge: bool) -> Result<bool
     if folder.join(INSTALLED).is_file() {
         std::fs::remove_file(folder.join(INSTALLED))?;
         std::fs::remove_file(ctx.program())?;
+        for file in [ctx.program(), ctx.tray()] {
+            let _ = std::fs::remove_file(file.with_extension("previous"));
+        }
         // A running tray keeps its file open; on Windows that file stays until the tray quits.
         let _ = std::fs::remove_file(ctx.tray());
         let _ = std::fs::remove_dir(&folder);

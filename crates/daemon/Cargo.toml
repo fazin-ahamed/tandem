@@ -22,6 +22,9 @@ clap.workspace = true
 hmac.workspace = true
 keyring = "4"
 reqwest.workspace = true
+ring = "0.17"
+semver = "1"
+tempfile = "3"
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustls.workspace = true
 serde.workspace = true

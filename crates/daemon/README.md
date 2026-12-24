@@ -79,6 +79,7 @@ Setup and `tandem login` remember the server once paired. `tandem login` and `ta
 | --- | --- |
 | `tandem`, with no arguments | Sets this computer up if it isn't yet, otherwise prints how it's doing. A double click runs this |
 | `tandem setup [OPTIONS]` | Connects the tools it finds, starts the recorder, and pairs this computer with Tandem's hosted service. `--offline` pairs with nothing, `--server URL` picks another server, `--dry-run` changes nothing |
+| `tandem auto-update off` / `on` | Disable or enable signed desktop updates on this computer. Check the setting with `tandem status`. |
 | `tandem --version` | The release tag a released build came from, otherwise the crate version |
 | `tandem doctor` | Shows what's connected (browsers included), when each tool last reported, where the device key is kept, whether repository links are sent, and whether the screen lock can be read |
 | `tandem status` | Today's time on this computer, what's waiting and how old the oldest is, the last successful send and problem, and what the server rejected or the recorder had to drop |
@@ -215,3 +216,11 @@ Folder paths stay in the local journal. Prompts, replies, commands, file content
 - **Browser pairing needs the browser on this computer.** Its address is `127.0.0.1` here, so a browser on another machine can't reach it. On a computer you reach over SSH, the recorder says so, and `tandem pair CODE` is the way to pair.
 - **Re-pairing leaves the old device on the server.** `tandem login` or `tandem pair` makes a new device key and replaces the local one. The earlier device stays registered until you remove it under Settings.
 - **Browser pairing has run on Linux only with a fake browser opener.** The tests drive the same API calls the page makes, and a real browser on a desktop hasn't been tried. The Windows and macOS openers have never run.
+
+## Automatic updates
+
+If you installed beta.11 or earlier, quit the tray and [run setup once more](https://tandem.fazin.surf/setup) on each computer. Existing pairings and queued events stay on the computer.
+
+From beta.12, the installed recorder checks tandem.fazin.surf daily when paired to hosted Tandem. It downloads newer signed v3 releases from GitHub and checks the archive and version before replacing the installed recorder and tray. The recorder restarts automatically. A running tray uses its new version when reopened. Downloaded archives, installer copies and standalone apps outside the setup folder stay unchanged.
+
+Run `tandem auto-update off` to opt out. Self-hosted users can opt in with `tandem auto-update on`. Unpaired recorders and development builds skip these requests. Update checks send no pairing credentials or activity data. Failed checks retry after an hour.

@@ -260,7 +260,7 @@ async fn today(State(app): State<Arc<App>>) -> Result<Response, StatusCode> {
 async fn health() -> Response {
     json_reply(
         StatusCode::OK,
-        json!({ "recorder": env!("CARGO_PKG_VERSION") }),
+        json!({ "recorder": crate::release_version() }),
     )
 }
 
@@ -435,8 +435,8 @@ async fn watch_lock(app: Arc<App>) {
     }
 }
 
-/// Runs the daemon until asked to stop.
-pub async fn serve(store: Store, mut context: setup::Context) -> Result<()> {
+/// Returns true only for a handover to a newly installed release.
+pub async fn serve(store: Store, mut context: setup::Context) -> Result<bool> {
     let wanted = store
         .meta("port")?
         .and_then(|p| p.parse().ok())
@@ -465,18 +465,20 @@ pub async fn serve(store: Store, mut context: setup::Context) -> Result<()> {
             },
         );
     }
-    let worker = tokio::spawn(background(app.clone(), context));
+    let worker = tokio::spawn(background(app.clone(), context.clone()));
     let locks = tokio::spawn(watch_lock(app.clone()));
     let stopping = app.clone();
+    let (restart, mut updated) = tokio::sync::oneshot::channel();
     axum::serve(listener, router(app))
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = stopping.stop.notified() => {}
+                _ = crate::update::watch(&stopping, &context) => { let _ = restart.send(()); }
                 _ = tokio::signal::ctrl_c() => {}
             }
         })
         .await?;
     worker.abort();
     locks.abort();
-    Ok(())
+    Ok(updated.try_recv().is_ok())
 }

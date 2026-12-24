@@ -130,6 +130,9 @@
           <div class="device-main">
             <p class="device-name"><strong>{device.label}</strong>{#if status}<span class="badge {status.tone}">{status.label}</span>{/if}</p>
             <p class="rule">{kind(device)}{version(device.id) ? `, recorder ${version(device.id)}` : ''}, last sent {when(device.last_seen_at)}</p>
+            {#if device.platform !== 'wakatime' && version(device.id) === '0.1.0'}
+              <p class="device-note"><a href="/setup">Update this recorder</a> once to receive automatic updates.</p>
+            {/if}
             {#if report?.sources.length}
               <ul class="chips">
                 {#each report.sources.filter((s) => s.source_id !== 'recorder') as source (source.source_id)}
