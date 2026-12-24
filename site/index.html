@@ -43,6 +43,11 @@ body{position:relative}
 .nav a:hover{text-decoration:underline}
 .nav .home{font-weight:800;font-size:21px;letter-spacing:-.02em;margin-right:6px}
 .nav svg{width:27px}
+.nav img{width:26px;height:26px;border-radius:50%}
+.links a.plate{max-width:100%}
+@media(max-width:760px){.links a.plate[title]{max-width:calc(100vw - 72px);padding-inline:32px}}
+.plate .face{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;object-fit:cover;background:var(--ground);color:var(--fg);font-size:14px}
+.plate .as{min-width:0;max-width:22ch;overflow:hidden;text-overflow:ellipsis;line-height:1.4}
 
 #hero{height:clamp(740px,60vw,1080px)}
 h1{margin:clamp(14px,1.5vw,26px) 0 0 var(--gut);font-size:8.1vw;line-height:.93;letter-spacing:-.02em;white-space:nowrap}
@@ -245,7 +250,6 @@ summary:focus-visible{border-radius:35px}
       <a class="home" href="#hero"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M14.5 2L17.5 2A5.5 5.5 0 0 1 17.5 13L16 13A1 1 0 0 0 15 14L15 16.5A5.5 5.5 0 0 1 9.5 22L6.5 22A5.5 5.5 0 0 1 6.5 11L8 11A1 1 0 0 0 9 10L9 7.5A5.5 5.5 0 0 1 14.5 2ZM15.2 7.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0ZM4.2 16.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z"/></svg>tandem</a>
       <a href="#install">Install</a>
       <a href="#faq">FAQ</a>
-      <a class="wide" href="kit.html">Design kit</a>
       <a class="wide" href="https://github.com/fazin-ahamed/tandem">GitHub</a>
       <a href="/login">Sign in</a>
     </nav>
@@ -389,12 +393,12 @@ summary:focus-visible{border-radius:35px}
   <div class="cog" id="turn4" data-teeth="13" data-dir="-1"></div>
   <div class="cog" id="hill" data-fit data-dir="1" data-kind="hill"></div>
   <footer>
-    <nav aria-label="Footer"><a href="/dashboard">Dashboard</a><a href="https://github.com/fazin-ahamed/tandem">GitHub</a><a href="/leaderboard">Leaderboard</a><a href="https://hackclub.com">Hack Club</a><a href="kit.html">Design kit</a></nav>
+    <nav aria-label="Footer"><a href="/dashboard">Dashboard</a><a href="https://github.com/fazin-ahamed/tandem">GitHub</a><a href="/leaderboard">Leaderboard</a><a href="https://hackclub.com">Hack Club</a></nav>
     <p>The tune is Daisy Bell, from 1892. An IBM 704 sang it in 1961, so computers have wanted this bike for a while.</p>
   </footer>
 </section>
 
 <script src="tandem.js?v=7"></script>
-<script src="page.js?v=7"></script>
+<script src="page.js?v=8"></script>
 </body>
 </html>

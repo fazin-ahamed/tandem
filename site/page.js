@@ -453,3 +453,27 @@ addEventListener('pointermove', e => {
   const reach = Math.min(1, d / 200);
   eyes.style.transform = `translate(${dx / d * 7 * reach - 2}px,${dy / d * 8 * reach}px)`;
 }, { passive: true });
+
+/* Signed in already: the ways in become your dashboard and account. */
+fetch('/api/v1/me').then(r => r.ok ? r.json() : null).then(me => {
+  if (!me) return;
+  const name = me.display_name || me.handle;
+  // Their picture, or their initial when there is none or it will not load.
+  const face = () => {
+    const initial = Object.assign(document.createElement('span'), { className: 'face', ariaHidden: 'true', textContent: [...name][0].toUpperCase() });
+    if (!me.avatar_url) return initial;
+    const img = Object.assign(new Image(30, 30), { className: 'face', src: me.avatar_url, alt: '' });
+    img.onerror = () => img.replaceWith(initial);
+    return img;
+  };
+  for (const a of document.querySelectorAll('.links a[href="/login"]')) {
+    a.href = '/dashboard';
+    a.title = `Continue as ${name}`;
+    a.replaceChildren(face(), Object.assign(document.createElement('span'), { className: 'as', textContent: a.title }));
+  }
+  const account = $('.nav a[href="/login"]');
+  account.href = '/settings';
+  account.textContent = 'Account';
+  if (me.avatar_url) account.prepend(Object.assign(new Image(26, 26), { src: me.avatar_url, alt: '', onerror() { this.remove(); } }));
+  account.before(Object.assign(document.createElement('a'), { className: 'wide', href: '/dashboard', textContent: 'Dashboard' }));
+}).catch(() => {});
