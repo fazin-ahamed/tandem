@@ -28,3 +28,17 @@ for (const [description, mutate] of [
 ]) {
   test(description + " cannot pass", () => { const r = good(); mutate(r); assert.equal(evaluate(r).bounded_ingest_gate,"fail"); });
 }
+
+test("visible credit requires every exact value and timely reads", () => {
+  const r = good();
+  r.settings.credit_probes = 2;
+  r.visible_credit = { samples: 2, max_ms: 30000 };
+  r.probe_errors = 0;
+  r.probe_reads = { samples: 5, p95_ms: 300 };
+  assert.equal(evaluate(r).bounded_ingest_gate, "pass");
+  for (const change of [{ visible_credit: { samples: 1, max_ms: 1 } },
+    { visible_credit: { samples: 2, max_ms: 30001 } }, { probe_errors: 1 },
+    { probe_reads: { samples: 5, p95_ms: 301 } }]) {
+    assert.equal(evaluate({ ...r, ...change }).bounded_ingest_gate, "fail");
+  }
+});

@@ -24,6 +24,13 @@ export function evaluate(report) {
   }
   expect(finite(r.scheduled_to_ack?.p95_ms) && r.scheduled_to_ack.p95_ms <= 250, "Scheduled-to-ack p95 exceeded 250 ms or was unavailable.");
   expect(finite(r.ingest?.p95_ms) && r.ingest.p95_ms <= 250, "Dispatch-to-reply p95 exceeded 250 ms or was unavailable.");
+  if (s.credit_probes !== undefined && s.credit_probes !== 0) {
+    expect(integer(s.credit_probes) && s.credit_probes <= s.builders &&
+      r.visible_credit?.samples === s.credit_probes && finite(r.visible_credit.max_ms) && r.visible_credit.max_ms <= 30_000,
+      "A scheduled exact credit value was missing or late.");
+    expect(r.probe_errors === 0 && r.probe_reads?.samples >= s.credit_probes &&
+      finite(r.probe_reads.p95_ms) && r.probe_reads.p95_ms <= 300, "A credit read failed or read p95 exceeded 300 ms.");
+  }
   const slots = Math.floor(s.seconds / 2), q = r.queue_samples;
   expect(Number.isSafeInteger(slots) && slots >= 1 && r.samples_missed === 0 && Array.isArray(q) && q.length === slots &&
     q.every((v, i) => v.planned_second === (i + 1) * 2 && finite(v.due_members) && finite(v.oldest_due_ms)) &&

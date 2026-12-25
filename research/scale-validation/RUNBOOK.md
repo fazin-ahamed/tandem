@@ -49,3 +49,19 @@ The offline gate exits with status 1 if these ingest checks fail. It is not a ce
 - This is bounded: no new catch-up sends after the test window; at most 15,000 builders, 120 measured seconds, one million seeded historical events, 200,000 upload slots and 500,000 planned live events. Zero work cannot pass. History backfill has up to 120 seconds, post-load drain 60, and the total measurement window is capped. A timeout or report with partial evidence is not a capacity win.
 
 See the existing [reference model and historical numbers](../../docs/capacity.md) and [acceptance plan](PLAN.md). Rate arithmetic and unit tests are not a measured server result.
+
+## Separate storage, scheduling and publication
+
+Use the same isolated cluster with fsync, full-page writes and synchronous commit enabled. Record the PostgreSQL checkpoint counters before and after each run. By default the driver forces a checkpoint after seeding. Repeat with `--natural-checkpoints` to leave checkpoint scheduling to PostgreSQL. Verify a timed checkpoint actually occurred before interpreting the result as a cycle. Preserve every run, including failed and incomplete attempts.
+
+- At 1,000 builders and 40 seconds, hold the cadence at ten seconds and compare 0.15 and 0.225 events per second. Then compare 10 and 20 seconds at 0.15. The latter pair offers the same 6,000 events across 4,000 and 2,000 uploads. Changing the cadence changes visibility delay too. Use it only to diagnose commit costs.
+- `driver_lag` measures scheduling through request preparation. `cluster_wal_bytes` covers all writers from the measured start through the last replies and collection of database counters, before final drain. Do not treat it as retained data size.
+- Set `RUST_LOG=warn,tandem_upload_profile=debug,tandem_checkpoint_profile=debug` and a fresh `--server-log` path for per-batch microseconds. The device step includes the locking query, and the batch step includes validation and SQL. Compare with PostgreSQL lock waits and WAL sync counters. Run without debug logging for the capacity check.
+- Add `--credit-probes 20` on a separate bounded run. Each selected member gets one isolated five-second edit in place of one ordinary event, at the original batch size and deadline. Synthetic sessions poll project time every 500 ms. Each must return exactly 5,000 ms with provisional false within 30 seconds of its scheduled upload. Every read must succeed and read p95 must stay within 300 ms. This samples the public time endpoint, including any on-read catch-up. It cannot certify other routes or passive worker progress.
+- For a 10,000-event prefix with full replay comparison, run `cargo test --locked -p tandem-server --test checkpoints profile_checkpoint_history -- --ignored --nocapture` with DATABASE_URL pointing at the disposable cluster. Compare whole drain times with the same build profile. Each resume still reads the packed digests and serialized ledger. Historical identity rows are no longer needed when the guard is valid.
+
+## Capacity budget
+
+The example deployment allows 300 requests per second across routes. At the current cadence, 10,000 active recorders offer 1,000 uploads per second before dashboard reads and reconnects. A fixture configured above that limit cannot certify this deployment. Leave production limits intact.
+
+Measure retained table, index and TOAST growth after representative activity and cleanup, divided by distinct retained events. Multiply measured bytes per event by active member-hours and 540 events per hour (810 in the dense case). At an illustrative 1,500 bytes per event this is 0.81 or 1.215 MB per active member-hour. Budget WAL, backups, full replay, vacuum and free space separately. Record peak WAL bytes per second and actual active member-hours before sizing a retention policy. A disk budget alone never authorizes deleting evidence.

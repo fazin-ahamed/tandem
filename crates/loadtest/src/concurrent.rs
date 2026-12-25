@@ -26,6 +26,12 @@ pub struct ConcurrentArgs {
     /// This starts a private server on loopback; it never tests an existing HTTP deployment.
     #[arg(long)]
     pub bounded_local: bool,
+    /// Leave checkpoint timing to PostgreSQL instead of forcing one immediately after seeding.
+    #[arg(long)]
+    pub natural_checkpoints: bool,
+    /// In bounded runs, give N uploads an isolated five-second edit and check it via project time reads.
+    #[arg(long, default_value_t = 0)]
+    pub credit_probes: usize,
     /// Builders working at the same time.
     #[arg(long, default_value_t = 1_000)]
     pub builders: usize,
@@ -90,6 +96,14 @@ struct Report {
     durable_ids_match: Option<bool>,
     /// Includes work queueing and generation before dispatch (including failed attempts).
     scheduled_to_reply: Latency,
+    /// Delay between each original slot and starting its HTTP request.
+    driver_lag: Latency,
+    /// All WAL inserted on the cluster during this window, including concurrent workers.
+    cluster_wal_bytes: i64,
+    /// Exact isolated edits visible in non-provisional project time. Missing probes never pass the gate.
+    visible_credit: Latency,
+    probe_reads: Latency,
+    probe_errors: usize,
     /// Only successful, fully accepted batches; coverage must be read alongside it.
     scheduled_to_ack: Latency,
     statuses: BTreeMap<String, u64>,
@@ -329,6 +343,7 @@ struct Sent {
     accepted: u64,
     submitted: u64,
     scheduled_reply: Vec<f64>,
+    driver_lag: Vec<f64>,
     scheduled_ack: Vec<f64>,
     /// Actual (including zero-ack) senders, indexed only in memory.
     per_user: BTreeMap<Uuid, u64>,
@@ -419,6 +434,7 @@ struct UploadPlan {
     cadence_seconds: u64,
     history: usize,
     bounded: bool,
+    probe: Option<(u64, i64)>,
 }
 
 // At 1,000 uploads/s the last slot is just 1 ms before the cutoff. Tokio's
@@ -453,6 +469,7 @@ async fn upload(
         cadence_seconds,
         history,
         bounded,
+        probe,
     } = plan;
     let cadence = Duration::from_secs(cadence_seconds);
     let address = format!(
@@ -479,6 +496,15 @@ async fn upload(
         let events: Vec<Value> = (0..count)
             .map(|n| {
                 sequence += 1;
+                if let Some((target, at)) = probe
+                    && tick == target
+                    && n == 0
+                {
+                    // Substitute one known edit without changing any batch size or deadline.
+                    let mut edit = event(&builder, 2, at, "probe");
+                    edit["sequence"] = json!(sequence);
+                    return edit;
+                }
                 event(&builder, sequence, now - (count - n) as i64 * gap, "live")
             })
             .collect();
@@ -522,6 +548,8 @@ async fn upload(
         sent.submitted += count as u64;
         *sent.per_user.entry(builder.user).or_default() += accepted;
         sent.scheduled_reply.push(since_due);
+        sent.driver_lag
+            .push(started.saturating_duration_since(deadline).as_secs_f64() * 1000.0);
         if accepted == count as u64 && status == "202" {
             sent.scheduled_ack.push(since_due);
         }
@@ -530,6 +558,43 @@ async fn upload(
         *sent.statuses.entry(status).or_default() += 1;
         sent.accepted += accepted;
     }
+}
+
+async fn observe_credit(
+    client: reqwest::Client,
+    url: String,
+    cookie: String,
+    due: Instant,
+) -> (Vec<f64>, Option<f64>, usize) {
+    let mut reads = Vec::new();
+    let mut errors = 0;
+    let until = due + Duration::from_secs(30);
+    tokio::time::sleep_until((due + Duration::from_millis(500)).into()).await;
+    while Instant::now() < until {
+        let start = Instant::now();
+        let request = async {
+            let bytes = client
+                .get(&url)
+                .header("cookie", &cookie)
+                .send()
+                .await?
+                .error_for_status()?
+                .bytes()
+                .await?;
+            Ok::<_, anyhow::Error>(serde_json::from_slice::<Value>(&bytes)?)
+        };
+        let result = tokio::time::timeout_at(until.into(), request).await;
+        reads.push(start.elapsed().as_secs_f64() * 1_000.0);
+        match result {
+            Ok(Ok(body)) if body["total_milliseconds"] == 5_000 && body["provisional"] == false => {
+                return (reads, Some(due.elapsed().as_secs_f64() * 1_000.0), errors);
+            }
+            Ok(Ok(body)) if body["provisional"] == true || body["total_milliseconds"] == 0 => {}
+            _ => errors += 1,
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    (reads, None, errors)
 }
 
 pub async fn run(args: ConcurrentArgs) -> Result<()> {
@@ -545,6 +610,14 @@ pub async fn run(args: ConcurrentArgs) -> Result<()> {
             && args.events_per_second > 0.0
             && args.events_per_second * args.cadence_seconds as f64 <= 200.0,
         "workload exceeds valid timing, builder, or 200-event per-upload bounds"
+    );
+    anyhow::ensure!(
+        args.credit_probes == 0
+            || (args.bounded_local
+                && args.credit_probes <= args.builders.min(100)
+                && args.seconds >= args.cadence_seconds
+                && args.events_per_second * args.cadence_seconds as f64 >= 1.0),
+        "credit probes require a bounded run with at least one complete cadence and event per slot, at most 100 distinct members"
     );
     if args.bounded_local {
         anyhow::ensure!(
@@ -622,6 +695,16 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
     let started = Instant::now();
     // Held back until the history is in, so the server does not count anyone early.
     let builders = seed(&db, args.builders).await?;
+    // Synthetic browser sessions exist only inside the disposable fixture.
+    let mut watches = BTreeMap::new();
+    for n in 0..args.credit_probes {
+        let index = n * args.builders / args.credit_probes;
+        let cookie = format!("{:032x}", rand::random::<u128>());
+        sqlx::query("INSERT INTO sessions (digest, user_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')")
+            .bind(Sha256::digest(cookie.as_bytes()).to_vec()).bind(builders[index].user)
+            .execute(&db).await?;
+        watches.insert(index, (n, format!("tandem_session={cookie}")));
+    }
     let history_rows = history(&db, &builders, args.history_events).await?;
     sqlx::query("ANALYZE").execute(&db).await?;
     let seed_seconds = started.elapsed().as_secs_f64();
@@ -645,7 +728,9 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
     let backfill_seconds = backfill_from.elapsed().as_secs_f64();
     eprintln!("counted the history in {backfill_seconds:.0} s");
     // Flush what seeding wrote, so the measured minutes don't pay for it.
-    sqlx::query("CHECKPOINT").execute(&db).await?;
+    if !args.natural_checkpoints {
+        sqlx::query("CHECKPOINT").execute(&db).await?;
+    }
 
     let url: Arc<str> = format!("{}/api/v1/events/batch", server.origin).into();
     let client = reqwest::Client::builder()
@@ -656,6 +741,9 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
     let sent = Arc::new(Mutex::new(Sent::default()));
     let completed_before = completed(&db).await?;
     let before = DatabaseCounters::read(&db).await?;
+    let wal_start: String = sqlx::query_scalar("SELECT pg_current_wal_insert_lsn()::text")
+        .fetch_one(&db)
+        .await?;
     let mut sampler = Sampler::new(server.pid());
     let database_cpu = cgroup_cpu_seconds(args.db_cpu_stat.as_ref());
     let generator_cpu = measure::process_usage(std::process::id()).0;
@@ -666,6 +754,7 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
     let load_from = Instant::now();
     let until = load_from + Duration::from_secs(args.seconds);
     let mut tasks = tokio::task::JoinSet::new();
+    let mut probes = tokio::task::JoinSet::new();
     let mut expected = BTreeMap::new();
     let mut requests_planned = 0;
     let mut scheduled_events = 0;
@@ -683,6 +772,25 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         }
         requests_planned += requests;
         scheduled_events += events;
+        let probe = watches.remove(&index).map(|(n, cookie)| {
+            let tick = (n as u64) % schedule.ticks;
+            let due =
+                load_from + schedule.offset + Duration::from_secs(tick * args.cadence_seconds);
+            // The history ends three hours ago and regular bounded events are at most two minutes old.
+            let at = db_anchor - chrono::Duration::hours(1);
+            let stamp = |time: chrono::DateTime<chrono::Utc>| {
+                time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            };
+            let path = format!(
+                "{}/api/v1/projects/{}/time?from={}&to={}",
+                server.origin,
+                builder.project,
+                stamp(at - chrono::Duration::seconds(10)),
+                stamp(at + chrono::Duration::seconds(10))
+            );
+            probes.spawn(observe_credit(client.clone(), path, cookie, due));
+            (tick, at.timestamp_millis())
+        });
         tasks.spawn(upload(
             client.clone(),
             url.clone(),
@@ -695,6 +803,7 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
                 cadence_seconds: args.cadence_seconds,
                 history: args.history_events,
                 bounded: args.bounded_local,
+                probe,
             },
             sent.clone(),
         ));
@@ -750,6 +859,12 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         per_second(measure::process_usage(std::process::id()).0, generator_cpu);
     let counted_during = completed(&db).await? - completed_before;
     let after = DatabaseCounters::read(&db).await?;
+    let cluster_wal_bytes: i64 = sqlx::query_scalar(
+        "SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $1::text::pg_lsn)::bigint",
+    )
+    .bind(wal_start)
+    .fetch_one(&db)
+    .await?;
     let drain_seconds = drain(
         &db,
         Duration::from_secs(if args.bounded_local { 60 } else { 300 }),
@@ -758,6 +873,13 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
     let database_bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
         .fetch_one(&db)
         .await?;
+    let (mut visible, mut reads, mut probe_errors) = (Vec::new(), Vec::new(), 0);
+    while let Some(result) = probes.join_next().await {
+        let (times, delay, errors) = result?;
+        visible.extend(delay);
+        reads.extend(times);
+        probe_errors += errors;
+    }
     let mut sent = std::mem::take(&mut *sent.lock().expect("uploads finished"));
     let durable_ids_match = if args.bounded_local {
         let mut stored = sqlx::query_as::<_, (Uuid, Uuid, Uuid)>(
@@ -843,6 +965,11 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         accounting_matches,
         durable_ids_match,
         scheduled_to_reply: Latency::of(sent.scheduled_reply),
+        driver_lag: Latency::of(sent.driver_lag),
+        visible_credit: Latency::of(visible),
+        probe_reads: Latency::of(reads),
+        probe_errors,
+        cluster_wal_bytes,
         scheduled_to_ack: Latency::of(sent.scheduled_ack),
         statuses: sent.statuses,
         elapsed_through_replies_seconds: load_seconds,

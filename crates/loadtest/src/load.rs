@@ -1749,13 +1749,14 @@ impl Driver {
                             )
                             .await
                         {
-                            Ok(reply) if (200..300).contains(&reply.status) => {
+                            Ok(reply)
+                                if (200..300).contains(&reply.status)
+                                    && (reply.body.is_object() || reply.body.is_array()) =>
+                            {
                                 *statuses.entry(reply.status).or_default() += 1;
                                 samples.push(reply.seconds * 1000.0);
                                 bytes += reply.received;
-                                if reply.body.is_object() || reply.body.is_array() {
-                                    checked += 1;
-                                }
+                                checked += 1;
                             }
                             Ok(reply) => {
                                 *statuses.entry(reply.status).or_default() += 1;
@@ -1780,19 +1781,24 @@ impl Driver {
             let mut requests = 0u64;
             let mut statuses: BTreeMap<u16, u64> = BTreeMap::new();
             for task in tasks {
-                if let Ok((samples, b, e, c, r, s)) = task.await {
-                    all.extend(samples);
-                    bytes += b;
-                    errors += e;
-                    checked += c;
-                    requests += r;
-                    for (code, count) in s {
-                        *statuses.entry(code).or_default() += count;
-                    }
+                let (samples, b, e, c, r, s) = task.await?;
+                all.extend(samples);
+                bytes += b;
+                errors += e;
+                checked += c;
+                requests += r;
+                for (code, count) in s {
+                    *statuses.entry(code).or_default() += count;
                 }
             }
             let latency = Latency::of(all);
-            let meets_target = latency.p95_ms.map(|p95| p95 <= model::READ_P95_TARGET_MS);
+            let meets_target = (requests > 0).then(|| {
+                errors == 0
+                    && checked == requests
+                    && latency
+                        .p95_ms
+                        .is_some_and(|p95| p95 <= model::READ_P95_TARGET_MS)
+            });
             out.insert(
                 label,
                 Reads {

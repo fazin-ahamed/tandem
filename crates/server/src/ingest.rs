@@ -10,8 +10,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Postgres, Transaction};
+use sqlx::{Acquire, Postgres, Transaction};
 use std::collections::{BTreeSet, HashMap};
+use std::time::Instant;
 use tandem_events::Event;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -226,8 +227,13 @@ pub async fn batch(
     }
     let now = chrono::Utc::now().timestamp_millis();
     let tolerance = state.config.policy.evidence.clock_tolerance_ms;
-    let mut tx = state.db.begin().await?;
+    let waiting = Instant::now();
+    let mut conn = state.db.acquire().await?;
+    let acquired = Instant::now();
+    let mut tx = conn.begin().await?;
+    let locking = Instant::now();
     lock_device(&mut tx, caller.user, device).await?;
+    let locked = Instant::now();
     // Parse once, before selection but still after the device lock/authorization.
     let parsed: Vec<_> = batch
         .events
@@ -302,7 +308,18 @@ pub async fn batch(
             }
         })
         .collect();
+    let committing = Instant::now();
     tx.commit().await?;
+    let committed = Instant::now();
+    drop(conn);
+    // Opt-in, content-free timings. The device statement includes any row-lock wait.
+    tracing::debug!(target: "tandem_upload_profile",
+        pool_us = (acquired - waiting).as_micros() as u64,
+        begin_us = (locking - acquired).as_micros() as u64,
+        device_us = (locked - locking).as_micros() as u64,
+        batch_us = (committing - locked).as_micros() as u64,
+        commit_us = (committed - committing).as_micros() as u64,
+        "upload");
     Ok((StatusCode::ACCEPTED, Json(BatchResult { results })))
 }
 
