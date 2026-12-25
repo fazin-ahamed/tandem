@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Whether the window in front is a terminal, an editor or an agent's app. Off until you run `tandem windows on`.
-//! The app's own name is compared with a list here and dropped: only the yes or no leaves this module. Titles are
-//! never asked for.
+//! Classify the app locally and drop its name. The recorder only asks for a boolean.
+//! The opt-in coverage example can also show the category. Titles are never requested.
 
 /// The last part of an app's name, such as `ghostty` in `com.mitchellh.ghostty`.
-const WORK: &[&str] = &[
-    // Terminals.
+const TERMINALS: &[&str] = &[
     "alacritty",
     "blackbox",
     "console",
@@ -38,13 +37,13 @@ const WORK: &[&str] = &[
     "xfce4-terminal",
     "xterm",
     "yakuake",
-    // Editors, and apps for coding agents.
+];
+const AGENTS: &[&str] = &["claude", "codex", "opencode", "t3code"];
+const EDITORS: &[&str] = &[
     "antigravity",
-    "claude",
     "code",
     "code-insiders",
     "code-oss",
-    "codex",
     "codium",
     "cursor",
     "emacs",
@@ -56,11 +55,9 @@ const WORK: &[&str] = &[
     "kiro",
     "neovide",
     "nvim-qt",
-    "opencode",
     "positron",
     "pulsar",
     "sublime_text",
-    "t3code",
     "texteditor",
     "trae",
     "vscodium",
@@ -68,10 +65,25 @@ const WORK: &[&str] = &[
     "zed",
 ];
 
-fn works(app: &str) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Editor,
+    Terminal,
+    Agent,
+}
+
+fn classify(app: &str) -> Option<Surface> {
     let app = app.to_ascii_lowercase();
     let name = app.rsplit('.').next().unwrap_or(&app);
-    WORK.contains(&name) || app.starts_with("jetbrains-")
+    if TERMINALS.contains(&name) {
+        Some(Surface::Terminal)
+    } else if AGENTS.contains(&name) {
+        Some(Surface::Agent)
+    } else if EDITORS.contains(&name) || app.starts_with("jetbrains-") {
+        Some(Surface::Editor)
+    } else {
+        None
+    }
 }
 
 pub struct Front(platform::Source);
@@ -82,7 +94,11 @@ impl Front {
     }
 
     pub fn works(&mut self) -> Result<bool, String> {
-        self.0.app().map(|app| app.is_some_and(|app| works(&app)))
+        Ok(self.surface()?.is_some())
+    }
+
+    pub fn surface(&mut self) -> Result<Option<Surface>, String> {
+        Ok(self.0.app()?.as_deref().and_then(classify))
     }
 }
 
@@ -329,7 +345,15 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
-    use super::works;
+    use super::{Surface, classify};
+
+    #[test]
+    fn classes_are_not_project_or_input_evidence() {
+        assert_eq!(classify("org.example.T3Code"), Some(Surface::Agent));
+        assert_eq!(classify("org.example.Ghostty"), Some(Surface::Terminal));
+        assert_eq!(classify("jetbrains-idea"), Some(Surface::Editor));
+        assert_eq!(classify("code.private"), None);
+    }
 
     #[test]
     fn only_places_you_work_in_are_work() {
@@ -342,7 +366,7 @@ mod tests {
             "jetbrains-rustrover",
             "org.gnome.Console",
         ] {
-            assert!(works(app), "{app}");
+            assert!(classify(app).is_some(), "{app}");
         }
         for app in [
             "firefox",
@@ -352,7 +376,7 @@ mod tests {
             "",
             "codeblocks-game",
         ] {
-            assert!(!works(app), "{app}");
+            assert!(classify(app).is_none(), "{app}");
         }
     }
 }
