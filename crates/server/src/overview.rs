@@ -351,22 +351,37 @@ fn agent_wall(ledger: &Current) -> BTreeMap<Uuid, Vec<Span>> {
     wall
 }
 
-async fn credit_in(
+// Never chase the current pointer across pool checkouts. A publisher may retire
+// an unpinned revision immediately. Both endpoints materialize one short snapshot.
+async fn snapshot(
     state: &AppState,
+    user: Uuid,
+) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, Current)> {
+    time::prepare(state, user, None).await?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let ledger = time::read_ledger(&mut *tx, user, &state.config.policy.id, None).await?;
+    Ok((tx, ledger))
+}
+
+async fn credit_in(
+    db: &mut sqlx::PgConnection,
     user: Uuid,
     ledger: &Current,
     window: Span,
 ) -> Result<Credits> {
     let rows = sqlx::query(
         "SELECT project_id, lower(span) AS a, upper(span) AS b, weight_ppm, kind, reason FROM credit_spans
-         WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND span && int8range($4, $5)",
+         WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND span && int8range($4, $5) ORDER BY lower(span)",
     )
     .bind(user)
     .bind(&ledger.policy_id)
     .bind(ledger.revision)
     .bind(window.start)
     .bind(window.end)
-    .fetch_all(&state.db)
+    .fetch_all(db)
     .await?;
     let mut credit = Credits::new();
     for row in &rows {
@@ -380,18 +395,14 @@ async fn credit_in(
                 reason: row.get("reason"),
             });
     }
-    // credit_spans excludes overlaps, but the database does not guarantee order.
-    for spans in credit.values_mut() {
-        spans.sort_unstable_by_key(|s| s.span);
-    }
     Ok(credit)
 }
 
-async fn is_provisional(state: &AppState, user: Uuid) -> Result<bool> {
+async fn is_provisional(db: &mut sqlx::PgConnection, user: Uuid) -> Result<bool> {
     Ok(
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dirty_users WHERE user_id = $1)")
             .bind(user)
-            .fetch_one(&state.db)
+            .fetch_one(db)
             .await?,
     )
 }
@@ -410,11 +421,13 @@ pub async fn timeline(
             "Give one day: its start and end in milliseconds.",
         ));
     };
-    let ledger = time::current(&state, user, &state.config.policy.id, None).await?;
-    let credit = credit_in(&state, user, &ledger, window).await?;
+    let (mut tx, ledger) = snapshot(&state, user).await?;
+    let credit = credit_in(&mut tx, user, &ledger, window).await?;
+    let provisional = is_provisional(&mut tx, user).await?;
+    tx.commit().await?;
     Ok(Json(Timeline {
         revision: format!("rev_{}", ledger.revision),
-        provisional: is_provisional(&state, user).await?,
+        provisional,
         segments: segments_for(&ledger, &credit, window),
     }))
 }
@@ -423,18 +436,29 @@ fn iso(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-#[utoipa::path(get, path = "/api/v1/overview", tag = "account", params(Edges),
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in=Query)]
+pub struct OverviewQuery {
+    /// Ordered local day boundaries in epoch milliseconds.
+    pub edges: String,
+    /// Set false to skip the optional private historical replay. Defaults to true for older clients.
+    pub include_delegated: Option<bool>,
+}
+
+#[utoipa::path(get, path = "/api/v1/overview", tag = "account", params(OverviewQuery),
     responses((status = 200, body = Overview)), security(("session" = [])))]
 pub async fn overview(
     State(state): State<AppState>,
     caller: Caller,
-    Query(query): Query<Edges>,
+    Query(query): Query<OverviewQuery>,
 ) -> Result<Json<Overview>> {
     let user = caller.member()?;
     let days = buckets(&query.edges)?;
     let window = Span::new(days[0].start, days[days.len() - 1].end);
-    let ledger = time::current(&state, user, &state.config.policy.id, None).await?;
-    let credit = credit_in(&state, user, &ledger, window).await?;
+    let (mut tx, ledger) = snapshot(&state, user).await?;
+    let credit = credit_in(&mut tx, user, &ledger, window).await?;
+    let provisional = is_provisional(&mut tx, user).await?;
     let sources = sqlx::query(
         "SELECT source_id, max(occurred_at_ms) AS last FROM events
          WHERE user_id = $1 AND occurred_at_ms >= $2 AND occurred_at_ms < $3 GROUP BY source_id ORDER BY last DESC",
@@ -442,7 +466,7 @@ pub async fn overview(
     .bind(user)
     .bind(window.start)
     .bind(window.end)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?
     .iter()
     .filter_map(|r| {
@@ -465,13 +489,21 @@ pub async fn overview(
     .bind(user)
     .bind(&ledger.policy_id)
     .bind(ledger.revision)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
-    let provisional = is_provisional(&state, user).await?;
+    let inputs = if query.include_delegated.unwrap_or(true)
+        && matches!(ledger.policy_id.as_str(), "strict-v4" | "strict-v5")
+    {
+        Some(crate::delegation::load(&mut tx, user, &ledger).await?)
+    } else {
+        None
+    };
+    tx.commit().await?;
     let (mut rows, activity) = rows_for(&ledger, &credit, &days);
-    if matches!(ledger.policy_id.as_str(), "strict-v4" | "strict-v5") && !rows.is_empty() {
-        let amounts =
-            crate::delegation::allowances(&state, user, &ledger, &ledger.runs(), &days).await?;
+    if let Some(inputs) = inputs
+        && !rows.is_empty()
+    {
+        let amounts = inputs.amounts(&ledger, &ledger.runs(), &days);
         for row in &mut rows {
             row.delegated_ms = amounts.get(&(row.day, row.project_id)).copied();
         }
@@ -492,6 +524,68 @@ pub async fn overview(
 #[cfg(test)]
 mod indexed_overlap_tests {
     use super::*;
+
+    use crate::MIGRATOR;
+
+    #[sqlx::test(migrator = "MIGRATOR")]
+    async fn publication_and_pruning_between_pointer_and_span_reads(db: sqlx::PgPool) {
+        let user = Uuid::new_v4();
+        let project = Uuid::new_v4();
+        sqlx::query("INSERT INTO users(id,handle) VALUES ($1,'snapshot-test')")
+            .bind(user)
+            .execute(&db)
+            .await
+            .unwrap();
+        let policy = tandem_engine::Policy::strict_v5();
+        let state = AppState::new(
+            db.clone(),
+            crate::Config::new("https://example.org", policy).unwrap(),
+        );
+        for revision in [1_i64, 2] {
+            sqlx::query("INSERT INTO ledgers(user_id,policy_id,revision,policy_digest,engine_version,content_digest,ledger_digest,cutoff_ms,detail)
+                VALUES($1,'strict-v5',$2,'test','test',$3,'test',2000,'{}')")
+                .bind(user).bind(revision).bind(vec![0u8;32]).execute(&db).await.unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO current_ledgers(user_id,policy_id,revision) VALUES($1,'strict-v5',1)",
+        )
+        .bind(user)
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO credit_chunks(user_id,policy_id,day,from_revision,digest) VALUES($1,'strict-v5',0,1,$2)")
+            .bind(user).bind(vec![0u8;32]).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO credit_chunk_spans(user_id,policy_id,day,from_revision,project_id,span,kind,reason,weight_ppm)
+            VALUES($1,'strict-v5',0,1,$2,int8range(0,1001),'direct','HUMAN_EDIT',500000)")
+            .bind(user).bind(project).execute(&db).await.unwrap();
+        let (mut tx, pin) = snapshot(&state, user).await.unwrap();
+        assert_eq!(pin.revision, 1);
+        let mut publish = db.begin().await.unwrap();
+        for sql in [
+            "UPDATE current_ledgers SET revision=2 WHERE user_id=$1",
+            "DELETE FROM credit_chunks WHERE user_id=$1",
+            "DELETE FROM ledgers WHERE user_id=$1 AND revision=1",
+        ] {
+            sqlx::query(sql)
+                .bind(user)
+                .execute(&mut *publish)
+                .await
+                .unwrap();
+        }
+        publish.commit().await.unwrap();
+        let day = Span::new(0, 2000);
+        let old = credit_in(&mut tx, user, &pin, day).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(rows_for(&pin, &old, &[day]).0[0].counted_ms, 500);
+        let (mut tx, new) = snapshot(&state, user).await.unwrap();
+        assert_eq!(new.revision, 2);
+        assert!(
+            credit_in(&mut tx, user, &new, day)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     #[test]
     fn one_account_clock_survives_parallel_projects_rounding_and_midnight() {

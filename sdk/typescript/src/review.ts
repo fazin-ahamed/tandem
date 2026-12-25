@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { TandemError } from './errors.js';
-import type { EvidenceRequest } from './types.js';
+import type { EvidenceRequest, Measurement } from './types.js';
 
 /** The identities the reviewer already has, rather than ones inferred from a reply. */
 export interface ReviewPin {
@@ -66,4 +66,51 @@ export function makeReviewSummary(r: EvidenceRequest, pin: ReviewPin): ReviewSum
     sample,
     disclosedFindingRows: canShowCount ? r.details!.findings!.length : null,
   };
+}
+
+/** Independent, disjoint evidence for one pin. Sampling labels cannot establish support or contradiction. */
+export interface DecisionInterval {
+  pin: ReviewPin;
+  startMs: number;
+  endMs: number;
+  weightedMs: number;
+  basis: 'supported' | 'routine_sample' | 'limited' | 'independent_contradiction';
+  authorized: boolean;
+}
+
+export type ReviewDecision =
+  | { action: 'abstain' }
+  | { action: 'satisfied'; supportedMs: number }
+  | { action: 'inspect'; supportedMs: number; startMs: number; endMs: number };
+
+/** A local decision aid. Never fetches evidence or substitutes a newer sample. */
+export function reviewDecision(review: ReviewSummary,
+  measurement: Pick<Measurement, 'id' | 'project_id' | 'revision' | 'total_milliseconds' | 'from_ms' | 'to_ms' | 'expires_at' | 'provisional'>,
+  requiredMs: number, intervals: readonly DecisionInterval[]): ReviewDecision {
+  const abstain = { action: 'abstain' } as const;
+  const { pin } = review;
+  if (review.state !== 'ready' || !count(requiredMs) || review.pinnedSeconds === null ||
+      !sameId(measurement.id, pin.measurementId) || !sameId(measurement.project_id, pin.projectId) ||
+      measurement.revision !== pin.revision || measurement.provisional !== false || !(Date.parse(measurement.expires_at) > Date.now()) ||
+      !count(measurement.from_ms) || !count(measurement.to_ms) || measurement.from_ms >= measurement.to_ms ||
+      !count(measurement.total_milliseconds) || measurement.total_milliseconds > measurement.to_ms - measurement.from_ms ||
+      Math.floor(measurement.total_milliseconds / 1000) !== review.pinnedSeconds) return abstain;
+  let supportedMs = 0, previousEnd = measurement.from_ms, totalMs = 0;
+  const candidates: DecisionInterval[] = [];
+  for (const row of [...intervals].sort((a, b) => a.startMs - b.startMs)) {
+    if (row.authorized !== true) continue;
+    if (!sameId(row.pin.measurementId, pin.measurementId) || !sameId(row.pin.requestId, pin.requestId) ||
+        !sameId(row.pin.projectId, pin.projectId) || row.pin.revision !== pin.revision ||
+        !count(row.startMs) || !count(row.endMs) || row.startMs < previousEnd || row.endMs <= row.startMs || row.endMs > measurement.to_ms ||
+        !count(row.weightedMs) || row.weightedMs > row.endMs - row.startMs) return abstain;
+    previousEnd = row.endMs;
+    totalMs += row.weightedMs;
+    if (!count(totalMs) || totalMs > measurement.total_milliseconds) return abstain;
+    if (row.basis === 'supported') supportedMs += row.weightedMs;
+    if (row.basis === 'independent_contradiction') candidates.push(row);
+  }
+  if (supportedMs >= requiredMs) return { action: 'satisfied', supportedMs };
+  const sufficient = candidates.filter(row => row.weightedMs >= requiredMs - supportedMs);
+  const smallest = sufficient.sort((a,b) => (a.endMs - a.startMs) - (b.endMs - b.startMs))[0];
+  return smallest ? { action: 'inspect', supportedMs, startMs: smallest.startMs, endMs: smallest.endMs } : abstain;
 }

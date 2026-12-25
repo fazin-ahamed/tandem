@@ -76,6 +76,7 @@ test('coding time ends today and shows uncounted agent time on earlier days', as
     const edges = new URL(route.request().url()).searchParams.get('edges')!.split(',').map(Number);
     return route.fulfill({ json: {
       last_activity_at: new Date().toISOString(),
+      activity: edges.slice(1).map(() => ({ agent_wall_ms: H * 1000, overlap_ms: 0, human_supported_ms: 0, combined_activity_ms: H * 1000 })),
       days: edges.slice(0, -1).map((_, day) => ({
         day, project_id: 'p1', seconds: day === 13 ? H : H / 2, with_agent_seconds: 0,
         direct_seconds: day === 13 ? H : H / 2, inferred_seconds: 0, agent_alone_seconds: H,
@@ -95,6 +96,26 @@ test('coding time ends today and shows uncounted agent time on earlier days', as
   await days.first().click();
   await expect(page).toHaveURL(/day=2026-12-08$/);
   await expect(days.nth(8)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('missing account activity stays unavailable and the private estimate loads on demand', async ({ page }) => {
+  await serve(page, [], []);
+  const requested: string[] = [];
+  await page.route('**/api/v1/overview?*', route => {
+    const include = new URL(route.request().url()).searchParams.get('include_delegated')!;
+    requested.push(include);
+    const days = ['p1','p2'].map(project_id => ({
+      project_id, day: 13, seconds: 60, direct_seconds: 60, inferred_seconds: 0, with_agent_seconds: 0,
+      agent_alone_seconds: 60, delegated_ms: include === 'true' ? 30000 : 0,
+    }));
+    return route.fulfill({ json: { policy_id: 'strict-v5', days, sources: [], revision: '1', last_activity_at: new Date().toISOString() } });
+  });
+  await page.goto('/dashboard');
+  await expect(page.locator('.hero-kinds .is-quiet dd')).toHaveText('Unavailable');
+  expect(new Set(requested)).toEqual(new Set(['false']));
+  await page.getByRole('button', { name: 'Show private delegated estimate' }).click();
+  await expect(page.getByText(/with delegated work/)).toBeVisible();
+  expect(requested).toContain('true');
 });
 
 test('parallel agents share one clock for a whole range across API batches', async ({ page }) => {

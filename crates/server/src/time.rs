@@ -115,6 +115,12 @@ pub async fn current(
     policy: &str,
     revision: Option<i64>,
 ) -> Result<Current> {
+    prepare(state, user, revision).await?;
+    read_ledger(&state.db, user, policy, revision).await
+}
+
+/// Finish any writes before taking a short, consistent read snapshot.
+pub(crate) async fn prepare(state: &AppState, user: Uuid, revision: Option<i64>) -> Result<()> {
     reconcile::ensure_ledger(state, user)
         .await
         .map_err(internal)?;
@@ -124,7 +130,7 @@ pub async fn current(
     } else if revision.is_none() {
         reconcile::hurry(state, user).await?;
     }
-    read_ledger(&state.db, user, policy, revision).await
+    Ok(())
 }
 
 /// A request for an existing pin already holds the grant lock and a connection.
@@ -196,7 +202,9 @@ pub struct Interval {
     pub reason: String,
     /// Seconds counted, which is less than the interval is long when only part of it counts.
     pub seconds: i64,
-    /// The share of the interval that counts, in parts per million. The rules always count all of it.
+    /// Exact credited share after clipping at the original weight origin. Add these before rounding.
+    pub credited_ms: i64,
+    /// The share of the interval that counts, in parts per million.
     pub weight_ppm: i32,
 }
 
@@ -208,6 +216,7 @@ pub async fn intervals(
     ledger: &Current,
     project: Option<Uuid>,
     window: Span,
+    precise: bool,
 ) -> Result<Vec<Interval>> {
     let rows = sqlx::query(
         "SELECT project_id, lower(span * int8range($5, $6)) AS a, upper(span * int8range($5, $6)) AS b, kind, reason,
@@ -228,11 +237,12 @@ pub async fn intervals(
         .iter()
         .map(|r| Interval {
             project_id: r.get("project_id"),
-            start: rfc3339(r.get::<i64, _>("a")),
-            end: rfc3339(r.get::<i64, _>("b")),
+            start: interval_time(r.get("a"), precise),
+            end: interval_time(r.get("b"), precise),
             kind: r.get("kind"),
             reason: r.get("reason"),
             seconds: r.get::<i64, _>("ms") / 1000,
+            credited_ms: r.get("ms"),
             weight_ppm: r.get("weight_ppm"),
         })
         .collect())
@@ -248,9 +258,18 @@ async fn provisional(db: impl PgExecutor<'_>, user: Uuid) -> Result<bool> {
 }
 
 pub(crate) fn rfc3339(ms: i64) -> String {
+    interval_time(ms, false)
+}
+
+pub(crate) fn interval_time(ms: i64, precise: bool) -> String {
+    let precision = if precise {
+        SecondsFormat::AutoSi
+    } else {
+        SecondsFormat::Secs
+    };
     Utc.timestamp_millis_opt(ms)
         .single()
-        .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true))
+        .map(|t| t.to_rfc3339_opts(precision, true))
         .unwrap_or_default()
 }
 

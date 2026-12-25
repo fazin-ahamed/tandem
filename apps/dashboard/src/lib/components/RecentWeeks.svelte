@@ -14,7 +14,7 @@
   const edges = edgeParam(dates);
   const recent = createQuery(() => ({
     queryKey: ['overview', edges],
-    queryFn: () => unwrap(api.GET('/api/v1/overview', { params: { query: { edges } } })),
+    queryFn: () => unwrap(api.GET('/api/v1/overview', { params: { query: { edges, include_delegated: false } } })),
   }));
 
   const weeks = Array.from({ length: WEEKS }, (_, w) => monthDay.format(dates[w * 7]));

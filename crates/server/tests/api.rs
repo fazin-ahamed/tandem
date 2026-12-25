@@ -494,6 +494,21 @@ async fn v4_delegation_is_private_and_survives_a_frozen_prefix(db: PgPool) {
     );
     let daily = h.get(&overview, &member).await;
     assert_eq!(daily.status, 200, "{}", daily.body);
+    let lazy = h
+        .get(&format!("{overview}&include_delegated=false"), &member)
+        .await;
+    assert_eq!(lazy.status, 200, "{}", lazy.body);
+    assert_eq!(lazy.body["revision"], daily.body["revision"]);
+    assert_eq!(lazy.body["activity"], daily.body["activity"]);
+    let mut expected = daily.body["days"].clone();
+    for day in expected.as_array_mut().unwrap() {
+        day.as_object_mut().unwrap().remove("delegated_ms");
+    }
+    assert_eq!(lazy.body["days"], expected);
+    let explicit = h
+        .get(&format!("{overview}&include_delegated=true"), &member)
+        .await;
+    assert_eq!(explicit.body["days"], daily.body["days"]);
     let delegated: i64 = daily.body["days"]
         .as_array()
         .unwrap()

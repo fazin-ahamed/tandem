@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Tandem, TandemError } from '../../src/index.js';
+import { Tandem, TandemError, reviewDecision, type DecisionInterval, type ReviewSummary } from '../../src/index.js';
 import { scriptedFetch, json, problem, ORIGIN, TOKEN } from '../helpers.js';
 
 const pin = { requestId:'10000000-0000-4000-8000-000000000001', measurementId:'10000000-0000-4000-8000-000000000002', projectId:'10000000-0000-4000-8000-000000000003', revision:'rev_17' };
@@ -77,4 +77,28 @@ test('a routine longest sample stays separate from risk selections', async () =>
   assert.equal(out.sample?.routineLongest, 1);
   assert.equal(out.sample?.selectedForReview, 0);
   assert.equal((await t.evidence.requests.review(pin)).sample, null);
+});
+
+test('use exact independent support and limit review to one decisive authorized interval on the same pin', () => {
+  const review: ReviewSummary = { pin, state: 'ready', pinnedSeconds: 10, evidenceStatus: 'limited',
+    superseded: true, sample: null, disclosedFindingRows: null };
+  const measurement = { id: pin.measurementId, project_id: pin.projectId, revision: pin.revision, from_ms: 0, to_ms: 20000,
+    total_milliseconds: 10001, expires_at: new Date(Date.now() + 60000).toISOString(), provisional: false };
+  const first: DecisionInterval = { pin, startMs: 0, endMs: 1000, weightedMs: 501, basis: 'supported', authorized: true };
+  const second = { ...first, startMs: 1000, endMs: 2000, weightedMs: 499 };
+  const disputed: DecisionInterval = { ...first, startMs: 2000, endMs: 3000, basis: 'independent_contradiction' };
+  const longer = { ...disputed, startMs: 3000, endMs: 6000 };
+  const rows = [second, longer, first, disputed];
+  assert.deepEqual(reviewDecision(review, measurement, 1000, rows), { action: 'satisfied', supportedMs: 1000 });
+  assert.deepEqual(reviewDecision(review, measurement, 1501, rows), { action: 'inspect', supportedMs: 1000, startMs: 2000, endMs: 3000 });
+  assert.equal(reviewDecision(review, measurement, 1502, rows).action, 'abstain');
+  for (const basis of ['routine_sample', 'limited'] as const) {
+    assert.equal(reviewDecision(review, measurement, 1001, [first, second, { ...disputed, basis }]).action, 'abstain');
+  }
+  assert.equal(reviewDecision(review, measurement, 1001, [first, second, { ...disputed, authorized: false }]).action, 'abstain');
+  assert.equal(reviewDecision(review, { ...measurement, from_ms: 1 }, 1000, rows).action, 'abstain');
+  assert.equal(reviewDecision({ ...review, pinnedSeconds: 0 }, { ...measurement, total_milliseconds: 500 }, 501, [first]).action, 'abstain');
+  assert.equal(reviewDecision(review, measurement, 1000, [first, first]).action, 'abstain');
+  assert.equal(reviewDecision(review, measurement, 1000, [first, { ...second, pin: { ...pin, projectId: 'parallel' } }]).action, 'abstain');
+  assert.equal(reviewDecision({ ...review, state: 'expired' }, measurement, 1000, rows).action, 'abstain');
 });

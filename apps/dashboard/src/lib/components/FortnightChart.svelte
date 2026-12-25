@@ -24,7 +24,7 @@
   const columns = $derived(days.slice(start, end));
   const visibleDays = $derived(phone.current && !ranged ? days.slice(7) : columns);
   $effect(() => { void dates[0]?.getTime(); void size; back = 0; });
-  const longest = $derived(Math.max(1, ...visibleDays.map((d) => d.counted + d.alone)));
+  const longest = $derived(Math.max(1, ...visibleDays.map((d) => d.counted + (d.alone ?? 0))));
   const today = $derived(dates.findIndex((d) => d.toDateString() === new Date().toDateString()));
   let hover = $state(-1);
   // The line under the title reads out the hovered day, else the picked one, else today.
@@ -35,6 +35,7 @@
     const day = days[i];
     const parts = [dayLong.format(dates[i]), `${spokenDuration(day.counted)} counted`];
     if (day.withAgent) parts.push(`${spokenDuration(day.withAgent)} of it with your agent`);
+    if (day.alone === null) parts.push('agent time unavailable');
     if (day.alone) parts.push(`${spokenDuration(day.alone)} agent outside counted work`);
     return parts.join(', ');
   }
@@ -59,7 +60,7 @@
         <strong>{label(tip)}</strong>
         {#if !agentOnly}<span class="key">{duration(day.counted - day.withAgent)} you</span>{/if}
         <span class="key key--tandem">{duration(day.withAgent)} with agent</span>
-        <span class="key key--solo">{duration(day.alone)} agent outside counted work</span>
+        <span class="key key--solo">{day.alone === null ? 'Agent time unavailable' : duration(day.alone) + ' agent outside counted work'}</span>
       {/if}
     </p>
     <div class="fn-cols" style:grid-template-columns={ranged ? `repeat(${columns.length}, minmax(0,1fr))` : undefined} role="group" aria-label="Pick a day">
@@ -81,7 +82,7 @@
         >
           <span class="fn-stack" aria-hidden="true">
             {#if !loading}
-              {#each [['alone', day.alone], ['with', day.withAgent], ['you', day.counted - day.withAgent]] as const as [kind, seconds] (kind)}
+              {#each [['alone', day.alone ?? 0], ['with', day.withAgent], ['you', day.counted - day.withAgent]] as const as [kind, seconds] (kind)}
                 {#if seconds > 0}<i class="time-{kind}" class:is-link={seconds / longest > 0.17} style:height="{(seconds / longest) * 100}%"></i>{/if}
               {/each}
             {/if}

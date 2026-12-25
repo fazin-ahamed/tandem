@@ -50,6 +50,15 @@ it('uses inclusive calendar days and a final local midnight for each range', () 
   expect(read('custom&from=2026-03-09&to=2026-03-11')).toBeUndefined();
 });
 
+it('never reconstructs an account clock from parallel project rows', () => {
+  const rows = ['a', 'b'].map(project_id => ({ day: 0, project_id, seconds: 0, direct_seconds: 0, inferred_seconds: 0, with_agent_seconds: 0, agent_alone_seconds: 60 }));
+  const clock = { human_supported_ms: 0, agent_wall_ms: 60000, overlap_ms: 0, combined_activity_ms: 60000 };
+  expect(summarise(rows, [], 1).days[0].alone).toBeNull();
+  expect(summarise(rows, [], 1, [clock]).days[0].alone).toBe(60);
+  expect(creditBreakdown([{ ...clock, credit_by_reason_ms: { TASK_REFLECTION: 501, CHECK_ITERATION: 499 } }]))
+    .toEqual([['Task reflection', 501], ['Checked follow-up', 499]]);
+});
+
 it('sums private delegated milliseconds separately within the selected days', () => {
   const row = { day: 0, project_id: 'a', seconds: 20, direct_seconds: 20, inferred_seconds: 0, with_agent_seconds: 0, agent_alone_seconds: 80 };
   const { days } = summarise([row, { ...row, delegated_ms: 900 }, { ...row, project_id: 'b', delegated_ms: 700 }, { ...row, day: -1, delegated_ms: 9000 }], [], 7);
@@ -70,7 +79,7 @@ it('keeps parallel project runtimes separate from the one account clock', () => 
   const clock = { human_supported_ms: 4000, agent_wall_ms: 10000, overlap_ms: 3500, combined_activity_ms: 10500 };
   expect(summarise(rows, [], 1, [clock]).days[0]).toMatchObject({ alone: 6.5, withAgent: 1.2, inferred: 2.8 });
   expect(summarise(rows, [], 1, [{ ...clock, overlap_ms: 10000 }]).days[0].alone).toBe(0);
-  expect(summarise(rows, [], 1).days[0].alone).toBe(16);
+  expect(summarise(rows, [], 1).days[0].alone).toBeNull();
 });
 
 it('accounts for retained estimates and groups new reasons without losing time', () => {

@@ -1494,6 +1494,11 @@ export interface components {
             status: string;
         };
         Coverage: {
+            /**
+             * Format: int64
+             * @description Exact sum over the distinct sampled intervals.
+             */
+            credited_ms_sampled: number;
             /** @description The intervals handed over, of both kinds. */
             intervals_sampled: number;
             intervals_total: number;
@@ -1929,6 +1934,11 @@ export interface components {
         };
         /** @description One credited stretch of one revision, clipped to the range it was read with. */
         Interval: {
+            /**
+             * Format: int64
+             * @description Exact credited share after clipping at the original weight origin. Add these before rounding.
+             */
+            credited_ms: number;
             /** @description RFC 3339, excluded. */
             end: string;
             /** @description direct or inferred. */
@@ -1945,7 +1955,7 @@ export interface components {
             start: string;
             /**
              * Format: int32
-             * @description The share of the interval that counts, in parts per million. The rules always count all of it.
+             * @description The share of the interval that counts, in parts per million.
              */
             weight_ppm: number;
         };
@@ -4328,11 +4338,10 @@ export interface operations {
     overview: {
         parameters: {
             query: {
-                /**
-                 * @description Instants in milliseconds, ascending, one more than the number of days: your local midnights, so each day is
-                 *     your own day, including 23 and 25 hour ones.
-                 */
+                /** @description Ordered local day boundaries in epoch milliseconds. */
                 edges: string;
+                /** @description Set false to skip the optional private historical replay. Defaults to true for older clients. */
+                include_delegated?: boolean;
             };
             header?: never;
             path?: never;

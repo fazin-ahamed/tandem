@@ -22,20 +22,27 @@ export function weekData() {
   const projects = createQuery(() => ({ ...projectsQuery(), notifyOnChangeProps: ['data', 'error'] as const }));
   // Only All time needs a lookup to find the earliest retained activity.
   const requested = $derived(period(page.url.searchParams));
+  let includeDelegated = $state(false);
   const weekly = createQuery(() => ({
-    queryKey: ['overview', edges],
+    queryKey: ['overview', edges, includeDelegated && !requested],
     enabled: !requested || requested.key === 'all',
-    queryFn: () => unwrap(api.GET('/api/v1/overview', { params: { query: { edges } } })),
+    queryFn: () => unwrap(api.GET('/api/v1/overview', { params: { query: { edges, include_delegated: includeDelegated && !requested } } })),
     refetchInterval: 60_000,
   }));
   const periodView = $derived(requested?.key === 'all' ? period(page.url.searchParams, weekly.data?.first_activity_at) : requested);
   const dates = $derived(periodView?.dates ?? weekDates);
   const ranged = createQuery(() => ({
-    queryKey: ['overview','range', +dates[0], +dates[dates.length-1]],
+    queryKey: ['overview','range', +dates[0], +dates[dates.length-1], includeDelegated],
     enabled: !!periodView && (periodView.key !== 'all' || !!weekly.data),
     queryFn: async ({ signal }) => {
       const selected = dates;
-      const read = (i: number) => unwrap(api.GET('/api/v1/overview', {signal, params: {query: {edges:edgeParam(selected.slice(i,i+63))}}}));
+      const include_delegated = includeDelegated;
+      const read = async (i: number) => {
+        const batch = selected.slice(i, i + 63);
+        const result = await unwrap(api.GET('/api/v1/overview', { signal, params: { query: { edges: edgeParam(batch), include_delegated } } }));
+        if (result.activity?.length !== batch.length - 1) delete result.activity;
+        return result;
+      };
       const total = await read(0);
       for (let i=62; i<selected.length-1; i+=62) {
         const batch = await read(i);
@@ -79,6 +86,8 @@ export function weekData() {
   });
 
   return {
+    get delegationRequested() { return includeDelegated; },
+    requestDelegation() { includeDelegated = true; },
     get period(){ return periodView; },
     get chartDates() { return (periodView?.dates ?? fortnight).slice(0, -1); },
     get weekStart() { return periodView ? 0 : weekStart; },

@@ -43,6 +43,12 @@ try {
     expectedRevision: live.revision,
     idempotencyKey: `submission-${submissionId}`,
   });
+  if (pinned.project_id?.toLowerCase() !== projectId.toLowerCase() || pinned.revision !== live.revision ||
+      pinned.policy_id !== live.policy_id || pinned.provisional || pinned.total_seconds === null ||
+      !Number.isSafeInteger(pinned.total_milliseconds) || pinned.total_milliseconds < 0 ||
+      Math.floor(pinned.total_milliseconds / 1000) !== pinned.total_seconds) {
+    throw new Error('The pinned measurement needs a fresh, compatible read.');
+  }
   const evidence = await tandem.evidence.summary({ measurementId: pinned.id });
 
   // Keep this with the submission. Reviewers read it, and the pinned record keeps the same figure for 90 days.
@@ -53,7 +59,8 @@ try {
         overlapStatus: 'not_checked',
         tandem_member: me.id,
         hack_club_id: hackClubId,
-        measurement: { id: pinned.id, total_seconds: pinned.total_seconds, policy_id: pinned.policy_id, revision: pinned.revision, expires_at: pinned.expires_at },
+        measurement: { id: pinned.id, project_id: pinned.project_id, from_ms: pinned.from_ms, to_ms: pinned.to_ms,
+          total_milliseconds: pinned.total_milliseconds, total_seconds: pinned.total_seconds, policy_id: pinned.policy_id, revision: pinned.revision, expires_at: pinned.expires_at },
         evidence,
       },
       null,

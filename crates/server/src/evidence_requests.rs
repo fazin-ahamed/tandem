@@ -110,6 +110,8 @@ pub struct Coverage {
     /// The pinned range's own figure, in seconds. Null when unavailable.
     pub seconds_total: Option<i64>,
     pub seconds_sampled: i64,
+    /// Exact sum over the distinct sampled intervals.
+    pub credited_ms_sampled: i64,
 }
 
 #[derive(Serialize, ToSchema, Clone)]
@@ -316,6 +318,7 @@ fn routine_longest(
     intervals: &[Interval],
     random: &BTreeSet<usize>,
     risk: &BTreeSet<usize>,
+    precise: bool,
 ) -> Option<usize> {
     if !risk.is_empty() {
         return None;
@@ -323,7 +326,12 @@ fn routine_longest(
     intervals
         .iter()
         .enumerate()
-        .max_by_key(|(_, i)| (i.seconds, std::cmp::Reverse(i.project_id)))
+        .max_by_key(|(_, i)| {
+            (
+                if precise { i.credited_ms } else { i.seconds },
+                std::cmp::Reverse(i.project_id),
+            )
+        })
         .map(|(i, _)| i)
         .filter(|i| !random.contains(i))
 }
@@ -365,7 +373,7 @@ async fn locked(
 ) -> Result<sqlx::postgres::PgRow> {
     Ok(sqlx::query(
         "SELECT r.id, r.user_id, r.measurement_id, r.project_id, r.request_key, r.purpose, r.extra, r.seed,
-                r.seed_commitment, r.decision, r.decided_at, r.approved_until, r.created_at,
+                r.seed_commitment, r.precise_sampling, r.decision, r.decided_at, r.approved_until, r.created_at,
                 m.response, m.policy_id, m.revision, m.from_ms, m.to_ms,
                 coalesce(a.name, 'an app') AS app_name,
                 coalesce(m.revision < (SELECT revision FROM current_ledgers c
@@ -533,8 +541,8 @@ pub async fn create_evidence_request(
             let commitment = Sha256::digest(seed).to_vec();
             sqlx::query(
                 "INSERT INTO evidence_requests (id, user_id, grant_id, measurement_id, project_id, request_key,
-                    request_digest, purpose, extra, seed, seed_commitment)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                    request_digest, purpose, extra, seed, seed_commitment, precise_sampling)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true)",
             )
             .bind(id)
             .bind(user)
@@ -705,11 +713,13 @@ pub async fn read_evidence_request(
         reply.seed = Some(hex(&seed));
         let window = Span::new(row.get("from_ms"), row.get("to_ms"));
         let ledger = time::read_ledger(&mut *tx, user, &policy_id, Some(revision)).await?;
-        let intervals = time::intervals(&mut *tx, user, &ledger, Some(project), window).await?;
-        let found = findings(&ledger, project, window);
+        let precise = row.get("precise_sampling");
+        let intervals =
+            time::intervals(&mut *tx, user, &ledger, Some(project), window, precise).await?;
+        let found = findings(&ledger, project, window, precise);
         let random = random_sample(&seed, intervals.len());
         let risk = risk_sample(&intervals, &found);
-        let longest = routine_longest(&intervals, &random, &risk);
+        let longest = routine_longest(&intervals, &random, &risk, precise);
         let sampled: Vec<Sampled> = intervals
             .iter()
             .enumerate()
@@ -727,6 +737,7 @@ pub async fn read_evidence_request(
                 interval: interval.clone(),
             })
             .collect();
+        let credited_ms_sampled: i64 = sampled.iter().map(|s| s.interval.credited_ms).sum();
         reply.coverage = Some(Coverage {
             intervals_total: intervals.len(),
             intervals_sampled: sampled.len(),
@@ -734,7 +745,8 @@ pub async fn read_evidence_request(
             risk: sampled.iter().filter(|s| s.selection == "risk").count(),
             longest: usize::from(longest.is_some()),
             seconds_total: reply.summary.total_seconds,
-            seconds_sampled: sampled.iter().map(|s| s.interval.seconds).sum(),
+            seconds_sampled: credited_ms_sampled / 1000,
+            credited_ms_sampled,
         });
         reply.sample = Some(sampled);
         reply.evidence = Some(time::evidence_for(&mut tx, user, &ledger, project, window).await?);
@@ -761,7 +773,12 @@ pub async fn read_evidence_request(
 }
 
 /// The findings of the pinned revision that reach into the pinned range. Reason codes and spans, never content.
-fn findings(ledger: &time::Current, project: Uuid, window: Span) -> Vec<FindingView> {
+fn findings(
+    ledger: &time::Current,
+    project: Uuid,
+    window: Span,
+    precise: bool,
+) -> Vec<FindingView> {
     let all: Vec<Finding> =
         serde_json::from_value(ledger.detail["findings"].clone()).unwrap_or_default();
     all.into_iter()
@@ -771,8 +788,8 @@ fn findings(ledger: &time::Current, project: Uuid, window: Span) -> Vec<FindingV
             Some(FindingView {
                 reason: f.reason.code().to_owned(),
                 explanation: f.reason.explain().to_owned(),
-                start: Some(time::rfc3339(span.start)),
-                end: Some(time::rfc3339(span.end)),
+                start: Some(time::interval_time(span.start, precise)),
+                end: Some(time::interval_time(span.end, precise)),
                 count: f.count,
             })
         })
@@ -820,6 +837,7 @@ mod review_sampling_tests {
             kind: "direct".into(),
             reason: (if questioned { "UNKNOWN_ACTOR" } else { "EDIT" }).into(),
             seconds: index as i64 % 4,
+            credited_ms: (index as i64 % 4) * 1000,
             weight_ppm: 1_000_000,
         }
     }
@@ -829,12 +847,30 @@ mod review_sampling_tests {
         let rows: Vec<_> = (0..16).map(|i| interval(i, false)).collect();
         let risk = risk_sample(&rows, &[]);
         assert!(risk.is_empty());
-        assert_eq!(routine_longest(&rows, &(0..12).collect(), &risk), Some(15));
-        assert_eq!(routine_longest(&rows, &(4..16).collect(), &risk), None);
         assert_eq!(
-            routine_longest(&rows, &BTreeSet::new(), &BTreeSet::from([1])),
+            routine_longest(&rows, &(0..12).collect(), &risk, false),
+            Some(15)
+        );
+        assert_eq!(
+            routine_longest(&rows, &(4..16).collect(), &risk, false),
             None
         );
+        assert_eq!(
+            routine_longest(&rows, &BTreeSet::new(), &BTreeSet::from([1]), false),
+            None
+        );
+    }
+
+    #[test]
+    fn exact_selection_preserves_older_subsecond_ties() {
+        let mut rows = [interval(0, false), interval(0, false)];
+        rows[0].credited_ms = 975;
+        rows[1].credited_ms = 250;
+        let empty = BTreeSet::new();
+        assert_eq!(routine_longest(&rows, &empty, &empty, false), Some(1));
+        assert_eq!(routine_longest(&rows, &empty, &empty, true), Some(0));
+        assert_eq!(time::interval_time(975, true), "1970-01-01T00:00:00.975Z");
+        assert_eq!(time::interval_time(975, false), "1970-01-01T00:00:00Z");
     }
 
     #[test]

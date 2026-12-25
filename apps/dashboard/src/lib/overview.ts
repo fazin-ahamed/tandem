@@ -2,7 +2,7 @@
 // Turns the API's per-day, per-project rows into what the week page draws.
 import type { Schemas } from './api/client.ts';
 
-export type DayTotals = { counted: number; withAgent: number; alone: number };
+export type DayTotals = { counted: number; withAgent: number; alone: number | null };
 export type ProjectWeek = { id: string; name: string; tone: number; counted: number[]; withAgent: number[]; alone: number[] };
 
 // Older servers provide only whole seconds for each row.
@@ -18,7 +18,7 @@ export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Proj
   const days: (DayTotals & { direct: number; inferred: number; delegatedMs: number })[] = Array.from({ length }, (_, i) => ({
     counted: 0,
     withAgent: 0,
-    alone: activity?.[i] ? (activity[i].agent_wall_ms - activity[i].overlap_ms) / 1000 : 0,
+    alone: activity?.[i] ? (activity[i].agent_wall_ms - activity[i].overlap_ms) / 1000 : null,
     direct: 0,
     inferred: 0,
     delegatedMs: 0,
@@ -30,7 +30,6 @@ export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Proj
     if (!day) continue;
     day.counted += countedSeconds(row);
     day.withAgent += withAgentSeconds(row);
-    if (!activity?.[row.day]) day.alone += row.agent_alone_seconds;
     day.direct += row.direct_seconds;
     day.inferred += (row.inferred_ms ?? row.inferred_seconds * 1000) / 1000;
     day.delegatedMs += row.delegated_ms ?? 0;
@@ -52,6 +51,8 @@ export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Proj
 const reasonNames = new Map([
   ['HUMAN_PROMPT_COMPOSE', 'Writing prompts'],
   ['BOUNDED_READ', 'Estimated reply review'],
+  ['TASK_REFLECTION', 'Task reflection'],
+  ['CHECK_ITERATION', 'Checked follow-up'],
   ['HUMAN_EDIT', 'Editing'],
   ['HUMAN_PREVIEW', 'Checking a preview'],
   ['HUMAN_TEST', 'Testing and builds'],

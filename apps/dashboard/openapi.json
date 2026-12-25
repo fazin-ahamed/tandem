@@ -2386,10 +2386,19 @@
           {
             "name": "edges",
             "in": "query",
-            "description": "Instants in milliseconds, ascending, one more than the number of days: your local midnights, so each day is\nyour own day, including 23 and 25 hour ones.",
+            "description": "Ordered local day boundaries in epoch milliseconds.",
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "include_delegated",
+            "in": "query",
+            "description": "Set false to skip the optional private historical replay. Defaults to true for older clients.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -3876,9 +3885,15 @@
           "intervals_sampled",
           "random",
           "risk",
-          "seconds_sampled"
+          "seconds_sampled",
+          "credited_ms_sampled"
         ],
         "properties": {
+          "credited_ms_sampled": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Exact sum over the distinct sampled intervals."
+          },
           "intervals_sampled": {
             "type": "integer",
             "description": "The intervals handed over, of both kinds.",
@@ -5202,9 +5217,15 @@
           "kind",
           "reason",
           "seconds",
+          "credited_ms",
           "weight_ppm"
         ],
         "properties": {
+          "credited_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Exact credited share after clipping at the original weight origin. Add these before rounding."
+          },
           "end": {
             "type": "string",
             "description": "RFC 3339, excluded."
@@ -5232,7 +5253,7 @@
           "weight_ppm": {
             "type": "integer",
             "format": "int32",
-            "description": "The share of the interval that counts, in parts per million. The rules always count all of it."
+            "description": "The share of the interval that counts, in parts per million."
           }
         }
       },

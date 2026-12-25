@@ -35,7 +35,13 @@ pub(super) async fn proposal(
         .await?
         .values()
         .sum();
-    let amounts = allowances(state, user, ledger, runs, &[window]).await?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let inputs = load(&mut tx, user, ledger).await?;
+    tx.commit().await?;
+    let amounts = inputs.amounts(ledger, runs, &[window]);
     let extra = amounts.get(&(0, project)).copied().unwrap_or_default();
     Ok(Proposal {
         policy_id: if ledger.policy_id == "strict-v5" {
@@ -53,21 +59,56 @@ pub(super) async fn proposal(
 
 type Amounts = BTreeMap<(usize, Uuid), i64>;
 
-/// One account-wide allocation for all projects and disjoint, ordered display windows.
-pub(super) async fn allowances(
-    state: &AppState,
+/// No project- or time-only return. Require an observed action explicitly
+/// naming its native run, with matching credited extent and source lineage.
+#[derive(sqlx::FromRow)]
+struct Return {
+    project: Uuid,
+    device: Uuid,
+    source: String,
+    task: String,
+    run: String,
+    at: i64,
+    duration: i64,
+    activity: String,
+}
+
+#[derive(Default)]
+pub(super) struct Inputs {
+    prompts: Vec<Prompt>,
+    rows: Vec<(Uuid, i64, i64, String)>,
+    returns: Vec<Return>,
+}
+
+impl Inputs {
+    pub(super) fn amounts(&self, ledger: &Current, runs: &[Run], windows: &[Span]) -> Amounts {
+        let window = Span::new(windows[0].start, windows.last().unwrap().end);
+        if self.prompts.is_empty()
+            || !runs
+                .iter()
+                .any(|r| r.ended && r.progress && r.active.iter().any(|a| a.clip(window).is_some()))
+        {
+            return Amounts::new();
+        }
+        let conflicts: Vec<Conflict> =
+            serde::Deserialize::deserialize(&ledger.detail["conflicts"]).unwrap_or_default();
+        allocate(
+            &self.prompts,
+            &self.rows,
+            &conflicts,
+            runs,
+            windows,
+            ledger.policy_id == "strict-v5",
+            &self.returns,
+        )
+    }
+}
+
+pub(super) async fn load(
+    db: &mut sqlx::PgConnection,
     user: Uuid,
     ledger: &Current,
-    runs: &[Run],
-    windows: &[Span],
-) -> Result<Amounts> {
-    let window = Span::new(windows[0].start, windows.last().unwrap().end);
-    if !runs
-        .iter()
-        .any(|r| r.ended && r.progress && r.active.iter().any(|a| a.clip(window).is_some()))
-    {
-        return Ok(Amounts::new());
-    }
+) -> Result<Inputs> {
     let mut prompts: Vec<Prompt> = sqlx::query_as(
         "WITH turns AS (
              SELECT device_id AS device, project_id AS project, source_id, envelope->>'root_task_id' AS task,
@@ -89,7 +130,7 @@ pub(super) async fn allowances(
     .bind(user)
     .bind(ledger.as_of)
     .bind(ledger.input_cutoff_ms)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *db)
     .await?;
     let mut consistent = BTreeMap::new();
     prompts.retain(|p| {
@@ -98,7 +139,7 @@ pub(super) async fn allowances(
             .or_insert_with(|| ledger.evidence(p.project).0 != Status::Inconsistent)
     });
     let Some(first) = prompts.first() else {
-        return Ok(Amounts::new());
+        return Ok(Inputs::default());
     };
     // All projects, including carried-forward human time. A narrower view must never free up time.
     let rows: Vec<(Uuid, i64, i64, String)> = sqlx::query_as(
@@ -110,18 +151,35 @@ pub(super) async fn allowances(
     .bind(&ledger.policy_id)
     .bind(ledger.revision)
     .bind(first.at - 600_000)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *db)
     .await?;
-    let conflicts: Vec<Conflict> =
-        serde::Deserialize::deserialize(&ledger.detail["conflicts"]).unwrap_or_default();
-    Ok(allocate(
-        &prompts,
-        &rows,
-        &conflicts,
-        runs,
-        windows,
-        ledger.policy_id == "strict-v5",
-    ))
+    let returns = if rows.iter().any(|(_, a, b, r)| {
+        b - a >= 5000 && (r == Reason::HumanEdit.code() || r == Reason::HumanTest.code())
+    }) {
+        sqlx::query_as(
+            "SELECT project_id AS project,device_id AS device,source_id AS source,
+                 envelope->>'root_task_id' AS task,envelope->>'run_id' AS run,
+                 occurred_at_ms AS at,(envelope->>'duration_ms')::bigint AS duration,
+                 envelope #>> '{payload,activity}' AS activity
+             FROM events WHERE user_id=$1 AND received_at <= $2 AND occurred_at_ms <= $3
+               AND event_type='human.activity.span' AND project_id IS NOT NULL
+               AND envelope->>'actor'='human' AND envelope->>'actor_basis'='observed_interaction'
+               AND envelope->>'root_task_id' IS NOT NULL AND envelope->>'run_id' IS NOT NULL
+               AND envelope #>> '{payload,activity}' IN ('edit','test')",
+        )
+        .bind(user)
+        .bind(ledger.as_of)
+        .bind(ledger.input_cutoff_ms)
+        .fetch_all(&mut *db)
+        .await?
+    } else {
+        vec![]
+    };
+    Ok(Inputs {
+        prompts,
+        rows,
+        returns,
+    })
 }
 
 struct Budget {
@@ -159,12 +217,13 @@ fn allocate(
     runs: &[Run],
     windows: &[Span],
     adaptive: bool,
+    returns: &[Return],
 ) -> Amounts {
     let mut composed = BTreeMap::new();
     let mut reads = BTreeMap::new();
     let mut reflection = BTreeMap::new();
     let mut prior = BTreeMap::new();
-    let mut actions = BTreeMap::new();
+    let mut credited = BTreeSet::new();
     for (id, a, b, reason) in rows {
         let key = (*id, *b);
         if reason == Reason::HumanPromptCompose.code() {
@@ -183,7 +242,33 @@ fn allocate(
         } else if (reason == Reason::HumanTest.code() || reason == Reason::HumanEdit.code())
             && b - a >= 5000
         {
-            actions.insert((*a, *id), b - a);
+            credited.insert((*id, *a, b - a, reason == Reason::HumanTest.code()));
+        }
+    }
+    let mut actions = BTreeMap::new();
+    let mut unique = BTreeMap::new();
+    for r in returns {
+        let extent = (r.project, r.at, r.duration);
+        if credited.contains(&(r.project, r.at, r.duration, r.activity == "test")) {
+            let key = (
+                r.project,
+                r.device,
+                r.source.as_str(),
+                r.task.as_str(),
+                r.run.as_str(),
+            );
+            let claim = unique.entry(extent).or_insert(Some(key));
+            if *claim != Some(key) {
+                *claim = None;
+            }
+        }
+    }
+    for ((_, at, ms), claim) in unique {
+        if let Some(key) = claim {
+            actions
+                .entry(key)
+                .or_insert_with(BTreeMap::new)
+                .insert(at, ms);
         }
     }
     // Ambiguous submissions cannot support a run on any device.
@@ -285,18 +370,20 @@ fn allocate(
                 Some((d.min(next.effort) + d.min(read)) * (5 * MINUTE) / (5 * MINUTE + gap))
             })
             .unwrap_or(0);
-        // An actual edit or test can close the loop without another prompt.
-        // A single action may support at most one run, even with parallel tasks.
-        let action = actions
-            .range((end, Uuid::nil())..)
-            .next()
-            .map(|(&k, &ms)| (k, ms))
-            .filter(|((t, id), _)| *id == run.project && *t - end <= 90_000);
         let mut support = continuation;
-        if let Some(((t, id), ms)) = action {
+        let key = (
+            run.project,
+            run.device,
+            direction.source_id,
+            run.task.as_str(),
+            run.run.as_str(),
+        );
+        if let Some(actions) = actions.get_mut(&key)
+            && let Some((&t, &ms)) = actions.range(end..=end + 90_000).next()
+        {
             let evidence = d.min(ms) * MINUTE / (MINUTE + t - end);
             if evidence > support {
-                actions.remove(&(t, id));
+                actions.remove(&t);
                 support = evidence;
             }
         }
@@ -391,7 +478,7 @@ mod tests {
         project: Uuid,
         window: Span,
     ) -> i64 {
-        allocate(prompts, rows, conflicts, runs, &[window], false)
+        allocate(prompts, rows, conflicts, runs, &[window], false, &[])
             .get(&(0, project))
             .copied()
             .unwrap_or_default()
@@ -609,16 +696,32 @@ mod tests {
     }
 
     #[test]
-    fn a_sustained_edit_or_test_corroborates_the_result_automatically() {
+    fn a_sustained_linked_edit_or_test_corroborates_the_result_automatically() {
         let score = |id, kind: Reason, at| {
-            estimate(
+            let action = Return {
+                project: id,
+                device: A,
+                source: "codex".into(),
+                task: "task".into(),
+                run: "r".into(),
+                at,
+                duration: 10_000,
+                activity: if kind == Reason::HumanTest {
+                    "test"
+                } else {
+                    "edit"
+                }
+                .into(),
+            };
+            allocate(
                 &[prompt(MINUTE)],
                 &[direction(MINUTE), (id, at, at + 10_000, kind.code().into())],
                 &[],
                 &[run()],
-                A,
-                ALL,
-            )
+                &[ALL],
+                false,
+                &[action],
+            )[&(0, A)]
         };
         let base = score(B, Reason::HumanEdit, 4 * MINUTE);
         assert_eq!(base, score(A, Reason::HumanTest, 6 * MINUTE));
@@ -740,7 +843,7 @@ mod tests {
         let rows = [direction(MINUTE), direction(at)];
         let runs = [run(), later];
         let amounts = |windows: &[Span]| {
-            allocate(&prompts, &rows, &[], &runs, windows, true)
+            allocate(&prompts, &rows, &[], &runs, windows, true, &[])
                 .values()
                 .sum::<i64>()
         };
@@ -781,5 +884,39 @@ mod tests {
         );
         assert_eq!(exposure(HOUR), HOUR / 2);
         assert_eq!(exposure(2 * HOUR) - exposure(HOUR), HOUR / 6);
+    }
+
+    #[test]
+    fn another_project_cannot_hide_or_supply_a_linked_return() {
+        let t = 4 * MINUTE;
+        let rows = [
+            direction(MINUTE),
+            (B, t, t + 5000, "HUMAN_EDIT".into()),
+            (A, t + 6000, t + 16000, "HUMAN_TEST".into()),
+        ];
+        let score = |links: &[Return]| {
+            allocate(&[prompt(MINUTE)], &rows, &[], &[run()], &[ALL], true, links)[&(0, A)]
+        };
+        let link = |run: &str| Return {
+            project: A,
+            device: A,
+            task: "task".into(),
+            source: "codex".into(),
+            run: run.into(),
+            at: t + 6000,
+            duration: 10000,
+            activity: "test".into(),
+        };
+        let baseline = score(&[]);
+        assert!(score(&[link("r")]) > baseline);
+        assert_eq!(score(&[link("other")]), baseline);
+        assert_eq!(score(&[link("r"), link("other")]), baseline);
+        assert_eq!(
+            score(&[Return {
+                device: B,
+                ..link("r")
+            }]),
+            baseline
+        );
     }
 }

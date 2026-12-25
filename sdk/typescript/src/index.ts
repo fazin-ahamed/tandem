@@ -5,5 +5,7 @@ export { TandemError, type TandemErrorCode, type KnownErrorCode } from './errors
 export { createPkce, createState, s256Challenge, assertRedirectUri, OAuth, type AuthorizeInput, type AuthorizeResult, type ExchangeInput, type RefreshInput, type TokenSet, type Pkce } from './oauth.js';
 export { verify, webhooks, DEFAULT_TOLERANCE_SECONDS, type TandemWebhookEvent, type VerifyOptions, type ProjectTimeUpdated, type ProjectMappingUpdated, type MeasurementSuperseded, type GrantRevoked, type Ping, type UnknownWebhookEvent } from './webhooks.js';
 export { SCOPES, type Scope, type Window, type CallOptions, type Me, type Project, type TimeResult, type Days, type Day, type Measurement, type Evidence, type EvidenceRequest, type ReasonCount, type Analytics } from './types.js';
+export { reviewDecision } from './review.js';
+export type { DecisionInterval, ReviewDecision } from './review.js';
 export type { PinnedEvidenceStatus, ReviewPin, ReviewState, ReviewSummary } from './review.js';
 export type { MeasurementPin, MeasurementComparison } from './compare.js';

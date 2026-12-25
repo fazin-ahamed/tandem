@@ -35,7 +35,6 @@
       (sum, d) => ({
         counted: sum.counted + d.counted,
         withAgent: sum.withAgent + d.withAgent,
-        alone: sum.alone + d.alone,
         direct: sum.direct + d.direct,
         inferred: sum.inferred + d.inferred,
         delegatedMs: sum.delegatedMs + d.delegatedMs,
@@ -52,7 +51,7 @@
 
   const activity = $derived.by(() => {
     const daily = overview.data?.activity?.slice(data.weekStart);
-    if (!daily) return null;
+    if (!daily || overview.data?.activity?.length !== data.chartDates.length) return null;
     const selected = chosen.day < 0 ? daily : daily.slice(chosen.day, chosen.day + 1);
     const clock = selected.reduce((sum, day) => ({
       combined: sum.combined + day.combined_activity_ms,
@@ -92,11 +91,11 @@
   const sittings = $derived(sessions(rides).filter((s) => s.counted).length);
   const dialName = $derived(dialDay?.[0].toDateString() === new Date().toDateString() ? 'today' : weekdayShort.format(dialDay?.[0]));
 
-  const kinds = $derived({ you: Math.max(0, shown.counted - shown.withAgent), withAgent: shown.withAgent, alone: shown.alone });
+  const kinds = $derived({ you: Math.max(0, shown.counted - shown.withAgent), withAgent: shown.withAgent, alone: activity ? (activity.agent - activity.overlap) / 1000 : null });
   const zones = $derived([
     { kind: 'you' as const, value: kinds.you },
     { kind: 'with' as const, value: kinds.withAgent },
-    { kind: 'alone' as const, value: kinds.alone },
+    { kind: 'alone' as const, value: kinds.alone ?? 0 },
   ]);
   const total = $derived(loading ? '–' : duration(shown.counted));
   const ridden = $derived(data.view?.days.filter((d) => d.counted).length ?? 0);
@@ -104,7 +103,7 @@
   // The shown week as a spreadsheet, made here from what's already on screen.
   function exportWeek() {
     const hours = (s: number) => (s / 3600).toFixed(2);
-    const lines = [['date', 'project', 'counted_hours', 'with_agent_hours', 'agent_alone_hours'].join(',')];
+    const lines = [['date', 'project', 'counted_hours', 'with_agent_hours', 'project_agent_outside_credit_hours_non_additive'].join(',')];
     for (const row of overview.data?.days ?? []) {
       const day = row.day - data.weekStart;
       if (day < 0 || (chosen.day >= 0 && day !== chosen.day)) continue;
@@ -170,6 +169,13 @@
             <p>Includes {duration(shown.delegatedMs / 1000)} for work you directed. Tandem automatically checks for progress, follow-up and overlap. This private estimate uses recent records. Programs and rankings use the human total above.</p>
           </details>
         {/if}
+        {#if !loading && shown.delegatedMs < 1000 && ['strict-v4', 'strict-v5'].includes(overview.data?.policy_id ?? '')}
+          {#if data.delegationRequested}
+            <p>Less than a second of private delegated credit in this period.</p>
+          {:else}
+            <button type="button" class="pill pill--small" onclick={data.requestDelegation}>Show private delegated estimate</button>
+          {/if}
+        {/if}
         {#if activity && activity.agent > 0}
           <details class="hero-note">
             <summary><strong>{duration(activity.combined / 1000)}</strong> of activity across all projects</summary>
@@ -196,10 +202,10 @@
       <dl class="hero-kinds">
         <div><dt class="key">You</dt><dd>{loading ? '–' : duration(kinds.you)}</dd></div>
         <div><dt class="key key--tandem">With an agent</dt><dd>{loading ? '–' : duration(kinds.withAgent)}</dd></div>
-        <div class="is-quiet"><dt class="key key--solo">Agent outside counted work</dt><dd>{loading ? '–' : duration(kinds.alone)}</dd></div>
+        <div class="is-quiet"><dt class="key key--solo">Agent outside counted work</dt><dd>{loading ? '–' : kinds.alone === null ? 'Unavailable' : duration(kinds.alone)}</dd></div>
       </dl>
       <div class="actions only-wide">
-        <button type="button" class="pill pill--small" onclick={exportWeek} disabled={!overview.data}><Icon name="download" size={16} />Export</button>
+        <button type="button" class="pill pill--small" title="Agent time can overlap between projects. Do not sum those rows." onclick={exportWeek} disabled={!overview.data}><Icon name="download" size={16} />Export</button>
         <a class="pill pill--small pill--primary" href="/setup"><Icon name="plus" size={16} />Pair device</a>
       </div>
       </div>

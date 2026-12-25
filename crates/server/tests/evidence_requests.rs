@@ -26,10 +26,14 @@ async fn setup(h: &Harness) -> (Auth, String, Uuid, Uuid, Uuid) {
         device: device_id,
         sequence: 0,
     };
+    // One hour-aligned clock keeps the first heartbeat exactly on the last edit
+    // and avoids splitting an interval across UTC days. A 1 ms lead earns a legacy span.
+    let anchor = recent(0).div_euclid(60 * M) * 60 * M;
+    let recent = |n: i64| anchor - n * M;
     let batch: Vec<Value> = (0..6)
         .flat_map(|i| {
             [
-                events.typing(recent(600 - i * 60), 10 * M, project),
+                events.typing(recent(600 - i * 60), 10 * M - 250, project),
                 events.heartbeat(recent(300 - i * 30), project, "vscode", Some("rust")),
                 events.typing(recent(500 - i * 60), 8 * M, other),
             ]
@@ -94,7 +98,7 @@ async fn a_request_publishes_the_seed_commitment_and_nothing_else(db: PgPool) {
     let commitment = made.body["seed_commitment"].as_str().unwrap();
     assert_eq!(commitment.len(), 64, "sha256 as hex: {commitment}");
     assert_eq!(made.body["status"], "ready", "{}", made.body);
-    assert_eq!(made.body["summary"]["total_seconds"], 3600);
+    assert_eq!(made.body["summary"]["total_seconds"], 3598);
     assert!(
         made.body["note"]
             .as_str()
@@ -195,7 +199,7 @@ async fn routine_intervals_are_random_and_stable_on_one_connection(db: PgPool) {
     );
     // These are six ordinary typing intervals. No heartbeat qualified for
     // credit, so even the longest interval must have a genuine seeded draw.
-    assert_eq!(first.body["coverage"]["risk"], 0);
+    assert_eq!(first.body["coverage"]["risk"], 0, "{sample:?}");
     assert_eq!(sample.len(), 6);
     for row in sample {
         assert_eq!(row["selection"], "random");
@@ -221,6 +225,14 @@ async fn routine_intervals_are_random_and_stable_on_one_connection(db: PgPool) {
         coverage["seconds_sampled"].as_i64().unwrap()
             <= coverage["seconds_total"].as_i64().unwrap()
     );
+
+    let sampled_ms: i64 = sample
+        .iter()
+        .map(|s| s["credited_ms"].as_i64().unwrap())
+        .sum();
+    assert_eq!(sampled_ms, 3_598_500); // Six times 599.750 s. Rounding each would lose four seconds.
+    assert_eq!(coverage["credited_ms_sampled"], sampled_ms);
+    assert_eq!(coverage["seconds_sampled"], sampled_ms / 1000);
 
     // Same seed, same sample: reading twice cannot show a friendlier stretch of time.
     let second = h
@@ -331,7 +343,7 @@ async fn extra_evidence_needs_the_owner_and_an_approval_runs_out(db: PgPool) {
     assert!(lapsed.body["details"].is_null(), "{}", lapsed.body);
     // The summary and the sample stay: they were never the private part.
     assert!(!lapsed.body["sample"].as_array().unwrap().is_empty());
-    assert_eq!(lapsed.body["summary"]["total_seconds"], 3600);
+    assert_eq!(lapsed.body["summary"]["total_seconds"], 3598);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -370,7 +382,7 @@ async fn a_denial_closes_the_request_and_still_asks_what_was_read(db: PgPool) {
     assert!(after.body["sample"].is_null());
     assert!(after.body["details"].is_null());
     // One number and its status is all a refusal leaves.
-    assert_eq!(after.body["summary"]["total_seconds"], 3600);
+    assert_eq!(after.body["summary"]["total_seconds"], 3598);
 
     // The member's log shows both the request and the read, with the app's name kept.
     let log = h.get("/api/v1/access-log", &member).await;

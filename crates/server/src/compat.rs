@@ -772,7 +772,7 @@ async fn credited_day(
     let names = project_names(state, user).await?;
     let wanted = matching(&names, project);
     let ledger = time::current(state, user, &state.config.policy.id, None).await?;
-    let stretches = time::intervals(&state.db, user, &ledger, None, range.span())
+    let stretches = time::intervals(&state.db, user, &ledger, None, range.span(), false)
         .await?
         .into_iter()
         .filter(|interval| wanted.contains(&interval.project_id))

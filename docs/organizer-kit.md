@@ -36,7 +36,7 @@ Beta. The API is in `apps/dashboard/openapi.json`; the TypeScript client is `sdk
    differs, if the link is missing, or if `ysws_eligible` is `false`.
 3. Read the figure for the project and range. Refuse a `policy_id` you do not accept. A `null` total is "no usable
    records", never zero.
-4. Check your own claims table: one claim per Tandem member and time range, no overlap (see below).
+4. Check your claims table for repeated allocation of the same credited work. Parallel projects may share dates. See Duplicate credit below.
 5. Pin with `expectedRevision` set to the revision you read and an idempotency key of `submission-<id>`.
 6. Store the measurement id, total, policy, revision and the evidence summary with the submission. That is the reviewer's
    record, and it does not change.
@@ -95,7 +95,15 @@ if (seen.has(event.id)) return res.status(200).end(); // a replay inside the win
 
 The pinned total can be unavailable. Preserve a null `coverage.seconds_total` separately from a measured zero. Read the project, policy, revision and exact start and end together. The end is excluded. Device details describe what remains available at the time of the authorized read. Retention can remove older reports.
 
+For new requests, compare `interval.credited_ms` after weighting and clipping. The coverage total `credited_ms_sampled` is rounded down once to produce `seconds_sampled`. Older requests retain the original seconds-based selection and tie break to keep the pin reproducible.
+
 The seeded draw has selection `random`. A matching reason or finding can add a `risk` selection. When there is no such match, an additional interval with the largest credited duration may appear as `longest` to preserve the original sample. If it was already drawn, it stays `random`. Add `coverage.random`, `coverage.risk` and `coverage.longest` (zero on older servers) to get the sample size. None of the labels establishes fraud.
+
+## Decide whether more evidence would help
+
+Use the SDK’s `reviewDecision` with one fresh, authorized pin and disjoint intervals whose exact weighted milliseconds are known independently. Do not pass sampled durations as an estimate of unsampled time. Keep the existing random sample pinned. Count independent support across intervals before rounding. A routine sample, low coverage, and independent contradictory evidence are different observations. Private or missing evidence carries no adverse inference.
+
+When the supported subtotal meets the requirement, finish without asking for anything else. Otherwise the helper can identify the shortest authorized interval with an independently documented contradiction that could close the gap alone. It never sends a request. If support is unknown, scope is mixed, or no one eligible interval suffices, abstain. Recheck access at disclosure. Measure mistaken escalations and reviewer minutes per correct resolution against independent decisions.
 
 ## Duplicate credit
 
