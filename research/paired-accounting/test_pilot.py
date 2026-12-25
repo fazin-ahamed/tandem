@@ -22,7 +22,7 @@ class Pilot(unittest.TestCase):
                   3000: ("typing", "b"), 4000: ("dictation", "a")}
         rows = {0: (550, "b"), 1000: (900, "b"), 4000: (0, None)}
         result = evaluate(key, labels, rows, {0: (1000, "a"), 1000: (0, None), 4000: (1000, "a")})["both"]
-        self.assertEqual(result["baseline"], dict(missed_ms=1450, incorrect_addition_ms=900,
+        self.assertEqual(result["baseline"], dict(correct_project_ms=0, missed_correct_project_ms=2000, missed_ms=1450, incorrect_addition_ms=900,
                          wrong_project_ms=550, unknown_label_ms=2000, unknown_capture_ms=1000, unpaired_ms=0, evaluated_ms=3000))
         self.assertEqual(result["candidate"]["evaluated_ms"], 3000)
         unpaired = evaluate(key, labels, rows, {})["both"]
@@ -30,3 +30,18 @@ class Pilot(unittest.TestCase):
         self.assertEqual(unpaired["baseline"]["evaluated_ms"], 0)
         self.assertEqual(unpaired["candidate"]["unknown_capture_ms"], 4000)
         self.assertEqual(result["candidate"]["missed_ms"], 0)
+
+    def test_wrong_project_cannot_improve_correct_recovery(self):
+        key = {0: "both", 1000: "both", 2000: "both"}
+        labels = {0: ("typing", "a", ["multi_device", "project_switch"]),
+                  1000: ("away", None, ["multi_device"]), 2000: ("project_switch", "a")}
+        base = {0: (0, None), 1000: (0, None), 2000: (0, None)}
+        result = evaluate(key, labels, base, {**base, 0: (1000, "b")})["both"]
+        for trial in result.values():
+            self.assertEqual(trial["correct_project_ms"], 0)
+            self.assertEqual(trial["missed_correct_project_ms"], 1000)
+            self.assertEqual(trial["unknown_label_ms"], 1000)
+        self.assertEqual(result["candidate"]["wrong_project_ms"], 1000)
+        self.assertEqual(evaluate(key, labels, base, {**base, 0: (800, "a")})["both"]["candidate"]["correct_project_ms"], 800)
+        with self.assertRaises(ValueError):
+            evaluate(key, {0: ("typing", "a", ["away"])}, base, base)

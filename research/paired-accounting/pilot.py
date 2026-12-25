@@ -4,7 +4,8 @@ from collections import Counter, defaultdict
 from random import Random
 
 BINS = ("neither", "competitor_only", "tandem_only", "both")
-LABELS = {"quiet_work", "away", "dictation", "typing", "multi_device", "project_switch", "uncertain"}
+LABELS = {"quiet_work", "away", "dictation", "typing", "uncertain"}
+CONTEXT = {"multi_device", "project_switch"}
 
 
 def sample(windows, *, per_bin, seed):
@@ -39,7 +40,7 @@ def sample(windows, *, per_bin, seed):
 
 def evaluate(key, labels, baseline, candidate):
     """Report sampled totals per stratum. No extrapolation or imputation.
-    Labels map timestamps to (class, project token). Predictions map to (weighted ms, project token).
+    Labels map timestamps to (verdict, project token[, context tags]). Predictions map to (weighted ms, project token).
     Missing, uncertain or unassignable labels and unavailable measurements stay unknown.
     """
     def known(observation):
@@ -52,13 +53,19 @@ def evaluate(key, labels, baseline, candidate):
 
     report = {}
     for start, group in key.items():
-        label, project = labels.get(start, ("uncertain", None))
+        label, project, *tags = labels.get(start, ("uncertain", None))
+        if tags and (len(tags) != 1 or not isinstance(tags[0], (list, set, tuple)) or not set(tags[0]) <= CONTEXT):
+            raise ValueError("invalid context tags")
+        if label in CONTEXT:
+            # Legacy context-only labels never establish whether the person worked.
+            label = "uncertain"
         if group not in BINS or label not in LABELS:
             raise ValueError("invalid stratum or label")
         observed = [baseline.get(start), candidate.get(start)]
         paired = all(known(row) for row in observed)
         for name, observation in zip(("baseline", "candidate"), observed):
             totals = report.setdefault(group, {}).setdefault(name, dict(
+                correct_project_ms=0, missed_correct_project_ms=0,
                 missed_ms=0, incorrect_addition_ms=0, wrong_project_ms=0,
                 unknown_label_ms=0, unknown_capture_ms=0, unpaired_ms=0, evaluated_ms=0))
             if label == "uncertain" or (label != "away" and not project):
@@ -73,6 +80,9 @@ def evaluate(key, labels, baseline, candidate):
                 totals["incorrect_addition_ms"] += ms
             else:
                 totals["missed_ms"] += 1000 - ms
+                correct = ms if project == predicted else 0
+                totals["correct_project_ms"] += correct
+                totals["missed_correct_project_ms"] += 1000 - correct
                 if project != predicted:
                     totals["wrong_project_ms"] += ms
     return report
