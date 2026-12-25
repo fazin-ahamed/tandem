@@ -6106,6 +6106,14 @@
             "description": "Index into the requested days.",
             "minimum": 0
           },
+          "delegated_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Private estimate for delegated work, separate from every published total."
+          },
           "direct_seconds": {
             "type": "integer",
             "format": "int64",
@@ -6181,7 +6189,7 @@
           },
           "pending_runs": {
             "type": "integer",
-            "description": "Directed runs waiting for you to review them.",
+            "description": "Legacy policies only. Automatic delegation never queues a review.",
             "minimum": 0
           },
           "policy_id": {

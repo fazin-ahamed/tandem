@@ -18,7 +18,9 @@ struct Prompt {
     project: Uuid,
     task: String,
     at: i64,
-    typed: i64,
+    typed: Option<i64>,
+    next_run: Option<String>,
+    source_id: String,
 }
 
 pub(super) async fn proposal(
@@ -33,41 +35,51 @@ pub(super) async fn proposal(
         .await?
         .values()
         .sum();
-    let (extra, pending_runs) = if runs.iter().any(|r| {
-        r.project == project
-            && r.ended
-            && r.progress
-            && r.active.iter().any(|a| a.clip(window).is_some())
-    }) {
-        allowance(state, user, ledger, runs, project, window).await?
-    } else {
-        (0, 0)
-    };
+    let amounts = allowances(state, user, ledger, runs, &[window]).await?;
+    let extra = amounts.get(&(0, project)).copied().unwrap_or_default();
     Ok(Proposal {
         policy_id: "delegated-v3".into(),
         approval: "shadow".into(),
         total_seconds: (human + extra) / 1000,
         delegated_seconds: extra / 1000,
-        pending_runs,
+        pending_runs: 0,
     })
 }
 
-async fn allowance(
+type Amounts = BTreeMap<(usize, Uuid), i64>;
+
+/// One account-wide allocation for all projects and disjoint, ordered display windows.
+pub(super) async fn allowances(
     state: &AppState,
     user: Uuid,
     ledger: &Current,
     runs: &[Run],
-    project: Uuid,
-    window: Span,
-) -> Result<(i64, usize)> {
+    windows: &[Span],
+) -> Result<Amounts> {
+    let window = Span::new(windows[0].start, windows.last().unwrap().end);
+    if !runs
+        .iter()
+        .any(|r| r.ended && r.progress && r.active.iter().any(|a| a.clip(window).is_some()))
+    {
+        return Ok(Amounts::new());
+    }
     let mut prompts: Vec<Prompt> = sqlx::query_as(
-        "SELECT device_id AS device, project_id AS project, envelope->>'root_task_id' AS task,
-                occurred_at_ms AS at, coalesce((envelope #>> '{payload,typed_ms}')::bigint,
-                (envelope #>> '{payload,composition_ms}')::bigint,0) AS typed
-         FROM events WHERE user_id=$1 AND event_type='human.prompt.submit'
-           AND project_id IS NOT NULL AND envelope->>'root_task_id' IS NOT NULL
-           AND envelope->>'actor'='human' AND received_at <= $2 AND occurred_at_ms <= $3
-         ORDER BY occurred_at_ms",
+        "WITH turns AS (
+             SELECT device_id AS device, project_id AS project, source_id, envelope->>'root_task_id' AS task,
+                    occurred_at_ms AS at, event_type, envelope,
+                    lead(coalesce(envelope->>'run_id',envelope->>'session_id')) OVER w AS next_id,
+                    lead(event_type) OVER w AS next_type
+             FROM events WHERE user_id=$1 AND event_type IN ('human.prompt.submit','agent.run.start')
+               AND project_id IS NOT NULL AND envelope->>'root_task_id' IS NOT NULL
+               AND envelope->>'parent_run_id' IS NULL AND received_at <= $2 AND occurred_at_ms <= $3
+             WINDOW w AS (PARTITION BY device_id,project_id,source_id,envelope->>'root_task_id'
+                          ORDER BY occurred_at_ms,(envelope->>'sequence')::numeric,event_id)
+         )
+         SELECT device,project,source_id,task,at,coalesce((envelope #>> '{payload,typed_ms}')::bigint,
+                (envelope #>> '{payload,composition_ms}')::bigint) AS typed,
+                CASE WHEN next_type='agent.run.start' THEN next_id END AS next_run
+         FROM turns WHERE event_type='human.prompt.submit' AND envelope->>'actor'='human'
+         ORDER BY at",
     )
     .bind(user)
     .bind(ledger.as_of)
@@ -80,8 +92,8 @@ async fn allowance(
             .entry(p.project)
             .or_insert_with(|| ledger.evidence(p.project).0 != Status::Inconsistent)
     });
-    let Some(first) = prompts.iter().find(|p| p.typed >= 5000) else {
-        return Ok((0, 0));
+    let Some(first) = prompts.first() else {
+        return Ok(Amounts::new());
     };
     // All projects, including carried-forward human time. A narrower view must never free up time.
     let rows: Vec<(Uuid, i64, i64, String)> = sqlx::query_as(
@@ -97,62 +109,105 @@ async fn allowance(
     .await?;
     let conflicts: Vec<Conflict> =
         serde::Deserialize::deserialize(&ledger.detail["conflicts"]).unwrap_or_default();
-    Ok(estimate(&prompts, &rows, &conflicts, runs, project, window))
+    Ok(allocate(&prompts, &rows, &conflicts, runs, windows))
 }
 
 struct Budget {
-    remaining: i64,
-    rate: i64,
-    pending: bool,
+    support: i64,
+    used: i64,
     project: Uuid,
 }
 
-// Integral of rate / (1 + elapsed / hour)^2. Difference of endpoints keeps split
-// windows additive down to a millisecond, even at a direction's cap.
-fn accrued(elapsed: i64, rate: i64) -> i64 {
-    (i128::from(rate) * i128::from(HOUR) * i128::from(elapsed)
-        / (100 * (i128::from(HOUR) + i128::from(elapsed)))) as i64
+// A second on a shared clock grows less valuable as the session gets longer.
+// This is the integral of 1/(1 + elapsed/hour)^2, in milliseconds.
+fn exposure(elapsed: i64) -> i64 {
+    (i128::from(HOUR) * i128::from(elapsed) / i128::from(HOUR + elapsed)) as i64
 }
 
-fn estimate(
+// Saturate smoothly below the evidence budget. Splitting a span cannot earn
+// extra rounding because the allocator always differences cumulative values.
+fn value(support: i64, used: i64) -> i64 {
+    support * used / (2 * support + 2 * MINUTE + used)
+}
+
+#[derive(Clone, Copy)]
+struct Direction<'a> {
+    next_run: Option<&'a str>,
+    source_id: &'a str,
+    start: i64,
+    effort: i64,
+    read_from: Option<i64>,
+    legacy: bool,
+}
+
+fn allocate(
     prompts: &[Prompt],
     rows: &[(Uuid, i64, i64, String)],
     conflicts: &[Conflict],
     runs: &[Run],
-    project: Uuid,
-    window: Span,
-) -> (i64, usize) {
+    windows: &[Span],
+) -> Amounts {
     let mut composed = BTreeMap::new();
     let mut reads = BTreeMap::new();
+    let mut prior = BTreeMap::new();
+    let mut actions = BTreeMap::new();
     for (id, a, b, reason) in rows {
-        match reason.as_str() {
-            r if r == Reason::HumanPromptCompose.code() => {
-                composed.insert((*id, *b), *a);
-            }
-            r if r == Reason::BoundedRead.code() && b - a >= 5000 => {
-                reads.insert((*id, *b), *a);
-            }
-            _ => {}
+        let key = (*id, *b);
+        if reason == Reason::HumanPromptCompose.code() {
+            composed.insert(key, *a);
+        } else if reason == Reason::PriorEstimate.code() {
+            prior.insert((*id, *a), *b);
+            reads.insert(key, *a);
+        } else if reason == Reason::BoundedRead.code() {
+            reads.insert(key, *a);
+        } else if (reason == Reason::HumanTest.code() || reason == Reason::HumanEdit.code())
+            && b - a >= 5000
+        {
+            actions.insert((*a, *id), b - a);
         }
     }
-    // Multiple claims on the same credited submission are ambiguous. Drop all of them.
+    // Ambiguous submissions cannot support a run on any device.
     let mut seen = BTreeSet::new();
     for p in prompts {
         if !seen.insert((p.project, p.at)) {
             composed.remove(&(p.project, p.at));
+            prior.remove(&(p.project, p.at));
         }
     }
     let mut directions = BTreeMap::new();
     for p in prompts {
-        let Some(&start) = composed.get(&(p.project, p.at)) else {
-            continue;
+        let key = (p.project, p.at);
+        let (start, effort, legacy) = match p.typed {
+            Some(ms) => {
+                let Some(&start) = composed.get(&key) else {
+                    continue;
+                };
+                (start, ms.min(p.at - start).min(MINUTE), false)
+            }
+            None => {
+                // Only a previously published estimate can support an older
+                // recorder, and only if the task later closes the loop.
+                let Some(&end) = prior.get(&key) else {
+                    continue;
+                };
+                (p.at, (end - p.at).min(15_000), true)
+            }
         };
-        let duration = (p.at - start).min(p.typed).min(MINUTE);
-        if duration >= 5000 {
+        if effort >= 5000 {
             directions
                 .entry((p.device, p.project, p.task.as_str()))
                 .or_insert_with(BTreeMap::new)
-                .insert(p.at, (duration, reads.get(&(p.project, start)).copied()));
+                .insert(
+                    p.at,
+                    Direction {
+                        next_run: p.next_run.as_deref(),
+                        source_id: &p.source_id,
+                        start,
+                        effort,
+                        read_from: reads.get(&(p.project, start)).copied(),
+                        legacy,
+                    },
+                );
         }
     }
     let occupied = union(
@@ -179,25 +234,59 @@ fn estimate(
         };
         let start = run.activity[0].start;
         let end = run.active.last().unwrap().end;
-        let Some((&at, &(duration, _))) = task.range(..=start).next_back() else {
+        let Some((&at, &direction)) = task.range(..=start).next_back() else {
             continue;
         };
-        if at < start - 30_000 {
+        if at < start - 30_000 || direction.next_run != Some(run.run.as_str()) {
             continue;
         }
         // Never fall back to a second, older direction for another copy of this run.
         while task.first_key_value().is_some_and(|(&t, _)| t <= start) {
             task.pop_first();
         }
-        let reviewed = task.first_key_value().is_some_and(|(&t, (_, read))| {
-            t <= end + 90 * MINUTE && read.is_some_and(|from| from >= end)
-        });
+        // Only the next turn can corroborate this one. Let the shorter effort
+        // bound the link, and weaken it with the delay before the return.
+        let d = direction.effort;
+        let continuation = task
+            .first_key_value()
+            .and_then(|(_, next)| {
+                let gap = next.start - end;
+                if next.source_id != direction.source_id || !(0..=90 * MINUTE).contains(&gap) {
+                    return None;
+                }
+                let read = next
+                    .read_from
+                    .filter(|&a| a >= end)
+                    .map_or(0, |a| next.start - a);
+                if direction.legacy && (read < 5000 || gap > 5 * MINUTE) {
+                    return None;
+                }
+                Some((d.min(next.effort) + d.min(read)) * (5 * MINUTE) / (5 * MINUTE + gap))
+            })
+            .unwrap_or(0);
+        // An actual edit or test can close the loop without another prompt.
+        // A single action may support at most one run, even with parallel tasks.
+        let action = actions
+            .range((end, Uuid::nil())..)
+            .next()
+            .map(|(&k, &ms)| (k, ms))
+            .filter(|((t, id), _)| *id == run.project && *t - end <= 90_000);
+        let mut support = continuation;
+        if let Some(((t, id), ms)) = action {
+            let evidence = d.min(ms) * MINUTE / (MINUTE + t - end);
+            if evidence > support {
+                actions.remove(&(t, id));
+                support = evidence;
+            }
+        }
+        if direction.legacy && support == 0 {
+            continue;
+        }
         let i = budgets.len();
         budgets.push(Budget {
             project: run.project,
-            remaining: duration * if reviewed { 5 } else { 2 },
-            rate: if reviewed { 30 } else { 10 },
-            pending: !reviewed,
+            support: d + support,
+            used: 0,
         });
         // Skip the synthetic start marker. A long or unclosed tool gets at most
         // a minute from its start, even when it later reports a completion.
@@ -220,9 +309,9 @@ fn estimate(
     // Even a capped piece advances the shared clock, so spawning another agent
     // cannot evade the decay. Clip the requested view only after allocation.
     pieces.sort_unstable();
-    let (mut cursor, mut elapsed, mut total) = (i64::MIN, 0, 0);
+    let (mut cursor, mut elapsed) = (i64::MIN, 0);
     let mut last_work = i64::MIN;
-    let mut pending = BTreeSet::new();
+    let mut totals = Amounts::new();
     for (start, i, end) in pieces {
         let span = Span::new(start.max(cursor), end);
         if span.is_empty() {
@@ -235,30 +324,44 @@ fn estimate(
                 elapsed = 0;
             }
             last_work = part.end;
-            let amount = |d| {
-                (accrued(elapsed + d, budget.rate) - accrued(elapsed, budget.rate))
-                    .min(budget.remaining)
-            };
-            if budget.project == project
-                && let Some(hit) = part.clip(window)
+            let offset = |d| exposure(elapsed + d) - exposure(elapsed);
+            let amount = |at| value(budget.support, budget.used + offset(at - part.start));
+            let first = windows.partition_point(|w| w.end <= part.start);
+            for (j, w) in windows
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take_while(|(_, w)| w.start < part.end)
             {
-                let ms = amount(hit.end - part.start) - amount(hit.start - part.start);
-                total += ms;
-                if ms > 0 && budget.pending {
-                    pending.insert(i);
+                if let Some(hit) = part.clip(*w) {
+                    *totals.entry((j, budget.project)).or_default() +=
+                        amount(hit.end) - amount(hit.start);
                 }
             }
-            budget.remaining -= amount(part.len());
+            budget.used += offset(part.len());
             elapsed += part.len();
         }
     }
-    (total, pending.len())
+    totals
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn estimate(
+        prompts: &[Prompt],
+        rows: &[(Uuid, i64, i64, String)],
+        conflicts: &[Conflict],
+        runs: &[Run],
+        project: Uuid,
+        window: Span,
+    ) -> i64 {
+        allocate(prompts, rows, conflicts, runs, &[window])
+            .get(&(0, project))
+            .copied()
+            .unwrap_or_default()
+    }
     const A: Uuid = Uuid::from_u128(1);
     const B: Uuid = Uuid::from_u128(2);
     const ALL: Span = Span {
@@ -272,7 +375,9 @@ mod tests {
             project: A,
             task: "task".into(),
             at,
-            typed: MINUTE,
+            typed: Some(MINUTE),
+            next_run: Some("r".into()),
+            source_id: "codex".into(),
         }
     }
 
@@ -309,8 +414,9 @@ mod tests {
             direction(6 * MINUTE),
         ];
         let score = |p| estimate(&[prompt(MINUTE), p], &rows, &[], &[run()], A, ALL);
-        assert_eq!(score(prompt(6 * MINUTE)), (accrued(2 * MINUTE, 30), 0));
-        let base = (accrued(2 * MINUTE, 10), 1);
+        let returning = score(prompt(6 * MINUTE));
+        let base = value(MINUTE, exposure(2 * MINUTE));
+        assert!(returning > base);
         assert_eq!(
             score(Prompt {
                 task: "other".into(),
@@ -330,26 +436,39 @@ mod tests {
             base
         );
         assert_eq!(
-            estimate(
-                &[prompt(MINUTE), prompt(6 * MINUTE)],
-                &[direction(MINUTE), direction(6 * MINUTE)],
-                &[],
-                &[run()],
-                A,
-                ALL
-            ),
+            score(Prompt {
+                source_id: "other".into(),
+                ..prompt(6 * MINUTE)
+            }),
             base
         );
+        let prompt_only = estimate(
+            &[prompt(MINUTE), prompt(6 * MINUTE)],
+            &[direction(MINUTE), direction(6 * MINUTE)],
+            &[],
+            &[run()],
+            A,
+            ALL,
+        );
+        assert!(base < prompt_only && prompt_only < returning);
     }
 
     #[test]
     fn rejects_unsubstantiated_duplicate_and_mismatched_evidence() {
-        let score = |p: &[Prompt], r: Run| estimate(p, &[direction(MINUTE)], &[], &[r], A, ALL).0;
+        let score = |p: &[Prompt], r: Run| estimate(p, &[direction(MINUTE)], &[], &[r], A, ALL);
         assert_eq!(score(&[], run()), 0);
         assert_eq!(score(&[prompt(MINUTE), prompt(MINUTE)], run()), 0);
         for p in [
             Prompt {
-                typed: 4999,
+                next_run: Some("another-run".into()),
+                ..prompt(MINUTE)
+            },
+            Prompt {
+                next_run: None,
+                ..prompt(MINUTE)
+            },
+            Prompt {
+                typed: Some(4999),
                 ..prompt(MINUTE)
             },
             Prompt {
@@ -394,6 +513,61 @@ mod tests {
     }
 
     #[test]
+    fn old_estimates_need_a_return_and_never_rescue_zero_measured_input() {
+        let legacy = |at| Prompt {
+            typed: None,
+            ..prompt(at)
+        };
+        let old = |a, b| (A, a, b, Reason::PriorEstimate.code().into());
+        let rows = [
+            old(MINUTE, MINUTE + 15_000),
+            old(4 * MINUTE, 5 * MINUTE),
+            old(5 * MINUTE, 5 * MINUTE + 15_000),
+        ];
+        let score = |ps: &[Prompt]| estimate(ps, &rows, &[], &[run()], A, ALL);
+        assert_eq!(score(&[legacy(MINUTE)]), 0);
+        assert_eq!(
+            score(&[
+                Prompt {
+                    typed: Some(0),
+                    ..legacy(MINUTE)
+                },
+                legacy(5 * MINUTE)
+            ]),
+            0
+        );
+        assert_eq!(
+            score(&[
+                legacy(MINUTE),
+                Prompt {
+                    task: "unrelated".into(),
+                    ..legacy(5 * MINUTE)
+                }
+            ]),
+            0
+        );
+        assert!(score(&[legacy(MINUTE), legacy(5 * MINUTE)]) > 0);
+    }
+
+    #[test]
+    fn a_sustained_edit_or_test_corroborates_the_result_automatically() {
+        let score = |id, kind: Reason, at| {
+            estimate(
+                &[prompt(MINUTE)],
+                &[direction(MINUTE), (id, at, at + 10_000, kind.code().into())],
+                &[],
+                &[run()],
+                A,
+                ALL,
+            )
+        };
+        let base = score(B, Reason::HumanEdit, 4 * MINUTE);
+        assert_eq!(base, score(A, Reason::HumanTest, 6 * MINUTE));
+        assert!(score(A, Reason::HumanTest, 4 * MINUTE) > base);
+        assert!(score(A, Reason::HumanEdit, 4 * MINUTE) > score(A, Reason::HumanEdit, 5 * MINUTE));
+    }
+
+    #[test]
     fn a_single_long_operation_stops_and_no_time_is_sold_twice() {
         let mut r = run();
         r.activity.truncate(1);
@@ -409,8 +583,8 @@ mod tests {
             projects: vec![A, B],
         }];
         assert_eq!(
-            estimate(&prompts, &rows, &conflicts, &[r.clone(), r], A, ALL).0,
-            accrued(40_000, 10)
+            estimate(&prompts, &rows, &conflicts, &[r.clone(), r], A, ALL),
+            value(MINUTE, exposure(40_000))
         );
     }
 
@@ -437,12 +611,15 @@ mod tests {
         other.active = vec![Span::new(2 * MINUTE, 5 * MINUTE)];
         let mut runs = [other, run()];
         for _ in 0..2 {
-            let score = |project, w| estimate(&prompts, &rows, &[], &runs, project, w).0;
+            let score = |project, w| estimate(&prompts, &rows, &[], &runs, project, w);
             let a = score(A, ALL);
             let b = score(B, ALL);
-            assert_eq!(a, accrued(2 * MINUTE, 10));
-            assert_eq!(a + b, accrued(3 * MINUTE, 10));
-            assert!(b < accrued(MINUTE, 10));
+            assert_eq!(a, value(MINUTE, exposure(2 * MINUTE)));
+            assert_eq!(
+                b,
+                value(MINUTE, exposure(3 * MINUTE) - exposure(2 * MINUTE))
+            );
+            assert!(b < value(MINUTE, exposure(MINUTE)));
             assert_eq!(
                 b,
                 score(B, Span::new(0, 255555)) + score(B, Span::new(255555, ALL.end))
@@ -462,8 +639,14 @@ mod tests {
                 activity: vec![Span::new(at, at), Span::new(at, at + MINUTE)],
                 ..run()
             };
-            let (n, _) = estimate(
-                &[prompt(MINUTE), prompt(at)],
+            let n = estimate(
+                &[
+                    prompt(MINUTE),
+                    Prompt {
+                        next_run: Some("later".into()),
+                        ..prompt(at)
+                    },
+                ],
                 &[direction(MINUTE), direction(at)],
                 &[],
                 &[first.clone(), later],
@@ -471,9 +654,9 @@ mod tests {
                 Span::new(at, at + MINUTE),
             );
             let expected = if gap == 6 * HOUR {
-                accrued(MINUTE, 10)
+                value(MINUTE, exposure(MINUTE))
             } else {
-                accrued(3 * MINUTE, 10) - accrued(2 * MINUTE, 10)
+                value(MINUTE, exposure(3 * MINUTE) - exposure(2 * MINUTE))
             };
             assert_eq!(n, expected);
         }
@@ -484,7 +667,7 @@ mod tests {
         let score = |w| {
             estimate(
                 &[Prompt {
-                    typed: 5000,
+                    typed: Some(5000),
                     ..prompt(MINUTE)
                 }],
                 &[direction(MINUTE)],
@@ -493,14 +676,13 @@ mod tests {
                 A,
                 w,
             )
-            .0
         };
-        assert_eq!(score(ALL), 10000);
+        assert!((1..5000).contains(&score(ALL)));
         assert_eq!(
             score(Span::new(0, 199999)) + score(Span::new(199999, ALL.end)),
-            10000
+            score(ALL)
         );
-        assert_eq!(accrued(HOUR, 10), 180000);
-        assert_eq!(accrued(2 * HOUR, 10) - accrued(HOUR, 10), 60000);
+        assert_eq!(exposure(HOUR), HOUR / 2);
+        assert_eq!(exposure(2 * HOUR) - exposure(HOUR), HOUR / 6);
     }
 }

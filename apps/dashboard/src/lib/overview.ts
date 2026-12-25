@@ -6,12 +6,13 @@ export type DayTotals = { counted: number; withAgent: number; alone: number };
 export type ProjectWeek = { id: string; name: string; tone: number; counted: number[]; withAgent: number[]; alone: number[] };
 
 export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Project'][], length = 7) {
-  const days: (DayTotals & { direct: number; inferred: number })[] = Array.from({ length }, () => ({
+  const days: (DayTotals & { direct: number; inferred: number; delegatedMs: number })[] = Array.from({ length }, () => ({
     counted: 0,
     withAgent: 0,
     alone: 0,
     direct: 0,
     inferred: 0,
+    delegatedMs: 0,
   }));
   const blank = () => ({ counted: Array<number>(length).fill(0), withAgent: Array<number>(length).fill(0), alone: Array<number>(length).fill(0) });
   const byProject = new Map<string, Pick<ProjectWeek, 'counted' | 'withAgent' | 'alone'>>();
@@ -23,6 +24,7 @@ export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Proj
     day.alone += row.agent_alone_seconds;
     day.direct += row.direct_seconds;
     day.inferred += row.inferred_seconds;
+    day.delegatedMs += row.delegated_ms ?? 0;
     let entry = byProject.get(row.project_id);
     if (!entry) byProject.set(row.project_id, (entry = blank()));
     entry.counted[row.day] += row.seconds;

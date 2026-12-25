@@ -20,14 +20,20 @@ A reply needs a measured request, a matching run with project activity, visible 
 
 ## Human + delegated work
 
-The project overview shows a private estimate called `delegated-v3`. It adds discounted agent work to your V4 time. Programs, rankings, webhooks and saved measurements still use the human figure. Only runs with retained prompt evidence can earn an allowance. It can change as that evidence expires.
+The dashboard and project overview show an automatic private estimate called `delegated-v3`. It adds a bounded share of directed agent work to your V4 time. Programs, rankings, webhooks and saved measurements still use the human figure. No labels or manual reviews are needed. The estimate can change as detailed records expire.
 
-* A measured prompt needs at least five seconds of credited composition. It can direct one qualifying run starting within 30 seconds on the same device, project and task. Duplicate claims on a submission and projects marked inconsistent are excluded. Prompt text, labels and model names carry no weight.
-* A run needs an observed stop, reliable timing and project activity. Each operation or file change can support up to one minute from its start, limited to active runtime. Waits, recognized repeats, conflicting intervals and time already counted for you on any project earn nothing extra. Parallel runs share one clock. The first eligible interval owns any overlap.
-* Unattended work starts at 10%. The rate starts at 30% if the next measured direction on that task follows at least five seconds of estimated reading after the run and arrives within 90 minutes. This is evidence of follow-up, not proof of understanding. The allowance is capped at twice the measured direction for the lower rate or five times for the higher rate. At most one minute of each direction sets the cap.
-* After `u` eligible hours across all projects, the marginal rate is `starting rate / (1 + u)²`. After one hour the next minute earns at most 1.5 seconds unattended or 4.5 seconds with follow-up. A six-hour break in eligible work resets the rate. Starting a new run or changing the date range never resets it.
+### How a turn qualifies
 
-These rates are pilot settings. The recorder can miss legitimate work, and fabricated but internally consistent client events can look real. The estimate measures how much execution the evidence supports under these rules. It cannot establish intent or prove fraud.
+1. Match a prompt to the next top-level run within 30 seconds on the same device, project, source and task. Require an observed stop, reliable timing and project activity. Ignore ambiguous submissions and projects with inconsistent evidence.
+2. Use the smaller of measured and credited composition, from five seconds up to a minute. Call this direction time `d`. Explicitly zero typing never qualifies. For an old untimed prompt, require both an existing V2 estimate starting at submission and a subsequent action. Use at most 15 seconds of that prior estimate as support. An untimed return needs at least five seconds of prior reading and must follow within five minutes.
+3. Look for a return to the task. The next supported prompt contributes up to `d` for composition and up to `d` for adjacent reading after the result. Divide that support by `1 + delay / 5 minutes`, and stop after 90 minutes. A sustained human edit or test on the project within 90 seconds can independently support up to `d`, divided by `1 + delay / 1 minute`. Use the stronger signal once. The budget `B` is `d` plus that support. A failed test can be informative too.
+4. Count at most a minute from each qualifying operation or file change, limited to active runtime. Exclude waits, recognized repeats, conflicting intervals and time already counted for you on any project. Parallel agents share one clock. The earliest eligible interval owns any overlap.
+
+### Why longer runs add less
+
+After `u` eligible hours across all projects, the clock advances at `1 / (1 + u)²`. A six-hour break in eligible work resets it. Changing dates or starting another agent never resets it. The server integrates that rate and assigns each run its share `x` of clock time. With all durations in seconds, the run contributes `B × x / (2B + 120 + x)`. This stays below both the evidence budget and half the execution time. The server calculates differences between cumulative values so splitting a day does not increase credit.
+
+These settings are hypotheses. A task return is evidence of engagement. It cannot prove understanding. The recorder can miss legitimate work, and fabricated but internally consistent client events can look real. [Research on AI-assisted coding and skill formation](https://arxiv.org/abs/2601.20245) motivates distinguishing engagement from delegation. It does not establish these time limits or rates.
 
 ## Problem loops
 

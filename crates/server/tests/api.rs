@@ -485,7 +485,25 @@ async fn v4_delegation_is_private_and_survives_a_frozen_prefix(db: PgPool) {
     assert_eq!(before["proposal"]["policy_id"], "delegated-v3", "{before}");
     assert_eq!(before["proposal"]["delegated_seconds"], 5, "{before}");
     assert_eq!(before["proposal"]["total_seconds"], 25);
-    assert_eq!(before["proposal"]["pending_runs"], 1);
+    assert_eq!(before["proposal"]["pending_runs"], 0);
+    let overview = format!(
+        "/api/v1/overview?edges={},{},{}",
+        start - M,
+        start + M + 20000,
+        start + 6 * M
+    );
+    let daily = h.get(&overview, &member).await;
+    assert_eq!(daily.status, 200, "{}", daily.body);
+    let delegated: i64 = daily.body["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["delegated_ms"].as_i64().unwrap_or(0))
+        .sum();
+    assert_eq!(
+        delegated / 1000,
+        before["proposal"]["delegated_seconds"].as_i64().unwrap()
+    );
     let published = h
         .get(
             &format!("/api/v1/projects/{project}/time?{}", window()),

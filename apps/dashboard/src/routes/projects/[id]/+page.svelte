@@ -112,14 +112,11 @@
     <section class="card panel stat--solo" aria-labelledby="delegation">
       <h2 id="delegation">Human + delegated work</h2>
       <p><strong>{duration(proposal.total_seconds)}</strong> in this private estimate, including <strong>{duration(proposal.delegated_seconds)}</strong> of discounted agent work. Programs and rankings still use your counted human time.</p>
-      {#if proposal.pending_runs}
-        <p>{proposal.pending_runs} {proposal.pending_runs === 1 ? 'run earned' : 'runs earned'} the lower rate without a matching review.</p>
-      {/if}
       <details>
         <summary>How the estimate works</summary>
-        <p>A measured prompt and project activity can earn up to 10% of unattended runtime. Evidence of reading and following up on the same task raises the starting rate to 30%.</p>
-        <p>After an hour of eligible work the rate drops to a quarter of its starting value. Parallel agents share one clock across projects. Your counted time always takes priority.</p>
-        <p>Only recent runs with retained prompt timing qualify. Older estimates may change as those records expire.</p>
+        <p>Tandem links a prompt to one run with project activity. A related follow-up, edit or test can strengthen the estimate automatically. You don’t need to confirm anything.</p>
+        <p>Long runs add less over time. Parallel agents share one clock across projects. Time already counted for you takes priority.</p>
+        <p>Only recent runs with retained evidence qualify. Estimates can change as records expire.</p>
       </details>
     </section>
   {/if}

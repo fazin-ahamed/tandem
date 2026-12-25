@@ -707,7 +707,7 @@ pub struct Proposal {
     pub approval: String,
     pub total_seconds: i64,
     pub delegated_seconds: i64,
-    /// Directed runs waiting for you to review them.
+    /// Legacy policies only. Automatic delegation never queues a review.
     pub pending_runs: usize,
 }
 

@@ -67,6 +67,9 @@ pub struct ProjectDay {
     pub with_agent_seconds: i64,
     /// Agent runtime with nothing counted. Not part of `seconds`.
     pub agent_alone_seconds: i64,
+    /// Private estimate for delegated work, separate from every published total.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delegated_ms: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -147,6 +150,7 @@ fn rows_for(
                 inferred_seconds: sum("inferred") / 1000,
                 with_agent_seconds: with_agent / 1000,
                 agent_alone_seconds: alone / 1000,
+                delegated_ms: None,
             });
         }
     }
@@ -359,12 +363,20 @@ pub async fn overview(
     .fetch_one(&state.db)
     .await?;
     let provisional = is_provisional(&state, user).await?;
+    let mut rows = rows_for(&ledger, &credit, &days);
+    if ledger.policy_id == "strict-v4" && !rows.is_empty() {
+        let amounts =
+            crate::delegation::allowances(&state, user, &ledger, &ledger.runs(), &days).await?;
+        for row in &mut rows {
+            row.delegated_ms = amounts.get(&(row.day, row.project_id)).copied();
+        }
+    }
     Ok(Json(Overview {
         policy_id: ledger.policy_id.clone(),
         revision: format!("rev_{}", ledger.revision),
         as_of: iso(ledger.as_of),
         provisional,
-        days: rows_for(&ledger, &credit, &days),
+        days: rows,
         sources,
         first_activity_at: first.and_then(DateTime::from_timestamp_millis).map(iso),
         last_activity_at: last.and_then(DateTime::from_timestamp_millis).map(iso),

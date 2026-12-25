@@ -2236,6 +2236,11 @@ export interface components {
             day: number;
             /**
              * Format: int64
+             * @description Private estimate for delegated work, separate from every published total.
+             */
+            delegated_ms?: number | null;
+            /**
+             * Format: int64
              * @description Counted from your own input.
              */
             direct_seconds: number;
@@ -2267,7 +2272,7 @@ export interface components {
             approval: string;
             /** Format: int64 */
             delegated_seconds: number;
-            /** @description Directed runs waiting for you to review them. */
+            /** @description Legacy policies only. Automatic delegation never queues a review. */
             pending_runs: number;
             policy_id: string;
             /** Format: int64 */

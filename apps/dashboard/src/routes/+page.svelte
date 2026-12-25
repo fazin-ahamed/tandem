@@ -26,7 +26,7 @@
 
   const loading = $derived(!data.view);
   const never = $derived(Boolean(overview.data && !overview.data.first_activity_at && !overview.data.last_activity_at));
-  const empty = { counted: 0, withAgent: 0, alone: 0, direct: 0, inferred: 0 };
+  const empty = { counted: 0, withAgent: 0, alone: 0, direct: 0, inferred: 0, delegatedMs: 0 };
   const shown = $derived.by(() => {
     const days = data.view?.days ?? Array(7).fill(empty);
     const picked = chosen.day < 0 ? days : [days[chosen.day]];
@@ -37,6 +37,7 @@
         alone: sum.alone + d.alone,
         direct: sum.direct + d.direct,
         inferred: sum.inferred + d.inferred,
+        delegatedMs: sum.delegatedMs + d.delegatedMs,
       }),
       { ...empty },
     );
@@ -146,6 +147,12 @@
           {#if change != null}<span class="stat-change" class:is-down={change < 0}>{change > 0 ? '+' : ''}{change}%</span> vs last week{/if}
         </p>
         {#if shown.inferred >= 60}<p class="hero-note">{duration(shown.inferred)} of it is estimated</p>{/if}
+        {#if shown.delegatedMs >= 1000}
+          <details class="hero-note">
+            <summary><strong>{duration(shown.counted + shown.delegatedMs / 1000)}</strong> with delegated work</summary>
+            <p>Includes {duration(shown.delegatedMs / 1000)} for work you directed. Tandem automatically checks for progress, follow-up and overlap. This private estimate uses recent records. Programs and rankings use the human total above.</p>
+          </details>
+        {/if}
         {#if !data.period}
           <div class="day-pick" role="group" aria-label="Day">
             {#each data.dates.slice(0, 7) as date, i (i)}

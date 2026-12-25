@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
+import { summarise } from './overview.ts';
 import { period, ymd, recentEdges, selection, selectionQuery, streak } from './week.ts';
 
 describe('recent weeks', () => {
@@ -47,4 +48,12 @@ it('uses inclusive calendar days and a final local midnight for each range', () 
   expect(read('custom&from=2026-02-30&to=2026-03-08')).toBeUndefined();
   expect(read('custom&from=2026-03-09&to=2026-03-08')).toBeUndefined();
   expect(read('custom&from=2026-03-09&to=2026-03-11')).toBeUndefined();
+});
+
+it('sums private delegated milliseconds separately within the selected days', () => {
+  const row = { day: 0, project_id: 'a', seconds: 20, direct_seconds: 20, inferred_seconds: 0, with_agent_seconds: 0, agent_alone_seconds: 80 };
+  const { days } = summarise([row, { ...row, delegated_ms: 900 }, { ...row, project_id: 'b', delegated_ms: 700 }, { ...row, day: -1, delegated_ms: 9000 }], [], 7);
+  expect(days[0].counted).toBe(60);
+  expect(days[0].delegatedMs).toBe(1600);
+  expect(days[1].delegatedMs).toBe(0);
 });
