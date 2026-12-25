@@ -425,6 +425,7 @@ fn check(
     store: &Store,
     source: &str,
     found: checks::Check,
+    cwd: Option<&str>,
     project: &str,
     task: Option<&str>,
     run: Option<&str>,
@@ -446,6 +447,12 @@ fn check(
         "broad": found.broad,
     });
     if let Some(task) = task {
+        if let Some(cwd) = cwd {
+            draft.checkout = store
+                .checkout(cwd)?
+                .filter(|(p, _)| p.id == project)
+                .map(|(_, key)| key);
+        }
         let (revisions, omitted) = revisions_of(store, task);
         if !revisions.is_empty() {
             draft.payload["revisions"] = json!(revisions);
@@ -614,7 +621,12 @@ fn record_change(
             change["parent_revision"] = json!(parent);
         }
     }
-    store.append(agent(source, "artifact.change", task, run, at, change))?;
+    let mut draft = agent(source, "artifact.change", task, run, at, change);
+    draft.checkout = store
+        .checkout(path)?
+        .filter(|(p, _)| p.id == run.project)
+        .map(|(_, key)| key);
+    store.append(draft)?;
     store.db.execute(
         "INSERT OR REPLACE INTO touched (resource, task, changed_ms, revision) VALUES (?1, ?2, ?3, ?4)",
         params![id, task, at, revision],
@@ -1028,6 +1040,7 @@ fn tool(
                 store,
                 source,
                 found,
+                text(payload, "cwd"),
                 &run.project,
                 Some(task),
                 Some(&run.id),
@@ -1506,6 +1519,7 @@ pub fn shell(
         store,
         source,
         found,
+        None,
         &project.id,
         None,
         None,
@@ -1619,6 +1633,7 @@ pub fn editor(
                     store,
                     editor_source(idle),
                     found,
+                    None,
                     &project.id,
                     None,
                     None,
@@ -1656,6 +1671,7 @@ pub fn editor(
                     store,
                     editor_source(idle),
                     found,
+                    None,
                     &project.id,
                     None,
                     None,

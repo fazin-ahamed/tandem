@@ -39,6 +39,7 @@ const LOCK_EVERY: Duration = Duration::from_secs(2);
 pub struct App {
     pub store: Mutex<Store>,
     keys: Keys,
+    review_session: uuid::Uuid,
     hosts: [String; 2],
     stop: Notify,
     /// `None` when setup turned the idle check off, as for work over SSH.
@@ -157,6 +158,7 @@ async fn review_binding(State(app): State<Arc<App>>, body: Bytes) -> Result<Resp
     if !file.is_file() || !file.starts_with(&folder) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
+    let session = app.review_session;
     journal(&app, move |store| {
         if store.paused()? || crate::lock::open_since(store)?.is_some() {
             return Ok(StatusCode::CONFLICT.into_response());
@@ -171,7 +173,13 @@ async fn review_binding(State(app): State<Arc<App>>, body: Bytes) -> Result<Resp
         {
             return Ok(StatusCode::UNPROCESSABLE_ENTITY.into_response());
         }
-        let binding = store.hash("review-binding", &project.id);
+        let epoch = store
+            .meta("review_epoch")?
+            .context("review epoch missing")?;
+        let binding = store.hash(
+            "review-binding",
+            &format!("{session}:{}:{epoch}", project.id),
+        );
         Ok(([("x-tandem-binding", binding)], ()).into_response())
     })
     .await
@@ -371,6 +379,7 @@ impl App {
                 && matches!(store.meta("tmux_timing"), Ok(Some(v)) if v == "on"))
             .then(Arc::default),
             keys: Keys::of(&store),
+            review_session: uuid::Uuid::new_v4(),
             hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
             store: Mutex::new(store),
             stop: Notify::new(),
@@ -544,4 +553,42 @@ pub async fn serve(store: Store, mut context: setup::Context) -> Result<bool> {
         remote.abort();
     }
     Ok(updated.try_recv().is_ok())
+}
+
+#[tokio::test]
+async fn review_binding_expires_after_pause_remap_and_daemon_restart() {
+    let root = std::env::temp_dir().join(format!("tandem-binding-{}", uuid::Uuid::new_v4()));
+    let workspace = root.join("home/project");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let workspace = workspace.canonicalize().unwrap();
+    let file = workspace.join("file.rs");
+    std::fs::write(&file, "").unwrap();
+    let open = || Store::open(&root.join("state"), &root.join("home")).unwrap();
+    let store = open();
+    store.add_project(&workspace).unwrap();
+    let app = App::new(store, 8765);
+    let body = Bytes::from(json!({"file":file,"folder":workspace}).to_string());
+    let get = |app: Arc<App>| review_binding(State(app), body.clone());
+    let id = |response: Response| response.headers()["x-tandem-binding"].clone();
+    let first = id(get(app.clone()).await.unwrap());
+    assert_eq!(first, id(get(app.clone()).await.unwrap()));
+    open().set_meta("paused", Some("1")).unwrap();
+    assert_eq!(
+        get(app.clone()).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    open().set_meta("paused", None).unwrap();
+    let resumed = id(get(app.clone()).await.unwrap());
+    assert_ne!(first, resumed);
+    open()
+        .db
+        .execute_batch(
+            "UPDATE projects SET server_id='different'; UPDATE projects SET server_id=NULL;",
+        )
+        .unwrap();
+    let remapped = id(get(app.clone()).await.unwrap());
+    assert_ne!(resumed, remapped);
+    drop(app);
+    assert_ne!(remapped, id(get(App::new(open(), 8765)).await.unwrap()));
+    std::fs::remove_dir_all(root).unwrap();
 }

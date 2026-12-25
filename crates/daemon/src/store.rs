@@ -58,6 +58,7 @@ pub struct Draft<'a> {
     pub payload: Value,
     pub coverage: Vec<Slug>,
     /// Local diagnostic only. Never part of the uploaded envelope.
+    pub checkout: Option<String>,
     pub prompt_limit: Option<&'static str>,
 }
 
@@ -79,6 +80,7 @@ impl<'a> Draft<'a> {
             at,
             duration: None,
             coverage: Vec::new(),
+            checkout: None,
             prompt_limit: None,
             payload: Value::Object(Default::default()),
         }
@@ -116,11 +118,11 @@ pub fn private_file(path: &Path) -> std::io::Result<()> {
     options.open(path).map(drop)
 }
 
-/// Brings the schema up to version 8. Each step runs once, under a lock, however many hooks open the journal.
+/// Brings the schema up to version 9. Each step runs once, under a lock, however many hooks open the journal.
 fn migrate(db: &mut Connection) -> Result<()> {
     // Hooks open the journal on every call, so a current schema is read without taking the write lock.
     let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= 8 {
+    if current >= 9 {
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -195,6 +197,35 @@ fn migrate(db: &mut Connection) -> Result<()> {
                  WHERE event_type = 'human.prompt.submit' OR event_type = 'human.activity.span';",
         )?;
         tx.pragma_update(None, "user_version", 8)?;
+    }
+    if version < 9 {
+        // Local checkout identity is never serialized into an event. Rotate the
+        // review epoch in the same SQLite transaction as each consent or mapping
+        // change, including pause/resume between consecutive editor probes.
+        tx.execute_batch(
+            "ALTER TABLE events ADD COLUMN checkout TEXT;
+             ALTER TABLE paused_work ADD COLUMN checkout TEXT;
+             CREATE INDEX events_handoff ON events(project, checkout, seq) WHERE event_type='artifact.change';
+             INSERT INTO meta VALUES ('review_epoch','0');",
+        )?;
+        for (table, op, condition) in [
+            ("meta", "INSERT", "NEW.key='paused'"),
+            ("meta", "UPDATE", "NEW.key='paused'"),
+            ("meta", "DELETE", "OLD.key='paused'"),
+            ("projects", "INSERT", "1"),
+            ("projects", "DELETE", "1"),
+            (
+                "projects",
+                "UPDATE",
+                "OLD.server_id IS NOT NEW.server_id OR OLD.root<>NEW.root OR OLD.id<>NEW.id",
+            ),
+        ] {
+            tx.execute_batch(&format!(
+                "CREATE TRIGGER review_{table}_{op} AFTER {op} ON {table} WHEN {condition}
+                 BEGIN UPDATE meta SET value=hex(randomblob(16)) WHERE key='review_epoch'; END;"
+            ))?;
+        }
+        tx.pragma_update(None, "user_version", 9)?;
     }
     tx.commit()?;
     Ok(())
@@ -294,6 +325,32 @@ impl Store {
     /// The project a path belongs to and the path inside it, adding a git project the first time a tool reports
     /// from it. A file in a worktree resolves to the same inner path as in its main checkout.
     pub fn locate(&self, raw: &str) -> rusqlite::Result<Option<(Project, PathBuf)>> {
+        self.locate_inner(raw, true)
+    }
+
+    /// Resolve a tracked folder without registering a new project during a read.
+    pub fn checkout(&self, raw: &str) -> rusqlite::Result<Option<(Project, String)>> {
+        let Some((project, _)) = self.locate_inner(raw, false)? else {
+            return Ok(None);
+        };
+        let Some(path) = projects::resolve(raw) else {
+            return Ok(None);
+        };
+        let root = projects::git_root(&path, &self.home).unwrap_or_else(|| project.root.clone());
+        if root != project.root && projects::worktree_main(&root).as_ref() != Some(&project.root) {
+            return Ok(None);
+        }
+        let Some(path) = root.to_str() else {
+            return Ok(None);
+        };
+        Ok(Some((project, self.hash("checkout", path))))
+    }
+
+    fn locate_inner(
+        &self,
+        raw: &str,
+        discover: bool,
+    ) -> rusqlite::Result<Option<(Project, PathBuf)>> {
         let Some(path) = projects::resolve(raw) else {
             return Ok(None);
         };
@@ -312,6 +369,9 @@ impl Store {
                     (!projects::excluded(inside)).then(|| (found.clone(), inside.to_owned()))
                 );
             }
+        }
+        if !discover {
+            return Ok(None);
         }
         let Some(checkout) = checkout else {
             return Ok(None);
@@ -454,7 +514,7 @@ impl Store {
         };
         self.db.execute(
             &format!(
-                "INSERT INTO {table} (occurred_at_ms, source, event_type, project, body, prompt_limit) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+                "INSERT INTO {table} (occurred_at_ms, source, event_type, project, body, prompt_limit, checkout) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
             ),
             params![
                 draft.at,
@@ -462,7 +522,8 @@ impl Store {
                 draft.event_type,
                 draft.project,
                 serde_json::to_string(&event.envelope)?,
-                draft.prompt_limit
+                draft.prompt_limit,
+                draft.checkout
             ],
         )?;
         Ok(())
@@ -656,6 +717,32 @@ mod tests {
         (root, store)
     }
 
+    #[test]
+    fn tracked_worktrees_share_a_project_but_not_a_handoff() {
+        let (root, store) = journal();
+        let main = root.join("home/main");
+        let gitdir = main.join(".git/worktrees/branch");
+        let linked = root.join("home/linked");
+        std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(
+            linked.join(".git"),
+            format!("gitdir: {}\n", gitdir.display()),
+        )
+        .unwrap();
+        assert!(store.checkout(linked.to_str().unwrap()).unwrap().is_none());
+        assert!(store.projects().unwrap().is_empty());
+        let known = store.add_project(&main.canonicalize().unwrap()).unwrap();
+        let (project, key) = store.checkout(linked.to_str().unwrap()).unwrap().unwrap();
+        assert_eq!(project.id, known.id);
+        assert_ne!(
+            key,
+            store.checkout(main.to_str().unwrap()).unwrap().unwrap().1
+        );
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// Records a pause, and marks it sent when asked.
     fn put(store: &Store, at: i64, sent: bool) {
         let mut draft = Draft::new("recorder", "presence.change", Actor::Unknown, at);
@@ -685,7 +772,9 @@ mod tests {
     fn upgrade_keeps_old_prompt_diagnostics_unknown_and_queue_intact() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(
-            "CREATE TABLE events (seq INTEGER PRIMARY KEY, occurred_at_ms INTEGER NOT NULL,
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE projects(id TEXT PRIMARY KEY, root TEXT, server_id TEXT);
+            CREATE TABLE events (seq INTEGER PRIMARY KEY, occurred_at_ms INTEGER NOT NULL,
             source TEXT, event_type TEXT, project TEXT, body TEXT, sent INTEGER);
             CREATE TABLE paused_work (seq INTEGER PRIMARY KEY, occurred_at_ms INTEGER,
             source TEXT, event_type TEXT, project TEXT, body TEXT);

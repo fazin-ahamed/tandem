@@ -35,19 +35,48 @@ pub fn prompt_coverage(store: &Store, now: i64) -> Result<Vec<String>> {
 }
 
 /// One journal snapshot. A task's changed-file list can establish a reference, never a tested snapshot.
-pub fn handoff(store: &Store, project: &str) -> Result<String> {
+pub fn handoff(
+    store: &Store,
+    project: &str,
+    checkout: &str,
+    selected: Option<&str>,
+) -> Result<String> {
     use rusqlite::OptionalExtension;
-    let mut query = store.db.prepare(
+    let tx = store.db.unchecked_transaction()?;
+    let tasks = tx
+        .prepare(
+            "SELECT source,json_extract(body,'$.root_task_id') AS task FROM events
+         WHERE project=?1 AND checkout=?2 AND event_type='artifact.change' AND task IS NOT NULL
+           AND (?3 IS NULL OR task=?3) GROUP BY source,task ORDER BY max(seq) DESC LIMIT 9",
+        )?
+        .query_map(rusqlite::params![project, checkout, selected], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let [(source, task)] = tasks.as_slice() else {
+        if tasks.is_empty() {
+            return Ok("No task-linked change recorded for this checkout and selection.".into());
+        }
+        let choices = tasks
+            .iter()
+            .map(|(source, task)| format!("  {source}  {task}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Ok(format!(
+            "Several tasks changed this checkout. Choose one with tandem handoff --task <id>.\n{choices}"
+        ));
+    };
+    let mut query = tx.prepare(
         "WITH latest AS (
             SELECT seq, source, json_extract(body,'$.root_task_id') AS task,
                    json_extract(body,'$.payload.revision') AS revision,
                    json_extract(body,'$.payload.parent_revision') AS parent
-            FROM events WHERE project=?1 AND event_type='artifact.change' ORDER BY seq DESC LIMIT 1
+            FROM events WHERE project=?1 AND checkout=?2 AND source=?3 AND json_extract(body,'$.root_task_id')=?4 AND event_type='artifact.change' ORDER BY seq DESC LIMIT 1
          ), reports AS (
             SELECT e.seq, json_extract(e.body,'$.payload.outcome') AS outcome, r.value AS revision
             FROM events e JOIN latest l ON e.source=l.source AND json_extract(e.body,'$.root_task_id')=l.task
             JOIN json_each(e.body,'$.payload.revisions') r
-            WHERE e.project=?1 AND e.event_type IN ('test.result','build.result')
+            WHERE e.project=?1 AND e.checkout=?2 AND e.event_type IN ('test.result','build.result')
          )
          SELECT l.revision,
             EXISTS(SELECT 1 FROM reports WHERE seq<l.seq AND revision=l.parent AND outcome='fail'),
@@ -55,7 +84,7 @@ pub fn handoff(store: &Store, project: &str) -> Result<String> {
             EXISTS(SELECT 1 FROM reports WHERE seq>l.seq AND revision=l.revision AND outcome='pass')
          FROM latest l WHERE l.revision IS NOT NULL AND l.task IS NOT NULL")?;
     let row = query
-        .query_row([project], |r| {
+        .query_row(rusqlite::params![project, checkout, source, task], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, bool>(1)?,
@@ -79,7 +108,7 @@ pub fn handoff(store: &Store, project: &str) -> Result<String> {
         (false, false) => "No later pass or fail report lists this revision.",
     };
     Ok(format!(
-        "Latest local file revision {revision:.8}\n{previous}{latest}\nThese are retained reports for the same task. They do not verify which files were tested."
+        "Task {task} ({source})\nLatest local file revision {revision}\n{previous}{latest}\nThese are retained reports for the same task. They do not verify which files were tested."
     ))
 }
 
@@ -211,8 +240,8 @@ mod borrowed_row_tests {
             store
                 .db
                 .execute(
-                    "INSERT INTO events(occurred_at_ms, source, event_type, project, body)
-                VALUES(1,'claude',?1,?2,?3)",
+                    "INSERT INTO events(occurred_at_ms, source, event_type, project, body, checkout)
+                VALUES(1,'claude',?1,?2,?3,'checkout')",
                     params![
                         kind,
                         project,
@@ -232,23 +261,48 @@ mod borrowed_row_tests {
         add("b", "one", "test.result", result("pass", "18"));
         add("a", "two", "test.result", result("pass", "18"));
         add("a", "one", "test.result", result("ran", "18"));
-        let before = handoff(&store, "a").unwrap();
+        let before = handoff(&store, "a", "checkout", None).unwrap();
         assert!(before.contains("previous revision") && before.contains("No later pass"));
         add("a", "one", "test.result", result("fail", "18"));
-        let once = handoff(&store, "a").unwrap();
+        let once = handoff(&store, "a", "checkout", None).unwrap();
         assert!(once.contains("failed check lists this revision"));
         for _ in 0..5 {
             add("a", "one", "test.result", result("fail", "18"));
         }
-        assert_eq!(once, handoff(&store, "a").unwrap());
+        assert_eq!(once, handoff(&store, "a", "checkout", None).unwrap());
         add("a", "one", "build.result", result("pass", "18"));
         assert!(
-            handoff(&store, "a")
+            handoff(&store, "a", "checkout", None)
                 .unwrap()
                 .contains("Both passing and failing")
         );
+        add("a", "two", "artifact.change", json!({"revision":"20"}));
+        assert!(
+            handoff(&store, "a", "checkout", None)
+                .unwrap()
+                .contains("--task")
+        );
+        assert!(
+            handoff(&store, "a", "checkout", Some("one"))
+                .unwrap()
+                .contains("revision 18")
+        );
+        assert!(
+            handoff(&store, "a", "checkout", Some("two"))
+                .unwrap()
+                .contains("revision 20")
+        );
+        assert!(
+            handoff(&store, "a", "other", Some("two"))
+                .unwrap()
+                .contains("No task-linked")
+        );
         add("a", "one", "artifact.change", json!({}));
-        assert!(handoff(&store, "a").unwrap().contains("No task-linked"));
+        assert!(
+            handoff(&store, "a", "checkout", Some("one"))
+                .unwrap()
+                .contains("No task-linked")
+        );
     }
 
     const T: i64 = 1_800_000_100_000;

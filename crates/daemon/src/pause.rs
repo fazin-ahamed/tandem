@@ -93,8 +93,8 @@ pub fn resume(store: &Store, now: i64, choice: Option<Choice>) -> Result<()> {
             // Ends the pause where the held work began, so its time can count. An unpause after that changes nothing.
             presence(store, "unpause", first)?;
             store.db.execute_batch(
-                "INSERT INTO events (occurred_at_ms, source, event_type, project, body, prompt_limit)
-                     SELECT occurred_at_ms, source, event_type, project, body, prompt_limit FROM paused_work ORDER BY seq;
+                "INSERT INTO events (occurred_at_ms, source, event_type, project, body, prompt_limit, checkout)
+                     SELECT occurred_at_ms, source, event_type, project, body, prompt_limit, checkout FROM paused_work ORDER BY seq;
                  DELETE FROM paused_work;",
             )?;
         }

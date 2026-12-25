@@ -149,7 +149,11 @@ enum Do {
     /// Stop sending to the server. Recording continues here.
     Unpair,
     /// Show the most recent file change and linked check reports for this tracked folder. Local only.
-    Handoff,
+    Handoff {
+        /// Choose the local task ID shown when several tasks changed this checkout.
+        #[arg(long)]
+        task: Option<String>,
+    },
     /// Today's time on this computer, and what's waiting to be sent.
     Status,
     /// Send everything waiting now.
@@ -728,16 +732,16 @@ fn run(cli: Cli) -> Result<bool> {
             upload::unpair(&open()?)?;
             println!("Unpaired. Revoke this computer's key under Settings in your dashboard too.");
         }
-        Do::Handoff => {
+        Do::Handoff { task } => {
             let store = open()?;
             let cwd = std::env::current_dir()?.canonicalize()?;
-            let project = store
-                .projects()?
-                .into_iter()
-                .find(|p| cwd.starts_with(&p.root))
-                .filter(|p| projects::git_root(&cwd, &store.home).is_none_or(|root| root == p.root))
+            let (project, checkout) = store
+                .checkout(cwd.to_str().context("Unsupported folder name.")?)?
                 .context("Run tandem handoff in a tracked project folder.")?;
-            println!("{}", report::handoff(&store, &project.id)?);
+            println!(
+                "{}",
+                report::handoff(&store, &project.id, &checkout, task.as_deref())?
+            );
         }
         Do::Status => print_status(&open()?)?,
         Do::Sync => {
