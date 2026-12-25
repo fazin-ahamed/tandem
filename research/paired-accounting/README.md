@@ -31,3 +31,9 @@ Disagreement can reflect sync, device coverage or different policies. Accuracy n
 `activity_clock.summarize` unions supported human intervals and agent intervals across all projects. The owner dashboard implements the same arithmetic in Rust. Agent activity outside supported human intervals cannot establish whether the person was away. The official total still uses weighted human credit.
 
 The optional budget in the Python prototype supplies a hypothetical upper bound on delegated time. It has no effect on program hours.
+
+## Prospective pilot
+
+Use `pilot.py` locally with consenting participants and prespecify the dates, quotas, seed, and tracker definitions. Freeze the baseline and candidate on identical future windows. Feed `sample` a sorted stream of nonoverlapping one-second windows with known baseline and competitor presence, including verified absence on both. Keep excluded or unavailable source windows in a separate coverage count. Include any positive overlap in a second. Only give the shuffled times to the independent labeler. Retain the stratum key and population counts locally.
+
+Label quiet work, away, dictation, typing, multiple devices and switches with an independent opaque project token. Mark mixed or ambiguous seconds uncertain. Pass `evaluate` exact credited milliseconds for each second from the original weight origin and project tokens for both methods. A known zero is `(0, None)`. Missing entries remain unknown. Only seconds with both observations enter the paired error totals. A known observation without its counterpart contributes to unpaired coverage. Report each stratum separately, including unknown coverage. Raw totals from balanced samples do not estimate a whole week. Do not upload participant traces, use a competitor as ground truth, or backfill old gaps.

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { evaluate } from "./check-load.mjs";
 
 const good = () => ({
-  settings: { bounded_local: true, builders: 2, seconds: 10 }, accounting_matches: true,
+  settings: { bounded_local: true, builders: 2, seconds: 10 }, accounting_matches: true, durable_ids_match: true,
   incomplete_driver_tasks: 0, senders_with_ack_row_mismatch: 0, planned_senders: 2, distinct_senders: 2,
   fully_acknowledged_senders: 2, distinct_durable_senders: 2, requests_planned: 2, requests_sent: 2,
   statuses: {202: 2}, scheduled_events: 3, submitted_events: 3, accepted_events: 3, durable_new_event_rows: 3,
@@ -16,6 +16,8 @@ test("complete stage is not a whole-app pass", () => {
   const x = evaluate(good()); assert.equal(x.bounded_ingest_gate, "pass"); assert.match(x.whole_app_capacity, /not established/);
 });
 for (const [description, mutate] of [
+  ["replaced event despite equal counts", r => r.durable_ids_match = false],
+  ["missing identity comparison", r => delete r.durable_ids_match],
   ["incomplete participation", r => r.fully_acknowledged_senders--],
   ["unpersisted row under a 202", r => r.durable_new_event_rows--],
   ["apparently fast responses after omission", r => r.scheduled_to_ack.samples--],

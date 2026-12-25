@@ -10,6 +10,7 @@ export function evaluate(report) {
   const finite = n => Number.isFinite(n) && n >= 0;
   expect(s.bounded_local === true && integer(s.builders) && integer(s.seconds), "Not a bounded measured workload.");
   expect(integer(r.requests_planned) && integer(r.scheduled_events), "No positive offered workload.");
+  expect(r.durable_ids_match === true, "Durable event identities differ or were not verified.");
   expect(r.accounting_matches === true && r.incomplete_driver_tasks === 0 && r.senders_with_ack_row_mismatch === 0,
     "Driver or per-member acknowledged/database counts did not reconcile.");
   expect([r.planned_senders, r.distinct_senders, r.fully_acknowledged_senders, r.distinct_durable_senders].every(x => x === s.builders),

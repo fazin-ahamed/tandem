@@ -86,6 +86,8 @@ struct Report {
     senders_with_ack_row_mismatch: usize,
     incomplete_driver_tasks: usize,
     accounting_matches: bool,
+    /// Compare the complete multiset after drain, including member and device. Bounded runs only.
+    durable_ids_match: Option<bool>,
     /// Includes work queueing and generation before dispatch (including failed attempts).
     scheduled_to_reply: Latency,
     /// Only successful, fully accepted batches; coverage must be read alongside it.
@@ -330,6 +332,7 @@ struct Sent {
     scheduled_ack: Vec<f64>,
     /// Actual (including zero-ack) senders, indexed only in memory.
     per_user: BTreeMap<Uuid, u64>,
+    expected_ids: Vec<(Uuid, Uuid, Uuid)>,
 }
 
 /// Exact deterministic phasing: latency is relative to a common experiment origin, not task startup.
@@ -493,6 +496,12 @@ async fn upload(
         let finished = Instant::now();
         let since_due = finished.saturating_duration_since(deadline).as_secs_f64() * 1000.0;
         let mut sent = sent.lock().expect("no upload panics holding it");
+        if bounded {
+            sent.expected_ids.extend(events.iter().map(|event| {
+                let id = event["event_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+                (builder.user, builder.device, id)
+            }));
+        }
         sent.submitted += count as u64;
         *sent.per_user.entry(builder.user).or_default() += accepted;
         sent.scheduled_reply.push(since_due);
@@ -732,7 +741,20 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
     let database_bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
         .fetch_one(&db)
         .await?;
-    let sent = std::mem::take(&mut *sent.lock().expect("uploads finished"));
+    let mut sent = std::mem::take(&mut *sent.lock().expect("uploads finished"));
+    let durable_ids_match = if args.bounded_local {
+        let mut stored = sqlx::query_as::<_, (Uuid, Uuid, Uuid)>(
+            "SELECT user_id, device_id, event_id FROM events WHERE received_at >= $1",
+        )
+        .bind(db_anchor)
+        .fetch_all(&db)
+        .await?;
+        stored.sort_unstable();
+        sent.expected_ids.sort_unstable();
+        Some(stored == sent.expected_ids)
+    } else {
+        None
+    };
     let durable: BTreeMap<Uuid, i64> = sqlx::query_as::<_, (Uuid, i64)>(
         "SELECT user_id, count(*) FROM events WHERE received_at >= $1 GROUP BY user_id",
     )
@@ -755,7 +777,8 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         .filter(|(user, count)| sent.per_user.get(*user) == Some(*count))
         .count();
     let requests_sent: u64 = sent.statuses.values().sum();
-    let accounting_matches = requests_planned > 0
+    let accounting_matches = durable_ids_match != Some(false)
+        && requests_planned > 0
         && scheduled_events > 0
         && incomplete_driver_tasks == 0
         && requests_sent == requests_planned
@@ -801,6 +824,7 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         senders_with_ack_row_mismatch: mismatched,
         incomplete_driver_tasks,
         accounting_matches,
+        durable_ids_match,
         scheduled_to_reply: Latency::of(sent.scheduled_reply),
         scheduled_to_ack: Latency::of(sent.scheduled_ack),
         statuses: sent.statuses,
