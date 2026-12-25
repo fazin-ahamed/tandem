@@ -12,7 +12,7 @@ const DATABASE_URL = required('TANDEM_CONTRACT_DATABASE_URL');
 const HANDLE = required('TANDEM_CONTRACT_HANDLE');
 const SIGN_IN_CODE = required('TANDEM_CONTRACT_CODE');
 const REDIRECT = 'http://127.0.0.1:53682/callback';
-const ACCEPTED_POLICIES = new Set(['strict-v4']);
+const ACCEPTED_POLICIES = new Set(['strict-v5']);
 const ALL_SCOPES = ['profile:read', 'projects:read', 'time:read', 'measurements:create', 'analytics:read', 'evidence:read', 'identity:read'] as const;
 const HOUR = 3_600_000;
 
@@ -77,7 +77,7 @@ async function createProject(token: string, name: string): Promise<string> {
 
 /**
  * Ten minutes of editing in bounded samples, followed by an editor heartbeat. The two projects use
- * separate times: activity on two projects at once is a conflict, and strict-v4 credits neither.
+ * separate times: activity on two projects at once is a conflict, and strict-v5 credits neither.
  */
 function activity(
   deviceId: string,

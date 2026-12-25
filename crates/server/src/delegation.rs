@@ -38,7 +38,12 @@ pub(super) async fn proposal(
     let amounts = allowances(state, user, ledger, runs, &[window]).await?;
     let extra = amounts.get(&(0, project)).copied().unwrap_or_default();
     Ok(Proposal {
-        policy_id: "delegated-v3".into(),
+        policy_id: if ledger.policy_id == "strict-v5" {
+            "delegated-v4"
+        } else {
+            "delegated-v3"
+        }
+        .into(),
         approval: "shadow".into(),
         total_seconds: (human + extra) / 1000,
         delegated_seconds: extra / 1000,
@@ -109,7 +114,14 @@ pub(super) async fn allowances(
     .await?;
     let conflicts: Vec<Conflict> =
         serde::Deserialize::deserialize(&ledger.detail["conflicts"]).unwrap_or_default();
-    Ok(allocate(&prompts, &rows, &conflicts, runs, windows))
+    Ok(allocate(
+        &prompts,
+        &rows,
+        &conflicts,
+        runs,
+        windows,
+        ledger.policy_id == "strict-v5",
+    ))
 }
 
 struct Budget {
@@ -146,9 +158,11 @@ fn allocate(
     conflicts: &[Conflict],
     runs: &[Run],
     windows: &[Span],
+    adaptive: bool,
 ) -> Amounts {
     let mut composed = BTreeMap::new();
     let mut reads = BTreeMap::new();
+    let mut reflection = BTreeMap::new();
     let mut prior = BTreeMap::new();
     let mut actions = BTreeMap::new();
     for (id, a, b, reason) in rows {
@@ -158,8 +172,14 @@ fn allocate(
         } else if reason == Reason::PriorEstimate.code() {
             prior.insert((*id, *a), *b);
             reads.insert(key, *a);
-        } else if reason == Reason::BoundedRead.code() {
+        } else if reason == Reason::TaskReflection.code() || reason == Reason::CheckIteration.code()
+        {
+            reflection.insert(key, *a);
             reads.insert(key, *a);
+        } else if reason == Reason::BoundedRead.code() {
+            // A V5 review may lead directly into reading. Join only a
+            // contiguous pair and retain the same cap per direction.
+            reads.insert(key, reflection.get(&(*id, *a)).copied().unwrap_or(*a));
         } else if (reason == Reason::HumanTest.code() || reason == Reason::HumanEdit.code())
             && b - a >= 5000
         {
@@ -217,6 +237,7 @@ fn allocate(
     );
     let mut pieces = Vec::new();
     let mut budgets = Vec::new();
+    let mut directions_used = Vec::new();
     let mut eligible: Vec<_> = runs
         .iter()
         .filter(|r| {
@@ -283,6 +304,7 @@ fn allocate(
             continue;
         }
         let i = budgets.len();
+        let before = pieces.len();
         budgets.push(Budget {
             project: run.project,
             support: d + support,
@@ -304,7 +326,14 @@ fn allocate(
                 }
             }
         }
+        // A newly directed run can restore at most one second of the
+        // shared clock for each second actually spent directing it.
+        if adaptive && !direction.legacy && pieces.len() > before {
+            directions_used.push((at, d));
+        }
     }
+    directions_used.sort_unstable();
+    let mut recovery = directions_used.into_iter().peekable();
     // Earliest piece owns the overlap, with the stable run order breaking ties.
     // Even a capped piece advances the shared clock, so spawning another agent
     // cannot evade the decay. Clip the requested view only after allocation.
@@ -322,6 +351,11 @@ fn allocate(
         for part in subtract(span, &occupied) {
             if part.start.saturating_sub(last_work) >= 6 * HOUR {
                 elapsed = 0;
+            }
+            // Composition is occupied, so it cannot end inside this part.
+            // Consume even when already fresh. There is no banked recovery.
+            while let Some((_, ms)) = recovery.next_if(|(at, _)| *at <= part.start) {
+                elapsed = (elapsed - ms).max(0);
             }
             last_work = part.end;
             let offset = |d| exposure(elapsed + d) - exposure(elapsed);
@@ -357,7 +391,7 @@ mod tests {
         project: Uuid,
         window: Span,
     ) -> i64 {
-        allocate(prompts, rows, conflicts, runs, &[window])
+        allocate(prompts, rows, conflicts, runs, &[window], false)
             .get(&(0, project))
             .copied()
             .unwrap_or_default()
@@ -451,6 +485,31 @@ mod tests {
             ALL,
         );
         assert!(base < prompt_only && prompt_only < returning);
+    }
+
+    #[test]
+    fn linked_reflection_counts_once_and_only_when_adjacent() {
+        let score = |end| {
+            estimate(
+                &[prompt(MINUTE), prompt(6 * MINUTE)],
+                &[
+                    direction(MINUTE),
+                    (A, 4 * MINUTE, end, "CHECK_ITERATION".into()),
+                    (A, 5 * MINUTE - 5000, 5 * MINUTE, "BOUNDED_READ".into()),
+                    direction(6 * MINUTE),
+                ],
+                &[],
+                &[run()],
+                A,
+                ALL,
+            )
+        };
+        let full = score(5 * MINUTE - 5000);
+        assert!(full > score(5 * MINUTE - 5001));
+        assert_eq!(
+            full,
+            value(MINUTE + 2 * MINUTE * 5 / 6, exposure(2 * MINUTE))
+        );
     }
 
     #[test]
@@ -629,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    fn rate_recovers_only_after_six_hours_without_eligible_work() {
+    fn without_fresh_direction_the_clock_resets_only_after_six_hours() {
         let first = run();
         for gap in [6 * HOUR - 1, 6 * HOUR] {
             let at = 4 * MINUTE + gap;
@@ -660,6 +719,44 @@ mod tests {
             };
             assert_eq!(n, expected);
         }
+    }
+
+    #[test]
+    fn fresh_direction_restores_only_its_measured_duration_once() {
+        let at = 6 * MINUTE;
+        let later = Run {
+            run: "later".into(),
+            active: vec![Span::new(at, at + MINUTE)],
+            activity: vec![Span::new(at, at), Span::new(at, at + MINUTE)],
+            ..run()
+        };
+        let prompts = [
+            prompt(MINUTE),
+            Prompt {
+                next_run: Some("later".into()),
+                ..prompt(at)
+            },
+        ];
+        let rows = [direction(MINUTE), direction(at)];
+        let runs = [run(), later];
+        let amounts = |windows: &[Span]| {
+            allocate(&prompts, &rows, &[], &runs, windows, true)
+                .values()
+                .sum::<i64>()
+        };
+        let value_after = amounts(&[Span::new(at, at + MINUTE)]);
+        assert_eq!(
+            value_after,
+            value(MINUTE, exposure(2 * MINUTE) - exposure(MINUTE))
+        );
+        assert_eq!(
+            value_after,
+            amounts(&[
+                Span::new(at, at + 12345),
+                Span::new(at + 12345, at + MINUTE)
+            ])
+        );
+        assert!(value_after < value(MINUTE, exposure(MINUTE)));
     }
 
     #[test]

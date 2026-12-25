@@ -63,6 +63,9 @@ pub struct Attention {
     /// Enables context-sensitive gaps and a separate review rate for named follow-ups.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub followup_words_per_minute: Option<i64>,
+    /// Maximum additional review supported by a measured follow-up on the same task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reflection_cap_ms: Option<i64>,
 }
 
 /// What, if anything, a policy adds for time no person occupied.
@@ -146,6 +149,11 @@ impl Policy {
             {
                 return Err(PolicyError::Range("follow-up review"));
             }
+            if let Some(cap) = a.reflection_cap_ms
+                && (!(1..=90_000).contains(&cap) || a.followup_words_per_minute.is_none())
+            {
+                return Err(PolicyError::Range("task reflection"));
+            }
             let windows = [
                 a.run_bridge_ms,
                 a.trip_ms,
@@ -197,7 +205,7 @@ impl Policy {
 
     /// Shared default for the server, recorder and tray. Keep strict() pinned to v1 for replay and models.
     pub fn published_strict() -> Self {
-        Self::strict_v4()
+        Self::strict_v5()
     }
 
     /// Human time with measured typing and evidence of attention.
@@ -215,6 +223,12 @@ impl Policy {
     /// Device-scoped review with explicit project-switch boundaries.
     pub fn strict_v4() -> Self {
         Self::from_toml(include_str!("../../../policies/strict-v4.toml"))
+            .expect("built-in policy is valid")
+    }
+
+    /// Review and investigation linked to sustained activity on a task.
+    pub fn strict_v5() -> Self {
+        Self::from_toml(include_str!("../../../policies/strict-v5.toml"))
             .expect("built-in policy is valid")
     }
 
@@ -269,7 +283,7 @@ mod tests {
                 .contains("attention")
         );
         let published = Policy::published_strict();
-        assert_eq!(published.id, "strict-v4");
+        assert_eq!(published.id, "strict-v5");
         assert_eq!(published.approval, Approval::Pilot);
         assert_eq!(published.allowance, Allowance::None);
         assert_ne!(published.digest(), strict.digest());
@@ -309,6 +323,18 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn reflection_requires_scoped_followups_and_a_bounded_window() {
+        let policy = include_str!("../../../policies/strict-v5.toml");
+        for cap in ["0", "90_001", "-1"] {
+            assert!(
+                Policy::from_toml(&policy.replace("90_000\nfollowup", &format!("{cap}\nfollowup")))
+                    .is_err()
+            );
+        }
+        assert!(Policy::from_toml(&policy.replace("followup_words_per_minute = 230", "")).is_err());
     }
 
     #[test]

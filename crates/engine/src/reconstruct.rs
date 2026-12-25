@@ -2,6 +2,7 @@
 //! Turns observations into bounded candidates (PRD §7). Nothing here fills a gap that isn't closed on both
 //! sides, and no agent event ever becomes evidence that a person was there.
 
+mod engagement;
 mod scoped;
 
 use crate::checkpoint::QUIET_MS;
@@ -615,7 +616,10 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
     match &rules.attention {
         Some(_) if scoped => {}
         Some(attention) => {
-            reading_before_acts(events, &devices, rules, attention, cutoff, &mut candidates)
+            reading_before_acts(events, &devices, rules, attention, cutoff, &mut candidates);
+            if let Some(cap) = attention.reflection_cap_ms {
+                engagement::extend(events, &devices, &busy, cap, &mut candidates);
+            }
         }
         None => reading(events, &devices, rules, cutoff, &mut candidates),
     }
@@ -692,6 +696,8 @@ fn gap_limits(
         && !touches(agent, from, to - 1);
     let gap = if extended {
         rules.bridge_gap_ms
+    } else if a.reflection_cap_ms.is_some() && to - from > 60_000 && !touches(agent, from, to - 1) {
+        60_000.max(engagement::transition(prev, next, device))
     } else {
         60_000
     };

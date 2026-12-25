@@ -248,6 +248,7 @@ fn a_resumed_count_is_the_full_count() {
     resumes_exactly(&Policy::strict_v2());
     resumes_exactly(&Policy::strict_v3());
     resumes_exactly(&Policy::strict_v4());
+    resumes_exactly(&Policy::strict_v5());
 }
 
 fn resumes_exactly(policy: &Policy) {

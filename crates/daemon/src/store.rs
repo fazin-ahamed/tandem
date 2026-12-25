@@ -56,6 +56,7 @@ pub struct Draft<'a> {
     pub at: i64,
     pub duration: Option<u64>,
     pub payload: Value,
+    pub coverage: Vec<Slug>,
 }
 
 impl<'a> Draft<'a> {
@@ -75,6 +76,7 @@ impl<'a> Draft<'a> {
             run: None,
             at,
             duration: None,
+            coverage: Vec::new(),
             payload: Value::Object(Default::default()),
         }
     }
@@ -426,7 +428,7 @@ impl Store {
             occurred_at_ms: draft.at,
             monotonic_ms: None,
             duration_ms: draft.duration,
-            coverage: Vec::new(),
+            coverage: draft.coverage,
             payload: draft.payload,
         };
         let event = Event::check(envelope)?;

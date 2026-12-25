@@ -15,6 +15,7 @@
   import WeekWheel from '#lib/components/WeekWheel.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
   import { dayLong, duration, weekdayShort } from '#lib/format.ts';
+  import { countedSeconds } from '#lib/overview.ts';
   import { sessions } from '#lib/timeline.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import { weekData } from '#lib/week-data.svelte.ts';
@@ -50,7 +51,7 @@
     for (const row of overview.data?.days ?? []) {
       const day = out[row.day];
       if (!day) continue;
-      day.counted += row.seconds;
+      day.counted += countedSeconds(row);
       day.withAgent += row.with_agent_seconds;
       day.alone += row.agent_alone_seconds;
     }
@@ -105,7 +106,7 @@
       if (day < 0 || (chosen.day >= 0 && day !== chosen.day)) continue;
       const date = data.dates[day];
       const name = (data.names.get(row.project_id) ?? 'Unnamed project').replaceAll('"', '""');
-      lines.push([ymd(date), `"${name}"`, hours(row.seconds), hours(row.with_agent_seconds), hours(row.agent_alone_seconds)].join(','));
+      lines.push([ymd(date), `"${name}"`, hours(countedSeconds(row)), hours(row.with_agent_seconds), hours(row.agent_alone_seconds)].join(','));
     }
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }));

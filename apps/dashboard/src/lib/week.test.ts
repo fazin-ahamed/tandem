@@ -57,3 +57,9 @@ it('sums private delegated milliseconds separately within the selected days', ()
   expect(days[0].delegatedMs).toBe(1600);
   expect(days[1].delegatedMs).toBe(0);
 });
+
+it('keeps subsecond human work across projects until the total is displayed', () => {
+  const row = { day: 0, project_id: 'a', seconds: 0, counted_ms: 750, direct_seconds: 0, inferred_seconds: 0, with_agent_seconds: 0, agent_alone_seconds: 0 };
+  const { days } = summarise([row, { ...row, project_id: 'b' }], []);
+  expect(days[0].counted).toBe(1.5);
+});

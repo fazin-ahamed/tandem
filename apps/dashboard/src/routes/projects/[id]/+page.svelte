@@ -108,7 +108,7 @@
 </script>
 
 {#snippet delegation()}
-  {#if proposal?.policy_id === 'delegated-v3' && analytics.data?.agent_wall_seconds}
+  {#if (proposal?.policy_id === 'delegated-v3' || proposal?.policy_id === 'delegated-v4') && analytics.data?.agent_wall_seconds}
     <section class="card panel stat--solo" aria-labelledby="delegation">
       <h2 id="delegation">Human + delegated work</h2>
       <p><strong>{duration(proposal.total_seconds)}</strong> in this private estimate, including <strong>{duration(proposal.delegated_seconds)}</strong> of discounted agent work. Programs and rankings still use your counted human time.</p>
@@ -249,7 +249,7 @@
     </section>
 
     {@render delegation()}
-    {#if proposal && proposal.policy_id !== 'delegated-v3' && proposal.delegated_seconds + proposal.pending_runs > 0}
+    {#if proposal && proposal.policy_id !== 'delegated-v3' && proposal.policy_id !== 'delegated-v4' && proposal.delegated_seconds + proposal.pending_runs > 0}
       <section class="card panel stat--solo" aria-labelledby="proposal">
         <h2 id="proposal">Proposed: directed agent work</h2>
         <p>Under a delegation policy still being studied, this range would count <strong>{duration(proposal.total_seconds)}</strong>, including <strong>{duration(proposal.delegated_seconds)}</strong> of agent work you directed and checked.</p>

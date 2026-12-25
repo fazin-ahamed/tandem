@@ -778,7 +778,7 @@ pub async fn project_analytics(
     }
     let proposal = if !matches!(caller.credential, Credential::Session) {
         None
-    } else if ledger.policy_id == "strict-v4" {
+    } else if matches!(ledger.policy_id.as_str(), "strict-v4" | "strict-v5") {
         Some(crate::delegation::proposal(&state, user, &ledger, &runs, id, window).await?)
     } else {
         let shadow = Policy::diminishing();

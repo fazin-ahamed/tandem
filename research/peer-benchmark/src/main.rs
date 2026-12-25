@@ -135,7 +135,9 @@ fn main() {
     let held_out = args.iter().any(|a| a == "held-out");
     let days: u64 = args.iter().find_map(|a| a.parse().ok()).unwrap_or(40);
     let salt = if held_out { 0x5EED_0000 } else { 0x0DE7_0000 };
-    let policy_text = if args.iter().any(|a| a == "v4") {
+    let policy_text = if args.iter().any(|a| a == "v5") {
+        include_str!("../../../policies/strict-v5.toml")
+    } else if args.iter().any(|a| a == "v4") {
         include_str!("../../../policies/strict-v4.toml")
     } else if args.iter().any(|a| a == "v3") {
         include_str!("../../../policies/strict-v3.toml")

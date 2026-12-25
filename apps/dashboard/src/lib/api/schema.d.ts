@@ -2232,6 +2232,11 @@ export interface components {
              * @description Agent runtime with nothing counted. Not part of `seconds`.
              */
             agent_alone_seconds: number;
+            /**
+             * Format: int64
+             * @description Counted time before rounding each project and day to seconds.
+             */
+            counted_ms?: number;
             /** @description Index into the requested days. */
             day: number;
             /**

@@ -1,0 +1,29 @@
+# Human time only. A run never earns a separate allowance.
+id = "strict-v5"
+approval = "pilot"
+metric_definition = "human_productive_time_estimate"
+
+[evidence]
+direct_hold_ms = 0
+bridge_gap_ms = 90_000
+heartbeat_gap_ms = 0
+reading_cap_ms = 600_000
+reading_words_per_minute = 270
+reading_base_ms = 10_000
+focus_validity_ms = 30_000
+liveness_ms = 60_000
+liveness_tolerance_ms = 5_000
+clock_tolerance_ms = 120_000
+
+[evidence.attention]
+reflection_cap_ms = 90_000
+followup_words_per_minute = 230
+run_bridge_ms = 25_000
+trip_ms = 80_000
+presence_reach_ms = 300_000
+navigation_reach_ms = 1_200_000
+line_read_ms = 500
+reply_expiry_ms = 5_400_000
+
+[allowance]
+model = "none"

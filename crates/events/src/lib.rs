@@ -22,6 +22,14 @@ pub const PRESENCE_SOURCE: &str = "presence";
 pub const EDITOR_TYPING_MS: u32 = 20_000;
 /// The recorder's rolling input history bounds both prompt typing and presence.
 pub const INPUT_HISTORY_MS: u32 = 15 * 60_000;
+
+/// The only pre-composition activity buckets understood by the recorder and engine.
+pub const ENGAGEMENT: [(u32, &str); 4] = [
+    (15, "engaged_15s"),
+    (30, "engaged_30s"),
+    (60, "engaged_60s"),
+    (90, "engaged_90s"),
+];
 /// The latest time an event may claim: 1 January 2100.
 const MAX_TIME_MS: i64 = 4_102_444_800_000;
 const DAY_MS: u64 = 86_400_000;

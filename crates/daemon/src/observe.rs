@@ -1270,8 +1270,23 @@ pub fn hook(
                     .filter(|_| actor == Actor::Human)
                 {
                     let words = text(payload, "prompt").map_or(0, |p| p.split_whitespace().count());
-                    let typed = free_typing(store, lately.typing, now)?;
-                    draft.payload["typed_ms"] = json!(composition_ms(typed, words));
+                    let total = lately.typing.saturating_add(lately.engaged);
+                    let free = free_typing(store, total, now)?;
+                    let typed_ms = composition_ms(free.min(lately.typing), words);
+                    if !lately.held
+                        && typed_ms >= 5_000
+                        && typed_ms == lately.typing * 1000
+                        && free == total
+                        && lately.present >= total
+                        && let Some((_, flag)) = tandem_events::ENGAGEMENT
+                            .iter()
+                            .find(|(s, _)| *s == lately.engaged)
+                    {
+                        draft
+                            .coverage
+                            .push(tandem_events::Slug::new(*flag).unwrap());
+                    }
+                    draft.payload["typed_ms"] = json!(typed_ms);
                     draft.payload["present_ms"] = json!(lately.present * 1000);
                 }
                 store.append(draft)?;
@@ -3283,6 +3298,7 @@ mod tests {
                 typing,
                 present,
                 held: false,
+                engaged: 0,
             }),
         })
     }
@@ -3307,7 +3323,9 @@ mod tests {
             let prompt = json!({ "prompt": format!("{at} {}", vec!["word"; words - 1].join(" ")) });
             session.claude_idle(at, "UserPromptSubmit", prompt, idle);
         };
-        send(0, 20, after(40, 300));
+        let mut active = after(40, 300).unwrap();
+        active.lately.as_mut().unwrap().engaged = 30;
+        send(0, 20, Some(active));
         send(MINUTE, 2, after(40, 300));
         send(2 * MINUTE, 20, after(0, 1));
         send(3 * MINUTE, 20, None);
@@ -3317,6 +3335,8 @@ mod tests {
             (payload["typed_ms"].as_i64(), payload["present_ms"].as_i64())
         };
         assert_eq!(said(0), (Some(40_000), Some(300_000)));
+        assert_eq!(prompts[0]["coverage"], json!(["engaged_30s"]));
+        assert!(prompts[1]["coverage"].as_array().is_none_or(Vec::is_empty));
         assert_eq!(
             said(1),
             (Some(10_000), Some(300_000)),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How long you spent writing a prompt, from which of the last seconds had any input. Not which keys, and not where.
-//! The daemon keeps those seconds in memory for fifteen minutes and never writes them down. One number leaves it.
+//! The daemon keeps those seconds in memory for fifteen minutes and never writes them down. Only aggregate durations leave it.
 
 use std::collections::VecDeque;
 
@@ -30,6 +30,9 @@ pub struct Lately {
     /// A key is down and stays down.
     #[serde(default)]
     pub held: bool,
+    /// A lower bucket of varied input immediately before composition.
+    #[serde(default)]
+    pub engaged: u32,
 }
 
 /// One flag for each of the last seconds, the newest at the front.
@@ -44,16 +47,58 @@ impl Seconds {
 
     /// None until a minute has been watched: a recorder that just started can't say you weren't typing.
     pub fn lately(&self) -> Option<Lately> {
-        (self.0.len() >= LEFT_SECS).then(|| Lately {
-            typing: typing(self.0.iter().copied()) as u32,
-            present: present(self.0.iter().copied()) as u32,
-            held: self.held(),
+        (self.0.len() >= LEFT_SECS).then(|| {
+            let typing = typing(self.0.iter().copied());
+            Lately {
+                typing: typing as u32,
+                engaged: if typing >= 5 {
+                    engaged(self.0.iter().skip(typing).copied())
+                } else {
+                    0
+                },
+                present: present(self.0.iter().copied()) as u32,
+                held: self.held(),
+            }
         })
     }
 
     pub fn held(&self) -> bool {
         held(self.0.iter().copied())
     }
+}
+
+// Count separated bursts, not individual input seconds. Stop at a long pause or hold.
+// Regular nudges, a single scroll and unobserved seconds supply no duration.
+fn engaged(seconds: impl Iterator<Item = bool>) -> u32 {
+    let (mut silent, mut held, mut last, mut spacing, mut varied, mut covered) =
+        (0, 0, None, None, false, 0);
+    for (i, input) in seconds.take(90).enumerate() {
+        if !input {
+            held = 0;
+            silent += 1;
+            if silent > 12 {
+                break;
+            }
+            continue;
+        }
+        silent = 0;
+        held += 1;
+        if held > 12 {
+            break;
+        }
+        if held == 1
+            && let Some(previous) = last.replace(i)
+        {
+            let distance = i - previous;
+            varied |= spacing.get_or_insert(distance).abs_diff(distance) >= 2;
+        }
+        covered = i + 1;
+    }
+    tandem_events::ENGAGEMENT
+        .into_iter()
+        .rev()
+        .find(|(s, _)| varied && *s <= covered as u32)
+        .map_or(0, |(s, _)| s)
 }
 
 /// Whether a key is being held down now.
@@ -262,6 +307,35 @@ mod tests {
                 Report::Left(100),
                 Report::Back(160),
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod engagement_tests {
+    use super::*;
+
+    #[test]
+    fn activity_is_measured_before_the_composition_not_inside_it() {
+        let mut seconds = Seconds::default();
+        for back in (0..120).rev() {
+            seconds.push(back < 10 || [21, 25, 32, 40, 44, 50, 56, 61, 65, 72, 81].contains(&back));
+        }
+        let sample = seconds.lately().unwrap();
+        // The existing composition rule includes the first nearby burst.
+        assert_eq!(sample.typing, 22);
+        assert_eq!(sample.engaged, 60);
+        assert!(sample.present >= sample.typing + sample.engaged);
+    }
+
+    #[test]
+    fn coarse_input_requires_variation_and_continuity() {
+        assert_eq!(engaged((0..90).map(|i| i % 6 == 0)), 0);
+        assert_eq!(engaged(std::iter::repeat(true)), 0);
+        assert_eq!(engaged((0..90).map(|i| [0, 20, 22, 29].contains(&i))), 0);
+        assert_eq!(
+            engaged((0..90).map(|i| [1, 4, 13, 20, 24, 31].contains(&i))),
+            30
         );
     }
 }

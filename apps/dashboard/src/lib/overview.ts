@@ -5,6 +5,11 @@ import type { Schemas } from './api/client.ts';
 export type DayTotals = { counted: number; withAgent: number; alone: number };
 export type ProjectWeek = { id: string; name: string; tone: number; counted: number[]; withAgent: number[]; alone: number[] };
 
+// Older servers provide only whole seconds for each row.
+export function countedSeconds(row: Schemas['ProjectDay']) {
+  return (row.counted_ms ?? row.seconds * 1000) / 1000;
+}
+
 export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Project'][], length = 7) {
   const days: (DayTotals & { direct: number; inferred: number; delegatedMs: number })[] = Array.from({ length }, () => ({
     counted: 0,
@@ -19,7 +24,7 @@ export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Proj
   for (const row of rows) {
     const day = days[row.day];
     if (!day) continue;
-    day.counted += row.seconds;
+    day.counted += countedSeconds(row);
     day.withAgent += row.with_agent_seconds;
     day.alone += row.agent_alone_seconds;
     day.direct += row.direct_seconds;
@@ -27,7 +32,7 @@ export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Proj
     day.delegatedMs += row.delegated_ms ?? 0;
     let entry = byProject.get(row.project_id);
     if (!entry) byProject.set(row.project_id, (entry = blank()));
-    entry.counted[row.day] += row.seconds;
+    entry.counted[row.day] += countedSeconds(row);
     entry.withAgent[row.day] += row.with_agent_seconds;
     entry.alone[row.day] += row.agent_alone_seconds;
   }

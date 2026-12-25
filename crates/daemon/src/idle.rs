@@ -564,6 +564,7 @@ mod tests {
                 typing: 60,
                 present: 60,
                 held: false,
+                engaged: 0,
             })
         );
         // The computer slept, and you are back.
@@ -574,6 +575,7 @@ mod tests {
                 typing: 0,
                 present: 1,
                 held: false,
+                engaged: 0,
             })
         );
         monitor.note(None, 1);

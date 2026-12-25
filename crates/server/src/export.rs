@@ -190,6 +190,7 @@ pub fn replay(
         Policy::strict(),
         Policy::strict_v2(),
         Policy::strict_v4(),
+        Policy::strict_v5(),
         Policy::diminishing(),
     ] {
         let from = Instant::now();

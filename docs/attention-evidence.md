@@ -1,6 +1,6 @@
 # How much human work did an agent turn involve?
 
-[Strict v3](../policies/strict-v3.toml) runs in research only. The original baseline was [strict v2](../policies/strict-v2.toml). See the [current pilot](#strict-v4-follow-up). No installation or recorder permissions change. Do not use a discrepancy between the policies to accuse a builder of cheating.
+[Strict v3](../policies/strict-v3.toml) runs in research only. The original baseline was [strict v2](../policies/strict-v2.toml). See the [current pilot](#strict-v5-follow-up). No installation or recorder permissions change. Do not use a discrepancy between the policies to accuse a builder of cheating.
 
 ## Why separate the observations?
 
@@ -65,7 +65,7 @@ Before promoting v3, collect voluntary, independently labeled timelines separati
 
 ## Strict v4 follow-up
 
-[Strict v4](../policies/strict-v4.toml) is the current pilot. The first shadow candidate at `e1ab6f7` had 17 regressions across 20 paired comparisons. The revised pilot changes project boundaries, the review budget and corroboration rules. V2 remains available for replay.
+[Strict v4](../policies/strict-v4.toml) was the previous pilot. The first shadow candidate at `e1ab6f7` had 17 regressions across 20 paired comparisons. The revised pilot changes project boundaries, the review budget and corroboration rules. V2 remains available for replay.
 
 ### When a gap counts
 
@@ -84,3 +84,9 @@ Run `python3 research/peer-benchmark/compare.py` with the pinned peers installed
 The pilot passed all 30 pairs. Missed work, invented time, their sum, struggle-time error, passive watching credit and unattended credit fell in every pair. Wrong-project credit fell in 24 pairs and tied in six. Loop detection F1 tied in all 30. In total, 204 measures improved, 36 tied and zero regressed. Struggle-time error fell by 0.48 to 3.76 percentage points. Unattended credit fell by 20 to 144 seconds per simulated hour and remains nonzero.
 
 All three batches informed development. Passing this check covers aggregate metrics for these cases. It does not guarantee the outcome of an individual timeline, real-world attention, fraud detection or replay latency. A person thinking silently can produce the same record as someone taking a break. Independent validation should separate reading, interruption, dictation and unattended work, with voluntary labels, person-level splits and uncertainty reported separately.
+
+## Strict V5 follow-up
+
+[Strict V5](../policies/strict-v5.toml) is the current pilot. The [counting rules](productive-struggle.md#review-and-task-continuity) specify the limits and evidence. Run `python3 research/peer-benchmark/compare.py v4 v5` for paired replays on the same generated histories. Pass `v2 v5` to compare the older baseline. These histories exercise transitions between activities but predate the new input buckets. The engine tests in `strict_v2.rs` exercise those buckets separately, including rejected evidence. Neither test measures how often a real user was thinking.
+
+On the 30 paired synthetic cases, V5 tied V4 in 29 cases. The remaining case (fresh, day 100, window and browser inputs) reduced missed time and total work error. None of the eight metrics regressed in either the V4 or V2 comparison. We rejected an earlier rule using just reply length and a measured return. It increased invented time in 14 cases and unattended time in four. The final rule requires varied input or a revision-linked check. We used the suite to revise that rule, so these are regression checks. Independent real-world validation still needs recordings with the new signal.

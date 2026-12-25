@@ -40,7 +40,7 @@ pub async fn queue_unpublished(state: &AppState) -> sqlx::Result<u64> {
     Ok(sqlx::query(
         "INSERT INTO dirty_users (user_id) SELECT id FROM users u WHERE NOT EXISTS
              (SELECT 1 FROM current_ledgers c JOIN ledgers l USING (user_id,policy_id,revision)
-              WHERE c.user_id = u.id AND c.policy_id = $1 AND ($1 <> 'strict-v4' OR l.engine_version=$2))
+              WHERE c.user_id = u.id AND c.policy_id = $1 AND ($1 NOT IN ('strict-v4','strict-v5') OR l.engine_version=$2))
          ON CONFLICT (user_id) DO NOTHING",
     )
     .bind(&state.config.policy.id)
@@ -377,8 +377,22 @@ async fn publish(
     .bind(&ledger.policy_id)
     .fetch_optional(&mut **tx)
     .await?;
-    if ledger.policy_id == "strict-v4" {
-        let saved = current.as_ref().and_then(|row| row.get("v2_before_ms"));
+    if matches!(ledger.policy_id.as_str(), "strict-v4" | "strict-v5") {
+        let saved = if ledger.policy_id == "strict-v5" && current.is_none() {
+            // Retention may since have removed the first measured prompt.
+            // Never move the previous publication's compatibility boundary.
+            sqlx::query_scalar::<_, Option<i64>>(
+                "SELECT (l.detail->>'v2_before_ms')::bigint FROM current_ledgers c
+                 JOIN ledgers l USING(user_id,policy_id,revision)
+                 WHERE c.user_id=$1 AND c.policy_id='strict-v4'",
+            )
+            .bind(user)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten()
+        } else {
+            current.as_ref().and_then(|row| row.get("v2_before_ms"))
+        };
         retention::preserve_v2(tx, user, boundary, saved, &mut spans, &mut detail).await?;
     }
     let content = {
@@ -405,8 +419,10 @@ async fn publish(
     // A client pins by revision number alone, so never reuse the old number on the switch.
     let previous = if announce
         && current.is_none()
-        && matches!(ledger.policy_id.as_str(), "strict-v2" | "strict-v4")
-    {
+        && matches!(
+            ledger.policy_id.as_str(),
+            "strict-v2" | "strict-v4" | "strict-v5"
+        ) {
         retention::predecessor(tx, user, &ledger.policy_id).await?
     } else {
         ledger.policy_id.clone()
@@ -442,7 +458,8 @@ async fn publish(
         Vec::new()
     };
     let revision: i64 = sqlx::query_scalar(
-        "SELECT coalesce(max(revision), 0) + 1 FROM ledgers WHERE user_id = $1 AND (policy_id IN ($2, $3) OR ($2='strict-v4' AND policy_id='strict-v2'))",
+        "SELECT coalesce(max(revision), 0) + 1 FROM ledgers WHERE user_id = $1 AND (policy_id IN ($2, $3) OR ($2='strict-v4' AND policy_id='strict-v2')
+            OR ($2='strict-v5' AND policy_id IN ('strict-v1','strict-v2','strict-v4')))",
     )
     .bind(user)
     .bind(&ledger.policy_id)

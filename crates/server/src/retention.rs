@@ -193,17 +193,25 @@ pub(crate) async fn preserve_v2(
     Ok(())
 }
 
-/// The first v4 revision inherits the last published v2 history when available.
+/// Inherit the most recent published predecessor available for this user.
 /// Older installations can upgrade directly from v1.
 pub(crate) async fn predecessor(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
     policy: &str,
 ) -> sqlx::Result<String> {
-    if policy == "strict-v4" && sqlx::query_scalar::<_,bool>(
-        "SELECT EXISTS(SELECT 1 FROM current_ledgers WHERE user_id = $1 AND policy_id = 'strict-v2')"
-    ).bind(user).fetch_one(&mut **tx).await? {
-        return Ok("strict-v2".into());
+    if matches!(policy, "strict-v4" | "strict-v5")
+        && let Some(previous) = sqlx::query_scalar::<_, String>(
+            "SELECT policy_id FROM current_ledgers WHERE user_id=$1
+             AND (policy_id='strict-v2' OR ($2='strict-v5' AND policy_id='strict-v4'))
+             ORDER BY policy_id DESC LIMIT 1",
+        )
+        .bind(user)
+        .bind(policy)
+        .fetch_optional(&mut **tx)
+        .await?
+    {
+        return Ok(previous);
     }
     Ok(tandem_engine::Policy::strict().id)
 }

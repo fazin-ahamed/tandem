@@ -916,3 +916,172 @@ mod strict_v4 {
         assert!(score(&t, 0, 10 * M) >= 10 * S);
     }
 }
+
+mod strict_v5 {
+    use super::*;
+    use tandem_engine::Reason;
+    use tandem_events::Slug;
+
+    fn task(end: i64, checked: &str, flag: bool) -> Trace {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(20 * S))
+            .run(S, end, APP, 50)
+            .push(
+                10 * S,
+                "claude",
+                "artifact.change",
+                "agent",
+                APP,
+                None,
+                json!({"category":"source", "revision":"new"}),
+            )
+            .push(
+                20 * S,
+                "claude",
+                "test.result",
+                "agent",
+                APP,
+                None,
+                json!({"outcome":"fail", "revisions":[checked]}),
+            )
+            .push(
+                110 * S,
+                "claude",
+                "human.prompt.submit",
+                "human",
+                APP,
+                None,
+                json!({"turn_id":"second","typed_ms":20000,"present_ms":110000}),
+            );
+        for i in [3, 4] {
+            t.0[i].envelope.run_id = t.0[1].envelope.run_id.clone();
+        }
+        if flag {
+            t.0[5]
+                .envelope
+                .coverage
+                .push(Slug::new("engaged_60s").unwrap());
+        }
+        t
+    }
+
+    fn bonus(t: &Trace) -> i64 {
+        let ledger = compute(&t.0, &Policy::strict_v5(), T0 + DAY_MS);
+        let old = compute(&t.0, &Policy::strict_v4(), T0 + DAY_MS);
+        let addition: i64 = ledger
+            .spans
+            .iter()
+            .filter(|s| matches!(s.reason, Reason::TaskReflection | Reason::CheckIteration))
+            .map(|s| s.span.len())
+            .sum();
+        let day = Span::new(T0 - M, T0 + DAY_MS);
+        assert_eq!(
+            ledger.totals(None, day).credit_ms,
+            old.totals(None, day).credit_ms + addition
+        );
+        addition
+    }
+
+    #[test]
+    fn a_failed_check_can_explain_review_without_requiring_success() {
+        let mut t = task(30 * S, "new", false);
+        assert_eq!(bonus(&t), 20 * S);
+        t.0.reverse();
+        assert_eq!(bonus(&t), 20 * S);
+        assert_eq!(bonus(&task(30 * S, "unrelated", false)), 0);
+        let mut sampled = task(30 * S, "unrelated", true);
+        sampled.0[5].envelope.coverage = vec![Slug::new("engaged_15s").unwrap()];
+        assert_eq!(bonus(&sampled), 5 * S);
+        let observed = bonus(&task(30 * S, "new", true));
+        assert!(observed > 20 * S && observed < 60 * S);
+    }
+
+    #[test]
+    fn supervision_during_work_needs_input_and_a_real_checked_change() {
+        assert_eq!(bonus(&task(2 * M, "new", false)), 0);
+        assert_eq!(bonus(&task(2 * M, "unrelated", true)), 0);
+        let mut t = task(2 * M, "new", true);
+        assert_eq!(bonus(&t), 60 * S);
+        t.0[5]
+            .envelope
+            .coverage
+            .push(Slug::new("engaged_90s").unwrap());
+        assert_eq!(bonus(&t), 0);
+        t.0.pop();
+        assert_eq!(bonus(&t), 0);
+    }
+
+    #[test]
+    fn activity_cannot_cross_tasks_devices_locks_or_switches() {
+        for i in 0..8 {
+            let mut t = task(30 * S, "new", true);
+            let e = &mut t.0[5].envelope;
+            match i {
+                0 => e.root_task_id = None,
+                1 => e.device_id = Uuid::from_u128(99),
+                2 => e.project_id = Some(SITE),
+                3 => e.source_id = Slug::new("codex").unwrap(),
+                4 => {
+                    t.prompt(50 * S, SITE, None);
+                }
+                5 => {
+                    t.push(
+                        45 * S,
+                        "tandem",
+                        "presence.change",
+                        "human",
+                        APP,
+                        None,
+                        json!({"state":"lock"}),
+                    )
+                    .push(
+                        50 * S,
+                        "tandem",
+                        "presence.change",
+                        "human",
+                        APP,
+                        None,
+                        json!({"state":"unlock"}),
+                    );
+                }
+                6 => {
+                    t.push(
+                        25 * S,
+                        "vscode",
+                        "focus.sample",
+                        "human",
+                        APP,
+                        None,
+                        json!({"surface":"editor","focused":false}),
+                    );
+                }
+                _ => {
+                    t.0.remove(0);
+                }
+            }
+            assert_eq!(bonus(&t), 0, "case {i}");
+        }
+    }
+
+    #[test]
+    fn a_change_of_surface_needs_sustained_input_at_both_ends() {
+        let score = |seconds, project| {
+            let mut t = Trace::default();
+            t.input(0, "edit", 10 * S, APP).push(
+                79 * S,
+                "browser",
+                "human.activity.span",
+                "human",
+                project,
+                Some(seconds * S),
+                json!({"surface":"research","activity":"read"}),
+            );
+            compute(&t.0, &Policy::strict_v5(), T0 + DAY_MS)
+                .totals(None, Span::new(T0 + 10 * S, T0 + 79 * S))
+                .credit_ms
+        };
+        assert_eq!(score(10, APP), 69 * S);
+        assert_eq!(score(5, APP), 0);
+        assert_eq!(score(10, SITE), 0);
+    }
+}

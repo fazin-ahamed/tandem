@@ -95,6 +95,14 @@ reasons!(
         "RETENTION_EXPIRED",
         "Older detailed records were deleted. Their totals are kept as they were."
     ),
+    TaskReflection = (
+        "TASK_REFLECTION",
+        "Estimated review between a requested result and your measured follow-up on the same task."
+    ),
+    CheckIteration = (
+        "CHECK_ITERATION",
+        "You followed up on a change that was checked in this task, even if the check failed."
+    ),
     PriorEstimate = (
         "PRIOR_ESTIMATE",
         "V2 credited this time before prompt timing was available. The server kept that estimate."

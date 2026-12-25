@@ -153,7 +153,7 @@ It uses the number five ways:
 - A prompt sent after more than 60 seconds without input is treated as sent by software.
 - A focused VS Code window counts as you being there only with input in the last 30 seconds. Input is counted at the moment it happened.
 - Scrolling in VS Code counts only with input in the last 2 seconds.
-- Once a second it notes whether you gave any input and remembers the answer in memory for 15 minutes. It uses that pattern to estimate typing and presence. GNOME on Wayland skips these samples because each query starts a program.
+- Once a second it notes whether you gave any input and remembers the answer in memory for 15 minutes. It uses that pattern to estimate typing, presence and a coarse duration of varied input before composition. A measured prompt may carry one coverage flag for 15, 30, 60 or 90 seconds. This requires no window permission and cannot identify what you were doing. GNOME on Wayland skips these samples because each query starts a program.
 - A WakaTime heartbeat from a moment when nobody had touched the computer for a minute is dropped: a program saved that file.
 
 The server accepts up to 20 seconds of editor typing per interaction and up to 15 minutes of prompt typing (`typed_ms`) or presence (`present_ms`). The recorder also caps prompt typing at 5 seconds plus 2.5 seconds per word. The word count stays on your device. The engine credits at most 10 minutes of typing per prompt.
@@ -169,9 +169,9 @@ On Wayland, a short idle time is trusted only after the recorder has seen your i
 
 ## The window check
 
-Off by default. `tandem windows on` makes input count only with a terminal, an editor or an agent's app in front. The list is in [front.rs](src/front.rs). The recorder sends stretches of input and moments you left or came back, under the source name `presence`, and never an app's name. Both `strict-v2` and `strict-v4` read them; `strict-v1` ignores that source. `tandem idle` shows what it sees. Tried on Hyprland; X11 is untested; GNOME, KDE, Windows and macOS are not supported.
+Off by default. `tandem windows on` makes input count only with a terminal, an editor or an agent's app in front. The list is in [front.rs](src/front.rs). The recorder sends stretches of input and moments you left or came back, under the source name `presence`, and never an app's name. Both `strict-v2` and `strict-v5` read them; `strict-v1` ignores that source. `tandem idle` shows what it sees. Tried on Hyprland; X11 is untested; GNOME, KDE, Windows and macOS are not supported.
 
-The active window tells Tandem the app type, but cannot identify the project. For each stretch the recorder looks back four hours for your most recent human prompt. It marks that project as inferred, splits the stretch when you prompt in another project, and skips input without a recent prompt. Under `strict-v4`, the next action on the same device within five minutes can move the input to its project. Otherwise the original estimate can be wrong if you switched projects. Presence alone earns no time.
+The active window tells Tandem the app type, but cannot identify the project. For each stretch the recorder looks back four hours for your most recent human prompt. It marks that project as inferred, splits the stretch when you prompt in another project, and skips input without a recent prompt. Under `strict-v5`, the next action on the same device within five minutes can move the input to its project. Otherwise the original estimate can be wrong if you switched projects. Presence alone earns no time.
 
 ## Prompt and patch labels
 
@@ -183,8 +183,8 @@ The recorder sends facts, and the server's engine decides the credit. The rules 
 
 | Source | What counts | What doesn't count |
 | --- | --- | --- |
-| Your prompt, Claude Code (and Codex, Cursor, GitHub Copilot, Gemini CLI, Qoder, Kimi Code, Grok Build, Devin, Antigravity, fx, DeepSeek Harness, Snowflake Cortex Code, Hermes, pi, oh-my-pi, opencode) | Measured typing up to submission under `strict-v4` | Prompts the harness sends on its own (task notifications, loops, scheduled runs) and any prompt sent when the desktop shows no input. A prompt repeated word for word a third time in one session counts only when the desktop shows input in the last minute; otherwise it is kept with no author and adds no time |
-| Agent runs and tool calls (Claude Code) | The agent's runtime, recorded as agent time. Test, build and lint results | Unattended agent time earns nothing in `strict-v4`. Under the proposed `delegated-v2` it can count only when you directed and evaluated it |
+| Your prompt, Claude Code (and Codex, Cursor, GitHub Copilot, Gemini CLI, Qoder, Kimi Code, Grok Build, Devin, Antigravity, fx, DeepSeek Harness, Snowflake Cortex Code, Hermes, pi, oh-my-pi, opencode) | Measured typing up to submission under `strict-v5` | Prompts the harness sends on its own (task notifications, loops, scheduled runs) and any prompt sent when the desktop shows no input. A prompt repeated word for word a third time in one session counts only when the desktop shows input in the last minute; otherwise it is kept with no author and adds no time |
+| Agent runs and tool calls (Claude Code) | The agent's runtime, recorded as agent time. Test, build and lint results | Unattended agent time earns nothing in `strict-v5`. The private `delegated-v4` estimate gives limited credit for directed work and more for a supported return |
 | Approvals (Claude Code) | A permission prompt that you decided (permission mode `default` or `acceptEdits`), followed by its tool running, with the desktop showing input after the prompt. The approval is placed at that last input | Tools a rule or a mode allowed, classifier or policy decisions (`auto`, `bypassPermissions`, `dontAsk`, `plan`), any prompt whose mode is missing, rejections (the hooks don't say they were yours), and approvals with no input seen |
 | Interruptions (Claude Code) | An aborted tool, when the desktop showed input within the last 5 seconds. The interruption is placed at that input | An abort with no recent input |
 | VS Code and forks, through the Tandem extension | Your selections, typed edits and scrolling, when the desktop shows input at that moment. Focus with input in the last 30 seconds shows you were there | Focus alone, scrolling with no input, and an editor left open |

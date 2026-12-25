@@ -6101,6 +6101,11 @@
             "format": "int64",
             "description": "Agent runtime with nothing counted. Not part of `seconds`."
           },
+          "counted_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Counted time before rounding each project and day to seconds."
+          },
           "day": {
             "type": "integer",
             "description": "Index into the requested days.",

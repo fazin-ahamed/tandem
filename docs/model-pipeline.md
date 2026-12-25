@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-A learned estimate is experimental and shown only to its owner, and `strict-v4` is the counted figure, unless the
+A learned estimate is experimental and shown only to its owner, and `strict-v5` is the counted figure, unless the
 operator [lets a model set it](#letting-a-model-set-the-official-hours). No model trained on made-up data says
 anything about real work.
 
@@ -129,7 +129,7 @@ Partial credit is stored as it was estimated: each interval carries the share of
 (`weight_ppm`), and any range reads its own share, so half of an hour is fifteen minutes of each half hour.
 
 - The dashboard says the hours are estimates, and that the model was trained on made-up data when it was.
-- The server keeps the original and current strict ledgers. Turning the setting off returns to `strict-v4`. History frozen by
+- The server keeps the original and current strict ledgers. Turning the setting off returns to `strict-v5`. History frozen by
   retention is carried over. A stretch the model policy never counted (before it was switched on, or while it was
   off) is taken from `strict-v1`, and the revision records which (`rules_counted_ms`).
 - Where no model answers (none loaded, expired, it failed, or the history passes 200,000 events) the strict rules

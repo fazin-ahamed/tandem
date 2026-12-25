@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Check v4 against v2 before rounding. Exit nonzero on any regression."""
+"""Check two policy versions before rounding. Exit nonzero on any regression."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
@@ -26,14 +26,17 @@ def measure(day, group, options, policy):
 
 def compare(case):
     day, group, options = case
-    old, new = (measure(day, group, options, v) for v in ("v2", "v4"))
+    old, new = (measure(day, group, options, v) for v in versions)
     if old.keys() != new.keys():
         raise ValueError("Mismatched measurement sets")
     worse = [k for k in old if (new[k] < old[k] if k == "loop_f1" else new[k] > old[k])]
-    return dict(start_day=day, group=group, options=options, v2=old, v4=new, regressions=worse)
+    return dict(start_day=day, group=group, options=options, regressions=worse, **dict(zip(versions, (old, new))))
 
 
 if __name__ == "__main__":
+    versions = tuple(sys.argv[1:]) or ("v2", "v4")
+    if versions not in (("v2", "v4"), ("v2", "v5"), ("v4", "v5")):
+        sys.exit("usage: compare.py [v2 v4 | v2 v5 | v4 v5]")
     subprocess.run(["cargo", "build", "--locked", "--release"], cwd=HERE, check=True)
     cases = [(day, group, options) for day in (0, 100, 300)
              for options in [(), ("windows", "browser")] for group in SETS]

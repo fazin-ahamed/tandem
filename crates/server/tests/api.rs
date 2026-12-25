@@ -1785,6 +1785,7 @@ async fn the_overview_separates_work_with_your_agent_from_agent_alone(db: PgPool
     let day = &days[0];
     assert_eq!(day["day"], 1);
     assert_eq!(day["seconds"], 600, "{day}");
+    assert_eq!(day["counted_ms"], 600_000, "{day}");
     assert_eq!(day["with_agent_seconds"], 300, "{day}");
     assert_eq!(day["agent_alone_seconds"], 900, "{day}");
     assert_eq!(overview.body["sources"][0]["source_id"], "vscode");

@@ -57,6 +57,9 @@ pub struct ProjectDay {
     /// Index into the requested days.
     pub day: usize,
     pub project_id: Uuid,
+    /// Counted time before rounding each project and day to seconds.
+    #[schema(required = false)]
+    pub counted_ms: i64,
     /// Counted time.
     pub seconds: i64,
     /// Counted from your own input.
@@ -145,6 +148,7 @@ fn rows_for(
             out.push(ProjectDay {
                 day,
                 project_id: *project,
+                counted_ms: total,
                 seconds: total / 1000,
                 direct_seconds: sum("direct") / 1000,
                 inferred_seconds: sum("inferred") / 1000,
@@ -364,7 +368,7 @@ pub async fn overview(
     .await?;
     let provisional = is_provisional(&state, user).await?;
     let mut rows = rows_for(&ledger, &credit, &days);
-    if ledger.policy_id == "strict-v4" && !rows.is_empty() {
+    if matches!(ledger.policy_id.as_str(), "strict-v4" | "strict-v5") && !rows.is_empty() {
         let amounts =
             crate::delegation::allowances(&state, user, &ledger, &ledger.runs(), &days).await?;
         for row in &mut rows {

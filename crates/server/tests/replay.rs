@@ -563,7 +563,7 @@ async fn switching_to_v2_keeps_frozen_time_and_pins_but_recounts_recent_work(db:
     );
     latest.drain().await;
     let upgraded = latest.get(&path, &member).await.body;
-    assert_eq!(upgraded["policy_id"], "strict-v4", "{upgraded}");
+    assert_eq!(upgraded["policy_id"], "strict-v5", "{upgraded}");
     assert_eq!(upgraded["total_seconds"], 130, "{upgraded}");
     assert_ne!(after["revision"], upgraded["revision"]);
     assert_ne!(before["revision"], upgraded["revision"]);
@@ -660,4 +660,27 @@ async fn v4_preserves_published_legacy_time_only_before_measured_input(db: PgPoo
         .await
         .unwrap();
     assert_eq!(reconcile::queue_unpublished(&new.state).await.unwrap(), 1);
+    new.drain().await;
+    let latest = serve(tandem_engine::Policy::strict_v5());
+    assert_eq!(
+        reconcile::queue_unpublished(&latest.state).await.unwrap(),
+        1
+    );
+    latest.drain().await;
+    let v5 = latest.get(&path, &member).await.body;
+    assert_eq!(v5["policy_id"], "strict-v5");
+    assert_eq!(v5["total_seconds"], 45);
+    let number = |rev: &serde_json::Value| {
+        rev.as_str()
+            .unwrap()
+            .strip_prefix("rev_")
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+    };
+    assert!(number(&v5["revision"]) > number(&upgraded["revision"]));
+    assert_eq!(
+        reconcile::queue_unpublished(&latest.state).await.unwrap(),
+        0
+    );
 }
