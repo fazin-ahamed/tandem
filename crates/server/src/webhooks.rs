@@ -285,26 +285,39 @@ const LIVE: &str = "g.revoked_at IS NULL AND EXISTS (SELECT 1 FROM tokens t WHER
 pub(crate) async fn time_updated(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
-    projects: &[Uuid],
+    previous: &str,
     policy: &str,
     revision: i64,
 ) -> sqlx::Result<()> {
-    if projects.is_empty() {
-        return Ok(());
-    }
+    // Compare the exact public intervals on each side of this revision boundary.
+    // Unchanged chunks never participate. A policy switch compares the predecessor
+    // against the whole first published revision. Older pinned chunks stay out.
     let sql = format!(
-        "INSERT INTO deliveries (id, webhook_id, user_id, event_type, body)
-         SELECT gen_random_uuid(), w.id, g.user_id, 'project.time.updated',
-           jsonb_build_object('grant_id', g.id, 'project_ids', x.allowed, 'policy_id', $3::text, 'revision', 'rev_' || $4::bigint)
-         FROM grants g JOIN webhooks w ON w.app_id = g.app_id
-         CROSS JOIN LATERAL (SELECT array_agg(p) AS allowed FROM unnest($2::uuid[]) AS p
-           WHERE g.project_ids IS NULL OR p = ANY(g.project_ids)) x
-         WHERE g.user_id = $1 AND 'time:read' = ANY(g.scopes) AND x.allowed IS NOT NULL AND {LIVE}"
+        "WITH eligible AS MATERIALIZED (
+           SELECT g.id AS grant_id, w.id AS webhook_id, g.project_ids
+           FROM grants g JOIN webhooks w ON w.app_id = g.app_id
+           WHERE g.user_id = $1 AND 'time:read' = ANY(g.scopes) AND {LIVE}
+         ), sides AS (
+           SELECT s.project_id,s.span,s.weight_ppm,s.kind
+           FROM credit_chunks c JOIN credit_chunk_spans s USING(user_id,policy_id,day,from_revision)
+           WHERE c.user_id=$1 AND c.policy_id=$3 AND (c.from_revision=$4 OR c.to_revision=$4)
+           UNION ALL
+           SELECT s.project_id,s.span,s.weight_ppm,s.kind FROM credit_spans s
+           JOIN current_ledgers l USING(user_id,policy_id,revision)
+           WHERE $2<>$3 AND s.user_id=$1 AND s.policy_id=$2
+         ), changed AS MATERIALIZED (
+           SELECT DISTINCT project_id FROM sides WHERE EXISTS (SELECT FROM eligible)
+           GROUP BY project_id,span,weight_ppm,kind HAVING count(*) = 1
+         )
+         INSERT INTO deliveries (id, webhook_id, user_id, event_type, body)
+         SELECT gen_random_uuid(), e.webhook_id, $1, 'project.time.updated',
+           jsonb_build_object('grant_id', e.grant_id, 'project_ids', array_agg(c.project_id ORDER BY c.project_id), 'policy_id', $3::text, 'revision', 'rev_' || $4::bigint)
+         FROM eligible e JOIN changed c ON e.project_ids IS NULL OR c.project_id = ANY(e.project_ids)
+         GROUP BY e.webhook_id,e.grant_id"
     );
-    // Only the constant LIVE is put into the text; every value is bound.
     sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(user)
-        .bind(projects)
+        .bind(previous)
         .bind(policy)
         .bind(revision)
         .execute(&mut **tx)

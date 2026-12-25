@@ -391,10 +391,37 @@ pub async fn breakdown(
     let user = caller.member()?;
     let span = window.span()?;
     let visible = time::visible_projects(&state, &caller, user).await?;
-    let ledger = time::current(&state, user, &state.config.policy.id, None).await?;
-    let total = time::time_result(&state, user, None, &visible, span, &ledger).await?;
+    let (mut tx, ledger) = time::snapshot(&state, user).await?;
+    let total = time::time_result(&mut tx, user, None, &visible, span, &ledger).await?;
     let frozen = ledger.detail["frozen_before_ms"].as_i64().unwrap_or(0);
 
+    let credits: Vec<(Uuid, Span, u32)> = if total.total_seconds.is_some() {
+        // Whole credited spans that overlap the range, so a span is attributed the same way for any range around it.
+        sqlx::query(
+            "SELECT project_id, lower(span) AS a, upper(span) AS b, weight_ppm FROM credit_spans
+             WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND project_id = ANY($4) AND span && int8range($5, $6)",
+        )
+        .bind(user)
+        .bind(&ledger.policy_id)
+        .bind(ledger.revision)
+        .bind(&visible)
+        .bind(span.start)
+        .bind(span.end)
+        .fetch_all(&mut *tx)
+        .await?
+        .iter()
+        .map(|row| {
+            (
+                row.get("project_id"),
+                Span::new(row.get("a"), row.get("b")),
+                row.get::<i32, _>("weight_ppm") as u32,
+            )
+        })
+        .collect()
+    } else {
+        Vec::new()
+    };
+    tx.commit().await?;
     let mut platforms: HashMap<Uuid, Option<String>> = HashMap::new();
     for row in sqlx::query("SELECT id, platform FROM devices WHERE user_id = $1")
         .bind(user)
@@ -410,28 +437,6 @@ pub async fn breakdown(
     let ran: Vec<Run> = ledger.runs();
     let mut counted: Vec<Dimension> = Vec::new();
     if total.total_seconds.is_some() {
-        // Whole credited spans that overlap the range, so a span is attributed the same way for any range around it.
-        let credits: Vec<(Uuid, Span, u32)> = sqlx::query(
-            "SELECT project_id, lower(span) AS a, upper(span) AS b, weight_ppm FROM credit_spans
-             WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND project_id = ANY($4) AND span && int8range($5, $6)",
-        )
-        .bind(user)
-        .bind(&ledger.policy_id)
-        .bind(ledger.revision)
-        .bind(&visible)
-        .bind(span.start)
-        .bind(span.end)
-        .fetch_all(&state.db)
-        .await?
-        .iter()
-        .map(|row| {
-            (
-                row.get("project_id"),
-                Span::new(row.get("a"), row.get("b")),
-                row.get::<i32, _>("weight_ppm") as u32,
-            )
-        })
-        .collect();
         let mut beats: BTreeMap<Uuid, Vec<Beat>> = BTreeMap::new();
         let mut heartbeats = BTreeMap::new();
         // Only heartbeats inside the requested range can change a counted moment, plus the last one before the

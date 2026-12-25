@@ -803,12 +803,13 @@ pub async fn public_profile(
     let total_hours = if row.get::<bool, _>("share_total") {
         // A coarse figure, floored to the hour and ending at the last completed UTC day.
         let today = chrono::Utc::now().timestamp_millis().div_euclid(86_400_000) * 86_400_000;
-        let ledger = time::current(&state, user, &state.config.policy.id, None).await?;
+        let (mut tx, ledger) = time::snapshot(&state, user).await?;
         let window = tandem_engine::Span::new(today - 365 * 86_400_000, today);
-        let ms: i64 = time::credit(&state, user, &ledger, None, window)
+        let ms: i64 = time::credit(&mut tx, user, &ledger, None, window)
             .await?
             .values()
             .sum();
+        tx.commit().await?;
         Some(ms / 3_600_000)
     } else {
         None

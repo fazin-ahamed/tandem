@@ -396,9 +396,9 @@ fn spoken_lifetime(seconds: i64) -> String {
     responses((status = 200, body = Object)), security(("wakatime" = [])))]
 pub async fn today(State(state): State<AppState>, key: WakaKey) -> Result<Json<Value>> {
     let start = chrono::Utc::now().timestamp_millis().div_euclid(86_400_000) * 86_400_000;
-    let ledger = time::current(&state, key.user, &state.config.policy.id, None).await?;
+    let (mut tx, ledger) = time::snapshot(&state, key.user).await?;
     let seconds: i64 = time::credit(
-        &state,
+        &mut tx,
         key.user,
         &ledger,
         None,
@@ -408,6 +408,7 @@ pub async fn today(State(state): State<AppState>, key: WakaKey) -> Result<Json<V
     .values()
     .sum::<i64>()
         / 1000;
+    tx.commit().await?;
     Ok(Json(json!({
         "data": {
             "grand_total": {"total_seconds": seconds, "hours": seconds / 3600, "minutes": seconds % 3600 / 60, "text": spoken(seconds)},
@@ -541,8 +542,8 @@ async fn counted(
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    let ledger = time::current(state, user, &state.config.policy.id, None).await?;
-    let mut slices = time::daily(state, user, &ledger, &wanted, range.span())
+    let (mut tx, ledger) = time::snapshot(state, user).await?;
+    let mut slices = time::daily(&mut tx, user, &ledger, &wanted, range.span())
         .await?
         .into_iter()
         .filter_map(|day| {
@@ -555,6 +556,7 @@ async fn counted(
             })
         })
         .collect::<Vec<_>>();
+    tx.commit().await?;
     slices.sort_by(|a, b| (&a.date, &a.name).cmp(&(&b.date, &b.name)));
     Ok(slices)
 }
@@ -771,12 +773,13 @@ async fn credited_day(
     };
     let names = project_names(state, user).await?;
     let wanted = matching(&names, project);
-    let ledger = time::current(state, user, &state.config.policy.id, None).await?;
-    let stretches = time::intervals(&state.db, user, &ledger, None, range.span(), false)
+    let (mut tx, ledger) = time::snapshot(state, user).await?;
+    let stretches = time::intervals(&mut *tx, user, &ledger, None, range.span(), false)
         .await?
         .into_iter()
         .filter(|interval| wanted.contains(&interval.project_id))
         .collect();
+    tx.commit().await?;
     Ok((range.date(day), names, stretches))
 }
 
@@ -862,7 +865,7 @@ pub async fn day_heartbeats(
 #[utoipa::path(get, path = "/api/compat/wakatime/v1/users/current/all_time_since_today", tag = "compat",
     responses((status = 200, body = Object)), security(("wakatime" = [])))]
 pub async fn lifetime_total(State(state): State<AppState>, key: WakaKey) -> Result<Json<Value>> {
-    let ledger = time::current(&state, key.user, &state.config.policy.id, None).await?;
+    let (mut tx, ledger) = time::snapshot(&state, key.user).await?;
     let bounds: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
         "SELECT min(lower(span)), max(upper(span)) FROM credit_spans
          WHERE user_id = $1 AND policy_id = $2 AND revision = $3",
@@ -870,18 +873,19 @@ pub async fn lifetime_total(State(state): State<AppState>, key: WakaKey) -> Resu
     .bind(key.user)
     .bind(&ledger.policy_id)
     .bind(ledger.revision)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some((first, last)) = bounds.and_then(|(first, last)| Some((first?, last?))) else {
         return Ok(Json(
             json!({"data": {"total_seconds": 0, "text": spoken(0), "range": null}}),
         ));
     };
-    let seconds: i64 = time::credit(&state, key.user, &ledger, None, Span::new(first, last))
+    let seconds: i64 = time::credit(&mut tx, key.user, &ledger, None, Span::new(first, last))
         .await?
         .values()
         .sum::<i64>()
         / 1000;
+    tx.commit().await?;
     Ok(Json(json!({
         "data": {
             "total_seconds": seconds,

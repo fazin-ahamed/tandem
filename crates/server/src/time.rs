@@ -109,14 +109,29 @@ pub(crate) fn internal(error: anyhow::Error) -> Problem {
     )
 }
 
-pub async fn current(
+// Keep the revision, spans and queue status on the same snapshot. A concurrent
+// publisher can prune unpinned revisions immediately. Finish before logging access
+// or computing derived views so a read never needs a second pool connection.
+pub(crate) async fn snapshot(
+    state: &AppState,
+    user: Uuid,
+) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, Current)> {
+    snapshot_for(state, user, &state.config.policy.id, None).await
+}
+
+async fn snapshot_for(
     state: &AppState,
     user: Uuid,
     policy: &str,
     revision: Option<i64>,
-) -> Result<Current> {
+) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, Current)> {
     prepare(state, user, revision).await?;
-    read_ledger(&state.db, user, policy, revision).await
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let ledger = read_ledger(&mut *tx, user, policy, revision).await?;
+    Ok((tx, ledger))
 }
 
 /// Finish any writes before taking a short, consistent read snapshot.
@@ -166,7 +181,7 @@ pub(crate) async fn read_ledger(
 
 /// Credited milliseconds per kind inside the window, for one project or all the listed ones.
 pub async fn credit(
-    state: &AppState,
+    db: &mut PgConnection,
     user: Uuid,
     ledger: &Current,
     projects: Option<&[Uuid]>,
@@ -184,7 +199,7 @@ pub async fn credit(
     .bind(projects)
     .bind(window.start)
     .bind(window.end)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *db)
     .await?;
     Ok(rows.iter().map(|r| (r.get("kind"), r.get("ms"))).collect())
 }
@@ -281,7 +296,7 @@ fn worst(statuses: impl Iterator<Item = Status>) -> Status {
 }
 
 pub async fn time_result(
-    state: &AppState,
+    db: &mut PgConnection,
     user: Uuid,
     project: Option<Uuid>,
     visible: &[Uuid],
@@ -292,9 +307,9 @@ pub async fn time_result(
         Some(p) => vec![p],
         None => visible.to_vec(),
     };
-    check_metric_boundary(state, &ledger.policy_id, window).await?;
+    check_boundary(&mut *db, &ledger.policy_id, window).await?;
     let status = worst(projects.iter().map(|p| ledger.evidence(*p).0));
-    let ms: i64 = credit(state, user, ledger, Some(&projects), window)
+    let ms: i64 = credit(db, user, ledger, Some(&projects), window)
         .await?
         .values()
         .sum();
@@ -319,7 +334,7 @@ pub async fn time_result(
         input_cutoff_ms: ledger.input_digest.as_ref().map(|_| ledger.input_cutoff_ms),
         revision: format!("rev_{}", ledger.revision),
         status: status_text,
-        provisional: provisional(&state.db, user).await?,
+        provisional: provisional(&mut *db, user).await?,
         as_of: ledger.as_of.to_rfc3339_opts(SecondsFormat::Secs, true),
     })
 }
@@ -384,11 +399,11 @@ pub async fn project_time(
 ) -> Result<Json<TimeResult>> {
     let user = caller.reader("time:read")?;
     owned_project(&state, &caller, user, id).await?;
-    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    let (mut tx, ledger) = snapshot(&state, user).await?;
+    let result = time_result(&mut tx, user, Some(id), &[id], window.span()?, &ledger).await?;
+    tx.commit().await?;
     log_access(&state, &caller, "time.read", Some(id)).await?;
-    Ok(Json(
-        time_result(&state, user, Some(id), &[id], window.span()?, &ledger).await?,
-    ))
+    Ok(Json(result))
 }
 
 #[utoipa::path(get, path = "/api/v1/time", tag = "hours", params(Window),
@@ -400,11 +415,11 @@ pub async fn all_time(
 ) -> Result<Json<TimeResult>> {
     let user = caller.reader("time:read")?;
     let visible = visible_projects(&state, &caller, user).await?;
-    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    let (mut tx, ledger) = snapshot(&state, user).await?;
+    let result = time_result(&mut tx, user, None, &visible, window.span()?, &ledger).await?;
+    tx.commit().await?;
     log_access(&state, &caller, "time.read", None).await?;
-    Ok(Json(
-        time_result(&state, user, None, &visible, window.span()?, &ledger).await?,
-    ))
+    Ok(Json(result))
 }
 
 #[derive(Serialize, Clone, ToSchema)]
@@ -438,13 +453,13 @@ pub struct Days {
 
 /// Per UTC day and project. Each day is floored on its own, so days can add up to a few seconds less than the total.
 pub async fn daily(
-    state: &AppState,
+    db: &mut PgConnection,
     user: Uuid,
     ledger: &Current,
     projects: &[Uuid],
     window: Span,
 ) -> Result<Vec<Day>> {
-    check_metric_boundary(state, &ledger.policy_id, window).await?;
+    check_boundary(&mut *db, &ledger.policy_id, window).await?;
     let rows = sqlx::query(
         "WITH days AS (SELECT d AS day FROM generate_series($5 / 86400000, ($6 - 1) / 86400000) AS d),
          parts AS (
@@ -464,7 +479,7 @@ pub async fn daily(
     .bind(projects)
     .bind(window.start)
     .bind(window.end)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *db)
     .await?;
     Ok(rows
         .iter()
@@ -489,19 +504,18 @@ pub async fn project_days(
 ) -> Result<Json<Days>> {
     let user = caller.reader("time:read")?;
     owned_project(&state, &caller, user, id).await?;
-    let ledger = current(&state, user, &state.config.policy.id, None).await?;
-    let window = window.span()?;
-    let days = daily(&state, user, &ledger, &[id], window).await?;
+    let (mut tx, ledger) = snapshot(&state, user).await?;
+    let days = daily(&mut tx, user, &ledger, &[id], window.span()?).await?;
+    let result = days_envelope(&mut tx, user, &ledger, &[id], &days).await?;
+    tx.commit().await?;
     log_access(&state, &caller, "days.read", Some(id)).await?;
-    Ok(Json(
-        days_envelope(&state, user, &ledger, &[id], &days).await?,
-    ))
+    Ok(Json(result))
 }
 
 /// Wraps one read's days with the same identity fields a time response carries, so `metric_definition` and
 /// `policy_digest` name the unit of every number in the page.
 async fn days_envelope(
-    state: &AppState,
+    db: &mut PgConnection,
     user: Uuid,
     ledger: &Current,
     projects: &[Uuid],
@@ -517,7 +531,7 @@ async fn days_envelope(
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default(),
-        provisional: provisional(&state.db, user).await?,
+        provisional: provisional(&mut *db, user).await?,
         as_of: ledger.as_of.to_rfc3339_opts(SecondsFormat::Secs, true),
         total_milliseconds: days.iter().map(|d| d.total_milliseconds).sum(),
         policy_id: ledger.policy_id.clone(),
@@ -573,12 +587,12 @@ pub async fn all_days(
 ) -> Result<Json<Days>> {
     let user = caller.reader("time:read")?;
     let visible = visible_projects(&state, &caller, user).await?;
-    let ledger = current(&state, user, &state.config.policy.id, None).await?;
-    let days = daily(&state, user, &ledger, &visible, window.span()?).await?;
+    let (mut tx, ledger) = snapshot(&state, user).await?;
+    let days = daily(&mut tx, user, &ledger, &visible, window.span()?).await?;
+    let result = days_envelope(&mut tx, user, &ledger, &visible, &days).await?;
+    tx.commit().await?;
     log_access(&state, &caller, "days.read", None).await?;
-    Ok(Json(
-        days_envelope(&state, user, &ledger, &visible, &days).await?,
-    ))
+    Ok(Json(result))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -719,18 +733,11 @@ pub async fn project_evidence(
 ) -> Result<Json<Evidence>> {
     let user = caller.reader("evidence:read")?;
     owned_project(&state, &caller, user, id).await?;
-    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    let (mut tx, ledger) = snapshot(&state, user).await?;
+    let result = evidence_for(&mut tx, user, &ledger, id, window.span()?).await?;
+    tx.commit().await?;
     log_access(&state, &caller, "evidence.read", Some(id)).await?;
-    Ok(Json(
-        evidence_for(
-            &mut *state.db.acquire().await?,
-            user,
-            &ledger,
-            id,
-            window.span()?,
-        )
-        .await?,
-    ))
+    Ok(Json(result))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -774,7 +781,7 @@ pub async fn project_analytics(
     let user = caller.reader("analytics:read")?;
     owned_project(&state, &caller, user, id).await?;
     let window = window.span()?;
-    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    let (mut tx, ledger) = snapshot(&state, user).await?;
     let wall: Vec<Span> =
         serde_json::from_value(ledger.detail["agent_wall"][id.to_string()].clone())
             .unwrap_or_default();
@@ -797,33 +804,19 @@ pub async fn project_analytics(
     .bind(window.end)
     .bind(wall.iter().map(|s| s.start).collect::<Vec<_>>())
     .bind(wall.iter().map(|s| s.end).collect::<Vec<_>>())
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
-    let mut harnesses: BTreeMap<(String, Option<String>), (usize, i64)> = BTreeMap::new();
     let runs = ledger.runs();
-    for run in runs.iter().filter(|r| r.project == id) {
-        let ms: i64 = run
-            .active
-            .iter()
-            .filter_map(|s| s.clip(window))
-            .map(|s| s.len())
-            .sum();
-        if ms > 0 {
-            let entry = harnesses
-                .entry((run.harness.clone(), run.model.clone()))
-                .or_default();
-            entry.0 += 1;
-            entry.1 += ms;
-        }
-    }
     let proposal = if !matches!(caller.credential, Credential::Session) {
+        tx.commit().await?;
         None
     } else if matches!(ledger.policy_id.as_str(), "strict-v4" | "strict-v5") {
-        Some(crate::delegation::proposal(&state, user, &ledger, &runs, id, window).await?)
+        Some(crate::delegation::proposal(tx, user, &ledger, &runs, id, window).await?)
     } else {
         let shadow = Policy::diminishing();
-        let ledger = current(&state, user, &shadow.id, None).await?;
-        let kinds = credit(&state, user, &ledger, Some(&[id]), window).await?;
+        let ledger = read_ledger(&mut *tx, user, &shadow.id, None).await?;
+        let kinds = credit(&mut tx, user, &ledger, Some(&[id]), window).await?;
+        tx.commit().await?;
         let findings: Vec<tandem_engine::Finding> =
             serde_json::from_value(ledger.detail["findings"].clone()).unwrap_or_default();
         Some(Proposal {
@@ -841,6 +834,22 @@ pub async fn project_analytics(
                 .count(),
         })
     };
+    let mut harnesses: BTreeMap<(String, Option<String>), (usize, i64)> = BTreeMap::new();
+    for run in runs.iter().filter(|r| r.project == id) {
+        let ms: i64 = run
+            .active
+            .iter()
+            .filter_map(|s| s.clip(window))
+            .map(|s| s.len())
+            .sum();
+        if ms > 0 {
+            let entry = harnesses
+                .entry((run.harness.clone(), run.model.clone()))
+                .or_default();
+            entry.0 += 1;
+            entry.1 += ms;
+        }
+    }
     log_access(&state, &caller, "analytics.read", Some(id)).await?;
     Ok(Json(Analytics {
         agent_wall_seconds: wall_ms / 1000,
@@ -997,7 +1006,7 @@ pub async fn create_measurement(
             ));
         }
     }
-    let ledger = current(&state, user, &state.config.policy.id, None).await?;
+    let (mut tx, ledger) = snapshot(&state, user).await?;
     let revision = format!("rev_{}", ledger.revision);
     if request
         .expected_revision
@@ -1010,7 +1019,7 @@ pub async fn create_measurement(
         ));
     }
     let result = time_result(
-        &state,
+        &mut tx,
         user,
         Some(request.project_id),
         &[request.project_id],
@@ -1018,6 +1027,7 @@ pub async fn create_measurement(
         &ledger,
     )
     .await?;
+    tx.commit().await?;
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO measurements (id, user_id, grant_id, project_id, from_ms, to_ms, policy_id, revision, response, idempotency_key, request_digest, expires_at)
@@ -1140,16 +1150,10 @@ pub async fn measurement_evidence(
         .trim_start_matches("rev_")
         .parse()
         .map_err(|_| Problem::not_found())?;
-    let ledger = current(&state, user, &measurement.result.policy_id, Some(revision)).await?;
+    let (mut tx, ledger) =
+        snapshot_for(&state, user, &measurement.result.policy_id, Some(revision)).await?;
+    let result = evidence_for(&mut tx, user, &ledger, project, window.span()?).await?;
+    tx.commit().await?;
     log_access(&state, &caller, "evidence.read", Some(project)).await?;
-    Ok(Json(
-        evidence_for(
-            &mut *state.db.acquire().await?,
-            user,
-            &ledger,
-            project,
-            window.span()?,
-        )
-        .await?,
-    ))
+    Ok(Json(result))
 }

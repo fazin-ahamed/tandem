@@ -8,7 +8,7 @@ use crate::webhooks;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 use std::time::Duration;
-use tandem_engine::{Kind, Ledger, Policy, Span, compute_batch, share_ms};
+use tandem_engine::{Kind, Ledger, Policy, compute_batch};
 use tandem_events::{Envelope, Event};
 use tandem_research::bundle::Mode;
 use uuid::Uuid;
@@ -79,7 +79,7 @@ pub async fn hurry(state: &AppState, user: Uuid) -> sqlx::Result<()> {
 // Materialize the bounded, ordered candidates *before* trying advisory locks. The
 // outer LIMIT stops after the first success. No dirty row is locked during replay,
 // so uploads can still advance seq and prevent finish() from clearing newer work.
-async fn claim_due(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<Option<(Uuid, i64)>> {
+async fn claim_due(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<Option<(Uuid, i64, i64)>> {
     let user: Option<Uuid> = sqlx::query_scalar(
         "WITH due AS MATERIALIZED (
              SELECT user_id FROM dirty_users WHERE due_at <= now()
@@ -96,24 +96,39 @@ async fn claim_due(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<Option<(U
     };
     // Use a fresh statement after taking the lock. The previous worker may have deleted
     // the candidate since our snapshot, and a new queue row restarts at sequence one.
-    Ok(queued_seq(tx, user).await?.map(|seq| (user, seq)))
+    sqlx::query_as(
+        "SELECT user_id, seq, generation FROM dirty_users WHERE user_id = $1 AND due_at <= now()",
+    )
+    .bind(user)
+    .fetch_optional(&mut **tx)
+    .await
+}
+
+async fn retry_failed(
+    db: &sqlx::PgPool,
+    user: Uuid,
+    seq: i64,
+    generation: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE dirty_users SET due_at = now() + $2 * interval '1 millisecond'
+                 WHERE user_id = $1 AND seq = $3 AND generation = $4",
+    )
+    .bind(user)
+    .bind(RETRY.as_millis() as i64)
+    .bind(seq)
+    .bind(generation)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Takes one due user, if any, and recomputes them. Safe to run from several workers at once.
 pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
     let mut tx = state.db.begin().await?;
-    if let Some((user, seq)) = claim_due(&mut tx).await? {
+    if let Some((user, seq, generation)) = claim_due(&mut tx).await? {
         if let Err(error) = finish(state, tx, user, seq).await {
-            // A failed job must not delay another generation of this member's work.
-            sqlx::query(
-                "UPDATE dirty_users SET due_at = now() + $2 * interval '1 millisecond'
-                 WHERE user_id = $1 AND seq = $3",
-            )
-            .bind(user)
-            .bind(RETRY.as_millis() as i64)
-            .bind(seq)
-            .execute(&state.db)
-            .await?;
+            retry_failed(&state.db, user, seq, generation).await?;
             return Err(error);
         }
         return Ok(true);
@@ -158,10 +173,6 @@ pub async fn claim(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Resu
     if !free {
         return Ok(None);
     }
-    queued_seq(tx, user).await
-}
-
-async fn queued_seq(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Result<Option<i64>> {
     sqlx::query_scalar("SELECT seq FROM dirty_users WHERE user_id = $1")
         .bind(user)
         .fetch_optional(&mut **tx)
@@ -449,36 +460,6 @@ async fn publish(
     } else {
         ledger.policy_id.clone()
     };
-    // Which projects' credit differs from the revision being replaced.
-    let changed: Vec<Uuid> = if announce {
-        let before: Vec<(Uuid, i64, i64)> = sqlx::query_as(
-            "SELECT s.project_id, count(*), sum(credit_ms(s.span, s.weight_ppm, s.span))::bigint FROM credit_spans s
-             JOIN current_ledgers c USING (user_id, policy_id, revision) WHERE s.user_id = $1 AND s.policy_id = $2 GROUP BY 1",
-        )
-        .bind(user)
-        .bind(&previous)
-        .fetch_all(&mut **tx)
-        .await?;
-        let mut sums: std::collections::BTreeMap<Uuid, (i64, i64)> =
-            before.into_iter().map(|(p, n, ms)| (p, (n, ms))).collect();
-        let mut after: std::collections::BTreeMap<Uuid, (i64, i64)> = Default::default();
-        for span in &spans {
-            let entry = after.entry(span.project).or_default();
-            entry.0 += 1;
-            let whole = Span::new(span.start, span.end);
-            entry.1 += share_ms(whole, span.weight_ppm as u32, whole);
-        }
-        let mut changed = Vec::new();
-        for (project, sum) in after {
-            if sums.remove(&project) != Some(sum) {
-                changed.push(project);
-            }
-        }
-        changed.extend(sums.into_keys());
-        changed
-    } else {
-        Vec::new()
-    };
     let revision: i64 = sqlx::query_scalar(
         "SELECT coalesce(max(revision), 0) + 1 FROM ledgers WHERE user_id = $1 AND (policy_id IN ($2, $3) OR ($2='strict-v4' AND policy_id='strict-v2')
             OR ($2='strict-v5' AND policy_id IN ('strict-v1','strict-v2','strict-v4')))",
@@ -518,7 +499,7 @@ async fn publish(
     .execute(&mut **tx)
     .await?;
     if announce {
-        webhooks::time_updated(tx, user, &changed, &ledger.policy_id, revision).await?;
+        webhooks::time_updated(tx, user, &previous, &ledger.policy_id, revision).await?;
         webhooks::measurements_superseded(tx, user, &ledger.policy_id, revision).await?;
     }
     // Superseded revisions go unless a live measurement still points at them.
@@ -761,7 +742,7 @@ mod tests {
     #[sqlx::test(migrations = false)]
     async fn due_claim_skips_busy_members_and_takes_only_one_lock(db: sqlx::PgPool) {
         sqlx::query(
-            "CREATE TABLE dirty_users (user_id uuid PRIMARY KEY, seq bigint, due_at timestamptz)",
+            "CREATE TABLE dirty_users (user_id uuid PRIMARY KEY, seq bigint, due_at timestamptz, generation bigint GENERATED ALWAYS AS IDENTITY)",
         )
         .execute(&db)
         .await
@@ -779,8 +760,11 @@ mod tests {
         let mut second = db.begin().await.unwrap();
         let mut third = db.begin().await.unwrap();
         assert_eq!(super::claim(&mut first, a).await.unwrap(), Some(3));
-        assert_eq!(super::claim_due(&mut second).await.unwrap(), Some((b, 3)));
-        assert_eq!(super::claim_due(&mut third).await.unwrap(), Some((c, 3)));
+        assert_eq!(
+            super::claim_due(&mut second).await.unwrap(),
+            Some((b, 3, 2))
+        );
+        assert_eq!(super::claim_due(&mut third).await.unwrap(), Some((c, 3, 3)));
         // Simulate another upload while the worker computes. It cannot wait on a queue row lock.
         sqlx::query("SET LOCAL lock_timeout='500ms'")
             .execute(&mut *first)
@@ -793,12 +777,47 @@ mod tests {
             .unwrap();
         first.commit().await.unwrap();
         let mut next = db.begin().await.unwrap();
-        assert_eq!(super::claim_due(&mut next).await.unwrap(), Some((a, 3)));
+        assert_eq!(super::claim_due(&mut next).await.unwrap(), Some((a, 3, 1)));
         second.rollback().await.unwrap();
         let mut retry = db.begin().await.unwrap();
-        assert_eq!(super::claim_due(&mut retry).await.unwrap(), Some((b, 4)));
+        assert_eq!(super::claim_due(&mut retry).await.unwrap(), Some((b, 4, 2)));
         let mut idle = db.begin().await.unwrap();
         assert_eq!(super::claim_due(&mut idle).await.unwrap(), None);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn late_retry_never_postpones_a_recreated_queue_row(db: sqlx::PgPool) {
+        let user = Uuid::new_v4();
+        sqlx::query("INSERT INTO users(id,handle) VALUES ($1,'retry-test')")
+            .bind(user)
+            .execute(&db)
+            .await
+            .unwrap();
+        let enqueue = "INSERT INTO dirty_users(user_id, due_at) VALUES ($1,now())";
+        sqlx::query(enqueue).bind(user).execute(&db).await.unwrap();
+        let mut worker = db.begin().await.unwrap();
+        let (_, seq, generation) = super::claim_due(&mut worker).await.unwrap().unwrap();
+        worker.rollback().await.unwrap();
+        // Another worker finishes, then an upload reuses seq=1 before our failed worker retries.
+        sqlx::query("DELETE FROM dirty_users WHERE user_id=$1")
+            .bind(user)
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query(enqueue).bind(user).execute(&db).await.unwrap();
+        super::retry_failed(&db, user, seq, generation)
+            .await
+            .unwrap();
+        let mut next = db.begin().await.unwrap();
+        let (_, new_seq, new_generation) = super::claim_due(&mut next).await.unwrap().unwrap();
+        assert_eq!(new_seq, seq);
+        assert_ne!(new_generation, generation);
+        next.rollback().await.unwrap();
+        super::retry_failed(&db, user, new_seq, new_generation)
+            .await
+            .unwrap();
+        let mut idle = db.begin().await.unwrap();
+        assert!(super::claim_due(&mut idle).await.unwrap().is_none());
     }
 
     fn span(project: Uuid, start: i64, end: i64) -> SpanRow {

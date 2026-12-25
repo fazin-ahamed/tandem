@@ -133,7 +133,7 @@ pub async fn problem_loops(
     let window = Span::new(days[0].start, days[days.len() - 1].end);
     // A day each side, so a loop crossing an edge keeps its beginning and end.
     let read = Span::new(window.start - DAY_MS, window.end + DAY_MS);
-    let ledger = time::current(&state, user, &state.config.policy.id, None).await?;
+    let (mut tx, ledger) = time::snapshot(&state, user).await?;
 
     // An ID that arrived with two different contents is trusted in neither.
     let rows = sqlx::query(
@@ -148,7 +148,7 @@ pub async fn problem_loops(
     .bind(read.end)
     .bind(TYPES.map(str::to_owned).to_vec())
     .bind(MAX_EVENTS)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
     let events: Vec<Event> = rows
         .iter()
@@ -166,7 +166,7 @@ pub async fn problem_loops(
     .bind(ledger.revision)
     .bind(read.start)
     .bind(read.end)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?
     .iter()
     .map(|row| {
@@ -177,6 +177,7 @@ pub async fn problem_loops(
         )
     })
     .collect();
+    tx.commit().await?;
     let wall: BTreeMap<Uuid, Vec<Span>> =
         serde_json::from_value(ledger.detail["agent_wall"].clone()).unwrap_or_default();
 

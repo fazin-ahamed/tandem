@@ -1407,6 +1407,41 @@ async fn apps_hear_signed_changes_only_for_what_they_were_granted(db: PgPool) {
         )
         .await;
     assert_eq!(mine.status, 201);
+    // Simulate a corrected event in this fixture. The span moves to yesterday
+    // without changing the project's lifetime total or number of intervals.
+    sqlx::query("DELETE FROM events WHERE project_id=$1")
+        .bind(shared)
+        .execute(&h.state.db)
+        .await
+        .unwrap();
+    let corrected = events.typing(recent(24 * 60 + 30), M, shared);
+    assert_eq!(
+        h.post(
+            "/api/v1/events/batch",
+            &device,
+            json!({"events":[corrected]})
+        )
+        .await
+        .status,
+        202
+    );
+    h.drain().await;
+    deliver().await;
+    let moved = take();
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert_eq!(moved[0]["type"], "project.time.updated");
+    assert_eq!(moved[0]["data"]["project_ids"], json!([shared]));
+    let pinned = h
+        .get(
+            &format!(
+                "/api/v1/measurements/{}/evidence",
+                mine.body["id"].as_str().unwrap()
+            ),
+            &member,
+        )
+        .await;
+    assert_eq!(pinned.body["credit"][0]["seconds"], 60);
+
     h.post(
         "/api/v1/events/batch",
         &device,
@@ -1454,7 +1489,7 @@ async fn apps_hear_signed_changes_only_for_what_they_were_granted(db: PgPool) {
     let log = h
         .get(&format!("/api/v1/webhooks/{hook}/deliveries"), &member)
         .await;
-    assert_eq!(log.body.as_array().unwrap().len(), 4, "{}", log.body);
+    assert_eq!(log.body.as_array().unwrap().len(), 5, "{}", log.body);
     assert!(
         log.body
             .as_array()
@@ -2231,4 +2266,130 @@ async fn a_client_that_retries_in_a_tight_loop_is_made_to_wait(db: PgPool) {
         (1..=3600).contains(&wait),
         "the refusal carries a real wait, got {wait}"
     );
+}
+
+/// Hold only the span table while the route reads its revision. Once PostgreSQL
+/// reports the actual blocked credit query, publish and prune on the lock owner.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn public_reads_keep_one_revision_through_publication(db: PgPool) {
+    let h = Harness::new(db.clone());
+    let member = h.sign_in("revision-reader").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Shared").await;
+    let private = h.project(&device, "Private").await;
+    let (access, ..) = authorize(
+        &h,
+        &member,
+        "time:read analytics:read evidence:read",
+        Some(vec![project]),
+    )
+    .await;
+    let app = bearer(&access);
+    let user: Uuid = sqlx::query_scalar("SELECT user_id FROM devices WHERE id=$1")
+        .bind(device_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let range = window();
+    let start = recent(200);
+    let mut run = events.event(
+        start,
+        "agent.run.start",
+        "agent",
+        project,
+        json!({"harness":"claude-code"}),
+    );
+    run["run_id"] = json!("test");
+    let mut end = events.event(
+        start + 4 * M,
+        "agent.run.end",
+        "agent",
+        project,
+        json!({"status":"completed"}),
+    );
+    end["run_id"] = json!("test");
+    let data = json!({"events":[run,events.typing(start+M,M,project),end,events.typing(start+10*M,M,private)]});
+    assert_eq!(
+        h.post("/api/v1/events/batch", &device, data).await.status,
+        202
+    );
+    h.drain().await;
+    let scoped = h.get(&format!("/api/v1/time?{range}"), &app).await;
+    assert_eq!(scoped.body["total_milliseconds"], M, "{}", scoped.body);
+    let frozen = h
+        .post(
+            "/api/v1/measurements",
+            &member,
+            json!({"project_id":project,"from":scoped.body["from"],"to":scoped.body["to"]}),
+        )
+        .await;
+    assert_eq!(frozen.status, 201, "{}", frozen.body);
+    let pin = format!(
+        "/api/v1/measurements/{}/evidence",
+        frozen.body["id"].as_str().unwrap()
+    );
+    for (i, (url, auth)) in [
+        (pin.clone(), &member),
+        (format!("/api/v1/time?{range}"), &app),
+        (format!("/api/v1/projects/{project}/time?{range}"), &app),
+        (format!("/api/v1/days?{range}"), &app),
+        (format!("/api/v1/projects/{project}/days?{range}"), &app),
+        (format!("/api/v1/projects/{project}/evidence?{range}"), &app),
+        (
+            format!("/api/v1/projects/{project}/analytics?{range}"),
+            &app,
+        ),
+        (
+            format!("/api/v1/projects/{project}/analytics?{range}"),
+            &member,
+        ),
+        (format!("/api/v1/breakdown?{range}"), &member),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let next = events.typing(start + (20 + 4 * i as i64) * M, M, project);
+        assert_eq!(
+            h.post("/api/v1/events/batch", &device, json!({"events":[next]}))
+                .await
+                .status,
+            202
+        );
+        let old = h.get(&url, auth).await;
+        assert_eq!(old.status, 200, "{url}: {}", old.body);
+        if url.contains("/analytics?") {
+            assert!(old.body["alongside_agent_seconds"].as_i64().unwrap() > 0);
+        }
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("LOCK TABLE credit_chunk_spans IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let publish = async {
+            tokio::time::timeout(std::time::Duration::from_secs(5),async {
+                while !sqlx::query_scalar::<_,bool>("SELECT EXISTS (SELECT FROM pg_locks WHERE relation='credit_chunk_spans'::regclass
+                    AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND NOT granted)")
+                    .fetch_one(&mut *tx).await.unwrap() {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            }).await.unwrap_or_else(|_| panic!("credit read never blocked for {url}"));
+            reconcile::recompute(&h.state, &mut tx, user).await.unwrap();
+            sqlx::query("DELETE FROM dirty_users WHERE user_id=$1")
+                .bind(user)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        let (during, ()) = tokio::join!(h.get(&url, auth), publish);
+        assert_eq!(during.status, 200, "{url}: {}", during.body);
+        assert_eq!(during.body, old.body, "{url}");
+        let after = h.get(&format!("/api/v1/time?{range}"), &app).await;
+        assert_eq!(after.body["total_milliseconds"], (i as i64 + 2) * M);
+    }
+    assert_eq!(h.get(&pin, &member).await.body["credit"][0]["seconds"], 60);
 }

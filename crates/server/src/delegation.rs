@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Owner-only estimate. Never used to publish, rank or pin human time.
 use crate::{
-    AppState,
     error::Result,
     time::{Current, Proposal, credit},
 };
@@ -24,21 +23,17 @@ struct Prompt {
 }
 
 pub(super) async fn proposal(
-    state: &AppState,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
     user: Uuid,
     ledger: &Current,
     runs: &[Run],
     project: Uuid,
     window: Span,
 ) -> Result<Proposal> {
-    let human: i64 = credit(state, user, ledger, Some(&[project]), window)
+    let human: i64 = credit(&mut tx, user, ledger, Some(&[project]), window)
         .await?
         .values()
         .sum();
-    let mut tx = state.db.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
     let inputs = load(&mut tx, user, ledger).await?;
     tx.commit().await?;
     let amounts = inputs.amounts(ledger, runs, &[window]);

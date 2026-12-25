@@ -5,7 +5,7 @@
 use crate::AppState;
 use crate::auth::Caller;
 use crate::error::{Problem, Result};
-use crate::time::{self, Current};
+use crate::time::{Current, snapshot};
 use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -349,21 +349,6 @@ fn agent_wall(ledger: &Current) -> BTreeMap<Uuid, Vec<Span>> {
         }
     }
     wall
-}
-
-// Never chase the current pointer across pool checkouts. A publisher may retire
-// an unpinned revision immediately. Both endpoints materialize one short snapshot.
-async fn snapshot(
-    state: &AppState,
-    user: Uuid,
-) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, Current)> {
-    time::prepare(state, user, None).await?;
-    let mut tx = state.db.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    let ledger = time::read_ledger(&mut *tx, user, &state.config.policy.id, None).await?;
-    Ok((tx, ledger))
 }
 
 async fn credit_in(

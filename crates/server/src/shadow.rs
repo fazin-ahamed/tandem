@@ -1823,9 +1823,10 @@ pub async fn experimental_time(
         crate::time::owned_project(&state, &caller, user, project).await?;
     }
     let visible = crate::time::visible_projects(&state, &caller, user).await?;
-    let ledger = crate::time::current(&state, user, &state.config.policy.id, None).await?;
+    let (mut tx, ledger) = crate::time::snapshot(&state, user).await?;
     let strict =
-        crate::time::time_result(&state, user, query.project, &visible, window, &ledger).await?;
+        crate::time::time_result(&mut tx, user, query.project, &visible, window, &ledger).await?;
+    tx.commit().await?;
     wake(&state, user).await?;
     let stored = read(&state, user).await.map_err(crate::time::internal)?;
     if let Some(revision) = &stored {
