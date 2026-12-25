@@ -213,13 +213,24 @@ impl Event {
     pub fn canonical(&self) -> String {
         // Most events fit, and growing a string for each one was a tenth of what hashing a history cost.
         let mut json = Vec::with_capacity(768);
-        serde_json::to_writer(&mut json, &Canonical::of(&self.envelope))
-            .expect("an envelope always serializes");
+        self.write_canonical(&mut json);
         String::from_utf8(json).expect("JSON is UTF-8")
     }
 
+    fn write_canonical(&self, json: &mut Vec<u8>) {
+        json.clear();
+        serde_json::to_writer(json, &Canonical::of(&self.envelope))
+            .expect("an envelope always serializes");
+    }
+
     pub fn digest(&self) -> [u8; 32] {
-        Sha256::digest(self.canonical().as_bytes()).into()
+        self.digest_with_buffer(&mut Vec::with_capacity(768))
+    }
+
+    /// Reuse the JSON allocation across a replay. The buffer is overwritten for each event.
+    pub fn digest_with_buffer(&self, json: &mut Vec<u8>) -> [u8; 32] {
+        self.write_canonical(json);
+        Sha256::digest(json).into()
     }
 }
 
@@ -394,6 +405,10 @@ mod tests {
             let event = Event::parse(&value).unwrap();
             let tree = serde_json::to_value(&event.envelope).unwrap().to_string();
             assert_eq!(event.canonical(), tree);
+            let mut scratch = vec![1; 4096];
+            let expected: [u8; 32] = Sha256::digest(tree.as_bytes()).into();
+            assert_eq!(event.digest_with_buffer(&mut scratch), expected);
+            assert_eq!(event.digest(), expected);
         }
     }
 

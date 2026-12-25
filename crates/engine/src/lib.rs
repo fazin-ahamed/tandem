@@ -188,11 +188,12 @@ impl Ledger {
 
 /// Identifies distinct observed inputs, including conflicts; it does not claim those observations are true.
 pub fn input_digest(events: &[Event], cutoff_ms: i64) -> String {
+    let mut scratch = Vec::with_capacity(768);
     input_digest_of(
         events
             .iter()
             .filter(|event| event.envelope.occurred_at_ms <= cutoff_ms)
-            .map(Event::digest),
+            .map(|event| event.digest_with_buffer(&mut scratch)),
     )
 }
 
@@ -244,11 +245,12 @@ fn ordered_events_with(
     }
     let mut first: HashMap<(Uuid, Uuid), usize> = HashMap::with_capacity(events.len());
     let mut distinct: Vec<Copies> = Vec::with_capacity(events.len());
+    let mut scratch = Vec::with_capacity(768);
     for event in events
         .iter()
         .filter(|e| e.envelope.occurred_at_ms <= cutoff_ms)
     {
-        let digest = event.digest();
+        let digest = event.digest_with_buffer(&mut scratch);
         match first.entry((event.envelope.device_id, event.envelope.event_id)) {
             Entry::Vacant(slot) => {
                 slot.insert(distinct.len());
