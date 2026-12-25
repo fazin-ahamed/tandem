@@ -47,19 +47,29 @@ impl Seconds {
 
     /// None until a minute has been watched: a recorder that just started can't say you weren't typing.
     pub fn lately(&self) -> Option<Lately> {
-        (self.0.len() >= LEFT_SECS).then(|| {
-            let typing = typing(self.0.iter().copied());
-            Lately {
-                typing: typing as u32,
-                engaged: if typing >= 5 {
-                    engaged(self.0.iter().skip(typing).copied())
-                } else {
-                    0
-                },
-                present: present(self.0.iter().copied()) as u32,
-                held: self.held(),
-            }
-        })
+        (self.0.len() >= LEFT_SECS).then(|| self.observed())
+    }
+
+    /// A newly attached remote client has a known boundary. Use only the
+    /// seconds seen since then, including on a short first prompt.
+    pub fn observed(&self) -> Lately {
+        let typing = typing(self.0.iter().copied());
+        Lately {
+            typing: typing as u32,
+            engaged: if typing >= 5 {
+                engaged(self.0.iter().skip(typing).copied())
+            } else {
+                0
+            },
+            present: present(self.0.iter().copied()) as u32,
+            held: self.held(),
+        }
+    }
+
+    pub fn note_input(&mut self, back: usize) {
+        if let Some(second) = self.0.get_mut(back) {
+            *second = true;
+        }
     }
 
     pub fn held(&self) -> bool {

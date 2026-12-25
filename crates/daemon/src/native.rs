@@ -309,7 +309,7 @@ fn answer(bytes: &[u8], state: &Path, home: &Path, cache: &mut Cache) -> Reply {
         Err(_) => return unavailable(&request),
     };
     let reading = match request {
-        Request::Activity { .. } => crate::daemon_reading(&store),
+        Request::Activity { .. } => crate::daemon_reading(&store, false),
         Request::Status => None,
     };
     let now = now_ms();

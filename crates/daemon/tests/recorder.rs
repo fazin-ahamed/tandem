@@ -1165,3 +1165,83 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
         assert!(!machine.home.join(gone).exists(), "{gone}");
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn remote_input_is_scoped_to_the_submitting_pane_and_consumed_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let _alone = setup_runs_alone();
+    let machine = Machine::new("remote-timing");
+    let _stop = Stop(&machine);
+    let settings = machine.home.join(".claude/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(&settings, SETTINGS).unwrap();
+    // A test double for tmux's activity clock. No real sessions or terminal data.
+    let tmux = machine.root.join("bin/tmux");
+    std::fs::write(
+        &tmux,
+        r#"#!/bin/sh
+[ "$1 $2 $3" = "-N list-clients -F" ] || exit 1
+echo "42 %3 27 $(/bin/date +%s) 1 0 0 0 0 0 0"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let setup = ["setup", "--yes", "--remote", "--only", "claude"];
+    let report = machine.ok(&setup);
+    assert!(report.contains("tandem pair CODE"), "{report}");
+    let installed = std::fs::read_to_string(&settings).unwrap();
+    assert!(installed.contains("SessionStart") && installed.contains("say done"));
+    let send = |server, pane, text| {
+        let out = machine.hook_with_env(
+            "claude",
+            json!({
+                "cwd":machine.project,"session_id":"test","hook_event_name":"UserPromptSubmit",
+                "prompt":text
+            }),
+            &[("TMUX", server), ("TMUX_PANE", pane)],
+        );
+        assert!(out.status.success() && out.stdout.is_empty());
+    };
+    std::thread::sleep(Duration::from_millis(3400));
+    send("/some,socket,42,0", "%3", "first test prompt");
+    send("/some,socket,42,0", "%3", "second test prompt");
+    send("/wrong,24,0", "%3", "other server");
+    send("/some,socket,42,0", "%4", "other pane");
+    let prompts: Vec<_> = machine
+        .events()
+        .into_iter()
+        .filter(|e| e["event_type"] == "human.prompt.submit")
+        .collect();
+    assert_eq!(prompts.len(), 4);
+    assert!(prompts[0]["payload"]["typed_ms"].as_u64().unwrap() >= 2000);
+    assert_eq!(prompts[1]["payload"]["typed_ms"], 0);
+    assert!(
+        prompts[2..]
+            .iter()
+            .all(|e| e["payload"]["typed_ms"].is_null())
+    );
+    assert!(!serde_json::to_string(&prompts).unwrap().contains("socket"));
+    machine.ok(&[
+        "setup",
+        "--yes",
+        "--offline",
+        "--remote",
+        "--no-tmux",
+        "--only",
+        "claude",
+    ]);
+    send("/some,socket,42,0", "%3", "timing disabled");
+    assert!(
+        machine
+            .events()
+            .iter()
+            .rev()
+            .find(|e| e["event_type"] == "human.prompt.submit")
+            .unwrap()["payload"]["typed_ms"]
+            .is_null()
+    );
+    machine.ok(&["uninstall", "--yes"]);
+    let kept = std::fs::read_to_string(settings).unwrap();
+    assert!(kept.contains("say done") && !kept.contains("hook claude"));
+}

@@ -70,7 +70,9 @@ There are two ways to connect a WakaTime plugin, and they behave differently:
 
 ### Idle check
 
-Tandem reads only how many seconds it has been since your last keyboard or mouse input. It does not read which keys, and it does not read where the mouse is. The number stays in memory. It tells Tandem whether you were there. `tandem setup --remote` turns it off, for example when you work on this computer through SSH.
+Tandem reads only how many seconds it has been since your last keyboard or mouse input. It does not read which keys, and it does not read where the mouse is. The number stays in memory. It tells Tandem whether you were there. `tandem setup --remote` turns off desktop idle checks.
+
+On Unix, new remote setups use tmux client activity timestamps for prompt timing. The recorder queries the tmux server for identifiers, mode flags and the last activity time for attached clients. It matches a prompt to the active pane using local numeric identifiers. These identifiers and per-second observations stay in memory. No terminal contents, session names, socket paths or keystrokes are requested from tmux. The same aggregate durations described below can accompany a prompt. To disable this signal use `tandem setup --remote --no-tmux`. Existing remote installs keep sampling off until you rerun remote setup.
 
 The recorder looks once a second and remembers, in memory only, which of the last 15 minutes' seconds had input. A measured prompt reports how long there had been steady input, which is usually you typing it but can be a busy mouse in any app, and how long you had been at the computer. An editor interaction from the keyboard carries how long you had been typing, up to 20 seconds. Input in every second for two minutes is taken for a key held down: nothing counts as typing until it is forgotten, and an editor interaction during it says so. A measured prompt may also report one rounded duration of varied input immediately before composition (15, 30, 60 or 90 seconds). The server uses it to estimate review on a matching task. That input may come from any app. The seconds themselves are never stored or sent. Window checks stay optional.
 

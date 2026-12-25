@@ -97,7 +97,19 @@ Setup and `tandem login` remember the server once paired. `tandem login` and `ta
 | `tandem unpair` | Stops sending, and removes the device key from the credential store |
 | `tandem uninstall` | Removes what setup added, and the device key. `--purge-data` also deletes the journal |
 
-If you work on a machine from another one, over SSH or a remote desktop, run `tandem setup --remote`. That machine's own keyboard and mouse say nothing about you, so the idle check is turned off.
+## Remote terminals and tmux
+
+Install Tandem on the host where the agent runs, under the same Unix account. The terminal on your laptop or phone can be a custom app. SSH and Mosh both carry input to tmux. A recorder installed only on your laptop cannot identify a remote project or see its agent hooks.
+
+1. On the remote host, enter the tmux session you use for work. Run `tandem setup --remote`. Add `--only claude` to limit setup to Claude Code. This also enables timing on an existing remote installation. Upgrading the binary alone leaves existing preferences unchanged.
+2. For an unpaired host, create a fresh code in the dashboard under Settings → Computers & editors. Run `tandem pair CODE` on the host, using your code. Self-hosted installations should include `--server URL`. Use `--offline` at setup to work locally.
+3. Restart Claude Code so it loads the hooks. Run `tandem doctor` inside the attached pane. Look for `idle check on (tmux)`. Claude's session start and supported prompt hooks can restart the installed recorder after a reboot.
+
+Remote mode turns off desktop idle sampling. On Unix it samples the last client activity time once a second while attached. Only input in the same active pane as a supported prompt can contribute to its composition. Switching panes, losing the client, entering copy mode or missing samples breaks the history when observed. Reattaching starts fresh. Output scrolling by, time spent connected and idle agent execution do not create typing time. A prompt consumes the sampled input so that a second prompt cannot reuse it.
+
+Use a recent tmux (tested with 3.4 and 3.8) with a single interactive client, one server and synchronized panes off. If you use a named socket, run setup inside that server. The hook must inherit `TMUX` and `TMUX_PANE`. Outside tmux or when timing is unavailable, supported hooks still record agent activity. Command-line wrappers that clear the environment, a new attachment, rapid pane switches, pastes and buffered input after a network outage can all reduce timing accuracy. Activity timestamps cannot distinguish every automated input from a human.
+
+To keep the remote hooks and disable tmux sampling, rerun setup with `--remote --no-tmux` and your original tool selection. The recorder does not change tmux configuration or install anything on the connecting client. Other trackers can run separately. Each service uses its own rules and account.
 
 ## What's stored and sent
 

@@ -27,6 +27,7 @@ mod setup;
 #[cfg(test)]
 mod standin;
 mod store;
+mod tmux;
 mod update;
 mod upload;
 mod usage;
@@ -97,9 +98,13 @@ enum Do {
         /// Don't send a project's git repository link, so the server never learns where its code lives.
         #[arg(long)]
         no_repo_links: bool,
-        /// You work on this machine from another one, so its keyboard and mouse say nothing about you.
+        /// Disable desktop idle checks. On Unix, time prompt input in single-client tmux panes
+        /// using activity timestamps only. Run on the host where your agent runs.
         #[arg(long)]
         remote: bool,
+        /// Leave tmux input timing off on a remote host.
+        #[arg(long, requires = "remote")]
+        no_tmux: bool,
         /// Pair this computer through your browser with this server, once setup has connected the tools. Left out,
         /// it pairs with Tandem's hosted service.
         #[arg(long, value_name = "URL")]
@@ -442,10 +447,15 @@ pub fn print_status(store: &Store) -> Result<()> {
 }
 
 /// The desktop's input reading, from the running daemon. None when no daemon answers or it has no reading.
-pub fn daemon_reading(store: &Store) -> Option<Reading> {
+pub fn daemon_reading(store: &Store, prompt: bool) -> Option<Reading> {
     let code = std::fs::read_to_string(store.state.join("editor.code")).ok()?;
     let port = code.split(':').next()?.parse().ok()?;
-    idle::ask_daemon_reading(port, &local::Keys::of(store).admin)
+    let pane = if prompt && store.meta("tmux_timing").ok().flatten().as_deref() == Some("on") {
+        tmux::current()
+    } else {
+        None
+    };
+    idle::ask_daemon_reading(port, &local::Keys::of(store).admin, pane.as_deref())
 }
 
 /// A hook must never slow down, change or block the harness that calls it, whatever goes wrong here.
@@ -488,9 +498,17 @@ fn hook(state: Option<PathBuf>, source: &str) {
             return Ok(());
         };
         let source = from.as_str();
+        let prompt = observe::is_prompt(source, &payload);
+        let starting = source == "claude" && payload["hook_event_name"] == "SessionStart";
+        if starting || prompt {
+            setup::wake_remote(&store, &home);
+        }
+        if starting {
+            return Ok(());
+        }
         // Asked before taking the journal, so a slow answer doesn't hold up other hooks.
         let idle = observe::wants_input(&store, source, &payload)
-            .then(|| daemon_reading(&store))
+            .then(|| daemon_reading(&store, prompt))
             .flatten();
         atomically(&store, || {
             observe::hook(&store, source, &payload, idle, now)
@@ -524,7 +542,7 @@ fn ran(state: Option<PathBuf>, exit: i64) {
         let state = state.unwrap_or_else(|| data_folder(&home).join("state"));
         let folder = std::env::current_dir()?;
         let store = Store::open(&state, &home)?;
-        let idle = daemon_reading(&store);
+        let idle = daemon_reading(&store, false);
         atomically(&store, || {
             observe::shell(&store, found, &folder.to_string_lossy(), idle, now_ms())
         })
@@ -575,6 +593,7 @@ fn from_double_click() -> Result<bool> {
                 auto_projects: true,
                 repo_links: true,
                 idle_check: true,
+                tmux_timing: false,
                 server: None,
                 offline: false,
                 auto_connect: declined.then_some(false),
@@ -648,6 +667,7 @@ fn run(cli: Cli) -> Result<bool> {
             no_auto_projects,
             no_repo_links,
             remote,
+            no_tmux,
             server,
             offline,
             auto_connect,
@@ -665,6 +685,7 @@ fn run(cli: Cli) -> Result<bool> {
                 auto_projects: !no_auto_projects,
                 repo_links: !no_repo_links,
                 idle_check: !remote,
+                tmux_timing: cfg!(unix) && remote && !no_tmux,
                 server,
                 offline,
                 auto_connect: match (auto_connect, no_auto_connect) {

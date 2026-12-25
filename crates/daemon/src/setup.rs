@@ -49,6 +49,7 @@ pub struct Context {
     pub port: u16,
     pub wakatime_key: String,
     pub also_wakatime: bool,
+    pub remote: bool,
     backed_up: BTreeSet<PathBuf>,
 }
 
@@ -83,6 +84,7 @@ impl Context {
             port: DEFAULT_PORT,
             wakatime_key: String::new(),
             also_wakatime: false,
+            remote: false,
             backed_up: BTreeSet::new(),
         }
     }
@@ -962,6 +964,9 @@ impl Tool {
             }
         }
         if self.name == "claude" {
+            if ctx.remote {
+                add("SessionStart", group(handler.clone()));
+            }
             // A turn that ends on an API error reports this instead of Stop.
             add("StopFailure", group(handler.clone()));
             let background = background(&handler);
@@ -1343,8 +1348,13 @@ async fn admin(
     path: &str,
 ) -> Option<reqwest::Response> {
     let client = crate::upload::client().ok()?;
-    let response = client
-        .request(method, format!("http://127.0.0.1:{port}{path}"))
+    let mut request = client.request(method, format!("http://127.0.0.1:{port}{path}"));
+    if path == "/admin/idle"
+        && let Some(pane) = crate::tmux::current()
+    {
+        request = request.header(crate::tmux::HEADER, pane);
+    }
+    let response = request
         .bearer_auth(key)
         .timeout(Duration::from_secs(40))
         .send()
@@ -1419,7 +1429,38 @@ async fn stop(ctx: &Context) -> bool {
     false
 }
 
-pub(crate) async fn start(ctx: &Context) -> Result<bool> {
+// A headless login does not run desktop autostart entries. Reuse the
+// installed recorder after a reboot without waiting for it in the hook.
+pub(crate) fn wake_remote(store: &Store, home: &Path) {
+    if !matches!(store.meta("presence_check"), Ok(Some(v)) if v == "off") {
+        return;
+    }
+    let Some(port) = store
+        .meta("port")
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<u16>().ok())
+    else {
+        return;
+    };
+    let addr = ([127, 0, 0, 1], port).into();
+    if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(30))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
+    {
+        let ctx = Context::new(
+            home.to_owned(),
+            crate::data_folder(home),
+            store.state.clone(),
+        );
+        if ctx.data.join("bin").join(INSTALLED).is_file()
+            && std::env::current_exe().is_ok_and(|p| p == ctx.program())
+        {
+            let _ = launch(&ctx);
+        }
+    }
+}
+
+fn launch(ctx: &Context) -> Result<()> {
     let log = std::fs::File::create(ctx.state.join("recorder.log"))?;
     let mut command = Command::new(ctx.program());
     command
@@ -1435,6 +1476,11 @@ pub(crate) async fn start(ctx: &Context) -> Result<bool> {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0008 | 0x0000_0200);
     command.spawn()?;
+    Ok(())
+}
+
+pub(crate) async fn start(ctx: &Context) -> Result<bool> {
+    launch(ctx)?;
     for _ in 0..80 {
         if alive(ctx).await {
             return Ok(true);
@@ -1550,6 +1596,7 @@ pub struct Options {
     /// quietly turn links back on after `tandem repo-links off`.
     pub repo_links: bool,
     pub idle_check: bool,
+    pub tmux_timing: bool,
     /// Pairs this computer through the browser with this server once the recorder runs. Left out, setup pairs
     /// with Tandem's hosted service, or keeps the server this computer is already paired with.
     pub server: Option<String>,
@@ -1603,6 +1650,7 @@ fn confirmed(yes: bool, question: &str) -> Result<bool> {
 }
 
 pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
+    ctx.remote = !options.idle_check;
     let found = selected(ctx, &options)?;
     // Checked before anything changes, so a bad address costs nothing.
     let given = options.server.as_deref().map(upload::origin).transpose()?;
@@ -1641,6 +1689,8 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
         "  idle check {}",
         if options.idle_check {
             "reads only how long your keyboard and mouse have been idle"
+        } else if options.tmux_timing {
+            "desktop off, tmux prompt timing on (active pane timestamps only)"
         } else {
             "off, because you work on this machine from another one"
         }
@@ -1667,7 +1717,11 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
         );
     }
     if let Some(server) = &server {
-        println!("  pairing    in your browser, with {server}, once the recorder runs");
+        if ctx.remote {
+            println!("  pairing    with a code from Settings on {server}");
+        } else {
+            println!("  pairing    in your browser, with {server}, once the recorder runs");
+        }
     } else {
         println!("  pairing    off, so nothing leaves this computer until you pair it");
     }
@@ -1721,6 +1775,7 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
             "presence_check",
             Some(if options.idle_check { "on" } else { "off" }),
         )?;
+        store.set_meta("tmux_timing", options.tmux_timing.then_some("on"))?;
         store.set_meta("auto_connect", Some(if auto { "on" } else { "off" }))?;
     }
 
@@ -1837,6 +1892,11 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
         (server, _) => server.clone(),
     };
     match server {
+        Some(server) if ctx.remote && paired_to.is_none() => {
+            println!(
+                "\nGet a pairing code in Settings on {server}, then run `tandem pair CODE --server {server}` on this host."
+            );
+        }
         Some(server) if paired_to.as_deref() != Some(server.as_str()) => {
             match login::login(
                 &journal,

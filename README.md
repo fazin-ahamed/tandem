@@ -24,6 +24,8 @@ Say you spend roughly 10 minutes editing while two agents run, then leave them w
 
 Open your your agent and approve any requested hooks and work for a few minutes. Run `tandem doctor` to check which tools reported activity. If the dashboard looks empty, `tandem status` shows pending events and the last upload error. Use `tandem sync` to retry if error occurs.
 
+Working over Mosh or SSH? [Set up Tandem in tmux on the remote host](crates/daemon/README.md#remote-terminals-and-tmux) to measure prompt activity where your agent runs.
+
 ## Your dashboard
 
 | Page | What you can do |

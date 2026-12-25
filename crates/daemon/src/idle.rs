@@ -164,7 +164,7 @@ impl Monitor {
 }
 
 /// The daemon's full reading, including whether it proves input. A short-lived process can't measure this itself.
-pub fn ask_daemon_reading(port: u16, key: &str) -> Option<Reading> {
+pub fn ask_daemon_reading(port: u16, key: &str, pane: Option<&str>) -> Option<Reading> {
     let address = ([127, 0, 0, 1], port).into();
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(100)).ok()?;
     stream
@@ -173,9 +173,13 @@ pub fn ask_daemon_reading(port: u16, key: &str) -> Option<Reading> {
     stream
         .set_write_timeout(Some(Duration::from_millis(100)))
         .ok()?;
+    let method = if pane.is_some() { "POST" } else { "GET" };
+    let extra = pane.map_or_else(String::new, |id| {
+        format!("{}: {id}\r\n", crate::tmux::HEADER)
+    });
     let request = format!(
-        "GET /admin/idle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\n\
-         Connection: close\r\n\r\n"
+        "{method} /admin/idle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\n\
+         {extra}Connection: close\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).ok()?;
     let mut answer = String::new();

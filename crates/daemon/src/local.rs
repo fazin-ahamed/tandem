@@ -43,6 +43,7 @@ pub struct App {
     stop: Notify,
     /// `None` when setup turned the idle check off, as for work over SSH.
     idle: Option<Arc<Monitor>>,
+    tmux: Option<Arc<crate::tmux::Monitor>>,
     /// Only one upload runs at a time, so a project is never created twice.
     uploading: tokio::sync::Mutex<()>,
 }
@@ -176,8 +177,23 @@ async fn idle_reading(app: &App) -> Result<(Reading, &'static str), String> {
         .map_err(|e| e.to_string())?
 }
 
-async fn idle(State(app): State<Arc<App>>) -> Response {
-    let value = match idle_reading(&app).await {
+async fn idle(State(app): State<Arc<App>>, method: Method, headers: HeaderMap) -> Response {
+    let reading = if let Some(monitor) = &app.tmux {
+        match headers
+            .get(crate::tmux::HEADER)
+            .and_then(|v| v.to_str().ok())
+        {
+            Some(id) => monitor
+                .read(id, method == Method::POST)
+                .await
+                .map(|r| (r, "tmux")),
+            None => None,
+        }
+        .ok_or_else(|| "no matching active tmux pane".to_owned())
+    } else {
+        idle_reading(&app).await
+    };
+    let value = match reading {
         Ok((reading, source)) => json!({
             "idle_ms": reading.idle_ms,
             "proves_input": reading.proves_input,
@@ -301,7 +317,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/v1/users/current/heartbeats.bulk", post(bulk))
         .route("/api/v1/users/current/statusbar/today", get(today))
         .route("/admin/health", get(health))
-        .route("/admin/idle", get(idle))
+        .route("/admin/idle", get(idle).post(idle))
         .route("/admin/sync", post(sync))
         .route("/admin/stop", post(stop))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
@@ -315,6 +331,10 @@ impl App {
         let off = matches!(store.meta("presence_check"), Ok(Some(v)) if v == "off");
         Arc::new(App {
             idle: (!off).then(Arc::default),
+            tmux: (cfg!(unix)
+                && off
+                && matches!(store.meta("tmux_timing"), Ok(Some(v)) if v == "on"))
+            .then(Arc::default),
             keys: Keys::of(&store),
             hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
             store: Mutex::new(store),
@@ -448,6 +468,7 @@ pub async fn serve(store: Store, mut context: setup::Context) -> Result<bool> {
     context.port = port;
     let state = store.state.clone();
     let app = App::new(store, port);
+    context.remote = app.idle.is_none();
     // The VS Code extension reads this, so there's no code to copy.
     crate::write_private(
         &state.join("editor.code"),
@@ -465,6 +486,10 @@ pub async fn serve(store: Store, mut context: setup::Context) -> Result<bool> {
             },
         );
     }
+    let remote = app
+        .tmux
+        .as_ref()
+        .map(|tmux| tokio::spawn(tmux.clone().watch()));
     let worker = tokio::spawn(background(app.clone(), context.clone()));
     let locks = tokio::spawn(watch_lock(app.clone()));
     let stopping = app.clone();
@@ -480,5 +505,8 @@ pub async fn serve(store: Store, mut context: setup::Context) -> Result<bool> {
         .await?;
     worker.abort();
     locks.abort();
+    if let Some(remote) = remote {
+        remote.abort();
+    }
     Ok(updated.try_recv().is_ok())
 }
