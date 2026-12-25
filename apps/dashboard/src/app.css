@@ -239,6 +239,9 @@ h2 + .rule { margin-block-start: .4rem; }
 .hero-line { margin-block-start: 1.1rem; color: var(--muted); font-size: 1.15rem; }
 .stat-change { margin-inline-start: .6rem; color: var(--agent); font-weight: 700; }
 .stat-change.is-down { color: var(--coral-ink); }
+.credit-breakdown dl { margin-block: .65rem; max-width: 28rem; }
+.credit-breakdown dl div { display: flex; justify-content: space-between; gap: 1rem; padding-block: .2rem; }
+.credit-breakdown dd { color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hero-note { margin-block-start: .25rem; color: var(--muted); }
 .day-pick { display: flex; flex-wrap: wrap; margin: 1.5rem 0 0 -.9rem; }
 .day-pick button { min-width: 48px; min-height: 46px; padding-inline: .9rem; border-radius: 100px; color: var(--muted); font-weight: 600; }

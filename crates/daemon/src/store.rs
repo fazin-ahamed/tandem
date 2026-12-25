@@ -57,6 +57,8 @@ pub struct Draft<'a> {
     pub duration: Option<u64>,
     pub payload: Value,
     pub coverage: Vec<Slug>,
+    /// Local diagnostic only. Never part of the uploaded envelope.
+    pub prompt_limit: Option<&'static str>,
 }
 
 impl<'a> Draft<'a> {
@@ -77,6 +79,7 @@ impl<'a> Draft<'a> {
             at,
             duration: None,
             coverage: Vec::new(),
+            prompt_limit: None,
             payload: Value::Object(Default::default()),
         }
     }
@@ -113,11 +116,11 @@ pub fn private_file(path: &Path) -> std::io::Result<()> {
     options.open(path).map(drop)
 }
 
-/// Brings the schema up to version 6. Each step runs once, under a lock, however many hooks open the journal.
+/// Brings the schema up to version 8. Each step runs once, under a lock, however many hooks open the journal.
 fn migrate(db: &mut Connection) -> Result<()> {
     // Hooks open the journal on every call, so a current schema is read without taking the write lock.
     let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= 7 {
+    if current >= 8 {
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -181,6 +184,17 @@ fn migrate(db: &mut Connection) -> Result<()> {
                  source TEXT NOT NULL, event_type TEXT NOT NULL, project TEXT, body TEXT NOT NULL);",
         )?;
         tx.pragma_update(None, "user_version", 7)?;
+    }
+    if version < 8 {
+        // Leave existing rows unknown. A five-second observation alone
+        // cannot tell us whether the adapter supplied a prompt length.
+        tx.execute_batch(
+            "ALTER TABLE events ADD COLUMN prompt_limit TEXT;
+             ALTER TABLE paused_work ADD COLUMN prompt_limit TEXT;
+             CREATE INDEX events_composition ON events(occurred_at_ms)
+                 WHERE event_type = 'human.prompt.submit' OR event_type = 'human.activity.span';",
+        )?;
+        tx.pragma_update(None, "user_version", 8)?;
     }
     tx.commit()?;
     Ok(())
@@ -440,14 +454,15 @@ impl Store {
         };
         self.db.execute(
             &format!(
-                "INSERT INTO {table} (occurred_at_ms, source, event_type, project, body) VALUES (?1, ?2, ?3, ?4, ?5)"
+                "INSERT INTO {table} (occurred_at_ms, source, event_type, project, body, prompt_limit) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
             ),
             params![
                 draft.at,
                 draft.source,
                 draft.event_type,
                 draft.project,
-                serde_json::to_string(&event.envelope)?
+                serde_json::to_string(&event.envelope)?,
+                draft.prompt_limit
             ],
         )?;
         Ok(())
@@ -664,6 +679,32 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap()
+    }
+
+    #[test]
+    fn upgrade_keeps_old_prompt_diagnostics_unknown_and_queue_intact() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE events (seq INTEGER PRIMARY KEY, occurred_at_ms INTEGER NOT NULL,
+            source TEXT, event_type TEXT, project TEXT, body TEXT, sent INTEGER);
+            CREATE TABLE paused_work (seq INTEGER PRIMARY KEY, occurred_at_ms INTEGER,
+            source TEXT, event_type TEXT, project TEXT, body TEXT);
+            INSERT INTO events VALUES (12, 1000, 'omp', 'human.prompt.submit', NULL, '{}', 0);
+            INSERT INTO paused_work VALUES (1, 2000, 'pi', 'human.prompt.submit', NULL, '{}');
+            PRAGMA user_version = 7;",
+        )
+        .unwrap();
+        migrate(&mut db).unwrap();
+        migrate(&mut db).unwrap();
+        for query in [
+            "SELECT count(*) FROM events WHERE seq=12 AND sent=0 AND prompt_limit IS NULL",
+            "SELECT count(*) FROM paused_work WHERE seq=1 AND prompt_limit IS NULL",
+        ] {
+            assert_eq!(
+                db.query_row(query, [], |row| row.get::<_, i64>(0)).unwrap(),
+                1
+            );
+        }
     }
 
     #[test]

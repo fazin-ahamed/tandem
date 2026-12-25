@@ -2209,6 +2209,13 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
     if let Some(reading) = idle_status(ctx).await {
         println!("  idle check {reading}");
     }
+    let coverage = report::prompt_coverage(&store, now_ms())?;
+    if !coverage.is_empty() {
+        println!("  Prompt timing on this computer over the past 7 days");
+        for line in coverage {
+            println!("    {line}");
+        }
+    }
     println!();
     for tool in &TOOLS {
         if !tool.detect(ctx) {

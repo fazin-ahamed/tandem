@@ -1788,6 +1788,11 @@ async fn the_overview_separates_work_with_your_agent_from_agent_alone(db: PgPool
     assert_eq!(day["counted_ms"], 600_000, "{day}");
     assert_eq!(day["with_agent_seconds"], 300, "{day}");
     assert_eq!(day["agent_alone_seconds"], 900, "{day}");
+    let clock = &overview.body["activity"][1];
+    assert_eq!(clock["credit_by_reason_ms"]["HUMAN_EDIT"], 600_000);
+    assert_eq!(clock["agent_wall_ms"], 1_200_000);
+    assert_eq!(clock["overlap_ms"], 300_000);
+    assert_eq!(clock["combined_activity_ms"], 1_500_000);
     assert_eq!(overview.body["sources"][0]["source_id"], "vscode");
     assert!(overview.body["last_activity_at"].is_string());
 

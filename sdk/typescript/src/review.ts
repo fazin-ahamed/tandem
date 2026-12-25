@@ -23,7 +23,7 @@ export interface ReviewSummary {
   /** A newer member-wide ledger version exists, not proof this project changed. */
   superseded: boolean;
   /** Counts of sampled intervals. Selected-for-review is not a finding or a fraud rate. */
-  sample: { totalIntervals: number; selectedIntervals: number; random: number; selectedForReview: number } | null;
+  sample: { totalIntervals: number; selectedIntervals: number; random: number; routineLongest?: number; selectedForReview: number } | null;
   /** Number of disclosed finding rows, not the number of invalid minutes, incidents, or people. */
   disclosedFindingRows: number | null;
 }
@@ -41,11 +41,13 @@ export function makeReviewSummary(r: EvidenceRequest, pin: ReviewPin): ReviewSum
   const state: ReviewState = r.status === 'ready' || r.status === 'awaiting_owner' ||
     r.status === 'denied' || r.status === 'expired' ? r.status : 'unknown';
   const c = r.coverage;
+  const longest = c?.longest === undefined ? 0 : c.longest;
   // The baseline sample can be available while extras await, or outlive, approval.
   const sample = state !== 'denied' && state !== 'unknown' && c &&
-    count(c.intervals_total) && count(c.intervals_sampled) && count(c.random) && count(c.risk) &&
-    c.intervals_sampled <= c.intervals_total && c.random + c.risk === c.intervals_sampled
-      ? { totalIntervals: c.intervals_total, selectedIntervals: c.intervals_sampled, random: c.random, selectedForReview: c.risk }
+    count(c.intervals_total) && count(c.intervals_sampled) && count(c.random) && count(c.risk) && count(longest) && longest <= 1 &&
+    !(longest && c.risk) &&
+    c.intervals_sampled <= c.intervals_total && c.random + c.risk + longest === c.intervals_sampled
+      ? { totalIntervals: c.intervals_total, selectedIntervals: c.intervals_sampled, random: c.random, ...(longest ? { routineLongest: longest } : {}), selectedForReview: c.risk }
       : null;
   // The server grant and owner decision gate the actual GET. This client check is not authorization.
   const canShowCount = state === 'ready' && r.decision === 'approved' &&

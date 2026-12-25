@@ -48,7 +48,7 @@
           <li>
             <a href="/projects/{row.id}">{row.name}</a>
             <span>{duration(row.counted.reduce((a,b)=>a+b,0))} counted
-              <small>{duration(row.alone.reduce((a,b)=>a+b,0))} agent alone</small>
+              <small>{duration(row.alone.reduce((a,b)=>a+b,0))} agent outside project credit</small>
             </span>
           </li>
         {/each}

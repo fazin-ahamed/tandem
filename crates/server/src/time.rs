@@ -13,7 +13,7 @@ use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::Row;
+use sqlx::{PgConnection, PgExecutor, Row};
 use std::collections::BTreeMap;
 use tandem_engine::{Policy, Reason, Run, Span, Status};
 use utoipa::{IntoParams, ToSchema};
@@ -124,6 +124,16 @@ pub async fn current(
     } else if revision.is_none() {
         reconcile::hurry(state, user).await?;
     }
+    read_ledger(&state.db, user, policy, revision).await
+}
+
+/// A request for an existing pin already holds the grant lock and a connection.
+pub(crate) async fn read_ledger(
+    db: impl PgExecutor<'_>,
+    user: Uuid,
+    policy: &str,
+    revision: Option<i64>,
+) -> Result<Current> {
     let row = sqlx::query(
         "SELECT l.policy_id, l.policy_digest, l.revision, l.detail, l.engine_version, l.input_digest, l.cutoff_ms, coalesce(c.as_of, l.created_at) AS as_of
          FROM ledgers l LEFT JOIN current_ledgers c ON (c.user_id, c.policy_id, c.revision) = (l.user_id, l.policy_id, l.revision)
@@ -133,7 +143,7 @@ pub async fn current(
     .bind(user)
     .bind(policy)
     .bind(revision)
-    .fetch_optional(&state.db)
+    .fetch_optional(db)
     .await?
     .ok_or_else(Problem::not_found)?;
     Ok(Current {
@@ -193,7 +203,7 @@ pub struct Interval {
 /// The credited intervals of `ledger` inside `window`, in an order that only depends on the ledger: earliest first,
 /// then project, kind and reason. A sample drawn from this list is the same sample every time.
 pub async fn intervals(
-    state: &AppState,
+    db: impl PgExecutor<'_>,
     user: Uuid,
     ledger: &Current,
     project: Option<Uuid>,
@@ -212,7 +222,7 @@ pub async fn intervals(
     .bind(project)
     .bind(window.start)
     .bind(window.end)
-    .fetch_all(&state.db)
+    .fetch_all(db)
     .await?;
     Ok(rows
         .iter()
@@ -228,11 +238,11 @@ pub async fn intervals(
         .collect())
 }
 
-async fn provisional(state: &AppState, user: Uuid) -> Result<bool> {
+async fn provisional(db: impl PgExecutor<'_>, user: Uuid) -> Result<bool> {
     Ok(
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dirty_users WHERE user_id = $1)")
             .bind(user)
-            .fetch_one(&state.db)
+            .fetch_one(db)
             .await?,
     )
 }
@@ -290,7 +300,7 @@ pub async fn time_result(
         input_cutoff_ms: ledger.input_digest.as_ref().map(|_| ledger.input_cutoff_ms),
         revision: format!("rev_{}", ledger.revision),
         status: status_text,
-        provisional: provisional(state, user).await?,
+        provisional: provisional(&state.db, user).await?,
         as_of: ledger.as_of.to_rfc3339_opts(SecondsFormat::Secs, true),
     })
 }
@@ -488,7 +498,7 @@ async fn days_envelope(
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default(),
-        provisional: provisional(state, user).await?,
+        provisional: provisional(&state.db, user).await?,
         as_of: ledger.as_of.to_rfc3339_opts(SecondsFormat::Secs, true),
         total_milliseconds: days.iter().map(|d| d.total_milliseconds).sum(),
         policy_id: ledger.policy_id.clone(),
@@ -504,6 +514,10 @@ async fn days_envelope(
 /// answers nothing today. A row is what makes a boundary real, and it is the only way a range can start refusing
 /// instead of silently adding two different units of time together.
 pub async fn check_metric_boundary(state: &AppState, policy_id: &str, window: Span) -> Result<()> {
+    check_boundary(&state.db, policy_id, window).await
+}
+
+async fn check_boundary(db: impl PgExecutor<'_>, policy_id: &str, window: Span) -> Result<()> {
     let rows: Vec<(String, bool)> = sqlx::query_as(
         "SELECT DISTINCT metric_definition, aggregable FROM policy_epochs
          WHERE policy_id = $1 AND valid_from_ms < $2 AND coalesce(valid_to_ms, 9223372036854775807) > $3",
@@ -511,7 +525,7 @@ pub async fn check_metric_boundary(state: &AppState, policy_id: &str, window: Sp
     .bind(policy_id)
     .bind(window.end)
     .bind(window.start)
-    .fetch_all(&state.db)
+    .fetch_all(db)
     .await?;
     let mut names: Vec<String> = rows.iter().map(|(name, _)| name.clone()).collect();
     names.sort();
@@ -588,7 +602,7 @@ pub struct Evidence {
 }
 
 pub(crate) async fn evidence_for(
-    state: &AppState,
+    db: &mut PgConnection,
     user: Uuid,
     ledger: &Current,
     project: Uuid,
@@ -596,7 +610,7 @@ pub(crate) async fn evidence_for(
 ) -> Result<Evidence> {
     // Evidence is a sum over the window too, so it refuses a range holding two units of time rather than
     // describing each reason in a unit that means neither.
-    check_metric_boundary(state, &ledger.policy_id, window).await?;
+    check_boundary(&mut *db, &ledger.policy_id, window).await?;
     let (status, reasons) = ledger.evidence(project);
     let rows = sqlx::query(
         "SELECT reason, sum(credit_ms(span, weight_ppm, int8range($5, $6)))::bigint AS ms
@@ -609,7 +623,7 @@ pub(crate) async fn evidence_for(
     .bind(project)
     .bind(window.start)
     .bind(window.end)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *db)
     .await?;
     let described = |code: String, ms: i64| {
         let reason: Option<Reason> = serde_json::from_value(Value::String(code.clone())).ok();
@@ -628,7 +642,7 @@ pub(crate) async fn evidence_for(
     let frozen_now: i64 =
         sqlx::query_scalar("SELECT frozen_before_ms FROM retention WHERE user_id = $1")
             .bind(user)
-            .fetch_optional(&state.db)
+            .fetch_optional(&mut *db)
             .await?
             .unwrap_or(0);
     let expired = window.start < frozen_in_ledger.max(frozen_now);
@@ -643,7 +657,7 @@ pub(crate) async fn evidence_for(
     .bind(project)
     .bind(window.start)
     .bind(window.end)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *db)
     .await?;
     Ok(Evidence {
         status: serde_json::to_value(status)
@@ -656,7 +670,7 @@ pub(crate) async fn evidence_for(
             .to_owned(),
         policy_digest: ledger.policy_digest.clone(),
         total_milliseconds: credited_ms,
-        provisional: provisional(state, user).await?,
+        provisional: provisional(&mut *db, user).await?,
         reasons: reasons
             .take(3)
             .map(|r| described(r.code().to_owned(), 0))
@@ -689,7 +703,14 @@ pub async fn project_evidence(
     let ledger = current(&state, user, &state.config.policy.id, None).await?;
     log_access(&state, &caller, "evidence.read", Some(id)).await?;
     Ok(Json(
-        evidence_for(&state, user, &ledger, id, window.span()?).await?,
+        evidence_for(
+            &mut *state.db.acquire().await?,
+            user,
+            &ledger,
+            id,
+            window.span()?,
+        )
+        .await?,
     ))
 }
 
@@ -1103,6 +1124,13 @@ pub async fn measurement_evidence(
     let ledger = current(&state, user, &measurement.result.policy_id, Some(revision)).await?;
     log_access(&state, &caller, "evidence.read", Some(project)).await?;
     Ok(Json(
-        evidence_for(&state, user, &ledger, project, window.span()?).await?,
+        evidence_for(
+            &mut *state.db.acquire().await?,
+            user,
+            &ledger,
+            project,
+            window.span()?,
+        )
+        .await?,
     ))
 }

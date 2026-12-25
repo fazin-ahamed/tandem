@@ -1495,15 +1495,17 @@ export interface components {
             /** @description The intervals handed over, of both kinds. */
             intervals_sampled: number;
             intervals_total: number;
+            /** @description Routine longest-interval fallback, only when outside the seeded sample. */
+            longest?: number;
             random: number;
             risk: number;
             /** Format: int64 */
             seconds_sampled: number;
             /**
              * Format: int64
-             * @description The pinned range's own figure, in seconds.
+             * @description The pinned range's own figure, in seconds. Null when unavailable.
              */
-            seconds_total: number;
+            seconds_total?: number | null;
         };
         Day: {
             /** @description UTC date. */
@@ -1521,6 +1523,27 @@ export interface components {
             total_milliseconds: number;
             /** Format: int64 */
             total_seconds: number;
+        };
+        /** @description Observed intervals and a separate breakdown of policy credit. */
+        DayActivity: {
+            /** Format: int64 */
+            agent_wall_ms: number;
+            /**
+             * Format: int64
+             * @description Elapsed time with either kind of activity. Never add this to credited time.
+             */
+            combined_activity_ms: number;
+            /** @description Credited milliseconds by ledger reason. Adds up to counted time. */
+            credit_by_reason_ms?: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            human_supported_ms: number;
+            /**
+             * Format: int64
+             * @description Simultaneous human and agent activity, even on different projects.
+             */
+            overlap_ms: number;
         };
         Days: {
             /** @description When the revision these days were read from was computed. */
@@ -1602,6 +1625,7 @@ export interface components {
         };
         /** @description The evidence that needs the owner's approval. Each part is present only when it was asked for and approved. */
         Details: {
+            /** @description Reports still retained at read time. An empty list cannot establish historical inactivity. */
             devices?: components["schemas"]["DeviceActivity"][] | null;
             findings?: components["schemas"]["FindingView"][] | null;
             intervals?: components["schemas"]["Interval"][] | null;
@@ -2097,6 +2121,8 @@ export interface components {
         /** @enum {string} */
         Outcome: "accepted" | "duplicate" | "conflict" | "rejected";
         Overview: {
+            /** @description One account-wide clock per requested day, including empty days, in order. */
+            activity?: components["schemas"]["DayActivity"][];
             as_of: string;
             days: components["schemas"]["ProjectDay"][];
             /** @description The newest activity ever received, if any. */
@@ -2219,7 +2245,7 @@ export interface components {
         ProjectDay: {
             /**
              * Format: int64
-             * @description Agent runtime with nothing counted. Not part of `seconds`.
+             * @description Agent runtime outside credited intervals on this project. Can overlap other projects.
              */
             agent_alone_seconds: number;
             /**
@@ -2239,6 +2265,8 @@ export interface components {
              * @description Counted from your own input.
              */
             direct_seconds: number;
+            /** Format: int64 */
+            inferred_ms?: number;
             /**
              * Format: int64
              * @description Counted from short, bounded estimates.
@@ -2251,6 +2279,11 @@ export interface components {
              * @description Counted time.
              */
             seconds: number;
+            /**
+             * Format: int64
+             * @description Same-project overlap before rounding to seconds.
+             */
+            with_agent_ms?: number;
             /**
              * Format: int64
              * @description Counted time while your agent was also running on this project. Part of `seconds`.
@@ -2472,7 +2505,10 @@ export interface components {
         Sampled: components["schemas"]["Interval"] & {
             /** @description What the reason code means, in one sentence. */
             explanation: string;
-            /** @description `random`, drawn by the seed, or `risk`, picked for what it looks like. */
+            /**
+             * @description `random` from the seed, `risk` from a reason or finding, or `longest`
+             *     to preserve an existing routine sample. Selection alone proves no violation.
+             */
             selection: string;
         };
         Scenario: {

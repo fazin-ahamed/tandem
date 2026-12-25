@@ -8,6 +8,32 @@ use tandem_engine::{Policy, Span, Totals, compute};
 use tandem_events::Event;
 use uuid::Uuid;
 
+/// Retained local prompts only. A zero is a real timing reading. Legacy
+/// records can have timing but no information about the length limit.
+pub fn prompt_coverage(store: &Store, now: i64) -> Result<Vec<String>> {
+    let mut stmt = store.db.prepare(
+        "SELECT source, count(*), count(json_extract(body,'$.payload.typed_ms')),
+                count(*) FILTER (WHERE json_extract(body,'$.payload.typed_ms') = 0),
+                count(*) FILTER (WHERE prompt_limit IN ('missing','missing_capped')),
+                count(*) FILTER (WHERE prompt_limit = 'missing_capped'),
+                count(*) FILTER (WHERE prompt_limit = 'empty'),
+                count(*) FILTER (WHERE prompt_limit = 'length_capped'),
+                count(*) FILTER (WHERE prompt_limit IS NULL AND json_extract(body,'$.payload.typed_ms') IS NOT NULL)
+         FROM events WHERE event_type='human.prompt.submit' AND occurred_at_ms BETWEEN ?1 AND ?2
+           AND json_extract(body,'$.actor')='human'
+         GROUP BY source ORDER BY source",
+    )?;
+    let rows = stmt.query_map([now - 7 * DAY_MS, now], |row| {
+        let source: String = row.get(0)?;
+        let n = |i: usize| row.get::<_, i64>(i);
+        let mut line = format!("{source}: {}/{} timed, {} zero input, {} missing length ({} capped), {} empty, {} length capped",
+            n(2)?,n(1)?,n(3)?,n(4)?,n(5)?,n(6)?,n(7)?);
+        if n(8)? > 0 { line.push_str(&format!(", {} older timings without limit details",n(8)?)); }
+        Ok(line)
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 /// This computer's totals for today (UTC). The server's figure also includes your other devices.
 pub fn today(store: &Store, now: i64) -> Result<Totals> {
     let start = now.div_euclid(DAY_MS) * DAY_MS;

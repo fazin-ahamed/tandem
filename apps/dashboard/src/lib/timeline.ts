@@ -44,13 +44,22 @@ export function place(segment: Segment, [start, end]: [number, number]) {
 export function totals(segments: Segment[]) {
   let you = 0;
   let shared = 0;
-  let alone = 0;
-  for (const s of segments) {
+  // The agent segments are project-relative. Across the whole day, take
+  // the union of all segments minus the extent of the human intervals.
+  let union = 0;
+  let human = 0;
+  let end = -Infinity;
+  let humanEnd = -Infinity;
+  for (const s of [...segments].sort((a, b) => a.start_ms - b.start_ms)) {
+    union += Math.max(0, s.end_ms - Math.max(end, s.start_ms));
+    end = Math.max(end, s.end_ms);
+    if (s.kind === 'agent_alone') continue;
+    human += Math.max(0, s.end_ms - Math.max(humanEnd, s.start_ms));
+    humanEnd = Math.max(humanEnd, s.end_ms);
     if (s.kind === 'you') you += s.counted_ms;
     else if (s.kind === 'with_agent') shared += s.counted_ms;
-    else if (s.kind === 'agent_alone') alone += s.counted_ms;
   }
-  return { counted: you / 1000 + shared / 1000, withAgent: shared / 1000, alone: alone / 1000 };
+  return { counted: (you + shared) / 1000, withAgent: shared / 1000, alone: (union - human) / 1000 };
 }
 
 export type Session = { project: string; start: number; end: number; counted: number; withAgent: number; alone: number };

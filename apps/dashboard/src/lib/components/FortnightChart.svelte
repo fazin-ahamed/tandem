@@ -35,7 +35,7 @@
     const day = days[i];
     const parts = [dayLong.format(dates[i]), `${spokenDuration(day.counted)} counted`];
     if (day.withAgent) parts.push(`${spokenDuration(day.withAgent)} of it with your agent`);
-    if (day.alone) parts.push(`${spokenDuration(day.alone)} agent without you, not counted`);
+    if (day.alone) parts.push(`${spokenDuration(day.alone)} agent outside counted work`);
     return parts.join(', ');
   }
 </script>
@@ -59,7 +59,7 @@
         <strong>{label(tip)}</strong>
         {#if !agentOnly}<span class="key">{duration(day.counted - day.withAgent)} you</span>{/if}
         <span class="key key--tandem">{duration(day.withAgent)} with agent</span>
-        <span class="key key--solo">{duration(day.alone)} agent alone</span>
+        <span class="key key--solo">{duration(day.alone)} agent outside counted work</span>
       {/if}
     </p>
     <div class="fn-cols" style:grid-template-columns={ranged ? `repeat(${columns.length}, minmax(0,1fr))` : undefined} role="group" aria-label="Pick a day">

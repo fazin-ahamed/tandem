@@ -1269,10 +1269,20 @@ pub fn hook(
                     .and_then(|r| r.lately)
                     .filter(|_| actor == Actor::Human)
                 {
-                    let words = text(payload, "prompt").map_or(0, |p| p.split_whitespace().count());
+                    let words = text(payload, "prompt").map(|p| p.split_whitespace().count());
                     let total = lately.typing.saturating_add(lately.engaged);
                     let free = free_typing(store, total, now)?;
-                    let typed_ms = composition_ms(free.min(lately.typing), words);
+                    let observed = free.min(lately.typing);
+                    let typed_ms = composition_ms(observed, words.unwrap_or(0));
+                    // Distinguish missing length from an empty prompt, and a
+                    // binding cap from a genuine five-second observation.
+                    draft.prompt_limit = Some(match (words, typed_ms < observed * 1000) {
+                        (None, true) => "missing_capped",
+                        (None, false) => "missing",
+                        (Some(0), _) => "empty",
+                        (Some(_), true) => "length_capped",
+                        (Some(_), false) => "measured",
+                    });
                     if !lately.held
                         && typed_ms >= 5_000
                         && typed_ms == lately.typing * 1000
@@ -1673,7 +1683,7 @@ pub fn stay(store: &Store, report: Report) -> Result<()> {
     let mut prompts = store.db.prepare(
         "SELECT occurred_at_ms, project FROM events WHERE occurred_at_ms > ?1 AND occurred_at_ms <= ?2
          AND event_type = 'human.prompt.submit' AND project IS NOT NULL
-         AND json_extract(body, '$.actor') = 'human' ORDER BY occurred_at_ms",
+         AND json_extract(body, '$.actor') = 'human' ORDER BY occurred_at_ms, seq",
     )?;
     let prompts: Vec<(i64, String)> = prompts
         .query_map(params![from - PROMPTED_MS, to], |r| {
@@ -3349,6 +3359,46 @@ mod tests {
                 .iter()
                 .all(|p| p["payload"]["composition_ms"].is_null()),
             "a policy that never asked for it must not count it"
+        );
+    }
+
+    #[test]
+    fn local_prompt_diagnostics_distinguish_missing_from_zero_and_respect_pause() {
+        let s = Session::new();
+        let stats = || crate::report::prompt_coverage(&s.store, START + 10 * MINUTE).unwrap();
+        let send =
+            |n, prompt: Value, idle| s.claude_idle(n * MINUTE, "UserPromptSubmit", prompt, idle);
+        send(0, json!({}), after(30, 60));
+        send(1, json!({}), after(5, 60));
+        send(2, json!({"prompt":"  "}), after(30, 60));
+        send(3, json!({"prompt":"private words"}), after(0, 30));
+        send(4, json!({}), None);
+        let rows = bodies(&s, "human.prompt.submit");
+        assert_eq!(rows[0]["payload"]["typed_ms"], 5000);
+        assert_eq!(rows[1]["payload"]["typed_ms"], 5000);
+        assert!(rows.iter().all(|r| !r.to_string().contains("private words")
+            && !r.to_string().contains("prompt_limit")
+            && !r.to_string().contains("missing_capped")));
+        assert_eq!(
+            stats(),
+            [
+                "claude: 4/5 timed, 1 zero input, 2 missing length (1 capped), 1 empty, 0 length capped"
+            ]
+        );
+        crate::pause::pause(&s.store, START + 5 * MINUTE, None).unwrap();
+        send(6, json!({}), after(12, 60));
+        assert!(stats()[0].contains("4/5 timed"));
+        crate::pause::resume(
+            &s.store,
+            START + 7 * MINUTE,
+            Some(crate::pause::Choice::Add),
+        )
+        .unwrap();
+        assert!(stats()[0].contains("3 missing length (2 capped)"));
+        assert!(
+            crate::report::prompt_coverage(&s.store, START + 8 * crate::store::DAY_MS)
+                .unwrap()
+                .is_empty()
         );
     }
 

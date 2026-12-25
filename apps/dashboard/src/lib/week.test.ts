@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { summarise } from './overview.ts';
+import { creditBreakdown, summarise } from './overview.ts';
 import { period, ymd, recentEdges, selection, selectionQuery, streak } from './week.ts';
 
 describe('recent weeks', () => {
@@ -62,4 +62,22 @@ it('keeps subsecond human work across projects until the total is displayed', ()
   const row = { day: 0, project_id: 'a', seconds: 0, counted_ms: 750, direct_seconds: 0, inferred_seconds: 0, with_agent_seconds: 0, agent_alone_seconds: 0 };
   const { days } = summarise([row, { ...row, project_id: 'b' }], []);
   expect(days[0].counted).toBe(1.5);
+});
+
+it('keeps parallel project runtimes separate from the one account clock', () => {
+  const row = { day: 0, project_id: 'a', seconds: 1, direct_seconds: 0, inferred_seconds: 1, inferred_ms: 1400, with_agent_seconds: 0, with_agent_ms: 600, agent_alone_seconds: 8 };
+  const rows = [row, { ...row, project_id: 'b' }];
+  const clock = { human_supported_ms: 4000, agent_wall_ms: 10000, overlap_ms: 3500, combined_activity_ms: 10500 };
+  expect(summarise(rows, [], 1, [clock]).days[0]).toMatchObject({ alone: 6.5, withAgent: 1.2, inferred: 2.8 });
+  expect(summarise(rows, [], 1, [{ ...clock, overlap_ms: 10000 }]).days[0].alone).toBe(0);
+  expect(summarise(rows, [], 1).days[0].alone).toBe(16);
+});
+
+it('accounts for retained estimates and groups new reasons without losing time', () => {
+  const clock = { human_supported_ms: 1234, agent_wall_ms: 0, overlap_ms: 0, combined_activity_ms: 1234 };
+  const day = { ...clock, credit_by_reason_ms: { PRIOR_ESTIMATE: 1000, BOUNDED_READ: 200, NEW: 30, WORK: 4 } };
+  expect(creditBreakdown([day, day])).toEqual([
+    ['Estimates kept from earlier rules', 2000], ['Estimated reply review', 400], ['Other project work', 68],
+  ]);
+  expect(creditBreakdown([day, clock])).toEqual([]);
 });

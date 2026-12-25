@@ -3876,7 +3876,6 @@
           "intervals_sampled",
           "random",
           "risk",
-          "seconds_total",
           "seconds_sampled"
         ],
         "properties": {
@@ -3887,6 +3886,11 @@
           },
           "intervals_total": {
             "type": "integer",
+            "minimum": 0
+          },
+          "longest": {
+            "type": "integer",
+            "description": "Routine longest-interval fallback, only when outside the seeded sample.",
             "minimum": 0
           },
           "random": {
@@ -3902,9 +3906,12 @@
             "format": "int64"
           },
           "seconds_total": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "The pinned range's own figure, in seconds."
+            "description": "The pinned range's own figure, in seconds. Null when unavailable."
           }
         }
       },
@@ -3943,6 +3950,47 @@
           "total_seconds": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "DayActivity": {
+        "type": "object",
+        "description": "Observed intervals and a separate breakdown of policy credit.",
+        "required": [
+          "human_supported_ms",
+          "agent_wall_ms",
+          "overlap_ms",
+          "combined_activity_ms"
+        ],
+        "properties": {
+          "agent_wall_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "combined_activity_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Elapsed time with either kind of activity. Never add this to credited time."
+          },
+          "credit_by_reason_ms": {
+            "type": "object",
+            "description": "Credited milliseconds by ledger reason. Adds up to counted time.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "human_supported_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "overlap_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Simultaneous human and agent activity, even on different projects."
           }
         }
       },
@@ -4205,7 +4253,8 @@
             ],
             "items": {
               "$ref": "#/components/schemas/DeviceActivity"
-            }
+            },
+            "description": "Reports still retained at read time. An empty list cannot establish historical inactivity."
           },
           "findings": {
             "type": [
@@ -5734,6 +5783,13 @@
           "sources"
         ],
         "properties": {
+          "activity": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayActivity"
+            },
+            "description": "One account-wide clock per requested day, including empty days, in order."
+          },
           "as_of": {
             "type": "string"
           },
@@ -6099,7 +6155,7 @@
           "agent_alone_seconds": {
             "type": "integer",
             "format": "int64",
-            "description": "Agent runtime with nothing counted. Not part of `seconds`."
+            "description": "Agent runtime outside credited intervals on this project. Can overlap other projects."
           },
           "counted_ms": {
             "type": "integer",
@@ -6124,6 +6180,10 @@
             "format": "int64",
             "description": "Counted from your own input."
           },
+          "inferred_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
           "inferred_seconds": {
             "type": "integer",
             "format": "int64",
@@ -6137,6 +6197,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Counted time."
+          },
+          "with_agent_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Same-project overlap before rounding to seconds."
           },
           "with_agent_seconds": {
             "type": "integer",
@@ -6782,7 +6847,7 @@
               },
               "selection": {
                 "type": "string",
-                "description": "`random`, drawn by the seed, or `risk`, picked for what it looks like."
+                "description": "`random` from the seed, `risk` from a reason or finding, or `longest`\nto preserve an existing routine sample. Selection alone proves no violation."
               }
             }
           }

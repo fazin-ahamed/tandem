@@ -1,0 +1,33 @@
+# Comparing human time locally
+
+A four-hour difference between two totals can hide much more disagreement. If A counts hours 0–4 and B counts hours 1–9, they agree for three hours. A counts one hour on its own and B counts five. The net gap is four hours, while the disputed intervals add up to six.
+
+## Inputs
+
+Use the same half-open UTC window, local calendar, device and project filters, imports and sync cutoff. Record both policy versions and ledger revisions. A program API may add editor time that the personal dashboard excludes. A local replay can lack earlier estimates carried forward by the server. If the scopes differ, report that limitation.
+
+The default format for both files is a JSON array of disjoint account-wide human intervals. Every row has three integers, `[start_ms, end_ms, weight_ppm]`. Use Unix milliseconds and weights from zero to 1,000,000. An interval at full weight contributes its entire duration. Use the original interval boundaries. Rounded dashboard seconds lose precision.
+
+Run from this directory.
+
+```sh
+python3 compare.py tandem-normalized.json kairos-normalized.json \
+  --start-ms 0 --end-ms 32400000
+python3 -m unittest -v
+```
+
+The tool clips intervals to the window and rejects overlaps within either input. Output contains aggregates only. `exact_ppm_ms` holds the integer weighted integrals before rounding. No network, credentials or account changes are involved.
+
+## Local Kairos reports
+
+Pass `--kairos` when the second file is the JSON array from `kairos report --date YYYY-MM-DD --json --spans`. For a longer range, concatenate the rows from the daily arrays. The first file still contains normalized Tandem intervals. Keep the original reports private. The tool ignores project identifiers.
+
+The comparison rounds each epoch-second boundary to the nearest millisecond, reports intervals that collapse at that resolution, and rejects unknown classes and overlaps across classes. For each class, `b_ms` is Kairos time, `both_ms` measures shared interval extent, and `b_excess_ms` is the weighted difference where Kairos is higher.
+
+## Interpreting the result
+
+Disagreement can reflect sync, device coverage or different policies. Accuracy needs independently labelled work. Include random samples of agreement, disagreement in both directions, and intervals neither tracker counted. Keep ambiguous periods separate. Test on unseen users and tasks, reporting both missed work and incorrectly credited time.
+
+`activity_clock.summarize` unions supported human intervals and agent intervals across all projects. The owner dashboard implements the same arithmetic in Rust. Agent activity outside supported human intervals cannot establish whether the person was away. The official total still uses weighted human credit.
+
+The optional budget in the Python prototype supplies a hypothetical upper bound on delegated time. It has no effect on program hours.

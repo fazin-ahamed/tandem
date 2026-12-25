@@ -11,10 +11,10 @@
   import { readLabel } from '#lib/access.ts';
   import { extraLabel, purposeLabel, requestBadge, requestLine } from '#lib/evidence.ts';
   import { hackClubError, verificationLabel } from '#lib/hackclub.ts';
-  import { monthDay, when } from '#lib/format.ts';
+  import { when } from '#lib/format.ts';
   import { needsRecentSignIn, signInAgain } from '#lib/recent.ts';
   import { signedIn } from '#lib/signedin.ts';
-  import { keys, me as meQuery, methods as methodsQuery } from '#lib/queries.ts';
+  import { keys, me as meQuery, methods as methodsQuery, projects as projectsQuery } from '#lib/queries.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import ResearchHelp from '#lib/components/ResearchHelp.svelte';
   import { preferences } from '#lib/research.ts';
@@ -73,6 +73,10 @@
       unwrap(api.GET('/api/v1/evidence-requests', { params: { query: { before: pageParam } } })),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
+  }));
+  const requestProjects = createQuery(() => ({
+    ...projectsQuery(),
+    enabled: !!requests.data?.pages.some(page => page.requests.length > 0),
   }));
 
   const research = createQuery(() => ({ ...preferences(), enabled: section === 'privacy' }));
@@ -325,7 +329,9 @@
               {#if request.status === 'awaiting_owner'}<small>Approving opens {extraLabel(request.extra)}.</small>
               {:else if badge.showsExpiry && request.approved_until}<small>Until {approvalExpiry.format(new Date(request.approved_until))}.</small>{/if}
               <small>{badge.hint}</small>
-              <small>Asked {when(request.created_at)} · pinned {monthDay.format(new Date(request.summary.from))}</small>
+              <small>{requestProjects.data?.find(p => p.id === request.project_id)?.name ?? request.project_id} · {request.summary.policy_id} · {request.summary.revision}</small>
+              <small>From {request.summary.from} until {request.summary.to} (end excluded)</small>
+              <small>Asked {when(request.created_at)}{request.extra.includes('devices') ? ' · Device reports reflect what is still available when the app reads them.' : ''}</small>
             </span>
             <span class="actions">
               <span class="badge {badge.tone}">{badge.label}</span>

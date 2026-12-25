@@ -22,7 +22,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use sqlx::{Postgres, Transaction};
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use tandem_engine::{Finding, Reason, Span};
 use utoipa::{IntoParams, ToSchema};
@@ -91,7 +90,8 @@ pub struct Summary {
 pub struct Sampled {
     #[serde(flatten)]
     pub interval: Interval,
-    /// `random`, drawn by the seed, or `risk`, picked for what it looks like.
+    /// `random` from the seed, `risk` from a reason or finding, or `longest`
+    /// to preserve an existing routine sample. Selection alone proves no violation.
     pub selection: String,
     /// What the reason code means, in one sentence.
     pub explanation: String,
@@ -104,8 +104,11 @@ pub struct Coverage {
     pub intervals_sampled: usize,
     pub random: usize,
     pub risk: usize,
-    /// The pinned range's own figure, in seconds.
-    pub seconds_total: i64,
+    /// Routine longest-interval fallback, only when outside the seeded sample.
+    #[schema(required = false)]
+    pub longest: usize,
+    /// The pinned range's own figure, in seconds. Null when unavailable.
+    pub seconds_total: Option<i64>,
     pub seconds_sampled: i64,
 }
 
@@ -133,6 +136,7 @@ pub struct Details {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intervals: Option<Vec<Interval>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Reports still retained at read time. An empty list cannot establish historical inactivity.
     pub devices: Option<Vec<DeviceActivity>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub findings: Option<Vec<FindingView>>,
@@ -266,8 +270,10 @@ fn summary_of(response: &Value, superseded: bool) -> Result<Summary> {
 /// The lowest ranks the seed draws.
 fn random_sample(seed: &[u8], len: usize) -> BTreeSet<usize> {
     let mut order: Vec<(u64, usize)> = (0..len).map(|i| (rank(seed, i), i)).collect();
-    order.sort_unstable();
-    order.truncate(SAMPLE.min(len));
+    if len > SAMPLE {
+        order.select_nth_unstable(SAMPLE);
+        order.truncate(SAMPLE);
+    }
     order.into_iter().map(|(_, i)| i).collect()
 }
 
@@ -288,31 +294,38 @@ fn overlaps(finding: &FindingView, interval: &Interval) -> bool {
     a.timestamp_millis() < end.timestamp_millis() && b.timestamp_millis() > start.timestamp_millis()
 }
 
-/// The intervals that look least like the rest: ones the pinned revision found a reason to question, or, when it
-/// found none, the longest one. A reason to read them, not a verdict about anybody.
+/// Only select intervals with a matching reason or finding. The seeded sample
+/// already covers routine review when the pin has no such intervals.
 fn risk_sample(intervals: &[Interval], findings: &[FindingView]) -> BTreeSet<usize> {
     let questioned = |i: &Interval| {
         RISK_REASONS.contains(&i.reason.as_str()) || findings.iter().any(|f| overlaps(f, i))
     };
-    let mut picked: Vec<usize> = intervals
+    intervals
         .iter()
         .enumerate()
         .filter(|(_, i)| questioned(i))
-        // Canonical interval order is already stable; later matches cannot replace an earlier one.
         .take(RISK)
         .map(|(i, _)| i)
-        .collect();
-    if picked.is_empty() {
-        // Nothing to single out, so the stretch that carries the most credit is read.
-        picked = intervals
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, i)| (i.seconds, Reverse(i.project_id)))
-            .into_iter()
-            .map(|(i, _)| i)
-            .collect();
+        .collect()
+}
+
+/// Keep the historical sample membership and tie break, including when
+/// the largest interval fell outside the seeded draw. Its duration alone
+/// carries no adverse signal. A seeded pick keeps its random label.
+fn routine_longest(
+    intervals: &[Interval],
+    random: &BTreeSet<usize>,
+    risk: &BTreeSet<usize>,
+) -> Option<usize> {
+    if !risk.is_empty() {
+        return None;
     }
-    picked.into_iter().collect()
+    intervals
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, i)| (i.seconds, std::cmp::Reverse(i.project_id)))
+        .map(|(i, _)| i)
+        .filter(|i| !random.contains(i))
 }
 
 fn explanation(reason: &str) -> String {
@@ -380,6 +393,22 @@ fn view(row: &sqlx::postgres::PgRow, for_owner: bool) -> Result<EvidenceRequest>
     let until: Option<DateTime<Utc>> = row.get("approved_until");
     let commitment: Vec<u8> = row.get("seed_commitment");
     let response: Value = row.get("response");
+    let mut summary = summary_of(
+        &response,
+        row.try_get::<Option<bool>, _>("superseded")
+            .ok()
+            .flatten()
+            .unwrap_or(false),
+    )?;
+    // Older frozen responses formatted timestamps to whole seconds. The pin
+    // itself has the exact half-open bounds the app will be able to read.
+    let instant = |ms| {
+        DateTime::from_timestamp_millis(ms).map(|t| t.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+    };
+    if let (Some(from), Some(to)) = (instant(row.get("from_ms")), instant(row.get("to_ms"))) {
+        summary.from = from;
+        summary.to = to;
+    }
     Ok(EvidenceRequest {
         status: status_of(decision.as_deref(), until, &extra).to_owned(),
         id: row.get("id"),
@@ -390,13 +419,7 @@ fn view(row: &sqlx::postgres::PgRow, for_owner: bool) -> Result<EvidenceRequest>
         extra,
         created_at: iso(row.get::<DateTime<Utc>, _>("created_at")),
         seed_commitment: hex(&commitment),
-        summary: summary_of(
-            &response,
-            row.try_get::<Option<bool>, _>("superseded")
-                .ok()
-                .flatten()
-                .unwrap_or(false),
-        )?,
+        summary,
         note: NOTE.to_owned(),
         app_name: for_owner.then(|| row.get::<String, _>("app_name")),
         decision,
@@ -581,7 +604,7 @@ pub async fn list_evidence_requests(
     };
     let mut rows = sqlx::query(
         "SELECT r.id, r.measurement_id, r.project_id, r.request_key, r.purpose, r.extra, r.seed_commitment,
-                r.decision, r.decided_at, r.approved_until, r.created_at, m.response, m.policy_id,
+                r.decision, r.decided_at, r.approved_until, r.created_at, m.response, m.policy_id, m.from_ms, m.to_ms,
                 a.name AS app_name,
                 coalesce(m.revision < (SELECT revision FROM current_ledgers c
                     WHERE c.user_id = m.user_id AND c.policy_id = m.policy_id), false) AS superseded
@@ -673,7 +696,6 @@ pub async fn read_evidence_request(
     let mut tx = state.db.begin().await?;
     let row = locked(&mut tx, id, Some(grant), true).await?;
     let project: Uuid = row.get("project_id");
-    let response: Value = row.get("response");
     let policy_id: String = row.get("policy_id");
     let revision: i64 = row.get("revision");
     let seed: Vec<u8> = row.get("seed");
@@ -682,17 +704,25 @@ pub async fn read_evidence_request(
     if decision.as_deref() != Some("denied") {
         reply.seed = Some(hex(&seed));
         let window = Span::new(row.get("from_ms"), row.get("to_ms"));
-        let ledger = time::current(&state, user, &policy_id, Some(revision)).await?;
-        let intervals = time::intervals(&state, user, &ledger, Some(project), window).await?;
+        let ledger = time::read_ledger(&mut *tx, user, &policy_id, Some(revision)).await?;
+        let intervals = time::intervals(&mut *tx, user, &ledger, Some(project), window).await?;
         let found = findings(&ledger, project, window);
         let random = random_sample(&seed, intervals.len());
         let risk = risk_sample(&intervals, &found);
+        let longest = routine_longest(&intervals, &random, &risk);
         let sampled: Vec<Sampled> = intervals
             .iter()
             .enumerate()
-            .filter(|(i, _)| random.contains(i) || risk.contains(i))
+            .filter(|(i, _)| random.contains(i) || risk.contains(i) || longest == Some(*i))
             .map(|(i, interval)| Sampled {
-                selection: if risk.contains(&i) { "risk" } else { "random" }.to_owned(),
+                selection: if risk.contains(&i) {
+                    "risk"
+                } else if longest == Some(i) {
+                    "longest"
+                } else {
+                    "random"
+                }
+                .to_owned(),
                 explanation: explanation(&interval.reason),
                 interval: interval.clone(),
             })
@@ -702,11 +732,12 @@ pub async fn read_evidence_request(
             intervals_sampled: sampled.len(),
             random: sampled.iter().filter(|s| s.selection == "random").count(),
             risk: sampled.iter().filter(|s| s.selection == "risk").count(),
-            seconds_total: response["total_seconds"].as_i64().unwrap_or(0),
+            longest: usize::from(longest.is_some()),
+            seconds_total: reply.summary.total_seconds,
             seconds_sampled: sampled.iter().map(|s| s.interval.seconds).sum(),
         });
         reply.sample = Some(sampled);
-        reply.evidence = Some(time::evidence_for(&state, user, &ledger, project, window).await?);
+        reply.evidence = Some(time::evidence_for(&mut tx, user, &ledger, project, window).await?);
         if reply.status == "ready" && !reply.extra.is_empty() {
             let mut details = Details::default();
             for want in &reply.extra {
@@ -794,20 +825,38 @@ mod review_sampling_tests {
     }
 
     #[test]
+    fn routine_fallback_keeps_membership_but_never_supplies_a_risk_label() {
+        let rows: Vec<_> = (0..16).map(|i| interval(i, false)).collect();
+        let risk = risk_sample(&rows, &[]);
+        assert!(risk.is_empty());
+        assert_eq!(routine_longest(&rows, &(0..12).collect(), &risk), Some(15));
+        assert_eq!(routine_longest(&rows, &(4..16).collect(), &risk), None);
+        assert_eq!(
+            routine_longest(&rows, &BTreeSet::new(), &BTreeSet::from([1])),
+            None
+        );
+    }
+
+    #[test]
+    fn partial_selection_keeps_the_same_seeded_sample() {
+        for n in [0, 1, SAMPLE, SAMPLE + 1, 5_000] {
+            let mut order = (0..n).map(|i| (rank(&[42; 32], i), i)).collect::<Vec<_>>();
+            order.sort_unstable();
+            let expected = order.into_iter().take(SAMPLE).map(|(_, i)| i).collect();
+            assert_eq!(random_sample(&[42; 32], n), expected);
+        }
+    }
+
+    #[test]
     fn selected_review_indices_match_full_scan_including_ties_and_no_match() {
         for mask in 0..256_u16 {
             let intervals: Vec<_> = (0..8)
                 .map(|i| interval(i, mask & (1_u16 << i) != 0))
                 .collect();
-            let expected: BTreeSet<_> = if mask == 0 {
-                // Fallback ties keep the old last-maximum behavior.
-                [7].into_iter().collect()
-            } else {
-                (0..8)
-                    .filter(|i| mask & (1_u16 << *i) != 0)
-                    .take(3)
-                    .collect()
-            };
+            let expected: BTreeSet<_> = (0..8)
+                .filter(|i| mask & (1_u16 << *i) != 0)
+                .take(3)
+                .collect();
             assert_eq!(risk_sample(&intervals, &[]), expected);
         }
         assert!(risk_sample(&[], &[]).is_empty());

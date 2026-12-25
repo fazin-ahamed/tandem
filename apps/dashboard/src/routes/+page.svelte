@@ -15,7 +15,7 @@
   import WeekWheel from '#lib/components/WeekWheel.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
   import { dayLong, duration, weekdayShort } from '#lib/format.ts';
-  import { countedSeconds } from '#lib/overview.ts';
+  import { countedSeconds, creditBreakdown, summarise, withAgentSeconds } from '#lib/overview.ts';
   import { sessions } from '#lib/timeline.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import { weekData } from '#lib/week-data.svelte.ts';
@@ -47,15 +47,19 @@
   // Chart and week totals share one overview read.
   const fortnight = $derived.by(() => {
     if (data.period) return data.view?.days ?? data.dates.slice(1).map(()=>empty);
-    const out = Array.from({ length: 14 }, () => ({ counted: 0, withAgent: 0, alone: 0 }));
-    for (const row of overview.data?.days ?? []) {
-      const day = out[row.day];
-      if (!day) continue;
-      day.counted += countedSeconds(row);
-      day.withAgent += row.with_agent_seconds;
-      day.alone += row.agent_alone_seconds;
-    }
-    return out;
+    return summarise(overview.data?.days ?? [], [], 14, overview.data?.activity).days;
+  });
+
+  const activity = $derived.by(() => {
+    const daily = overview.data?.activity?.slice(data.weekStart);
+    if (!daily) return null;
+    const selected = chosen.day < 0 ? daily : daily.slice(chosen.day, chosen.day + 1);
+    const clock = selected.reduce((sum, day) => ({
+      combined: sum.combined + day.combined_activity_ms,
+      agent: sum.agent + day.agent_wall_ms,
+      overlap: sum.overlap + day.overlap_ms,
+    }), { combined: 0, agent: 0, overlap: 0 });
+    return { ...clock, reasons: creditBreakdown(selected) };
   });
   const fortnightDates = $derived(data.chartDates);
   function pick(i: number) {
@@ -106,7 +110,7 @@
       if (day < 0 || (chosen.day >= 0 && day !== chosen.day)) continue;
       const date = data.dates[day];
       const name = (data.names.get(row.project_id) ?? 'Unnamed project').replaceAll('"', '""');
-      lines.push([ymd(date), `"${name}"`, hours(countedSeconds(row)), hours(row.with_agent_seconds), hours(row.agent_alone_seconds)].join(','));
+      lines.push([ymd(date), `"${name}"`, hours(countedSeconds(row)), hours(withAgentSeconds(row)), hours(row.agent_alone_seconds)].join(','));
     }
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }));
@@ -147,11 +151,29 @@
           {range}
           {#if change != null}<span class="stat-change" class:is-down={change < 0}>{change > 0 ? '+' : ''}{change}%</span> vs last week{/if}
         </p>
-        {#if shown.inferred >= 60}<p class="hero-note">{duration(shown.inferred)} of it is estimated</p>{/if}
+        {#if activity?.reasons.length}
+          <details class="hero-note credit-breakdown">
+            <summary>What counted{#if shown.inferred > 0} · {duration(shown.inferred)} estimated{/if}</summary>
+            <dl>
+              {#each activity.reasons as [label, ms] (label)}
+                <div><dt>{label}</dt><dd>{duration(ms / 1000)}</dd></div>
+              {/each}
+            </dl>
+            <p>Each moment counts once. The total uses milliseconds before rounding.</p>
+          </details>
+        {:else if shown.inferred >= 60}
+          <p class="hero-note">{duration(shown.inferred)} of it is estimated</p>
+        {/if}
         {#if shown.delegatedMs >= 1000}
           <details class="hero-note">
             <summary><strong>{duration(shown.counted + shown.delegatedMs / 1000)}</strong> with delegated work</summary>
             <p>Includes {duration(shown.delegatedMs / 1000)} for work you directed. Tandem automatically checks for progress, follow-up and overlap. This private estimate uses recent records. Programs and rankings use the human total above.</p>
+          </details>
+        {/if}
+        {#if activity && activity.agent > 0}
+          <details class="hero-note">
+            <summary><strong>{duration(activity.combined / 1000)}</strong> of activity across all projects</summary>
+            <p>Agents ran for {duration(activity.agent / 1000)}. Of that, {duration(activity.overlap / 1000)} overlapped your work. This clock counts each moment once, even across parallel projects. It uses full intervals before weighting and adds no credit.</p>
           </details>
         {/if}
         {#if !data.period}
@@ -174,7 +196,7 @@
       <dl class="hero-kinds">
         <div><dt class="key">You</dt><dd>{loading ? '–' : duration(kinds.you)}</dd></div>
         <div><dt class="key key--tandem">With an agent</dt><dd>{loading ? '–' : duration(kinds.withAgent)}</dd></div>
-        <div class="is-quiet"><dt class="key key--solo">Agent alone, not counted</dt><dd>{loading ? '–' : duration(kinds.alone)}</dd></div>
+        <div class="is-quiet"><dt class="key key--solo">Agent outside counted work</dt><dd>{loading ? '–' : duration(kinds.alone)}</dd></div>
       </dl>
       <div class="actions only-wide">
         <button type="button" class="pill pill--small" onclick={exportWeek} disabled={!overview.data}><Icon name="download" size={16} />Export</button>

@@ -91,16 +91,25 @@ const event = await webhooks.verify({ headers: req.headers, body: rawBody, secre
 if (seen.has(event.id)) return res.status(200).end(); // a replay inside the window passes the signature check
 ```
 
+## Reading a sample
+
+The pinned total can be unavailable. Preserve a null `coverage.seconds_total` separately from a measured zero. Read the project, policy, revision and exact start and end together. The end is excluded. Device details describe what remains available at the time of the authorized read. Retention can remove older reports.
+
+The seeded draw has selection `random`. A matching reason or finding can add a `risk` selection. When there is no such match, an additional interval with the largest credited duration may appear as `longest` to preserve the original sample. If it was already drawn, it stays `random`. Add `coverage.random`, `coverage.risk` and `coverage.longest` (zero on older servers) to get the sample size. None of the labels establishes fraud.
+
 ## Duplicate credit
 
 Tandem counts a moment once per member: no two credited spans overlap, across all of a member's projects. A program must add
 the rule Tandem cannot know, because it is the program that pays:
 
-- Keep a table of (Tandem member id, from, to, submission) with a database constraint against overlapping ranges for one
-  member. Reject a second submission that overlaps.
-- If several programs run, they do not see each other. Two programs paying for the same week is the member's choice to
-  make or to be refused by each program's own rule. Tandem has no shared claim registry yet, and this kit does not
-  pretend to.
+- Keep a record of each accepted measurement (member ID, project ID, exact range, policy and revision, and submission).
+  Overlapping **submission dates** do not establish that time was claimed twice: two projects can share a calendar
+  week while receiving distinct credited minutes. Do not automatically reject a second submission on that basis.
+- Reject or resolve repeated allocation of the *same credited work* only under the program's declared eligibility
+  rules, using comparable pinned measurements and authorized evidence. If those do not establish duplication, mark
+  it unresolved rather than fraudulent. Do not reconstruct exact credited units from rounded display totals.
+- Different programs do not see each other's claims. Tandem has no shared claim registry; this kit cannot establish
+  whether a cross-program rule was violated.
 - Never key on the handle or the project name. Key on `me.id` and, for who they are, `hackclub.subject`.
 
 ## Test environment

@@ -69,3 +69,12 @@ test('measurement status stays visible and unavailable evidence cannot present a
   const limited=await t.evidence.requests.review(pin);
   assert.equal(limited.evidenceStatus,'limited');assert.equal(limited.pinnedSeconds,15);
 });
+
+test('a routine longest sample stays separate from risk selections', async () => {
+  const coverage = { ...row.coverage, risk: 0, longest: 1, seconds_total: null };
+  const {t} = client([json(200, { ...row, coverage }), json(200, { ...row, coverage: { ...coverage, longest: 2 } })]);
+  const out = await t.evidence.requests.review(pin);
+  assert.equal(out.sample?.routineLongest, 1);
+  assert.equal(out.sample?.selectedForReview, 0);
+  assert.equal((await t.evidence.requests.review(pin)).sample, null);
+});

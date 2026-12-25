@@ -68,7 +68,12 @@ pub struct ProjectDay {
     pub inferred_seconds: i64,
     /// Counted time while your agent was also running on this project. Part of `seconds`.
     pub with_agent_seconds: i64,
-    /// Agent runtime with nothing counted. Not part of `seconds`.
+    /// Same-project overlap before rounding to seconds.
+    #[schema(required = false)]
+    pub with_agent_ms: i64,
+    #[schema(required = false)]
+    pub inferred_ms: i64,
+    /// Agent runtime outside credited intervals on this project. Can overlap other projects.
     pub agent_alone_seconds: i64,
     /// Private estimate for delegated work, separate from every published total.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,6 +93,9 @@ pub struct Overview {
     pub as_of: String,
     pub provisional: bool,
     pub days: Vec<ProjectDay>,
+    /// One account-wide clock per requested day, including empty days, in order.
+    #[schema(required = false)]
+    pub activity: Vec<DayActivity>,
     /// What reported during these days, newest first.
     pub sources: Vec<Source>,
     pub first_activity_at: Option<String>,
@@ -95,70 +103,151 @@ pub struct Overview {
     pub last_activity_at: Option<String>,
 }
 
+/// Observed intervals and a separate breakdown of policy credit.
+#[derive(Serialize, ToSchema, Default, Debug, PartialEq)]
+pub struct DayActivity {
+    pub human_supported_ms: i64,
+    pub agent_wall_ms: i64,
+    /// Simultaneous human and agent activity, even on different projects.
+    pub overlap_ms: i64,
+    /// Elapsed time with either kind of activity. Never add this to credited time.
+    pub combined_activity_ms: i64,
+    /// Credited milliseconds by ledger reason. Adds up to counted time.
+    #[schema(required = false)]
+    pub credit_by_reason_ms: BTreeMap<String, i64>,
+}
+
+fn activity(human: Vec<Span>, agent: Vec<Span>) -> DayActivity {
+    let human = union(human);
+    let agent = union(agent);
+    let human_supported_ms = measure(&human);
+    let agent_wall_ms = measure(&agent);
+    let overlap_ms = intersection_ms(&human, &agent);
+    DayActivity {
+        human_supported_ms,
+        agent_wall_ms,
+        overlap_ms,
+        combined_activity_ms: human_supported_ms + agent_wall_ms - overlap_ms,
+        credit_by_reason_ms: BTreeMap::new(),
+    }
+}
+
+// Both inputs are sorted disjoint unions. No per-intersection allocations.
+fn intersection_ms(left: &[Span], right: &[Span]) -> i64 {
+    let (mut i, mut j, mut ms) = (0, 0, 0);
+    while let (Some(a), Some(b)) = (left.get(i), right.get(j)) {
+        if let Some(part) = a.clip(*b) {
+            ms += part.len();
+        }
+        if a.end <= b.end {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    ms
+}
+
+struct Credit {
+    span: Span,
+    weight: u32,
+    kind: String,
+    reason: String,
+}
+
+type Credits = BTreeMap<Uuid, Vec<Credit>>;
+
+/// Candidate spans from a sorted, disjoint list (agent union or ledger credits).
+fn overlapping<T>(ordered: &[T], query: Span, span: impl Fn(&T) -> Span) -> &[T] {
+    if query.is_empty() {
+        return &[];
+    }
+    let first = ordered.partition_point(|s| span(s).end <= query.start);
+    let rest = &ordered[first..];
+    &rest[..rest.partition_point(|s| span(s).start < query.end)]
+}
+
 fn rows_for(
     ledger: &Current,
-    credit: &BTreeMap<Uuid, Vec<(Span, u32, String)>>,
+    credit: &Credits,
     days: &[Span],
-) -> Vec<ProjectDay> {
+) -> (Vec<ProjectDay>, Vec<DayActivity>) {
     let wall = agent_wall(ledger);
     let projects: std::collections::BTreeSet<Uuid> =
         credit.keys().chain(wall.keys()).copied().collect();
-    let empty = Vec::new();
+    let mut clocks = Vec::with_capacity(days.len());
     let mut out = Vec::new();
     for (day, window) in days.iter().enumerate() {
+        let mut human_day = Vec::new();
+        let mut agent_day = Vec::new();
+        let mut reasons: BTreeMap<&str, i64> = BTreeMap::new();
         for project in &projects {
-            // The part of each credited span inside the day, with the span and weight it takes its share from.
-            let counted: Vec<(Span, Span, u32, &str)> = credit
-                .get(project)
-                .unwrap_or(&empty)
-                .iter()
-                .filter_map(|(s, w, k)| Some((s.clip(*window)?, *s, *w, k.as_str())))
-                .collect();
-            let agent: Vec<Span> = union(
-                wall.get(project)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|s| s.clip(*window)),
+            let counted = overlapping(
+                credit.get(project).map_or(&[][..], Vec::as_slice),
+                *window,
+                |c| c.span,
             );
+            let agent: Vec<Span> = overlapping(
+                wall.get(project).map_or(&[][..], Vec::as_slice),
+                *window,
+                |s| *s,
+            )
+            .iter()
+            .filter_map(|s| s.clip(*window))
+            .collect();
             if counted.is_empty() && agent.is_empty() {
                 continue;
             }
-            let sum = |kind: &str| -> i64 {
-                counted
-                    .iter()
-                    .filter(|(_, _, _, k)| *k == kind)
-                    .map(|(part, whole, weight, _)| share_ms(*whole, *weight, *part))
-                    .sum()
-            };
-            let covered = union(counted.iter().map(|(part, ..)| *part));
-            let alone: i64 = agent.iter().map(|a| measure(&subtract(*a, &covered))).sum();
-            let with_agent: i64 = counted
-                .iter()
-                .flat_map(|(part, whole, weight, _)| {
-                    agent
-                        .iter()
-                        .filter_map(|a| part.clip(*a))
-                        .map(|shared| share_ms(*whole, *weight, shared))
-                })
-                .sum();
-            let total: i64 = counted
-                .iter()
-                .map(|(part, whole, weight, _)| share_ms(*whole, *weight, *part))
-                .sum();
+            let mut total = 0;
+            let mut direct_ms = 0;
+            let mut inferred_ms = 0;
+            let mut with_agent = 0;
+            let mut shared_extent = 0;
+            for c in counted {
+                let Some(part) = c.span.clip(*window) else {
+                    continue;
+                };
+                human_day.push(part);
+                // Use the original span as the rounding origin even across midnight.
+                let ms = share_ms(c.span, c.weight, part);
+                total += ms;
+                *reasons.entry(&c.reason).or_default() += ms;
+                match c.kind.as_str() {
+                    "direct" => direct_ms += ms,
+                    "inferred" => inferred_ms += ms,
+                    _ => {}
+                }
+                for a in overlapping(&agent, part, |s| *s) {
+                    if let Some(shared) = part.clip(*a) {
+                        shared_extent += shared.len();
+                        with_agent += share_ms(c.span, c.weight, shared);
+                    }
+                }
+            }
+            let alone = measure(&agent) - shared_extent;
+            agent_day.extend(agent);
             out.push(ProjectDay {
                 day,
                 project_id: *project,
                 counted_ms: total,
                 seconds: total / 1000,
-                direct_seconds: sum("direct") / 1000,
-                inferred_seconds: sum("inferred") / 1000,
+                direct_seconds: direct_ms / 1000,
+                inferred_seconds: inferred_ms / 1000,
+                inferred_ms,
+                with_agent_ms: with_agent,
                 with_agent_seconds: with_agent / 1000,
                 agent_alone_seconds: alone / 1000,
                 delegated_ms: None,
             });
         }
+        let mut clock = activity(human_day, agent_day);
+        clock.credit_by_reason_ms = reasons
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect();
+        clocks.push(clock);
     }
-    out
+    (out, clocks)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, ToSchema)]
@@ -209,11 +298,7 @@ fn split(counted: &[Span], agent: &[Span]) -> [(SegmentKind, Vec<Span>); 3] {
     ]
 }
 
-fn segments_for(
-    ledger: &Current,
-    credit: &BTreeMap<Uuid, Vec<(Span, u32, String)>>,
-    window: Span,
-) -> Vec<Segment> {
+fn segments_for(ledger: &Current, credit: &Credits, window: Span) -> Vec<Segment> {
     let wall = agent_wall(ledger);
     let projects: std::collections::BTreeSet<Uuid> =
         credit.keys().chain(wall.keys()).copied().collect();
@@ -223,7 +308,7 @@ fn segments_for(
             .get(&project)
             .into_iter()
             .flatten()
-            .filter_map(|(s, ..)| s.clip(window))
+            .filter_map(|c| c.span.clip(window))
             .collect();
         let spans_of = credit.get(&project).map_or(&[][..], Vec::as_slice);
         let agent = union(
@@ -241,9 +326,9 @@ fn segments_for(
                     end_ms: s.end,
                     counted_ms: match kind {
                         SegmentKind::AgentAlone => s.len(),
-                        _ => spans_of
+                        _ => overlapping(spans_of, s, |c| c.span)
                             .iter()
-                            .map(|(span, weight, _)| share_ms(*span, *weight, s))
+                            .map(|c| share_ms(c.span, c.weight, s))
                             .sum(),
                     },
                 }
@@ -255,7 +340,15 @@ fn segments_for(
 }
 
 fn agent_wall(ledger: &Current) -> BTreeMap<Uuid, Vec<Span>> {
-    serde_json::from_value(ledger.detail["agent_wall"].clone()).unwrap_or_default()
+    let mut wall =
+        BTreeMap::<Uuid, Vec<Span>>::deserialize(&ledger.detail["agent_wall"]).unwrap_or_default();
+    // Computed ledgers already contain sorted unions. Normalize older records once.
+    for spans in wall.values_mut() {
+        if spans.iter().any(Span::is_empty) || spans.windows(2).any(|w| w[0].end >= w[1].start) {
+            *spans = union(std::mem::take(spans));
+        }
+    }
+    wall
 }
 
 async fn credit_in(
@@ -263,9 +356,9 @@ async fn credit_in(
     user: Uuid,
     ledger: &Current,
     window: Span,
-) -> Result<BTreeMap<Uuid, Vec<(Span, u32, String)>>> {
+) -> Result<Credits> {
     let rows = sqlx::query(
-        "SELECT project_id, lower(span) AS a, upper(span) AS b, weight_ppm, kind FROM credit_spans
+        "SELECT project_id, lower(span) AS a, upper(span) AS b, weight_ppm, kind, reason FROM credit_spans
          WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND span && int8range($4, $5)",
     )
     .bind(user)
@@ -275,13 +368,21 @@ async fn credit_in(
     .bind(window.end)
     .fetch_all(&state.db)
     .await?;
-    let mut credit: BTreeMap<Uuid, Vec<(Span, u32, String)>> = BTreeMap::new();
+    let mut credit = Credits::new();
     for row in &rows {
-        credit.entry(row.get("project_id")).or_default().push((
-            Span::new(row.get("a"), row.get("b")),
-            row.get::<i32, _>("weight_ppm") as u32,
-            row.get("kind"),
-        ));
+        credit
+            .entry(row.get("project_id"))
+            .or_default()
+            .push(Credit {
+                span: Span::new(row.get("a"), row.get("b")),
+                weight: row.get::<i32, _>("weight_ppm") as u32,
+                kind: row.get("kind"),
+                reason: row.get("reason"),
+            });
+    }
+    // credit_spans excludes overlaps, but the database does not guarantee order.
+    for spans in credit.values_mut() {
+        spans.sort_unstable_by_key(|s| s.span);
     }
     Ok(credit)
 }
@@ -367,7 +468,7 @@ pub async fn overview(
     .fetch_one(&state.db)
     .await?;
     let provisional = is_provisional(&state, user).await?;
-    let mut rows = rows_for(&ledger, &credit, &days);
+    let (mut rows, activity) = rows_for(&ledger, &credit, &days);
     if matches!(ledger.policy_id.as_str(), "strict-v4" | "strict-v5") && !rows.is_empty() {
         let amounts =
             crate::delegation::allowances(&state, user, &ledger, &ledger.runs(), &days).await?;
@@ -381,8 +482,203 @@ pub async fn overview(
         as_of: iso(ledger.as_of),
         provisional,
         days: rows,
+        activity,
         sources,
         first_activity_at: first.and_then(DateTime::from_timestamp_millis).map(iso),
         last_activity_at: last.and_then(DateTime::from_timestamp_millis).map(iso),
     }))
+}
+
+#[cfg(test)]
+mod indexed_overlap_tests {
+    use super::*;
+
+    #[test]
+    fn one_account_clock_survives_parallel_projects_rounding_and_midnight() {
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+        let ledger = Current {
+            policy_id: "strict-v5".into(),
+            policy_digest: String::new(),
+            revision: 1,
+            estimator_version: String::new(),
+            input_digest: None,
+            input_cutoff_ms: 0,
+            as_of: Utc::now(),
+            detail: serde_json::json!({"agent_wall": {
+                a.to_string(): [Span::new(8,22), Span::new(4,12)],
+                b.to_string(): [Span::new(4,22)],
+            }}),
+        };
+        let credit = Credits::from([(
+            a,
+            vec![Credit {
+                span: Span::new(0, 10),
+                weight: 500_000,
+                kind: "inferred".into(),
+                reason: "BOUNDED_READ".into(),
+            }],
+        )]);
+        let days = [Span::new(-1, 7), Span::new(7, 24), Span::new(24, 30)];
+        let (rows, clock) = rows_for(&ledger, &credit, &days);
+        assert_eq!(
+            clock,
+            [
+                DayActivity {
+                    human_supported_ms: 7,
+                    agent_wall_ms: 3,
+                    overlap_ms: 3,
+                    combined_activity_ms: 7,
+                    credit_by_reason_ms: BTreeMap::from([("BOUNDED_READ".into(), 3)])
+                },
+                DayActivity {
+                    human_supported_ms: 3,
+                    agent_wall_ms: 15,
+                    overlap_ms: 3,
+                    combined_activity_ms: 15,
+                    credit_by_reason_ms: BTreeMap::from([("BOUNDED_READ".into(), 2)])
+                },
+                DayActivity::default()
+            ]
+        );
+        assert_eq!(rows.iter().map(|r| r.counted_ms).sum::<i64>(), 5);
+        assert_eq!(rows.iter().map(|r| r.with_agent_ms).sum::<i64>(), 3);
+        let segments = segments_for(&ledger, &credit, Span::new(0, 24));
+        assert_eq!(
+            segments
+                .iter()
+                .filter(|s| s.kind != SegmentKind::AgentAlone)
+                .map(|s| s.counted_ms)
+                .sum::<i64>(),
+            5
+        );
+        assert_eq!(
+            activity(vec![Span::new(0, 10)], vec![Span::new(0, 10)]).overlap_ms,
+            10
+        );
+    }
+
+    #[test]
+    fn account_clock_matches_a_millisecond_oracle() {
+        let mut seed = 31u64;
+        for _ in 0..500 {
+            let mut lane = || {
+                (0..12)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                        let at = (seed >> 32) as i64 % 100;
+                        Span::new(at, at + (seed % 12) as i64)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (h, a) = (lane(), lane());
+            let mut expected = DayActivity::default();
+            for ms in 0..112 {
+                let human = h.iter().any(|s| s.contains(ms));
+                let agent = a.iter().any(|s| s.contains(ms));
+                expected.human_supported_ms += i64::from(human);
+                expected.agent_wall_ms += i64::from(agent);
+                expected.overlap_ms += i64::from(human && agent);
+                expected.combined_activity_ms += i64::from(human || agent);
+            }
+            assert_eq!(activity(h, a), expected);
+        }
+    }
+
+    #[test]
+    fn only_overlapping_union_members_are_visited() {
+        let spans: Vec<_> = (0..512).map(|i| Span::new(i * 10, i * 10 + 4)).collect();
+        assert_eq!(
+            overlapping(&spans, Span::new(1001, 1003), |s| *s),
+            &spans[100..101]
+        );
+        assert!(overlapping(&spans, Span::new(4, 10), |s| *s).is_empty());
+        assert!(overlapping(&spans, Span::new(-10, 0), |s| *s).is_empty());
+        assert!(overlapping(&spans, Span::new(5120, 5130), |s| *s).is_empty());
+    }
+
+    #[test]
+    fn indexed_intersection_preserves_weighted_rounding_on_randomized_cases() {
+        let mut seed: u64 = 20261225;
+        let mut rand = |limit: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((seed >> 32) % limit) as i64
+        };
+        for _ in 0..1500 {
+            let start = rand(300) - 150;
+            let window = Span::new(start, start + rand(250) + 1);
+            let agent = union((0..20).filter_map(|_| {
+                let at = rand(400) - 200;
+                let span = Span::new(at, at + rand(20));
+                span.clip(window)
+            }));
+            for _ in 0..20 {
+                let at = rand(400) - 200;
+                let whole = Span::new(at, at + rand(70));
+                let Some(part) = whole.clip(window) else {
+                    continue;
+                };
+                let weight = rand(1_000_001) as u32;
+                let reference: i64 = agent
+                    .iter()
+                    .filter_map(|a| part.clip(*a))
+                    .map(|span| share_ms(whole, weight, span))
+                    .sum();
+                let candidate: i64 = overlapping(&agent, part, |s| *s)
+                    .iter()
+                    .filter_map(|a| part.clip(*a))
+                    .map(|span| share_ms(whole, weight, span))
+                    .sum();
+                assert_eq!(reference, candidate);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "isolated intersection microbenchmark"]
+    fn compare_indexed_and_nested_intersections() {
+        use std::{hint::black_box, time::Instant};
+        let agent: Vec<_> = (0..512)
+            .map(|i| Span::new(i * 10 + 2, i * 10 + 6))
+            .collect();
+        let credit: Vec<_> = (0..512).map(|i| Span::new(i * 10, i * 10 + 8)).collect();
+        let mut old = Vec::new();
+        let mut new = Vec::new();
+        for _ in 0..7 {
+            let start = Instant::now();
+            let mut sum = 0;
+            for _ in 0..100 {
+                for span in black_box(&credit) {
+                    for a in black_box(&agent) {
+                        if let Some(part) = span.clip(*a) {
+                            sum += share_ms(*span, 500_000, part);
+                        }
+                    }
+                }
+            }
+            old.push(start.elapsed().as_nanos());
+            assert_eq!(sum, 102_400);
+
+            let start = Instant::now();
+            let mut sum = 0;
+            for _ in 0..100 {
+                for span in black_box(&credit) {
+                    for a in overlapping(black_box(&agent), *span, |s| *s) {
+                        if let Some(part) = span.clip(*a) {
+                            sum += share_ms(*span, 500_000, part);
+                        }
+                    }
+                }
+            }
+            new.push(start.elapsed().as_nanos());
+            assert_eq!(sum, 102_400);
+        }
+        old.sort_unstable();
+        new.sort_unstable();
+        println!(
+            "512 credit and 512 agent spans, 100 repetitions: nested_median_ns={} indexed_median_ns={}",
+            old[3], new[3]
+        );
+        println!("nested_samples_ns={old:?}; indexed_samples_ns={new:?}");
+    }
 }

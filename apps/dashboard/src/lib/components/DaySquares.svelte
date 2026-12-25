@@ -45,7 +45,7 @@
   <dl class="day-figures">
     <div><dt>Counted</dt><dd>{timeline.data ? duration(sums.counted) : '–'}</dd></div>
     <div><dt>With agent</dt><dd class="is-agent">{timeline.data ? duration(sums.withAgent) : '–'}</dd></div>
-    <div><dt>Agent alone</dt><dd class="is-quiet">{timeline.data ? duration(sums.alone) : '–'}</dd></div>
+    <div><dt>Agent outside counted work</dt><dd class="is-quiet">{timeline.data ? duration(sums.alone) : '–'}</dd></div>
   </dl>
   <div class="square-lanes" aria-hidden="true">
     <span class="lane-name">You</span>

@@ -179,6 +179,12 @@ The server accepts up to 20 seconds of editor typing per interaction and up to 1
 
 On Wayland, a short idle time is trusted only after the recorder has seen your input return at least once, and never on a compositor with only the older protocol, which reports you as active while an app keeps the screen awake. Without a trusted reading, focus and scrolling earn nothing.
 
+### Checking prompt timing
+
+`tandem doctor` summarizes human prompt submissions in the last seven days on this computer, grouped by integration. The rolling interval can differ from the dashboard's calendar days. A timed prompt can have zero measured typing, for example after a paste. An untimed prompt has no usable timing measurement.
+
+When timing is available, the recorder distinguishes an omitted prompt length, an empty prompt and a length limit that shortened the observed duration. The missing-length count includes its capped subset. Five seconds is the existing ceiling when no words are available. Older records lack this diagnostic, so a five-second observation alone is never labelled as capped. The local journal stores the category with the event and deletes it on the same schedule. The category, text and exact word count are absent from the uploaded prompt event.
+
 ## The window check
 
 Off by default. `tandem windows on` makes input count only with a terminal, an editor or an agent's app in front. The list is in [front.rs](src/front.rs). The recorder sends stretches of input and moments you left or came back, under the source name `presence`, and never an app's name. Both `strict-v2` and `strict-v5` read them; `strict-v1` ignores that source. `tandem idle` shows what it sees. Tried on Hyprland; X11 is untested; GNOME, KDE, Windows and macOS are not supported.

@@ -161,7 +161,7 @@ fn hex_bytes(text: &str) -> Vec<u8> {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn the_sample_is_random_risk_labelled_and_stable(db: PgPool) {
+async fn routine_intervals_are_random_and_stable_on_one_connection(db: PgPool) {
     let h = Harness::new(db);
     let (_member, token, project, _other, measurement) = setup(&h).await;
     let made = ask(
@@ -173,7 +173,16 @@ async fn the_sample_is_random_risk_labelled_and_stable(db: PgPool) {
     .await;
     let id = made.body["id"].as_str().unwrap().parse::<Uuid>().unwrap();
 
-    let first = h
+    // The evidence transaction must not wait for a second connection while
+    // it holds the grant lock. Exercise the real route with a one-slot pool.
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(3))
+        .connect_with((*h.state.db.connect_options()).clone())
+        .await
+        .unwrap();
+    let single = Harness::new(db);
+    let first = single
         .get(&format!("/api/v1/evidence-requests/{id}"), &bearer(&token))
         .await;
     assert_eq!(first.status, 200, "{}", first.body);
@@ -184,17 +193,13 @@ async fn the_sample_is_random_risk_labelled_and_stable(db: PgPool) {
         "12 random plus up to 3 risk: {}",
         sample.len()
     );
-    let kinds: Value = json!(sample.iter().map(|s| &s["selection"]).collect::<Vec<_>>());
-    // A heartbeat stretch is the weaker kind of evidence, so it is read for its shape as well as by chance.
-    assert!(
-        kinds.as_array().unwrap().contains(&json!("risk")),
-        "risk selection expected: {kinds}"
-    );
+    // These are six ordinary typing intervals. No heartbeat qualified for
+    // credit, so even the longest interval must have a genuine seeded draw.
+    assert_eq!(first.body["coverage"]["risk"], 0);
+    assert_eq!(sample.len(), 6);
     for row in sample {
-        assert!(
-            matches!(row["selection"].as_str().unwrap(), "random" | "risk"),
-            "{row}"
-        );
+        assert_eq!(row["selection"], "random");
+        assert_eq!(row["reason"], "HUMAN_EDIT");
         assert!(!row["explanation"].as_str().unwrap().is_empty(), "{row}");
         assert!(
             row["project_id"].is_string() && row["start"].is_string() && row["seconds"].is_number()

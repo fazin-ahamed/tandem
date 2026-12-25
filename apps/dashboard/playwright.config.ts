@@ -3,16 +3,20 @@
 // the sign-in page renders without one, and a failed sign-in attempt shows its error alert either way.
 import { defineConfig } from '@playwright/test';
 
+// Never run fixtures against an unrelated app that happens to use Vite's default port.
+const port = Number(process.env.TANDEM_TEST_PORT || 4173);
+const baseURL = `http://127.0.0.1:${port}`;
+
 export default defineConfig({
   testDir: './tests/browser',
   // `.pw.ts`, not `.spec.ts`: vitest would otherwise collect these as unit tests.
   testMatch: '**/*.pw.ts',
   timeout: 30_000,
   webServer: {
-    command: 'pnpm preview --host 127.0.0.1 --port 4173 --strictPort',
-    url: 'http://127.0.0.1:4173/login',
+    command: `pnpm preview --host 127.0.0.1 --port ${port} --strictPort`,
+    url: `${baseURL}/login`,
     timeout: 30_000,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
   },
-  use: { baseURL: 'http://127.0.0.1:4173' },
+  use: { baseURL },
 });

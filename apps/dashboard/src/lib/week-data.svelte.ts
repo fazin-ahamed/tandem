@@ -3,7 +3,7 @@
 import { page } from '$app/state';
 import { createQuery } from '@tanstack/svelte-query';
 import { api, unwrap } from './api/client.ts';
-import { summarise } from './overview.ts';
+import { countedSeconds, summarise } from './overview.ts';
 import { projects as projectsQuery } from './queries.ts';
 import { chosen } from './week-state.svelte.ts';
 import { edgeParam, period, weekEdges } from './week.ts';
@@ -40,6 +40,9 @@ export function weekData() {
       for (let i=62; i<selected.length-1; i+=62) {
         const batch = await read(i);
         if (batch.revision !== total.revision) throw new Error('Activity changed. Refresh to load the latest totals.');
+        if (total.activity && batch.activity) total.activity.push(...batch.activity);
+        else delete total.activity;
+        total.provisional ||= batch.provisional;
         total.days.push(...batch.days.map(row => ({ ...row, day: row.day + i })));
         const fresh = new Set(batch.sources.map(source => source.source_id));
         total.sources = [...batch.sources, ...total.sources.filter(source => !fresh.has(source.source_id))];
@@ -59,10 +62,10 @@ export function weekData() {
     const week = overview.data;
     const list = projects.data;
     if (!week || !list) return null;
-    if (periodView) return { ...summarise(week.days, list, dates.length-1), previous: [] };
+    if (periodView) return { ...summarise(week.days, list, dates.length-1, week.activity), previous: [] };
     const shifted = week.days.map((row) => ({ ...row, day: row.day - weekStart }));
-    const previous = Array.from({ length: 7 }, (_, day) => week.days.filter((r) => r.day === weekStart - 7 + day).reduce((a, r) => a + r.seconds, 0));
-    return { ...summarise(shifted, list), previous };
+    const previous = Array.from({ length: 7 }, (_, day) => week.days.filter((r) => r.day === weekStart - 7 + day).reduce((a, r) => a + countedSeconds(r), 0));
+    return { ...summarise(shifted, list, 7, week.activity?.slice(weekStart)), previous };
   });
   const rows = $derived((view?.projects ?? []).filter((p) => p.counted.some(Boolean) || p.alone.some(Boolean)));
   const names = $derived(new Map((projects.data ?? []).map((p) => [p.id, p.name])));

@@ -24,7 +24,7 @@
         <a href="/projects/{row.id}">{row.name}</a>
         <span class="ranked-time">{duration(row.counted)}</span>
         <Meter zones={[{ kind: 'you', value: row.counted - row.withAgent }, { kind: 'with', value: row.withAgent }]} of={longest} />
-        {#if row.alone}<small>{duration(row.alone)} agent without you</small>{/if}
+        {#if row.alone}<small>{duration(row.alone)} agent outside project credit</small>{/if}
       </li>
     {/each}
   </ul>

@@ -29,6 +29,14 @@ A measured prompt can include a duration of varied input before typing began. Th
 
 These limits are pilot assumptions. Input can come from unrelated work. Absence of input can also mean quiet thought. The recorder cannot recover samples it never recorded.
 
+## Reading the overview
+
+**What counted** groups the same credited milliseconds as the headline by the reason stored on each interval. A single interval has one winning reason. Earlier estimates are shown separately because those records predate measured prompt composition. Changing the date range clips the original interval and preserves its weighting. Displayed minutes can round down.
+
+The private **activity across all projects** figure measures elapsed time. It combines the full intervals supporting human credit with recorded agent runs. Each instant appears once. If you work for ten minutes and two agents run from minute four through minute twenty-two, the account shows eighteen minutes of agent activity, six overlapping your work, twelve outside it, and twenty-two minutes of combined activity. Only the human ledger sets the headline.
+
+Project rows and the CSV describe each project's own overlap. Two projects can have simultaneous runs, and work on one can overlap a run on another. Adding their separate agent durations can overstate the account clock. A run outside credited work does not establish that you were away.
+
 ## Human + delegated work
 
 The dashboard and project overview show an automatic private estimate called `delegated-v4`. It adds a bounded share of directed agent work to your V5 time. Programs, rankings, webhooks and saved measurements still use the human figure. No labels or manual reviews are needed. The estimate can change as detailed records expire.

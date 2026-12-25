@@ -37,6 +37,12 @@ describe('timeline', () => {
     expect(totals([seg('you', 0, 1, 'p', 0.25)])).toMatchObject({ counted: 900 });
   });
 
+  it('excludes human extent across projects and counts concurrent agents once', () => {
+    expect(totals([seg('agent_alone', 2, 5, 'a'), seg('agent_alone', 1, 4, 'b'), seg('you', 0, 2, 'c', 0.5)])).toEqual({
+      counted: 3600, withAgent: 0, alone: 10800,
+    });
+  });
+
   it('joins close pieces of one project into a sitting, newest first, without mixing projects', () => {
     const found = sessions([seg('you', 9, 10), seg('with_agent', 10.1, 10.5), seg('you', 10.2, 10.3, 'q'), seg('agent_alone', 12, 13)]);
     expect(found.map((s) => [s.project, s.start / H, s.end / H, s.counted, s.withAgent, s.alone])).toEqual([

@@ -91,10 +91,36 @@ test('coding time ends today and shows uncounted agent time on earlier days', as
   await expect(page.locator('.stat-change')).toContainText('+100%');
   await expect(days.first().locator('.time-alone')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await days.first().hover();
-  await expect(page.locator('.fn-tip')).toContainText('1h 0m agent alone');
+  await expect(page.locator('.fn-tip')).toContainText('1h 0m agent outside counted work');
   await days.first().click();
   await expect(page).toHaveURL(/day=2026-12-08$/);
   await expect(days.nth(8)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('parallel agents share one clock for a whole range across API batches', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-21T12:00:00Z'));
+  await serve(page, [], []);
+  await page.route('**/api/v1/overview?*', route => {
+    const edges = new URL(route.request().url()).searchParams.get('edges')!.split(',');
+    const activity = edges.slice(1).map(() => ({
+      human_supported_ms: 60000, agent_wall_ms: 180000, overlap_ms: 60000, combined_activity_ms: 180000,
+      credit_by_reason_ms: { HUMAN_PROMPT_COMPOSE: 40000, HUMAN_EDIT: 20000 },
+    }));
+    const days = activity.flatMap((_, day) => ['p1', 'p2'].map((project_id, i) => ({
+      day, project_id, seconds: i * 60, direct_seconds: i * 60, inferred_seconds: 0, with_agent_seconds: i * 60,
+      agent_alone_seconds: 180 - i * 60,
+    })));
+    return route.fulfill({ json: { days, activity, sources: [], revision: '1', last_activity_at: new Date().toISOString() } });
+  });
+  await page.goto('/dashboard?range=90');
+  await expect(page.locator('.hero-big')).toHaveText('1h 30m');
+  await expect(page.locator('.hero-kinds .is-quiet dd')).toHaveText('3h 0m');
+  await page.getByText('What counted').click();
+  await expect(page.locator('.credit-breakdown dl div').first()).toContainText('Writing prompts1h 0m');
+  await expect(page.locator('.credit-breakdown dl div').last()).toContainText('Editing30m');
+  const clock = page.getByText('4h 30m of activity across all projects');
+  await clock.click();
+  await expect(page.locator('.hero-note[open]:not(.credit-breakdown)')).toContainText('1h 30m overlapped your work');
 });
 
 test('phone overview keeps the week picker beside the title and shows seven selectable days', async ({ page }) => {
