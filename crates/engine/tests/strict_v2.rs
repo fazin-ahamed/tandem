@@ -605,3 +605,152 @@ mod strict_v3 {
         assert_eq!(score(&t, 0, M), 20 * S);
     }
 }
+
+mod strict_v4 {
+    use super::*;
+    use tandem_engine::Reason;
+
+    fn score(trace: &Trace, from: i64, to: i64) -> i64 {
+        compute(&trace.0, &Policy::strict_v4(), T0 + DAY_MS)
+            .totals(None, Span::new(T0 + from, T0 + to))
+            .credit_ms
+    }
+
+    fn review(trace: &Trace) -> i64 {
+        compute(&trace.0, &Policy::strict_v4(), T0 + DAY_MS)
+            .spans
+            .iter()
+            .filter(|s| s.reason == Reason::BoundedRead)
+            .map(|s| s.span.len())
+            .sum()
+    }
+
+    #[test]
+    fn keep_the_unlocked_part_of_a_typing_sample() {
+        let mut t = Trace::default();
+        t.push(
+            0,
+            "tandem",
+            "presence.change",
+            "human",
+            APP,
+            None,
+            json!({"state":"lock"}),
+        )
+        .push(
+            M,
+            "tandem",
+            "presence.change",
+            "human",
+            APP,
+            None,
+            json!({"state":"unlock"}),
+        )
+        .prompt(M + 9 * S, APP, Some(10 * S));
+        assert_eq!(score(&t, 0, M), 0);
+        assert_eq!(score(&t, M, 2 * M), 9 * S);
+    }
+
+    #[test]
+    fn tools_and_text_need_a_matching_request_and_a_human_return() {
+        let mut t = Trace::default();
+        t.run(0, 5 * M, APP, 500).push(
+            M,
+            "claude",
+            "artifact.change",
+            "agent",
+            APP,
+            None,
+            json!({"category":"source"}),
+        );
+        t.0[2].envelope.run_id = t.0[0].envelope.run_id.clone();
+        assert_eq!(score(&t, 0, 10 * M), 0);
+        t.prompt(7 * M, APP, Some(10 * S));
+        assert_eq!(review(&t), 0);
+        t.prompt(-S, APP, Some(10 * S));
+        assert!(review(&t) > 0);
+        assert_eq!(score(&t, 0, 5 * M), 0);
+        t.0[3].envelope.device_id = Uuid::from_u128(99);
+        assert_eq!(review(&t), 0);
+        t.0[3].envelope.device_id = t.0[0].envelope.device_id;
+        t.0.remove(2);
+        assert_eq!(review(&t), 0);
+    }
+
+    #[test]
+    fn neither_a_fast_completion_nor_a_short_wait_can_fund_the_gap() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(5 * S))
+            .run(0, 3 * S, APP, 0)
+            .prompt(10 * S, APP, Some(2 * S));
+        assert_eq!(score(&t, 0, 8 * S), 0);
+        t.0.remove(1);
+        assert_eq!(score(&t, 0, 8 * S), 0);
+    }
+
+    #[test]
+    fn only_reported_continuity_can_extend_a_same_task_review() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(10 * S)).run(0, M, APP, 255).push(
+            10 * S,
+            "claude",
+            "artifact.change",
+            "agent",
+            APP,
+            None,
+            json!({"category":"source"}),
+        );
+        t.0[3].envelope.run_id = t.0[1].envelope.run_id.clone();
+        t.prompt(3 * M, APP, Some(10 * S));
+        assert_eq!(review(&t), 65 * S);
+        t.0.pop();
+        t.push(
+            3 * M,
+            "claude",
+            "human.prompt.submit",
+            "human",
+            APP,
+            None,
+            json!({"turn_id":"t2","typed_ms":10*S,"present_ms":2*M}),
+        );
+        assert_eq!(review(&t), 110 * S);
+        assert_eq!(score(&t, 0, M), 0);
+        let first = score(&t, -M, 4 * M);
+        t.0.extend(t.0.clone());
+        t.0.reverse();
+        assert_eq!(score(&t, -M, 4 * M), first);
+    }
+
+    #[test]
+    fn a_check_can_support_a_gap_but_cannot_earn_one_alone() {
+        let mut t = Trace::default();
+        t.push(
+            M,
+            "shell",
+            "test.result",
+            "unknown",
+            APP,
+            None,
+            json!({"tool":"cargo test", "outcome":"fail"}),
+        );
+        assert_eq!(score(&t, 0, 2 * M), 0);
+        t.input(0, "edit", 10 * S, APP);
+        assert_eq!(score(&t, 0, 2 * M), 10 * S);
+        t.input(90 * S, "edit", 10 * S, APP);
+        assert_eq!(score(&t, 0, 2 * M), 100 * S);
+        t.0[0].envelope.project_id = Some(SITE);
+        assert_eq!(score(&t, 0, 2 * M), 20 * S);
+    }
+
+    #[test]
+    fn idle_signals_during_a_run_cannot_replace_manual_work() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(10 * S)).run(0, 10 * M, APP, 200);
+        for i in 1..60 {
+            t.input(i * 10 * S, "other", S, APP);
+        }
+        assert_eq!(score(&t, 0, 10 * M), 0);
+        t.input(2 * M, "edit", 10 * S, APP);
+        assert!(score(&t, 0, 10 * M) >= 10 * S);
+    }
+}

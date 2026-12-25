@@ -43,6 +43,8 @@ fn substantive(a: &Anchor) -> bool {
 }
 
 struct Reply<'a> {
+    id: Uuid,
+    run: &'a str,
     at: i64,
     task: &'a str,
     words: i64,
@@ -110,6 +112,8 @@ fn replies<'a>(
                     && let Some(words) = end.visible_words.filter(|&w| w > 0)
                 {
                     out.entry((e.device_id, project)).or_default().push(Reply {
+                        id: e.event_id,
+                        run: id,
                         until: at + a.reply_expiry_ms,
                         at,
                         task,
@@ -122,6 +126,30 @@ fn replies<'a>(
         }
     }
     out
+}
+
+/// A project operation can corroborate the scope of a requested answer.
+/// Runtime, a bare completion or another task ending simultaneously cannot.
+pub(super) fn index(
+    events: &[&Event],
+    devices: &mut BTreeMap<Uuid, Device>,
+    runs: &[Run],
+    a: &Attention,
+) {
+    let completed: HashSet<_> = runs
+        .iter()
+        .filter(|r| r.ended && r.progress)
+        .map(|r| (r.device, r.project, r.run.as_str()))
+        .collect();
+    for ((id, project), answers) in replies(events, devices, a) {
+        let device = devices.get_mut(&id).unwrap();
+        for answer in answers {
+            if completed.contains(&(id, project, answer.run)) {
+                device.activity.entry(project).or_default().push(answer.at);
+                device.answers.insert(answer.id, answer.until);
+            }
+        }
+    }
 }
 
 /// Select the most recent reply once per following action. A lock, project
@@ -199,16 +227,7 @@ fn reviews(
     }
 }
 
-pub(super) fn prepare(
-    events: &[&Event],
-    devices: &mut BTreeMap<Uuid, Device>,
-    rules: &Evidence,
-    a: &Attention,
-    busy: &BTreeMap<Uuid, Vec<Span>>,
-    cutoff: i64,
-    candidates: &mut Vec<Candidate>,
-) {
-    let multiple = a.review_multiple.expect("scoped evidence");
+pub(super) fn trim(devices: &mut BTreeMap<Uuid, Device>) {
     for device in devices.values_mut() {
         let copies = replays(device);
         if !copies.is_empty() {
@@ -228,6 +247,19 @@ pub(super) fn prepare(
             device.sort();
         }
     }
+}
+
+pub(super) fn prepare(
+    events: &[&Event],
+    devices: &mut BTreeMap<Uuid, Device>,
+    rules: &Evidence,
+    a: &Attention,
+    busy: &BTreeMap<Uuid, Vec<Span>>,
+    cutoff: i64,
+    candidates: &mut Vec<Candidate>,
+) {
+    let multiple = a.review_multiple.expect("scoped evidence");
+    trim(devices);
     let replies = replies(events, devices, a);
     for (&id, device) in devices {
         let mut acts = BTreeMap::<Uuid, Vec<&Anchor>>::new();

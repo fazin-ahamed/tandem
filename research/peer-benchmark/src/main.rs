@@ -135,12 +135,22 @@ fn main() {
     let held_out = args.iter().any(|a| a == "held-out");
     let days: u64 = args.iter().find_map(|a| a.parse().ok()).unwrap_or(40);
     let salt = if held_out { 0x5EED_0000 } else { 0x0DE7_0000 };
-    let v3 = args.iter().any(|a| a == "v3");
-    let policy = if v3 { Policy::strict_v3() } else if args.iter().any(|a| a == "v1") { Policy::strict() } else { Policy::strict_v2() };
-    // For trying a change to the policy without touching the file that ships.
+    let policy_text = if args.iter().any(|a| a == "v4") {
+        include_str!("../../../policies/strict-v4.toml")
+    } else if args.iter().any(|a| a == "v3") {
+        include_str!("../../../policies/strict-v3.toml")
+    } else if args.iter().any(|a| a == "v1") {
+        include_str!("../../../policies/strict-v1.toml")
+    } else {
+        include_str!("../../../policies/strict-v2.toml")
+    };
+    // Compare the same generators on disjoint days without changing their defaults.
+    let first_day = args.iter().find_map(|a| a.strip_prefix("start-day="))
+        .map_or(0, |d| d.parse::<u64>().expect("a day number"));
+    assert!(days > 0 && first_day < 1000 && days <= 1000 - first_day, "day ranges must stay within a family");
     let policy = match std::env::var("POLICY_EDIT") {
         Ok(edits) => {
-            let mut text = if v3 { include_str!("../../../policies/strict-v3.toml") } else { include_str!("../../../policies/strict-v2.toml") }.to_owned();
+            let mut text = policy_text.to_owned();
             for edit in edits.split(',') {
                 let (key, value) = edit.split_once('=').expect("key=value");
                 let line = text.lines().find(|l| l.starts_with(&format!("{key} "))).expect("a policy key").to_owned();
@@ -148,7 +158,7 @@ fn main() {
             }
             Policy::from_toml(&text).expect("a valid policy")
         }
-        Err(_) => policy,
+        Err(_) => Policy::from_toml(policy_text).expect("a valid policy"),
     };
     tandem::WINDOWS.store(args.iter().any(|a| a == "windows"), std::sync::atomic::Ordering::Relaxed);
     tandem::BROWSER.store(args.iter().any(|a| a == "browser"), std::sync::atomic::Ordering::Relaxed);
@@ -173,10 +183,11 @@ fn main() {
         "sealed" => sealed::dishonest(name, seed, 4.0),
         _ => world::dishonest(name, seed, 4.0, held_out),
     };
-    let seed = |family: usize, day: u64| salt + family as u64 * 1000 + day;
+    let seed = |family: usize, day: u64| salt + family as u64 * 1000 + first_day + day;
 
     println!("{} days a family, {} worlds, policy {}", days, set, policy.id);
 
+    if first_day != 0 { println!("Starting at day {first_day}"); }
     head("Honest days: wrong seconds per hour of work (missed + invented)");
     let mut all = [Score::default(); 3];
     for (f, name) in honest_kinds.iter().enumerate() {
@@ -267,6 +278,19 @@ fn main() {
     row("F1", [format!("{:.3}", f1(tandem_tp, tandem_n, truth)), "-".into(), format!("{:.3}", f1(peer_tp, peer_n, solvable))]);
     row("struggle time, wrong seconds", [format!("{:.0}%", time_error / worked * 100.0), "-".into(), "-".into()]);
 
+    if args.iter().any(|a| a == "metrics") {
+        let t = all[0];
+        println!("metrics {}", serde_json::json!({
+            "work_error": (t.missed + t.invented) * 3600.0 / t.work,
+            "missed": t.missed * 3600.0 / t.work,
+            "invented": t.invented * 3600.0 / t.work,
+            "watch": t.watched * 100.0 / t.watch,
+            "misplaced": t.misplaced * 3600.0 / t.work,
+            "unattended": sums[0],
+            "loop_error": time_error * 100.0 / worked,
+            "loop_f1": f1(tandem_tp, tandem_n, truth),
+        }));
+    }
     if args.iter().any(|a| a == "why") {
         println!("\nFound / reported / real:\n\n{}\n", loops.join("\n"));
         let mut why = std::collections::BTreeMap::new();

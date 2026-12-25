@@ -97,4 +97,6 @@ Tandem's `strict-v2` has one more gap of its own: a prompt that was dictated or 
 cargo run --release -- 25 fresh windows browser
 ```
 
-Sets are `held-out`, `blind`, `fresh` and `sealed`, or none for the tuning set. Add `v3` for the [experimental policy and results](../../docs/attention-evidence.md), `v1` for the previous policy, `why` for where the wrong seconds come from, `sums` for the arithmetic checks, and `speed` for timings. The peers are AGPL-3.0 and are fetched, not copied here.
+Sets are `held-out`, `blind`, `fresh` and `sealed`, or none for the tuning set. Add `v4` for the [context-sensitive policy](../../docs/attention-evidence.md#strict-v4-follow-up), `v3` for the earlier shadow policy, `v1` for the previous policy, `why` for where the wrong seconds come from, `sums` for the arithmetic checks, and `speed` for timings. The peers are AGPL-3.0 and are fetched, not copied here.
+
+Run `python3 compare.py` to compare v4 with v2 on days 0–24 and 100–124 across all five sets with both recorder configurations. It prints JSON lines and returns a nonzero exit code on a regression. For a single run, `start-day=100` offsets the generator seeds and `metrics` prints unrounded Tandem figures.

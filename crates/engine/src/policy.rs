@@ -60,6 +60,10 @@ pub struct Attention {
     /// Enables device-scoped corroboration and bounds inferred review by measured input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_multiple: Option<i64>,
+    /// Enables context-sensitive gaps and a separate review rate when a
+    /// measured prompt continues the same task without leaving the device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub followup_words_per_minute: Option<i64>,
 }
 
 /// What, if anything, a policy adds for time no person occupied.
@@ -138,6 +142,11 @@ impl Policy {
             ));
         }
         if let Some(a) = &e.attention {
+            if let Some(rate) = a.followup_words_per_minute
+                && (rate <= 0 || a.review_multiple.is_some())
+            {
+                return Err(PolicyError::Range("follow-up review"));
+            }
             let windows = [
                 a.run_bridge_ms,
                 a.trip_ms,
@@ -204,6 +213,12 @@ impl Policy {
             .expect("built-in policy is valid")
     }
 
+    /// Research only. This policy cannot be selected for published totals.
+    pub fn strict_v4() -> Self {
+        Self::from_toml(include_str!("../../../policies/strict-v4.toml"))
+            .expect("built-in policy is valid")
+    }
+
     /// Strict rules under their own name, for official figures a signed model estimates.
     pub fn model() -> Self {
         Self::from_toml(include_str!("../../../policies/model-v1.toml"))
@@ -261,6 +276,7 @@ mod tests {
         assert_ne!(published.digest(), strict.digest());
         for shadow in [
             Policy::strict_v3(),
+            Policy::strict_v4(),
             Policy::attended(),
             Policy::delegated(),
             Policy::diminishing(),
@@ -281,6 +297,20 @@ mod tests {
             vec![(60, (1, 1)), (180, (1, 2)), (300, (1, 4))]
         );
         assert_eq!(strict.digest(), Policy::strict().digest());
+    }
+
+    #[test]
+    fn followup_rate_is_positive_and_cannot_select_two_review_rules() {
+        let policy = include_str!("../../../policies/strict-v4.toml");
+        for value in ["0", "-1", "110\nreview_multiple = 18"] {
+            assert!(
+                Policy::from_toml(&policy.replace(
+                    "followup_words_per_minute = 110",
+                    &format!("followup_words_per_minute = {value}")
+                ))
+                .is_err()
+            );
+        }
     }
 
     #[test]

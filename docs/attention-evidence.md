@@ -62,3 +62,45 @@ target/release/peer-benchmark 1 fresh v3 speed
 ```
 
 Before promotion, collect voluntary, independently labeled timelines separating active review, manual work during execution, passive watching, off-task time and uncertain intervals. Split by person, keep a fresh test group untouched, and compare both missed work and false credit with uncertainty intervals by work style. Preserve uncertainty for disputed labels. Require evidence of lower false credit without worse work or loop-time error before changing any official figure.
+
+## Strict v4 follow-up
+
+[Strict v4](../policies/strict-v4.toml) is a shadow policy. It reduced total work error and unattended credit in every comparison below. **Keep v2 published.** V4 missed more genuine work in nine comparisons, increased invented time in two and assigned more time to the wrong project in four. Two struggle-time results were worse. The tests use synthetic data and cannot establish fraud or attention on a real device.
+
+### When a gap counts
+
+The recorder already tracks the agent's runtime. A ten-minute run can leave the same record whether someone is thinking or away. V4 adds no human credit for runtime itself. It keeps measured edits made during execution and separately estimates gaps supported by activity. This distinction matters when a person reviews one answer while another agent is still running.
+
+- V4 shares v3's prompt-to-run matching and excludes unmeasured prompts, autosave heartbeats, held input and oversized samples. Lock and replay exclusions cut through samples. An edit that starts a second before unlock and lasts ten seconds can still supply nine seconds after unlock.
+- A review estimate needs a requested reply with visible output, a completed run with a recorded project operation and a subsequent interaction on the same device and project. A later reply supersedes the earlier one. The baseline reading cap uses 255 words per minute. A follow-up on the same task with reported presence spanning the reply uses 110. A different named task requires a presence sample, and a late return after an absence can support at most a minute in the reduced-budget case. Neither rate is a measured reading speed.
+- Ordinary gaps have a 35-second ceiling, rising to 60 seconds with nearby project context or window reporting. A recent check or qualified reply can support up to 150 seconds when activity brackets the gap and at least one observation is stronger than presence alone. The result of the check makes no difference. A prompt cannot bridge the wait for its own run.
+- During execution, overlapping direct work still counts. Short gaps of up to 25 seconds can count between interactions. A window stay overlapping execution needs nearby project input to count the overlapping portion. Passive watching can therefore still be overestimated, especially with the window check enabled.
+
+### Paired evaluation
+
+Each comparison uses 25 four-hour synthetic days per scenario family. Five generator sets ran with the default sensors and with both the window check and browser extension. Days 0–24 were used during development. We fixed the candidate before replaying days 100–124. The new days use different seeds from the same generators, so they test repeatability within those generators. These 20 comparisons are related and are not 20 independent trials.
+
+| Measure | V4 improved | Tied | V4 regressed |
+|---|---:|---:|---:|
+| Work error, missed plus invented | 20 | 0 | 0 |
+| Unattended credit | 20 | 0 | 0 |
+| Passive watching credited | 20 | 0 | 0 |
+| Struggle-time error | 18 | 0 | 2 |
+| Missed work | 11 | 0 | 9 |
+| Invented time | 18 | 0 | 2 |
+| Wrong project | 11 | 5 | 4 |
+| Problem detection F1 | 0 | 20 | 0 |
+
+The two struggle-time regressions were 12.09% to 12.20% on the tuning set with defaults (days 0–24), and 35.34% to 35.45% on sealed with both opt-ins (days 100–124). The same problem loops are detected by both policies. The time attributed to them can differ. All ten v4 arithmetic checks on days 100–124 reported 0.00 seconds per hour credited twice or changed by shuffled redelivery.
+
+Full replay of 109,104 events in a 200-hour history took 134.89–141.51 ms with v2 and 137.05–137.64 ms with v4. These are the ranges of two run medians per policy, in v2, v4, v4, v2 order. Both use the same reusable canonical JSON buffer. There is no clear speed win between policies.
+
+From the repository root with pinned peers available, run the comparison below. It builds the release benchmark, prints unrounded JSON for each pair and exits nonzero on any regression. It never publishes a policy. The second command reproduces a single comparison member with arithmetic checks.
+
+```sh
+python3 research/peer-benchmark/compare.py
+cd research/peer-benchmark
+cargo run --locked --release -- 25 sealed v4 windows browser start-day=100 metrics sums
+```
+
+**Remaining measurement limit.** Someone reading a difficult reply without typing can generate the same observations as someone taking a break. More tuning on these days cannot settle that distinction. To decide whether to change the estimate, evaluate independently labeled review, waiting, dictation, interruption and off-screen work with consenting participants, keeping uncertain intervals separate.
