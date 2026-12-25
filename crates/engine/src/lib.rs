@@ -199,7 +199,10 @@ pub fn input_digest(events: &[Event], cutoff_ms: i64) -> String {
 
 /// The same reference from the event digests alone, for a caller that did not load the events.
 pub fn input_digest_of(inputs: impl IntoIterator<Item = [u8; 32]>) -> String {
-    let inputs: BTreeSet<[u8; 32]> = inputs.into_iter().collect();
+    // Adaptive sorting reuses an already sorted checkpoint prefix. The
+    // fingerprint below coalesces adjacent duplicate deliveries.
+    let mut inputs: Vec<_> = inputs.into_iter().collect();
+    inputs.sort();
     input_digest_sorted(inputs)
 }
 

@@ -244,17 +244,21 @@ pub async fn recompute(
         publish(tx, user, &resumed.ledger, boundary, true, &resumed.inputs).await?;
         return Ok(());
     }
-    // Ordered in memory, not by the database: sorting a long history there spills to disk.
-    let rows: Vec<sqlx::types::Json<Envelope>> =
-        sqlx::query_scalar("SELECT envelope FROM events WHERE user_id = $1")
-            .bind(user)
-            .fetch_all(&mut **tx)
-            .await?;
+    // The uncorrelated generation subquery runs once under the very same
+    // snapshot as the full history. No extra round trip or lock during replay.
+    let by_model = state.config.policy.id == Policy::model().id;
+    let keep_checkpoint = !state.config.full_replay_every.is_zero() && !by_model;
+    let rows: Vec<(sqlx::types::Json<Envelope>, Option<i64>)> = sqlx::query_as(
+        "SELECT envelope, (SELECT revision FROM evidence_revisions WHERE user_id = $1)
+         FROM events WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_all(&mut **tx)
+    .await?;
+    let generation = rows.first().and_then(|row| row.1);
     let policies = policies(state);
     let published = state.config.policy.clone();
     // A model reads the whole history, so its figure cannot resume from a checkpoint.
-    let by_model = published.id == Policy::model().id;
-    let keep_checkpoint = !state.config.full_replay_every.is_zero() && !by_model;
     if by_model && rows.len() > OFFICIAL_MODEL_EVENTS {
         tracing::warn!(user = %user, events = rows.len(), "history too long for the model; the rules count it");
     }
@@ -267,7 +271,7 @@ pub async fn recompute(
     let (events, inputs, ledgers, point) = tokio::task::spawn_blocking(move || {
         let mut events: Vec<Event> = rows
             .into_iter()
-            .map(|row| Event::check(row.0))
+            .map(|(row, _)| Event::check(row.0))
             .collect::<Result<_, _>>()?;
         events.sort_by_key(|e| {
             let env = &e.envelope;
@@ -288,7 +292,7 @@ pub async fn recompute(
         publish(tx, user, &ledger, boundary, published, &inputs).await?;
     }
     if keep_checkpoint {
-        checkpoints::save(tx, user, point).await?;
+        checkpoints::save(tx, user, generation, point).await?;
     }
     if experiments_wanted(state, tx, user).await? {
         shadow_pass(state, tx, user, events, cutoff, boundary, &inputs).await;

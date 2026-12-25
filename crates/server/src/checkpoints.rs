@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Resuming the published count from a stored checkpoint (see [`tandem_engine::checkpoint`]).
 //!
-//! A resumed pass reads the identity of every event but the contents of only those since the cut. If anything
+//! A resumed pass reads packed prefix digests and the events since a transactionally guarded cut. If anything
 //! before the cut was added or removed, or a later event reaches back across it, the caller replays everything.
 //! Full replay is the reference, and it is also what a member gets whenever this is switched off.
 
@@ -60,9 +60,11 @@ pub async fn resume(
         return Ok(None);
     }
     let policy = state.config.policy.clone();
+    let reading = std::time::Instant::now();
     let Some(row) = sqlx::query(
-        "SELECT prefix_hash, checkpoint FROM reconcile_checkpoints
+        "SELECT prefix_hash, checkpoint, prefix_digests FROM reconcile_checkpoints
          WHERE user_id = $1 AND engine_version = $2 AND policy_digest = $3
+             AND prefix_digests IS NOT NULL
              AND full_at > now() - $4 * interval '1 millisecond'",
     )
     .bind(user)
@@ -74,54 +76,70 @@ pub async fn resume(
     else {
         return Ok(None);
     };
-    let expected: Vec<u8> = row.get("prefix_hash");
     let point: Checkpoint = serde_json::from_value(row.get("checkpoint"))?;
+    let packed = row.get::<Vec<u8>, _>("prefix_digests");
+    if point.cut_ms > cutoff || !packed.len().is_multiple_of(32) {
+        return Ok(None);
+    }
+    // The guard and the suffix must be read in ONE statement snapshot. A
+    // missing guard yields no rows. An empty suffix yields one NULL envelope.
+    // Probe the event primary key for IDs that straddle the cut.
     let rows = sqlx::query(
-        "SELECT device_id, event_id, digest, occurred_at_ms,
-                CASE WHEN occurred_at_ms >= $2 THEN envelope END AS envelope
-         FROM events WHERE user_id = $1",
+        "SELECT e.device_id, e.event_id, e.digest, e.occurred_at_ms, e.envelope,
+                EXISTS (SELECT 1 FROM events p WHERE p.device_id = e.device_id
+                        AND p.event_id = e.event_id AND p.user_id = $1
+                        AND p.occurred_at_ms < $2) AS crosses
+         FROM evidence_revisions r LEFT JOIN events e
+           ON e.user_id = r.user_id AND e.occurred_at_ms >= $2
+         WHERE r.user_id = $1 AND r.checkpoint_guard = $3
+           AND (r.dirty_from_ms IS NULL OR r.dirty_from_ms >= $2)",
     )
     .bind(user)
     .bind(point.cut_ms)
+    .bind(guard(point.cut_ms, row.get("prefix_hash"), &packed))
     .fetch_all(&mut **tx)
     .await?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let processing = std::time::Instant::now();
+    let prefix_count = packed.len() / 32;
+    let suffix_rows = rows.len();
     let found = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Resumed>> {
         let mut identities = Vec::with_capacity(rows.len());
         let mut later = Vec::new();
-        for row in &rows {
-            let digest: [u8; 32] = row.get::<Vec<u8>, _>("digest").as_slice().try_into()?;
-            let identity: Identity = (row.get("device_id"), row.get("event_id"), digest);
-            identities.push((identity, row.get::<i64, _>("occurred_at_ms")));
+        for row in rows {
+            if row.get::<bool, _>("crosses") {
+                return Ok(None);
+            }
             if let Some(envelope) = row.get::<Option<serde_json::Value>, _>("envelope") {
+                let digest: [u8; 32] = row.get::<Vec<u8>, _>("digest").as_slice().try_into()?;
+                let identity: Identity = (row.get("device_id"), row.get("event_id"), digest);
+                identities.push((identity, row.get::<i64, _>("occurred_at_ms")));
                 later.push(Event::parse(&envelope)?);
             }
         }
-        let mut earlier: Vec<Identity> = identities
-            .iter()
-            .filter(|(_, at)| *at < point.cut_ms)
-            .map(|(identity, _)| *identity)
-            .collect();
-        if hash(&mut earlier) != expected || !point.accepts(&later) {
+        if !point.accepts(&later) {
             return Ok(None);
         }
-        // An id used on both sides is a conflict only a full count can see.
-        let before: BTreeSet<(Uuid, Uuid)> = earlier.iter().map(|(d, e, _)| (*d, *e)).collect();
-        if later
-            .iter()
-            .any(|e| before.contains(&(e.envelope.device_id, e.envelope.event_id)))
-        {
-            return Ok(None);
-        }
-        let ledger = point.resume(&later, &policy, cutoff, &kept(&identities, cutoff));
+        let (prefix, _) = packed.as_chunks::<32>();
+        let mut accepted = prefix.to_vec();
+        accepted.extend(kept(&identities, cutoff));
+        let ledger = point.resume(&later, &policy, cutoff, &accepted);
         let inputs = tandem_engine::input_digest_of(
-            identities
-                .iter()
-                .filter(|(_, at)| *at <= cutoff)
-                .map(|((_, _, digest), _)| *digest),
+            prefix.iter().copied().chain(
+                identities
+                    .iter()
+                    .filter(|(_, at)| *at <= cutoff)
+                    .map(|((_, _, digest), _)| *digest),
+            ),
         );
         Ok(Some(Resumed { ledger, inputs }))
     })
     .await??;
+    tracing::debug!(target: "tandem_checkpoint_profile", prefix_count, suffix_rows, resumed=found.is_some(),
+        fetch_us=(processing-reading).as_micros() as u64, process_us=processing.elapsed().as_micros() as u64,
+        "checkpoint");
     if found.is_some() {
         sqlx::query("UPDATE reconcile_checkpoints SET stale = true WHERE user_id = $1")
             .bind(user)
@@ -131,43 +149,100 @@ pub async fn resume(
     Ok(found)
 }
 
+// Bind the cached digests to this exact cut and the original identity hash,
+// including across a downgrade to a writer unaware of the packed column.
+fn guard(cut: i64, prefix_hash: &[u8], packed: &[u8]) -> Vec<u8> {
+    Sha256::new()
+        .chain_update(cut.to_be_bytes())
+        .chain_update(prefix_hash)
+        .chain_update(packed)
+        .finalize()
+        .to_vec()
+}
+
+pub struct Prepared {
+    point: Checkpoint,
+    prefix_hash: Vec<u8>,
+    packed: Vec<u8>,
+}
+
 /// What a full replay leaves for the next pass. `events` are sorted by when they happened.
-pub fn prepare(events: &[Event], policy: &Policy, cutoff: i64) -> Option<(Checkpoint, Vec<u8>)> {
+pub fn prepare(events: &[Event], policy: &Policy, cutoff: i64) -> Option<Prepared> {
     let point = checkpoint(events, policy, cutoff)?;
     let mut earlier: Vec<Identity> = events
         .iter()
         .filter(|e| e.envelope.occurred_at_ms < point.cut_ms)
         .map(|e| (e.envelope.device_id, e.envelope.event_id, e.digest()))
         .collect();
-    let digest = hash(&mut earlier);
-    Some((point, digest))
+    let prefix_hash = hash(&mut earlier);
+    // A conflicted prefix has different ledger and input digest sets. Retain
+    // full replay for that case instead of storing an ambiguous cache.
+    if earlier
+        .windows(2)
+        .any(|w| (w[0].0, w[0].1) == (w[1].0, w[1].1))
+    {
+        return None;
+    }
+    let mut digests: Vec<_> = earlier.into_iter().map(|(_, _, digest)| digest).collect();
+    digests.sort_unstable();
+    Some(Prepared {
+        point,
+        prefix_hash,
+        packed: digests.into_flattened(),
+    })
 }
 
 /// Stores the checkpoint from a full replay, or drops the old one when there is nowhere safe to cut.
 pub async fn save(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
-    found: Option<(Checkpoint, Vec<u8>)>,
+    generation: Option<i64>,
+    found: Option<Prepared>,
 ) -> anyhow::Result<()> {
-    let Some((point, prefix_hash)) = found else {
+    let Some(Prepared {
+        point,
+        prefix_hash,
+        packed,
+    }) = found
+    else {
         sqlx::query("DELETE FROM reconcile_checkpoints WHERE user_id = $1")
             .bind(user)
             .execute(&mut **tx)
             .await?;
         return Ok(());
     };
+    // Only reset the dirty boundary when no writer has committed since
+    // the full replay began. A concurrent writer either wins this comparison
+    // or records its dirty boundary after our commit.
+    let armed = sqlx::query(
+        "UPDATE evidence_revisions SET dirty_from_ms = NULL, checkpoint_guard = $3
+         WHERE user_id = $1 AND revision = $2",
+    )
+    .bind(user)
+    .bind(generation)
+    .bind(guard(point.cut_ms, &prefix_hash, &packed))
+    .execute(&mut **tx)
+    .await?;
+    if armed.rows_affected() != 1 {
+        sqlx::query("DELETE FROM reconcile_checkpoints WHERE user_id = $1")
+            .bind(user)
+            .execute(&mut **tx)
+            .await?;
+        return Ok(());
+    }
     sqlx::query(
-        "INSERT INTO reconcile_checkpoints (user_id, engine_version, policy_digest, prefix_hash, checkpoint)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO reconcile_checkpoints (user_id, engine_version, policy_digest, prefix_hash, checkpoint, prefix_digests)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (user_id) DO UPDATE SET engine_version = excluded.engine_version,
              policy_digest = excluded.policy_digest, prefix_hash = excluded.prefix_hash,
-             checkpoint = excluded.checkpoint, full_at = now(), stale = false",
+             checkpoint = excluded.checkpoint, prefix_digests = excluded.prefix_digests, full_at = now(), stale = false",
     )
     .bind(user)
     .bind(ENGINE_VERSION)
     .bind(&point.prefix.policy_digest)
     .bind(prefix_hash)
     .bind(serde_json::to_value(&point)?)
+    .bind(packed)
     .execute(&mut **tx)
     .await?;
     Ok(())

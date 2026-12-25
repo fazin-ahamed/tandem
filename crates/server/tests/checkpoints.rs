@@ -92,6 +92,18 @@ async fn resumed_counts_match_full_replay_and_late_events_force_one(db: PgPool) 
     let (revision, stale) = state_of(&db).await;
     assert_eq!(stale, Some(false), "the first pass leaves a checkpoint");
 
+    let pin = h
+        .send_with(
+            "POST",
+            "/api/v1/measurements",
+            &member,
+            json!({"project_id": project, "from": iso(now - 72 * HOUR), "to": iso(now)})
+                .to_string(),
+            &[("idempotency-key", "before-resume")],
+        )
+        .await;
+    assert_eq!(pin.status, 201, "{}", pin.body);
+
     // New work resumes from it.
     send(
         &h,
@@ -127,6 +139,20 @@ async fn resumed_counts_match_full_replay_and_late_events_force_one(db: PgPool) 
     assert_eq!(stale, Some(false), "replayed in full");
     assert!(late > after);
     assert!(full_replay_agrees(&db).await);
+    let frozen = h
+        .get(
+            &format!("/api/v1/measurements/{}", pin.body["id"].as_str().unwrap()),
+            &member,
+        )
+        .await;
+    assert_eq!(frozen.status, 200);
+    assert_eq!(frozen.body["superseded"], true);
+    assert_eq!(frozen.body["revision"], pin.body["revision"]);
+    assert!(pin.body["total_milliseconds"].as_i64().unwrap() > 0);
+    assert_eq!(
+        frozen.body["total_milliseconds"],
+        pin.body["total_milliseconds"]
+    );
 
     // A run id that reaches from the first session to now leaves nowhere safe to cut at all.
     send(
@@ -226,4 +252,155 @@ async fn several_workers_count_every_member_once(db: PgPool) {
     .await
     .unwrap();
     assert_eq!((members, revisions), (8, 8));
+}
+
+/// Run against an isolated local database to compare the same prefix and suffix across builds.
+#[sqlx::test(migrator = "MIGRATOR")]
+#[ignore = "diagnostic with ten thousand historical events"]
+async fn profile_checkpoint_history(db: PgPool) {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("tandem_checkpoint_profile=debug")
+        .with_ansi(false)
+        .try_init();
+    let h = harness(db.clone(), Duration::from_secs(3600));
+    let member = h.sign_in("profile").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Orchard").await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    for batch in 0..100 {
+        let older = (0..100)
+            .map(|i| events.typing(now - 70 * HOUR + (100 * batch + i) * 1_500, 1_000, project))
+            .collect();
+        send(&h, &device, older).await;
+    }
+    send(
+        &h,
+        &device,
+        session(&mut events, project, now - 30 * HOUR, "run"),
+    )
+    .await;
+    h.drain().await;
+    assert_eq!(state_of(&db).await.1, Some(false));
+    for i in 0..10 {
+        send(
+            &h,
+            &device,
+            vec![events.typing(now - HOUR + i * 2_000, 1_000, project)],
+        )
+        .await;
+        let start = std::time::Instant::now();
+        h.drain().await;
+        eprintln!("drain_us={}", start.elapsed().as_micros());
+        assert_eq!(state_of(&db).await.1, Some(true));
+    }
+    assert!(full_replay_agrees(&db).await);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn checkpoint_guard_survives_restart_and_refuses_uncertain_history(db: PgPool) {
+    use tandem_events::Event;
+    use tandem_server::checkpoints;
+
+    let h = harness(db.clone(), Duration::from_secs(3600));
+    let member = h.sign_in("ada").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Orchard").await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let mut first = session(&mut events, project, now - 50 * HOUR, "run-1");
+    first.extend(session(&mut events, project, now - 30 * HOUR, "run-2"));
+    let old = first[0].clone();
+    send(&h, &device, first).await;
+    h.drain().await;
+    let (user, generation): (Uuid, i64) =
+        sqlx::query_as("SELECT user_id,revision FROM evidence_revisions")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let restarted = harness(db.clone(), Duration::from_secs(3600));
+    let resume = || async {
+        let mut tx = db.begin().await.unwrap();
+        let result = checkpoints::resume(&restarted.state, &mut tx, user, now)
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        result
+    };
+    let history = || async {
+        let rows: Vec<Value> =
+            sqlx::query_scalar("SELECT envelope FROM events ORDER BY occurred_at_ms")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        rows.iter()
+            .map(|v| Event::parse(v).unwrap())
+            .collect::<Vec<_>>()
+    };
+    // Redelivering an identical event leaves both the generation and credit intact.
+    send(&restarted, &device, vec![old.clone()]).await;
+    let prepared = checkpoints::prepare(&history().await, &h.state.config.policy, now).unwrap();
+    assert!(resume().await.is_some());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT revision FROM evidence_revisions")
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        generation
+    );
+
+    // Conflicting variants on the recent side are excluded from ledger credit
+    // but both belong to the input reference.
+    let recent = events.typing(now - HOUR, 1000, project);
+    let mut conflict = recent.clone();
+    conflict["duration_ms"] = json!(2000);
+    send(&restarted, &device, vec![recent, conflict]).await;
+    let resumed = resume().await.unwrap();
+    let all = history().await;
+    assert_eq!(resumed.inputs, tandem_engine::input_digest(&all, now));
+    assert_eq!(
+        resumed.ledger,
+        tandem_engine::compute(&all, &h.state.config.policy, now)
+    );
+
+    // A variant of a prefix ID cannot be resolved from suffix contents alone.
+    let mut crossed = old.clone();
+    crossed["occurred_at_ms"] = json!(now - 2 * HOUR);
+    send(&restarted, &device, vec![crossed]).await;
+    assert!(resume().await.is_none());
+    sqlx::query("DELETE FROM events WHERE occurred_at_ms = $1")
+        .bind(now - 2 * HOUR)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(resume().await.is_some());
+    // An in-place correction and deletion before the cut each force full replay.
+    sqlx::query("UPDATE events SET received_at = now() WHERE occurred_at_ms = $1")
+        .bind(now - 50 * HOUR)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(resume().await.is_none());
+    h.drain().await;
+    assert!(resume().await.is_some());
+    sqlx::query("DELETE FROM events WHERE occurred_at_ms = $1")
+        .bind(now - 50 * HOUR)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(resume().await.is_none());
+
+    // An old worker cannot re-arm a checkpoint over concurrent changes.
+    let mut tx = db.begin().await.unwrap();
+    checkpoints::save(&mut tx, user, Some(generation), Some(prepared))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(resume().await.is_none());
 }
