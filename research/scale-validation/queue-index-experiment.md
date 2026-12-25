@@ -1,6 +1,23 @@
-# Recount queue index: a measured option, not an enabled change
+# Recount queue index experiments
 
-On the current worker, picking the next 32 members due for a recount can mean reading every queued member. Would an index on the deadline help? **On a 10,000-row queue it changed the read plan substantially. On a 1,000-row queue it doubled buffer visits in one realistic distribution, and it made writes costlier.** We did not enable it, change anyone's hours, or verify a server speedup.
+## Current worker
+
+Migration 0033 adds an index on `(due_at, user_id)`. A worker now tries advisory locks in that order
+and stops after one success among the first 32 eligible members. It reads the queue sequence again under
+the lock. Uploads can still advance that sequence while work is being counted.
+
+With 10% due and the first candidate free, PostgreSQL 17 fetched one heap row through the index on
+both 1,000 and 10,000 fresh queue rows. Without the index, it scanned the table and sorted eligible
+rows. This measures the claim query alone. Upload latency also includes the cost of maintaining the
+index and waiting for durable commits.
+
+Nest restarts the API to apply migrations before accepting requests. The index is created transactionally
+on the queue during that restart. For a rolling deployment, allow for a write lock on `dirty_users` or
+schedule a maintenance window. A cancelled migration rolls back the index and its migration record together.
+
+## Original worker through migration 0030
+
+On the original worker, picking the next 32 members due for a recount can mean reading every queued member. Would an index on the deadline help? **On a 10,000-row queue it changed the read plan substantially. On a 1,000-row queue it doubled buffer visits in one realistic distribution, and it made writes costlier.** We did not enable it, change anyone's hours, or verify a server speedup.
 
 ## Reading the queue
 

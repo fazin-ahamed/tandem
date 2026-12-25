@@ -3,7 +3,7 @@
 //! from the device key, never from the payload.
 
 use crate::AppState;
-use crate::auth::{Caller, Credential};
+use crate::auth::{Caller, Credential, UploadCaller};
 use crate::error::{Problem, Result};
 use axum::Json;
 use axum::extract::State;
@@ -89,7 +89,14 @@ pub(crate) async fn lock_device(
 ) -> Result<()> {
     // Lock even before an identity exists, so concurrent retries cannot race the insert or conflict cap.
     sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM devices WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL FOR UPDATE",
+        "WITH locked AS MATERIALIZED (
+             SELECT id,last_seen_at FROM devices
+             WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL FOR UPDATE
+         ), seen AS (
+             UPDATE devices d SET last_seen_at = now() FROM locked l
+             WHERE d.id = l.id AND (l.last_seen_at IS NULL OR l.last_seen_at < now() - interval '1 minute')
+         )
+         SELECT id FROM locked",
     )
     .bind(device)
     .bind(user)
@@ -206,7 +213,7 @@ async fn owned_batch_projects(
     responses((status = 202, body = BatchResult)), security(("device" = [])))]
 pub async fn batch(
     State(state): State<AppState>,
-    caller: Caller,
+    UploadCaller(caller): UploadCaller,
     Json(batch): Json<Batch>,
 ) -> Result<(StatusCode, Json<BatchResult>)> {
     let Credential::Device { id: device } = caller.credential else {

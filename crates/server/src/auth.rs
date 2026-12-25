@@ -165,14 +165,32 @@ pub fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         })
 }
 
+/// Uploads stamp the device in the same transaction as the events. Authentication
+/// still happens before extracting the body, without holding a connection for it.
+pub struct UploadCaller(pub Caller);
+
+impl FromRequestParts<AppState> for UploadCaller {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        Caller::authenticate(parts, state, false).await.map(Self)
+    }
+}
+
 impl FromRequestParts<AppState> for Caller {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        Self::authenticate(parts, state, true).await
+    }
+}
+
+impl Caller {
+    async fn authenticate(parts: &mut Parts, state: &AppState, stamp_device: bool) -> Result<Self> {
         if let Some(token) = bearer(&parts.headers) {
             if token.starts_with(Prefix::Device.text()) {
                 // `last_seen_at` is written at most once a minute: a write on every upload costs a commit.
-                let row = sqlx::query(
+                let row = sqlx::query(if stamp_device {
                     "WITH device AS (
                          SELECT id, user_id, last_seen_at FROM devices WHERE token_digest = $1 AND revoked_at IS NULL
                      ), seen AS (
@@ -180,8 +198,10 @@ impl FromRequestParts<AppState> for Caller {
                              SELECT id FROM device
                              WHERE last_seen_at IS NULL OR last_seen_at < now() - interval '1 minute')
                      )
-                     SELECT id, user_id FROM device",
-                )
+                     SELECT id, user_id FROM device"
+                } else {
+                    "SELECT id, user_id FROM devices WHERE token_digest = $1 AND revoked_at IS NULL"
+                })
                 .bind(digest(token))
                 .fetch_optional(&state.db)
                 .await?

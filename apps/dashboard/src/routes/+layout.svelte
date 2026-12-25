@@ -4,7 +4,7 @@
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
-  import { ApiError } from '#lib/api/client.ts';
+  import { ApiError, readDelay, retryRead } from '#lib/api/client.ts';
   import Shell from '#lib/components/Shell.svelte';
   import { keys } from '#lib/queries.ts';
   import { signedIn } from '#lib/signedin.ts';
@@ -49,7 +49,8 @@
         // Otherwise only the fields already read are watched. A condition such as `!a.data || !b.data` never reads
         // `b.data` while `a` is loading, so `b` arriving first went unseen and its page loaded forever.
         notifyOnChangeProps: 'all',
-        retry: (count, error) => !(error instanceof ApiError && error.status > 0 && error.status < 500) && count < 2,
+        retry: retryRead,
+        retryDelay: readDelay,
       },
     },
   });

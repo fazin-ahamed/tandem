@@ -421,6 +421,23 @@ struct UploadPlan {
     bounded: bool,
 }
 
+// At 1,000 uploads/s the last slot is just 1 ms before the cutoff. Tokio's
+// millisecond timer can round that wake past the end even on an idle host.
+// Use an OS timer for the last few slots without moving any deadline, sending
+// early, blocking the runtime, or granting a grace period after the cutoff.
+async fn wait_for_slot(deadline: Instant, until: Instant) {
+    if until.saturating_duration_since(deadline) <= Duration::from_millis(2) {
+        tokio::time::sleep_until((deadline - Duration::from_millis(5)).into()).await;
+        tokio::task::spawn_blocking(move || {
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()))
+        })
+        .await
+        .expect("upload timer failed");
+    } else {
+        tokio::time::sleep_until(deadline.into()).await;
+    }
+}
+
 async fn upload(
     client: reqwest::Client,
     url: Arc<str>,
@@ -448,7 +465,7 @@ async fn upload(
     let mut sequence = history as u64;
     for tick in 0..schedule.ticks {
         let deadline = first + cadence.mul_f64(tick as f64);
-        tokio::time::sleep_until(deadline.into()).await;
+        wait_for_slot(deadline, until).await;
         // Do not hide saturation by delivering a burst of missed slots minutes after the run.
         if bounded && Instant::now() >= until {
             break;
@@ -851,6 +868,13 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
 #[cfg(test)]
 mod bounded_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn final_timer_never_advances_a_slot() {
+        let deadline = Instant::now() + Duration::from_millis(10);
+        wait_for_slot(deadline, deadline + Duration::from_millis(1)).await;
+        assert!(Instant::now() >= deadline);
+    }
 
     #[test]
     fn balanced_ten_thousand_reference_and_event_headroom() {

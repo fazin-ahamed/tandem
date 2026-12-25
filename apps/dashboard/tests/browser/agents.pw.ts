@@ -36,6 +36,23 @@ async function serve(page: Page, ran: { value: string; seconds: number }[], coun
   });
 }
 
+test('a shared network limit delays the read and the page recovers without a reload', async ({ page }) => {
+  await serve(page, [{ value: 'codex', seconds: H }], []);
+  const reads: number[] = [];
+  await page.route('**/api/v1/breakdown?*', (route) => {
+    // The independent monthly query for plan costs can run alongside this week's read.
+    const params = new URL(route.request().url()).searchParams;
+    if (Date.parse(params.get('to')!) - Date.parse(params.get('from')!) > 27 * 86400000) return route.fallback();
+    reads.push(Date.now());
+    if (reads.length > 1) return route.fallback();
+    return route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, json: { code: 'rate_limited' } });
+  });
+  await page.goto('/agents');
+  await expect(page.getByRole('list', { name: 'Agents' }).getByRole('heading', { name: 'Codex' })).toBeVisible();
+  expect(reads).toHaveLength(2);
+  expect(reads[1] - reads[0]).toBeGreaterThanOrEqual(1000);
+});
+
 test('each agent gets a card with its runtime and the share you were there for', async ({ page }) => {
   await serve(page, [{ value: 'claude-code', seconds: 8 * H }, { value: 'codex', seconds: 2 * H }], [{ value: 'claude-code', seconds: 6 * H }]);
   await page.goto('/agents');

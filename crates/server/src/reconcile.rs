@@ -76,31 +76,49 @@ pub async fn hurry(state: &AppState, user: Uuid) -> sqlx::Result<()> {
     Ok(())
 }
 
+// Materialize the bounded, ordered candidates *before* trying advisory locks. The
+// outer LIMIT stops after the first success. No dirty row is locked during replay,
+// so uploads can still advance seq and prevent finish() from clearing newer work.
+async fn claim_due(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<Option<(Uuid, i64)>> {
+    let user: Option<Uuid> = sqlx::query_scalar(
+        "WITH due AS MATERIALIZED (
+             SELECT user_id FROM dirty_users WHERE due_at <= now()
+             ORDER BY due_at, user_id LIMIT 32
+         )
+         SELECT user_id FROM due
+         WHERE pg_try_advisory_xact_lock(hashtextextended(user_id::text, 0))
+         LIMIT 1",
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(user) = user else {
+        return Ok(None);
+    };
+    // Use a fresh statement after taking the lock. The previous worker may have deleted
+    // the candidate since our snapshot, and a new queue row restarts at sequence one.
+    Ok(queued_seq(tx, user).await?.map(|seq| (user, seq)))
+}
+
 /// Takes one due user, if any, and recomputes them. Safe to run from several workers at once.
 pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
-    // A few candidates, so workers pass over members another one already holds.
-    let due: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM dirty_users WHERE due_at <= now() ORDER BY due_at LIMIT 32",
-    )
-    .fetch_all(&state.db)
-    .await?;
-    for user in due {
-        let mut tx = state.db.begin().await?;
-        if let Some(seq) = claim(&mut tx, user).await? {
-            if let Err(error) = finish(state, tx, user, seq).await {
-                // Put back for later, so one history that cannot be counted does not hold up everyone else's.
-                sqlx::query(
-                    "UPDATE dirty_users SET due_at = now() + $2 * interval '1 millisecond' WHERE user_id = $1",
-                )
-                .bind(user)
-                .bind(RETRY.as_millis() as i64)
-                .execute(&state.db)
-                .await?;
-                return Err(error);
-            }
-            return Ok(true);
+    let mut tx = state.db.begin().await?;
+    if let Some((user, seq)) = claim_due(&mut tx).await? {
+        if let Err(error) = finish(state, tx, user, seq).await {
+            // A failed job must not delay another generation of this member's work.
+            sqlx::query(
+                "UPDATE dirty_users SET due_at = now() + $2 * interval '1 millisecond'
+                 WHERE user_id = $1 AND seq = $3",
+            )
+            .bind(user)
+            .bind(RETRY.as_millis() as i64)
+            .bind(seq)
+            .execute(&state.db)
+            .await?;
+            return Err(error);
         }
+        return Ok(true);
     }
+    tx.rollback().await?;
     // Nothing is waiting, so bring one member's experiments up to date if they have fallen behind.
     if let Some(user) = checkpoints::behind(state).await? {
         let mut tx = state.db.begin().await?;
@@ -140,6 +158,10 @@ pub async fn claim(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Resu
     if !free {
         return Ok(None);
     }
+    queued_seq(tx, user).await
+}
+
+async fn queued_seq(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Result<Option<i64>> {
     sqlx::query_scalar("SELECT seq FROM dirty_users WHERE user_id = $1")
         .bind(user)
         .fetch_optional(&mut **tx)
@@ -735,6 +757,49 @@ mod tests {
     use super::{SpanRow, chunk_digest, first_overlap};
     use tandem_engine::DAY_MS;
     use uuid::Uuid;
+
+    #[sqlx::test(migrations = false)]
+    async fn due_claim_skips_busy_members_and_takes_only_one_lock(db: sqlx::PgPool) {
+        sqlx::query(
+            "CREATE TABLE dirty_users (user_id uuid PRIMARY KEY, seq bigint, due_at timestamptz)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let [a, b, c, later] = [1, 2, 3, 4].map(Uuid::from_u128);
+        for (user, seconds) in [(a, -3_i32), (b, -2), (c, -1), (later, 3600)] {
+            sqlx::query("INSERT INTO dirty_users VALUES ($1, 3, now() + $2 * interval '1 second')")
+                .bind(user)
+                .bind(seconds)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let mut first = db.begin().await.unwrap();
+        let mut second = db.begin().await.unwrap();
+        let mut third = db.begin().await.unwrap();
+        assert_eq!(super::claim(&mut first, a).await.unwrap(), Some(3));
+        assert_eq!(super::claim_due(&mut second).await.unwrap(), Some((b, 3)));
+        assert_eq!(super::claim_due(&mut third).await.unwrap(), Some((c, 3)));
+        // Simulate another upload while the worker computes. It cannot wait on a queue row lock.
+        sqlx::query("SET LOCAL lock_timeout='500ms'")
+            .execute(&mut *first)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE dirty_users SET seq=seq+1 WHERE user_id=$1")
+            .bind(b)
+            .execute(&mut *first)
+            .await
+            .unwrap();
+        first.commit().await.unwrap();
+        let mut next = db.begin().await.unwrap();
+        assert_eq!(super::claim_due(&mut next).await.unwrap(), Some((a, 3)));
+        second.rollback().await.unwrap();
+        let mut retry = db.begin().await.unwrap();
+        assert_eq!(super::claim_due(&mut retry).await.unwrap(), Some((b, 4)));
+        let mut idle = db.begin().await.unwrap();
+        assert_eq!(super::claim_due(&mut idle).await.unwrap(), None);
+    }
 
     fn span(project: Uuid, start: i64, end: i64) -> SpanRow {
         SpanRow {

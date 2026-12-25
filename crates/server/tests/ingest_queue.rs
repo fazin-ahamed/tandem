@@ -52,6 +52,12 @@ async fn upload_and_recount_wake_stay_atomic_and_idempotent(db: PgPool) {
     assert_eq!(common::statuses(&invalid), ["rejected", "rejected"]);
     assert_eq!(counters(&db, u).await, (0, 0, 0));
 
+    // Authentication must not commit a device stamp before the batch transaction.
+    sqlx::query("UPDATE devices SET last_seen_at = NULL WHERE id=$1")
+        .bind(d)
+        .execute(&db)
+        .await
+        .unwrap();
     let first = events.typing(recent(10), M, p);
     let second = events.typing(recent(8), M, p);
     let payload = json!({"events":[first,second]});
@@ -64,12 +70,27 @@ async fn upload_and_recount_wake_stay_atomic_and_idempotent(db: PgPool) {
     .unwrap();
     assert_eq!(h.post(BATCH, &device, payload.clone()).await.status, 503);
     assert_eq!(counters(&db, u).await, (0, 0, 0));
+    let seen = "SELECT last_seen_at IS NOT NULL FROM devices WHERE id=$1";
+    assert!(
+        !sqlx::query_scalar::<_, bool>(seen)
+            .bind(d)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    );
     sqlx::query("ALTER TABLE dirty_users DROP CONSTRAINT reject_recount_fixture")
         .execute(&db)
         .await
         .unwrap();
     let sent = h.post(BATCH, &device, payload.clone()).await;
     assert_eq!(sent.status, 202, "{}", sent.body);
+    assert!(
+        sqlx::query_scalar::<_, bool>(seen)
+            .bind(d)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    );
     assert!(
         sent.body["results"]
             .as_array()
