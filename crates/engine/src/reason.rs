@@ -95,4 +95,8 @@ reasons!(
         "RETENTION_EXPIRED",
         "Older detailed records were deleted. Their totals are kept as they were."
     ),
+    PriorEstimate = (
+        "PRIOR_ESTIMATE",
+        "V2 credited this time before prompt timing was available. The server kept that estimate."
+    ),
 );

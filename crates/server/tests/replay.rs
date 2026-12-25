@@ -572,3 +572,92 @@ async fn switching_to_v2_keeps_frozen_time_and_pins_but_recounts_recent_work(db:
         0
     );
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn v4_preserves_published_legacy_time_only_before_measured_input(db: PgPool) {
+    use tandem_server::{AppState, Config, app};
+    let serve = |policy| {
+        let state = AppState::new(db.clone(), Config::new(ORIGIN, policy).unwrap());
+        Harness {
+            app: app(state.clone()),
+            state,
+        }
+    };
+    let old = serve(tandem_engine::Policy::strict_v2());
+    let member = old.sign_in("upgrade").await;
+    let (device, id) = old.pair(&member).await;
+    let project = old.project(&device, "project").await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let at = recent(30) / 1000 * 1000;
+    let batch = [
+        events.event(
+            at,
+            "human.prompt.submit",
+            "human",
+            Some(project),
+            json!({"turn_id":"old"}),
+        ),
+        events.typing(at + 3 * M, 10_000, project),
+        events.event(
+            at + 6 * M,
+            "human.prompt.submit",
+            "human",
+            Some(project),
+            json!({"turn_id":"new","typed_ms":15000}),
+        ),
+        events.event(
+            at + 9 * M,
+            "human.prompt.submit",
+            "human",
+            Some(project),
+            json!({"turn_id":"missing"}),
+        ),
+    ];
+    let upload = old
+        .post("/api/v1/events/batch", &device, json!({"events":batch}))
+        .await;
+    assert_eq!(statuses(&upload), ["accepted"; 4]);
+    old.drain().await;
+    let path = format!(
+        "/api/v1/projects/{project}/time?from={}&to={}",
+        iso(at - M),
+        iso(at + 20 * M)
+    );
+    let original = old.get(&path, &member).await.body;
+    assert_eq!(original["total_seconds"], 65, "{original}");
+    let new = serve(tandem_engine::Policy::strict_v4());
+    assert_eq!(reconcile::queue_unpublished(&new.state).await.unwrap(), 1);
+    new.drain().await;
+    let upgraded = new.get(&path, &member).await.body;
+    assert_eq!(upgraded["total_seconds"], 45, "{upgraded}");
+    let preserved: i64 = sqlx::query_scalar(
+        "SELECT sum(upper(span)-lower(span))::bigint FROM credit_spans JOIN current_ledgers
+         USING(user_id,policy_id,revision) WHERE policy_id='strict-v4'
+         AND kind='inferred' AND reason='PRIOR_ESTIMATE'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(preserved, 20_000);
+    let late = events.event(
+        at + M,
+        "human.prompt.submit",
+        "human",
+        Some(project),
+        json!({"turn_id":"late"}),
+    );
+    let upload = new
+        .post("/api/v1/events/batch", &device, json!({"events":[late]}))
+        .await;
+    assert_eq!(statuses(&upload), ["accepted"]);
+    new.drain().await;
+    assert_eq!(new.get(&path, &member).await.body["total_seconds"], 45);
+    sqlx::query("UPDATE ledgers SET engine_version='1.4.0' WHERE policy_id='strict-v4'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(reconcile::queue_unpublished(&new.state).await.unwrap(), 1);
+}

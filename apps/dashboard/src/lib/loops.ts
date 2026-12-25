@@ -38,7 +38,7 @@ export function loopFacts(loop: Loop, duration: (seconds: number) => string): st
 
 /** `seconds` counts overlapping problems once. It is null when the list is narrowed to one day. */
 export function loopSummary(loops: Loop[], seconds: number | null): string {
-  if (!loops.length) return 'No check loops to show for this period. Work without a supported check may not appear here.';
+  if (!loops.length) return 'No check loops to show for this period. A loop starts with a recorded failure. Checks with an unknown result can’t start one, even if you spent time debugging.';
   const passed = loops.filter((loop) => loop.solved).length;
   const without = loops.filter((loop) => !loop.your_attempts).length;
   return [

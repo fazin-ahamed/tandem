@@ -124,6 +124,75 @@ pub(crate) async fn boundary(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> 
     )
 }
 
+/// At rollout, remember when prompt measurement began. Only previously
+/// published v2 spans can fill holes before then. The server's original
+/// cutoff bounds the fallback even if no device ever reported a duration.
+pub(crate) async fn preserve_v2(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    frozen: i64,
+    saved: Option<i64>,
+    spans: &mut Vec<Row>,
+    detail: &mut Value,
+) -> sqlx::Result<()> {
+    let until = match saved {
+        Some(t) => t,
+        None => sqlx::query_scalar::<_, i64>(
+            "SELECT least(coalesce(c.input_cutoff_ms,l.cutoff_ms),
+                (SELECT min(e.occurred_at_ms - least(600000,
+                    coalesce((e.envelope #>> '{payload,typed_ms}')::bigint,
+                             (e.envelope #>> '{payload,composition_ms}')::bigint)))
+                 FROM events e WHERE e.user_id = c.user_id AND e.event_type='human.prompt.submit'
+                    AND (e.envelope->'payload') ?| array['typed_ms','composition_ms']))
+             FROM current_ledgers c JOIN ledgers l USING (user_id,policy_id,revision)
+             WHERE c.user_id=$1 AND c.policy_id='strict-v2'
+               AND EXISTS (SELECT 1 FROM events e WHERE e.user_id=c.user_id
+                 AND e.event_type='human.prompt.submit' AND e.occurred_at_ms <= coalesce(c.input_cutoff_ms,l.cutoff_ms)
+                 AND NOT ((e.envelope->'payload') ?| array['typed_ms','composition_ms']))"
+        )
+        .bind(user)
+        .fetch_optional(&mut **tx)
+        .await?
+        .unwrap_or(0),
+    };
+    detail["v2_before_ms"] = json!(until);
+    if until <= frozen {
+        return Ok(());
+    }
+
+    // Later uploads can add genuine evidence but never earn the legacy
+    // hold. Prefer current evidence wherever both versions count time.
+    let old = sqlx::query(
+        "SELECT s.project_id, greatest(lower(s.span),$2) AS a, least(upper(s.span),$3) AS b,
+                s.weight_ppm
+         FROM credit_spans s JOIN current_ledgers c USING (user_id,policy_id,revision)
+         JOIN projects p ON p.id=s.project_id AND p.user_id=s.user_id
+         WHERE s.user_id=$1 AND s.policy_id='strict-v2' AND lower(s.span)<$3 AND upper(s.span)>$2",
+    )
+    .bind(user)
+    .bind(frozen)
+    .bind(until)
+    .fetch_all(&mut **tx)
+    .await?;
+    let covered = union(spans.iter().map(|s| Span::new(s.start, s.end)));
+    for r in old {
+        let prior = Span::new(r.get("a"), r.get("b"));
+        for part in tandem_engine::span::subtract(prior, &covered) {
+            spans.push(Row {
+                project: r.get("project_id"),
+                start: part.start,
+                end: part.end,
+                // A preserved fallback is not a fresh observation of typing.
+                kind: "inferred".into(),
+                reason: Reason::PriorEstimate.code().into(),
+                weight_ppm: r.get("weight_ppm"),
+            });
+        }
+    }
+    spans.sort_unstable_by_key(|s| s.start);
+    Ok(())
+}
+
 /// The first v4 revision inherits the last published v2 history when available.
 /// Older installations can upgrade directly from v1.
 pub(crate) async fn predecessor(

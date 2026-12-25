@@ -70,11 +70,12 @@ Before promoting v3, collect voluntary, independently labeled timelines separati
 ### When a gap counts
 
 - Runtime stays in agent analytics. Human credit comes from measured input or a bounded estimate. Manual work during execution still counts. A prompt cannot bridge the wait for its own run.
-- A review needs a measured human prompt, a matching top-level run on the same device, project, adapter and task, a project operation, visible output and subsequent project input. A newer completion supersedes the older reply. A prompt on another project interrupts the estimate even when its typing duration was zero.
+- A review needs a measured human prompt, a matching top-level run on the same device, project, adapter and task, a project operation, visible output and subsequent project input. A newer completion supersedes the older reply. Engine 1.4.1 makes one exception when a different task stops with an interruption and no visible output. A measured return to the original task can support review after that stop only. A prompt on another project interrupts the estimate even when its typing duration was zero.
 - Review is estimated backward from the next action. A named follow-up uses 230 words per minute and an untied action uses 270. The estimate is capped at ten minutes. Reported presence, absence and focus can shorten it. These are budget parameters, not measurements of reading speed.
 - Both ends of an ordinary gap must support the same project. The limit is 60 seconds. A recent check or qualified reply can support 90 seconds between observations with explicit projects if at least one is stronger than presence and no run crossed the gap. Inferred window activity yields to explicit focus on another project. Only the overlapping input for the next 30 seconds can move to that project, ending earlier on focus loss. A concurrent run there blocks this inference.
 - A pair of automatic saves cannot earn time. A save needs nearby work on the same device. Without a recent check or reply, a save can bridge at most ten seconds away from the project.
 - Editor and browser samples are limited to 20 seconds. Window reports allow up to 329 seconds because the recorder checks the five-minute flush threshold before joining the last input after a short silence. Older clients that send a single longer sample should split it at capture time.
+- A foreground shell or editor failure followed by at least five seconds of sustained project activity can support reviewing the error for up to three times that activity, capped at 30 seconds. Leaving the project, locking, a competing prompt or overlapping agent work on the project blocks it.
 
 ### Paired evaluation
 

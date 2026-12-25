@@ -37,5 +37,6 @@ describe('problem loops', () => {
     expect(loopSummary(week, null)).toBe('2 passed · 1 unresolved · 1 with no human attempt observed');
     expect(loopSummary([week[2]], null)).toBe('1 passed · 0 unresolved · 1 with no human attempt observed');
     expect(loopSummary([], 0)).toContain('No check loops to show');
+    expect(loopSummary([], 0)).toContain('unknown result');
   });
 });

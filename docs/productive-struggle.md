@@ -10,7 +10,7 @@ A tracker can't see someone think. It can record a failure, changes seen on that
 
 The server, recorder and tray use [strict-v4](../policies/strict-v4.toml) by default. It counts measured typing before you submit a prompt and estimates reading time back from your next action on the project. Presence alone and unattended agent runs earn zero. A pasted or dictated prompt with zero measured typing can go uncounted.
 
-When the server switches from `strict-v1` or `strict-v2`, it recounts recent activity from retained events. Totals can rise or fall. Time frozen by retention carries forward, and saved measurements keep their original policy and total. Older recorders can continue uploading events. Local estimates can differ until their engine updates.
+The server replays retained events. If your old recorder submitted prompts without timing, the server keeps already credited V2 time before your first timed prompt. It fills only intervals that V4 left empty and labels them as previous estimates (`PRIOR_ESTIMATE`). With no timed prompts, this protection ends at the last V2 cutoff. New untimed prompts do not earn this credit. A local replay has no record of prior published totals and may show less. Time frozen by retention carries forward, and saved measurements keep their original policy and total. Older recorders can continue uploading events. Local estimates can differ until their engine updates.
 
 An interrupted task with no visible output does not replace another task’s answer. To count later review, you must return to the original task with measured presence. The estimate begins after the interruption.
 

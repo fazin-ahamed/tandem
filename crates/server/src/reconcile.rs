@@ -35,14 +35,16 @@ pub fn policies(state: &AppState) -> Vec<Policy> {
     all
 }
 
-/// Queues every member who has no figure under the published policy yet, as after switching it.
+/// Include stale pilot revisions after an engine upgrade, even for inactive accounts.
 pub async fn queue_unpublished(state: &AppState) -> sqlx::Result<u64> {
     Ok(sqlx::query(
         "INSERT INTO dirty_users (user_id) SELECT id FROM users u WHERE NOT EXISTS
-             (SELECT 1 FROM current_ledgers c WHERE c.user_id = u.id AND c.policy_id = $1)
+             (SELECT 1 FROM current_ledgers c JOIN ledgers l USING (user_id,policy_id,revision)
+              WHERE c.user_id = u.id AND c.policy_id = $1 AND ($1 <> 'strict-v4' OR l.engine_version=$2))
          ON CONFLICT (user_id) DO NOTHING",
     )
     .bind(&state.config.policy.id)
+    .bind(tandem_engine::ENGINE_VERSION)
     .execute(&state.db)
     .await?
     .rows_affected())
@@ -367,19 +369,23 @@ async fn publish(
         )
         .await?;
     }
-    let content = {
-        use sha2::{Digest, Sha256};
-        let value = serde_json::json!({"spans": spans, "detail": detail, "policy": ledger.policy_digest, "engine": ledger.engine_version});
-        Sha256::digest(value.to_string().as_bytes()).to_vec()
-    };
     let current = sqlx::query(
-        "SELECT l.revision, l.content_digest FROM current_ledgers c JOIN ledgers l USING (user_id, policy_id, revision)
+        "SELECT l.revision, l.content_digest, (l.detail->>'v2_before_ms')::bigint AS v2_before_ms FROM current_ledgers c JOIN ledgers l USING (user_id, policy_id, revision)
          WHERE c.user_id = $1 AND c.policy_id = $2",
     )
     .bind(user)
     .bind(&ledger.policy_id)
     .fetch_optional(&mut **tx)
     .await?;
+    if ledger.policy_id == "strict-v4" {
+        let saved = current.as_ref().and_then(|row| row.get("v2_before_ms"));
+        retention::preserve_v2(tx, user, boundary, saved, &mut spans, &mut detail).await?;
+    }
+    let content = {
+        use sha2::{Digest, Sha256};
+        let value = serde_json::json!({"spans": spans, "detail": detail, "policy": ledger.policy_digest, "engine": ledger.engine_version});
+        Sha256::digest(value.to_string().as_bytes()).to_vec()
+    };
     if let Some(row) = &current {
         if row.get::<Vec<u8>, _>("content_digest") == content {
             sqlx::query(
@@ -436,7 +442,7 @@ async fn publish(
         Vec::new()
     };
     let revision: i64 = sqlx::query_scalar(
-        "SELECT coalesce(max(revision), 0) + 1 FROM ledgers WHERE user_id = $1 AND policy_id IN ($2, $3)",
+        "SELECT coalesce(max(revision), 0) + 1 FROM ledgers WHERE user_id = $1 AND (policy_id IN ($2, $3) OR ($2='strict-v4' AND policy_id='strict-v2'))",
     )
     .bind(user)
     .bind(&ledger.policy_id)
