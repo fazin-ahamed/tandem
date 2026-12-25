@@ -689,9 +689,9 @@ mod strict_v4 {
     }
 
     #[test]
-    fn only_reported_continuity_can_extend_a_same_task_review() {
+    fn a_named_followup_has_a_budget_and_a_late_return_shortens_it() {
         let mut t = Trace::default();
-        t.prompt(0, APP, Some(10 * S)).run(0, M, APP, 255).push(
+        t.prompt(0, APP, Some(10 * S)).run(0, M, APP, 230).push(
             10 * S,
             "claude",
             "artifact.change",
@@ -702,7 +702,7 @@ mod strict_v4 {
         );
         t.0[3].envelope.run_id = t.0[1].envelope.run_id.clone();
         t.prompt(3 * M, APP, Some(10 * S));
-        assert_eq!(review(&t), 65 * S);
+        assert_eq!(review(&t), 70 * S);
         t.0.pop();
         t.push(
             3 * M,
@@ -711,14 +711,97 @@ mod strict_v4 {
             "human",
             APP,
             None,
-            json!({"turn_id":"t2","typed_ms":10*S,"present_ms":2*M}),
+            json!({"turn_id":"t2","typed_ms":10*S,"present_ms":30*S}),
         );
-        assert_eq!(review(&t), 110 * S);
+        assert_eq!(review(&t), 20 * S);
         assert_eq!(score(&t, 0, M), 0);
         let first = score(&t, -M, 4 * M);
         t.0.extend(t.0.clone());
         t.0.reverse();
         assert_eq!(score(&t, -M, 4 * M), first);
+    }
+
+    #[test]
+    fn a_window_can_finish_its_last_join_but_cannot_override_project_focus() {
+        let stay = |ms| {
+            let mut t = Trace::default();
+            t.prompt(0, APP, Some(10 * S))
+                .push(
+                    0,
+                    "presence",
+                    "human.activity.span",
+                    "human",
+                    APP,
+                    Some(ms),
+                    json!({"surface":"other","activity":"other"}),
+                )
+                .prompt(6 * M, APP, Some(10 * S));
+            t
+        };
+        let mut t = stay(329 * S);
+        assert_eq!(score(&t, 0, 329 * S), 329 * S);
+        assert_eq!(score(&stay(330 * S), 0, 329 * S), 0);
+        t.push(
+            M,
+            "vscode",
+            "focus.sample",
+            "unknown",
+            SITE,
+            None,
+            json!({"surface":"editor","focused":true}),
+        );
+        let window = Span::new(T0, T0 + 329 * S);
+        let ledger = compute(&t.0, &Policy::strict_v4(), T0 + DAY_MS);
+        assert_eq!(ledger.totals(Some(APP), window).credit_ms, M);
+        assert_eq!(ledger.totals(Some(SITE), window).credit_ms, 30 * S);
+        t.push(
+            M + 5 * S,
+            "vscode",
+            "focus.sample",
+            "unknown",
+            SITE,
+            None,
+            json!({"surface":"editor","focused":false}),
+        );
+        assert_eq!(score(&t, 0, 329 * S), M + 5 * S);
+        t.run(M, 2 * M, SITE, 100);
+        assert_eq!(score(&t, 0, 329 * S), M);
+    }
+
+    #[test]
+    fn even_an_unmeasured_project_switch_breaks_inferred_review() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(10 * S)).run(0, M, APP, 460).push(
+            S,
+            "claude",
+            "artifact.change",
+            "agent",
+            APP,
+            None,
+            json!({"category":"source"}),
+        );
+        t.0[3].envelope.run_id = t.0[1].envelope.run_id.clone();
+        t.prompt(3 * M, APP, Some(10 * S));
+        assert_eq!(review(&t), 110 * S);
+        t.prompt(2 * M, SITE, Some(0));
+        assert_eq!(review(&t), 50 * S);
+    }
+
+    #[test]
+    fn saves_alone_never_sustain_a_session() {
+        let mut t = Trace::default();
+        for i in 0..12 {
+            t.push(
+                i * 15 * S,
+                "wakatime",
+                "editor.heartbeat",
+                "unknown",
+                APP,
+                None,
+                json!({"entity":"h","write":true,"editor":"vscode"}),
+            );
+        }
+        assert_eq!(score(&t, 0, 3 * M), 0);
     }
 
     #[test]

@@ -135,6 +135,8 @@ struct Device {
     windows: Vec<i64>,
     /// When prompts were sent from it.
     prompts: Vec<i64>,
+    // Even a prompt with no measured typing can interrupt a review.
+    submissions: Vec<(i64, Uuid)>,
     /// Even an unmatched completion interrupts inferred work.
     completions: BTreeMap<Uuid, Vec<i64>>,
     checks: BTreeMap<Uuid, Vec<i64>>,
@@ -285,6 +287,12 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
             }
             device.windows.push(at);
         }
+        if adaptive
+            && matches!(event.payload, Payload::Prompt(_))
+            && let Some(project) = env.project_id
+        {
+            device.submissions.push((at, project));
+        }
         match &event.payload {
             Payload::Presence(presence) => {
                 use PresenceState::*;
@@ -325,8 +333,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                     device.completions.entry(project).or_default().push(at);
                 }
             }
-            // Saves can be automated. Only accept measurements from these adapters.
-            Payload::Heartbeat(_) if scoped || adaptive => {}
+            Payload::Heartbeat(_) if scoped => {}
             Payload::Prompt(_) if (scoped || adaptive) && unplaced => {}
             Payload::HumanSpan(_) if (scoped || adaptive) && !scoped::plausible(event) => {}
             Payload::Heartbeat(_) => {
@@ -422,21 +429,11 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
     let mut busy: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
     if let Some(attention) = &rules.attention {
         place(&mut devices, attention.presence_reach_ms);
-        if adaptive {
-            scoped::trim(&mut devices);
-            scoped::index(events, &mut devices, &runs, attention);
-            for device in devices.values_mut() {
-                let replies = device
-                    .activity
-                    .iter()
-                    .map(|(&project, times)| {
-                        (project, times.iter().map(|&at| Span::new(at, at)).collect())
-                    })
-                    .collect();
-                near(&mut [device], &replies, attention);
-            }
-        } else if !scoped {
+        if !scoped {
             keep_near_work(&mut devices, events, attention);
+        }
+        if adaptive {
+            scoped::index(events, &mut devices, &runs, attention);
         }
         for run in &runs {
             busy.entry(run.project).or_default().extend(&run.active);
@@ -477,7 +474,7 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
             let Some((reason, role)) = anchor.strong else {
                 continue;
             };
-            let span = if anchor.span.is_empty() {
+            let mut span = if anchor.span.is_empty() {
                 let at = anchor.span.start;
                 if touches(&device.absent, at, at) {
                     continue;
@@ -491,6 +488,45 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
             } else {
                 anchor.span
             };
+            // A background window estimate must yield to explicit editor focus.
+            if adaptive
+                && anchor.unplaced
+                && let Some(&(at, switched, _)) = since(&device.focus, |f| f.0, span.start)
+                    .iter()
+                    .take_while(|f| f.0 < span.end)
+                    .find(|f| f.2 && f.1 != ANY_PROJECT && f.1 != anchor.project)
+            {
+                // Keep only the part confirmed by the new foreground project.
+                // Focus alone never creates a candidate, or proves work during a run.
+                let until = span.end.min(at + rules.focus_validity_ms);
+                let end = since(&device.focus, |f| f.0, at)
+                    .iter()
+                    .take_while(|f| f.0 < until)
+                    .find(|&&(_, project, focused)| {
+                        if focused {
+                            project != switched && project != ANY_PROJECT
+                        } else {
+                            project == switched || project == ANY_PROJECT
+                        }
+                    })
+                    .map_or(until, |f| f.0);
+                if at < end
+                    && !busy
+                        .get(&switched)
+                        .is_some_and(|runs| touches(runs, at, end - 1))
+                {
+                    push(
+                        Span::new(at, end),
+                        switched,
+                        Tier::Corroborated,
+                        reason,
+                        None,
+                        role,
+                        anchor.click,
+                    );
+                }
+                span.end = at;
+            }
             let tier = match rules.attention {
                 Some(_) if scoped && anchor.grade != Grade::Act => Tier::Corroborated,
                 Some(_) if anchor.grade == Grade::Presence => Tier::Corroborated,
@@ -595,36 +631,41 @@ fn gap_limits(
                 .is_some_and(|t| *t <= to)
         })
     };
+    // A pair of saves can be entirely automatic.
+    if prev.strong.is_none() && next.strong.is_none() {
+        return (rules.heartbeat_gap_ms, 0, 0);
+    }
     let checking = recent(&device.checks, 180_000);
     let engaged = checking || recent(&device.activity, 900_000);
     let windows = reporting(&device.windows, to);
     let weak = prev.grade == Grade::Presence && next.grade == Grade::Presence;
     let extended = engaged
+        && !weak
         && prev.task.is_none()
         && next.present_from <= from
         && (next.task.is_none() || next.present_from != i64::MIN)
-        && (!windows || (checking && !prev.unplaced && !next.unplaced))
+        && !prev.unplaced
+        && !next.unplaced
         && !touches(agent, from, to - 1);
-    let gap = if extended && !weak {
+    let gap = if extended {
         rules.bridge_gap_ms
-    } else if engaged || windows {
+    } else {
         60_000
-    } else {
-        35_000
     };
-    let trip = if windows {
-        55_000
-    } else if extended {
+    let trip = if extended {
         a.trip_ms
-    } else if engaged {
+    } else if !engaged && (prev.strong.is_none() || next.strong.is_none()) {
+        // One end is only a save. Allow a glance, not a long absence.
+        10_000
+    } else {
         45_000
-    } else {
-        15_000
     };
-    let concurrent = if prev.task.is_some() || (weak && !windows) {
+    let concurrent = if weak && !windows {
         0
-    } else {
+    } else if windows || (prev.grade > Grade::Presence && next.grade > Grade::Presence) {
         a.run_bridge_ms
+    } else {
+        a.run_bridge_ms.min(15_000)
     };
     (
         gap.min(rules.bridge_gap_ms),
@@ -796,27 +837,38 @@ fn place(devices: &mut BTreeMap<Uuid, Device>, reach: i64) {
 /// files, and moves through files near an act or a reply. A mouse jiggler gives the first forever.
 fn keep_near_work(devices: &mut BTreeMap<Uuid, Device>, events: &[&Event], attention: &Attention) {
     // A reply is worth being there for when you typed what it answers.
-    let mut replies: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
-    let mut typed: BTreeMap<Option<&str>, i64> = BTreeMap::new();
+    let adaptive = attention.followup_words_per_minute.is_some();
+    let local = |device| if adaptive { device } else { Uuid::nil() };
+    let mut replies = BTreeMap::<Uuid, BTreeMap<Uuid, Vec<Span>>>::new();
+    let mut typed = BTreeMap::new();
     let mut copies: BTreeMap<Uuid, Vec<Span>> = BTreeMap::new();
     for (id, device) in devices.iter_mut() {
         let spans = replays(device);
         if !spans.is_empty() {
             let copied = |at| touches(&spans, at, at);
             device.anchors.retain(|a| !copied(a.span.start));
+            if adaptive {
+                device.absent = union(device.absent.drain(..).chain(spans.iter().copied()));
+            }
             copies.insert(*id, spans);
         }
     }
     for event in events {
         let env = &event.envelope;
         let task = env.root_task_id.as_ref().map(|t| t.as_str());
+        let id = local(env.device_id);
+        let task = (id, env.project_id.filter(|_| adaptive), task);
         match (&event.payload, env.project_id) {
-            (Payload::Prompt(_), _) => {
+            (Payload::Prompt(prompt), _) => {
                 let at = env.occurred_at_ms;
                 let copied = copies
                     .get(&env.device_id)
                     .is_some_and(|spans| touches(spans, at, at));
-                if env.actor == Actor::Human && grade(event) == Grade::Act && !copied {
+                if env.actor == Actor::Human
+                    && grade(event) == Grade::Act
+                    && !copied
+                    && (!adaptive || scoped::effort(prompt).is_some())
+                {
                     typed.insert(task, env.occurred_at_ms);
                 } else {
                     typed.remove(&task);
@@ -829,13 +881,29 @@ fn keep_near_work(devices: &mut BTreeMap<Uuid, Device>, events: &[&Event], atten
                     .is_some_and(|sent| env.occurred_at_ms - sent <= attention.reply_expiry_ms) =>
             {
                 let at = env.occurred_at_ms;
-                replies.entry(project).or_default().push(Span::new(at, at));
+                replies
+                    .entry(id)
+                    .or_default()
+                    .entry(project)
+                    .or_default()
+                    .push(Span::new(at, at));
             }
             _ => {}
         }
     }
-    let mut all: Vec<_> = devices.values_mut().collect();
-    near(&mut all, &replies, attention);
+    let empty = BTreeMap::new();
+    if adaptive {
+        for (id, device) in devices {
+            near(&mut [device], replies.get(id).unwrap_or(&empty), attention);
+        }
+    } else {
+        let mut all: Vec<_> = devices.values_mut().collect();
+        near(
+            &mut all,
+            replies.get(&Uuid::nil()).unwrap_or(&empty),
+            attention,
+        );
+    }
 }
 
 fn near(devices: &mut [&mut Device], replies: &BTreeMap<Uuid, Vec<Span>>, attention: &Attention) {
@@ -860,7 +928,11 @@ fn near(devices: &mut [&mut Device], replies: &BTreeMap<Uuid, Vec<Span>>, attent
             let editor = &device.editor;
             let mut kept = Vec::with_capacity(device.anchors.len());
             for a in device.anchors.drain(..) {
-                if a.grade != grade || (a.strong.is_none() && !reporting(editor, a.span.start)) {
+                if a.grade != grade
+                    || (attention.followup_words_per_minute.is_none()
+                        && a.strong.is_none()
+                        && !reporting(editor, a.span.start))
+                {
                     kept.push(a);
                     continue;
                 }
@@ -960,7 +1032,7 @@ fn reading_before_acts(
         }
         let speed = attention
             .followup_words_per_minute
-            .filter(|_| same && present_from != i64::MIN && present_from <= at)
+            .filter(|_| next_task.is_some())
             .unwrap_or(rules.reading_words_per_minute);
         let budget = rules.reading_cap_ms.min(
             // Windows that report show you getting to it.
@@ -1008,7 +1080,16 @@ fn reading_before_acts(
             .filter(|a| a.project != project && !a.unplaced)
             .map(|a| a.span.end)
             .max();
-        let from = from.max(other.unwrap_or(from)).min(to);
+        let mut from = from.max(other.unwrap_or(from)).min(to);
+        if adaptive
+            && let Some(&(sent, _)) = since(&device.submissions, |s| s.0, from)
+                .iter()
+                .take_while(|s| s.0 <= to)
+                .filter(|s| s.1 != project)
+                .last()
+        {
+            from = sent;
+        }
         for part in subtract(Span::new(from, to), &device.absent) {
             candidates.push(Candidate {
                 span: part,

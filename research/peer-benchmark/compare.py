@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Check v4 against v2 before rounding. Exit nonzero on any regression."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -23,22 +24,24 @@ def measure(day, group, options, policy):
     return metrics
 
 
-def compare(day):
-    regressions = 0
-    for options in [(), ("windows", "browser")]:
-        for group in SETS:
-            old, new = (measure(day, group, options, v) for v in ("v2", "v4"))
-            if old.keys() != new.keys():
-                raise ValueError("Mismatched measurement sets")
-            worse = [k for k in old if (new[k] < old[k] if k == "loop_f1" else new[k] > old[k])]
-            regressions += len(worse)
-            print(json.dumps(dict(start_day=day, group=group, options=options,
-                                  v2=old, v4=new, regressions=worse)), flush=True)
-    return regressions
+def compare(case):
+    day, group, options = case
+    old, new = (measure(day, group, options, v) for v in ("v2", "v4"))
+    if old.keys() != new.keys():
+        raise ValueError("Mismatched measurement sets")
+    worse = [k for k in old if (new[k] < old[k] if k == "loop_f1" else new[k] > old[k])]
+    return dict(start_day=day, group=group, options=options, v2=old, v4=new, regressions=worse)
 
 
 if __name__ == "__main__":
     subprocess.run(["cargo", "build", "--locked", "--release"], cwd=HERE, check=True)
-    failures = sum(compare(day) for day in (0, 100))
-    print(f"{failures} regressions across 20 comparisons", file=sys.stderr)
+    cases = [(day, group, options) for day in (0, 100, 300)
+             for options in [(), ("windows", "browser")] for group in SETS]
+    failures = 0
+    # Run independent replays concurrently. Report in stable order and fail on any raw delta.
+    with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 1)) as pool:
+        for row in pool.map(compare, cases):
+            print(json.dumps(row), flush=True)
+            failures += len(row["regressions"])
+    print(f"{failures} regressions across {len(cases)} comparisons", file=sys.stderr)
     sys.exit(int(failures > 0))

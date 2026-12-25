@@ -395,10 +395,13 @@ async fn publish(
             return Ok(());
         }
     }
-    // The first v2 count replaces v1. Compare against it even for projects that lost all credit.
+    // The first count under a new policy replaces its predecessor. Compare against it even for projects that lost all credit.
     // A client pins by revision number alone, so never reuse the old number on the switch.
-    let previous = if announce && current.is_none() && ledger.policy_id == Policy::strict_v2().id {
-        Policy::strict().id
+    let previous = if announce
+        && current.is_none()
+        && matches!(ledger.policy_id.as_str(), "strict-v2" | "strict-v4")
+    {
+        retention::predecessor(tx, user, &ledger.policy_id).await?
     } else {
         ledger.policy_id.clone()
     };

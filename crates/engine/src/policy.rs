@@ -60,8 +60,7 @@ pub struct Attention {
     /// Enables device-scoped corroboration and bounds inferred review by measured input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_multiple: Option<i64>,
-    /// Enables context-sensitive gaps and a separate review rate when a
-    /// measured prompt continues the same task without leaving the device.
+    /// Enables context-sensitive gaps and a separate review rate for named follow-ups.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub followup_words_per_minute: Option<i64>,
 }
@@ -198,7 +197,7 @@ impl Policy {
 
     /// Shared default for the server, recorder and tray. Keep strict() pinned to v1 for replay and models.
     pub fn published_strict() -> Self {
-        Self::strict_v2()
+        Self::strict_v4()
     }
 
     /// Human time with measured typing and evidence of attention.
@@ -213,7 +212,7 @@ impl Policy {
             .expect("built-in policy is valid")
     }
 
-    /// Research only. This policy cannot be selected for published totals.
+    /// Device-scoped review with explicit project-switch boundaries.
     pub fn strict_v4() -> Self {
         Self::from_toml(include_str!("../../../policies/strict-v4.toml"))
             .expect("built-in policy is valid")
@@ -270,13 +269,12 @@ mod tests {
                 .contains("attention")
         );
         let published = Policy::published_strict();
-        assert_eq!(published.id, "strict-v2");
+        assert_eq!(published.id, "strict-v4");
         assert_eq!(published.approval, Approval::Pilot);
         assert_eq!(published.allowance, Allowance::None);
         assert_ne!(published.digest(), strict.digest());
         for shadow in [
             Policy::strict_v3(),
-            Policy::strict_v4(),
             Policy::attended(),
             Policy::delegated(),
             Policy::diminishing(),
@@ -305,7 +303,7 @@ mod tests {
         for value in ["0", "-1", "110\nreview_multiple = 18"] {
             assert!(
                 Policy::from_toml(&policy.replace(
-                    "followup_words_per_minute = 110",
+                    "followup_words_per_minute = 230",
                     &format!("followup_words_per_minute = {value}")
                 ))
                 .is_err()

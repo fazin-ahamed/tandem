@@ -121,7 +121,7 @@ webhook addresses only against a local server. A hosted one needs https.
 
 ## Short guide for an organizer
 
-1. Decide which policy you accept. The server defaults to `strict-v2`. Older saved measurements can still name `strict-v1`.
+1. Decide which policy you accept. The server defaults to `strict-v4`. Older saved measurements can still name `strict-v1` or `strict-v2`.
 2. Register an app. Ask for `profile:read identity:read projects:read time:read measurements:create evidence:read`.
 3. Run the submission flow above. Store the pin and the evidence with the submission.
 4. For disputes, file an evidence request on the pin and let the member decide.

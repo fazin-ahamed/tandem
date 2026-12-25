@@ -510,7 +510,7 @@ async fn switching_to_v2_keeps_frozen_time_and_pins_but_recounts_recent_work(db:
         .unwrap();
     let state = AppState::new(
         db,
-        Config::new(ORIGIN, tandem_engine::Policy::published_strict()).unwrap(),
+        Config::new(ORIGIN, tandem_engine::Policy::strict_v2()).unwrap(),
     );
     let new = Harness {
         app: app(state.clone()),
@@ -537,4 +537,38 @@ async fn switching_to_v2_keeps_frozen_time_and_pins_but_recounts_recent_work(db:
     assert_eq!(kept.body["policy_id"], "strict-v1");
     assert_eq!(kept.body["total_seconds"], 60);
     assert_eq!(reconcile::queue_unpublished(&new.state).await.unwrap(), 0);
+
+    // Move the boundary past the typed prompt. Only v2 counted those 70 seconds.
+    let db = new.state.db.clone();
+    sqlx::query("UPDATE retention SET frozen_before_ms = $1")
+        .bind(at + 1)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM events")
+        .execute(&db)
+        .await
+        .unwrap();
+    let state = AppState::new(
+        db,
+        Config::new(ORIGIN, tandem_engine::Policy::published_strict()).unwrap(),
+    );
+    let latest = Harness {
+        app: app(state.clone()),
+        state,
+    };
+    assert_eq!(
+        reconcile::queue_unpublished(&latest.state).await.unwrap(),
+        1
+    );
+    latest.drain().await;
+    let upgraded = latest.get(&path, &member).await.body;
+    assert_eq!(upgraded["policy_id"], "strict-v4", "{upgraded}");
+    assert_eq!(upgraded["total_seconds"], 130, "{upgraded}");
+    assert_ne!(after["revision"], upgraded["revision"]);
+    assert_ne!(before["revision"], upgraded["revision"]);
+    assert_eq!(
+        reconcile::queue_unpublished(&latest.state).await.unwrap(),
+        0
+    );
 }

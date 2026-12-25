@@ -124,6 +124,21 @@ pub(crate) async fn boundary(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> 
     )
 }
 
+/// The first v4 revision inherits the last published v2 history when available.
+/// Older installations can upgrade directly from v1.
+pub(crate) async fn predecessor(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    policy: &str,
+) -> sqlx::Result<String> {
+    if policy == "strict-v4" && sqlx::query_scalar::<_,bool>(
+        "SELECT EXISTS(SELECT 1 FROM current_ledgers WHERE user_id = $1 AND policy_id = 'strict-v2')"
+    ).bind(user).fetch_one(&mut **tx).await? {
+        return Ok("strict-v2".into());
+    }
+    Ok(tandem_engine::Policy::strict().id)
+}
+
 /// Replaces everything before `boundary` in a freshly computed ledger with what the current revision holds there.
 pub(crate) async fn carry_forward(
     tx: &mut Transaction<'_, Postgres>,
@@ -147,7 +162,11 @@ pub(crate) async fn carry_forward(
     .fetch_one(&mut **tx)
     .await?;
     let own_until = own_until.min(boundary);
-    let strict = tandem_engine::Policy::strict().id;
+    let strict = if own_until < boundary {
+        predecessor(tx, user, policy).await?
+    } else {
+        tandem_engine::Policy::strict().id
+    };
     let filled = own_until < boundary && policy != strict;
     let mut merged: Vec<Row> = Vec::new();
     for (source, from, to) in [

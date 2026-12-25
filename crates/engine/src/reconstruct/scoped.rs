@@ -4,15 +4,15 @@
 use super::*;
 
 pub(super) fn plausible(event: &Event) -> bool {
-    // Window stays are flushed every five minutes. Other adapters report
-    // short samples. Discard implausible claims instead of promoting them.
+    // Stay::step checks the five-minute limit *before* joining the next
+    // input. At 299 seconds a final sample can follow 29 silent seconds.
     let max = if event.envelope.source_id.as_str() == tandem_events::PRESENCE_SOURCE {
         if !matches!(&event.payload, Payload::HumanSpan(h)
             if h.activity == Activity::Other && h.surface == Surface::Other && h.typed_ms.is_none())
         {
             return false;
         }
-        300_000
+        329_000
     } else {
         tandem_events::EDITOR_TYPING_MS as u64
     };

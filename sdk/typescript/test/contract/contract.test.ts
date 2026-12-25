@@ -12,7 +12,7 @@ const DATABASE_URL = required('TANDEM_CONTRACT_DATABASE_URL');
 const HANDLE = required('TANDEM_CONTRACT_HANDLE');
 const SIGN_IN_CODE = required('TANDEM_CONTRACT_CODE');
 const REDIRECT = 'http://127.0.0.1:53682/callback';
-const ACCEPTED_POLICIES = new Set(['strict-v2']);
+const ACCEPTED_POLICIES = new Set(['strict-v4']);
 const ALL_SCOPES = ['profile:read', 'projects:read', 'time:read', 'measurements:create', 'analytics:read', 'evidence:read', 'identity:read'] as const;
 const HOUR = 3_600_000;
 
@@ -76,8 +76,8 @@ async function createProject(token: string, name: string): Promise<string> {
 }
 
 /**
- * Ten minutes of editing, then an editor heartbeat, the shape api.rs uses for a counted total. The two projects use
- * separate times: activity on two projects at once is a conflict, and strict-v2 credits neither.
+ * Ten minutes of editing in bounded samples, followed by an editor heartbeat. The two projects use
+ * separate times: activity on two projects at once is a conflict, and strict-v4 credits neither.
  */
 function activity(
   deviceId: string,
@@ -97,21 +97,21 @@ function activity(
   };
   const start = Date.now() - startMinutesAgo * 60_000;
   return [
-    {
+    ...Array.from({ length: 30 }, (_, i) => ({
       ...base,
       event_id: randomUUID(),
-      sequence: firstSequence,
+      sequence: firstSequence + i,
       event_type: 'human.activity.span',
       actor: 'human',
       actor_basis: 'observed_interaction',
-      occurred_at_ms: start,
-      duration_ms: 10 * 60_000,
+      occurred_at_ms: start + i * 20_000,
+      duration_ms: 20_000,
       payload: { surface: 'editor', activity: 'edit' },
-    },
+    })),
     {
       ...base,
       event_id: randomUUID(),
-      sequence: firstSequence + 1,
+      sequence: firstSequence + 30,
       event_type: 'editor.heartbeat',
       actor: 'unknown',
       actor_basis: 'observed_interaction',
@@ -189,7 +189,7 @@ describe('contract: SDK against tandem-server', () => {
       body: JSON.stringify({
         events: [
           ...activity(member.deviceId, 1, granted, 60, 40),
-          ...activity(member.deviceId, 3, notGranted, 20, 10),
+          ...activity(member.deviceId, 32, notGranted, 20, 10),
         ],
       }),
     });
@@ -200,7 +200,7 @@ describe('contract: SDK against tandem-server', () => {
     await queue.query('UPDATE dirty_users SET due_at = now()');
     await queue.end();
     const outcomes = ((await batch.json()) as { results?: Array<{ status: string }> }).results?.map((r) => r.status);
-    assert.deepEqual(outcomes, ['accepted', 'accepted', 'accepted', 'accepted'], 'every event was accepted');
+    assert.deepEqual(outcomes, Array(62).fill('accepted'), 'every event was accepted');
 
     const client = new Tandem({ baseUrl: ORIGIN });
     tokens = await authorize(client, s, clientId, [granted]);
@@ -250,7 +250,7 @@ describe('contract: SDK against tandem-server', () => {
       result = await app.projects.time(granted, window());
     }
     assert.notEqual(result.total_seconds, null, 'the ledger published a total');
-    assert.ok((result.total_seconds ?? 0) > 0, `counted time is positive (last read: ${String(result.total_seconds)})`);
+    assert.equal(result.total_seconds, 600, 'ten minutes of bounded samples count once');
     assert.ok(ACCEPTED_POLICIES.has(result.policy_id), `policy ${result.policy_id} is accepted`);
     assert.equal(result.project_id, granted);
     assert.match(result.estimator_version ?? '', /^\d+\.\d+\.\d+$/);

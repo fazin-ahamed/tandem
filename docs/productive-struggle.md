@@ -8,11 +8,11 @@ A tracker can't see someone think. It can record a failure, changes seen on that
 
 ## Counted time
 
-The server, recorder and tray use [strict-v2](../policies/strict-v2.toml) by default. It counts measured typing before you submit a prompt and estimates reading time back from your next action on the project. Presence alone and unattended agent runs earn zero. A pasted or dictated prompt with zero measured typing can go uncounted.
+The server, recorder and tray use [strict-v4](../policies/strict-v4.toml) by default. It counts measured typing before you submit a prompt and estimates reading time back from your next action on the project. Presence alone and unattended agent runs earn zero. A pasted or dictated prompt with zero measured typing can go uncounted.
 
-When the server switches from `strict-v1`, it recounts recent activity from retained events. Totals can rise or fall. Time frozen by retention carries forward, and saved measurements keep their original policy and total. Install the server first so it can accept the new recorder fields.
+When the server switches from `strict-v1` or `strict-v2`, it recounts recent activity from retained events. Totals can rise or fall. Time frozen by retention carries forward, and saved measurements keep their original policy and total. Older recorders can continue uploading events. Local estimates can differ until their engine updates.
 
-The [experimental evidence policy](attention-evidence.md) tests stricter limits on reading estimates and gaps during agent runs. It leaves official time unchanged.
+A reply needs a measured request, a matching run with project activity, visible output and a follow-up on the same device and project. The [evaluation](attention-evidence.md) explains gap limits, the synthetic tests and what the recorder cannot tell.
 
 ## Problem loops
 

@@ -186,7 +186,12 @@ pub fn replay(
         out["annotation"] = json!({"labelled_ms": known, "observed_span_ms": last - first});
     }
     let mut strict_ms = 0;
-    for policy in [Policy::strict(), Policy::strict_v2(), Policy::diminishing()] {
+    for policy in [
+        Policy::strict(),
+        Policy::strict_v2(),
+        Policy::strict_v4(),
+        Policy::diminishing(),
+    ] {
         let from = Instant::now();
         let ledger = tandem_engine::compute(&parsed, &policy, cutoff);
         // Prompt composition reaches back before the first event, so the window starts a day early.
