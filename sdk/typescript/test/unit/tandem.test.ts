@@ -131,6 +131,21 @@ describe('measurements and evidence', () => {
     assert.equal(calls[1]?.headers.get('authorization'), `Bearer ${TOKEN}`);
   });
 
+  it('a dispute sends exact bounds and rejects a broader request before sending', async () => {
+    const { fetch, calls } = scriptedFetch([json(201, {})]);
+    const client = new Tandem({ baseUrl: ORIGIN, accessToken: TOKEN, fetch });
+    const intervalWindow = { startMs: 1234, endMs: 121234 };
+    await client.evidence.requests.create(MEASUREMENT, {
+      requestKey: 'd', purpose: 'dispute', extra: ['intervals'], intervalWindow,
+    });
+    assert.deepEqual(JSON.parse(calls[0]!.body!), { request_key: 'd', purpose: 'dispute',
+      extra: ['intervals'], interval_from_ms: 1234, interval_to_ms: 121234 });
+    await assert.rejects(() => client.evidence.requests.create(MEASUREMENT, {
+      requestKey: 'd', purpose: 'dispute', extra: ['devices'], intervalWindow,
+    }));
+    assert.equal(calls.length, 1);
+  });
+
   it('a request that asks for nothing more sends no extra field', async () => {
     const { fetch, calls } = scriptedFetch([json(201, { id: REQUEST, extra: [] })]);
     const client = new Tandem({ baseUrl: ORIGIN, accessToken: TOKEN, fetch });

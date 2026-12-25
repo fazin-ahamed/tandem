@@ -1790,6 +1790,13 @@ export interface components {
             extra: string[];
             /** Format: uuid */
             id: string;
+            /**
+             * Format: int64
+             * @description A scoped dispute releases only this half-open window after owner approval.
+             */
+            interval_from_ms?: number | null;
+            /** Format: int64 */
+            interval_to_ms?: number | null;
             /** Format: uuid */
             measurement_id: string;
             note: string;
@@ -2087,6 +2094,16 @@ export interface components {
              *     Each needs the owner's approval. A request that asks for none is answered as it arrives.
              */
             extra?: string[];
+            /**
+             * Format: int64
+             * @description For a dispute requesting only intervals. Inclusive UTC millisecond start within the pin.
+             */
+            interval_from_ms?: number | null;
+            /**
+             * Format: int64
+             * @description Exclusive UTC millisecond end. Both bounds are required together.
+             */
+            interval_to_ms?: number | null;
             /** @description Why the program is asking: `verification`, `dispute` or `audit`. */
             purpose: string;
             /**

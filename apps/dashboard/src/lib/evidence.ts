@@ -11,6 +11,8 @@ export type EvidenceRequest = {
   status: string;
   created_at: string;
   approved_until?: string | null;
+  interval_from_ms?: number | null;
+  interval_to_ms?: number | null;
   summary: { total_seconds?: number | null; status: string; revision: string; from: string };
 };
 
@@ -20,19 +22,21 @@ const STANDARD = 'The app can request the pinned figure and its status, a breakd
 const EXPIRED: Badge = { label: 'Extra access expired', tone: 'is-quiet', hint: STANDARD + ' Extra fields are no longer available through this approval.' };
 const UNKNOWN: Badge = { label: 'Status unavailable', tone: 'is-quiet', hint: 'Check the access log for recorded reads.' };
 
-export function requestBadge(request: Pick<EvidenceRequest, 'status' | 'extra' | 'approved_until'>, now = Date.now()): Badge {
+export function requestBadge(request: Pick<EvidenceRequest, 'status' | 'extra' | 'approved_until' | 'interval_from_ms' | 'interval_to_ms'>, now = Date.now()): Badge {
+  const scoped = request.interval_from_ms != null && request.interval_to_ms != null;
+  const expired = scoped ? { ...EXPIRED, hint: 'The app can no longer read the requested intervals through this approval.' } : EXPIRED;
   switch (request.status) {
     case 'awaiting_owner':
-      return { label: 'Extra details pending', tone: 'is-warn', hint: STANDARD + ' Extra details need your approval.' };
+      return { label: 'Extra details pending', tone: 'is-warn', hint: scoped ? 'No intervals are shared before approval.' : STANDARD + ' Extra details need your approval.' };
     case 'ready':
       if (!request.extra.length) return { label: 'Standard evidence', tone: 'is-quiet', hint: STANDARD + ' No extra access was requested.' };
       if (!request.approved_until || !Number.isFinite(Date.parse(request.approved_until))) return UNKNOWN;
-      if (Date.parse(request.approved_until) <= now) return EXPIRED;
+      if (Date.parse(request.approved_until) <= now) return expired;
       return { label: 'Extra details approved', tone: 'is-good', hint: 'The app can request the approved fields until the time shown.', showsExpiry: true };
     case 'denied':
-      return { label: 'Not shared', tone: 'is-quiet', hint: 'New reads of the breakdown, sample, and extra details are closed for this request. Earlier copies are not erased.' };
+      return { label: 'Not shared', tone: 'is-quiet', hint: scoped ? 'This request shares no intervals. Earlier copies are not erased.' : 'New reads of the breakdown, sample, and extra details are closed for this request. Earlier copies are not erased.' };
     case 'expired':
-      return EXPIRED;
+      return expired;
     default:
       return UNKNOWN;
   }
@@ -60,6 +64,9 @@ export function extraLabel(extra: string[]): string {
 /** One line saying what is on the table, so approving isn't a blind choice. */
 export function requestLine(request: EvidenceRequest): string {
   const hours = request.summary.total_seconds == null ? 'no usable figure' : duration(request.summary.total_seconds);
+  if (request.interval_from_ms != null && request.interval_to_ms != null) {
+    return `${hours}, status ${request.summary.status}. It asks for intervals within the disputed window only.`;
+  }
   const asked = request.extra.length ? `It asks for ${extraLabel(request.extra)}.` : 'No extra details requested.';
   return `${hours}, status ${request.summary.status}. ${asked}`;
 }

@@ -978,3 +978,75 @@ async fn too_many_open_requests_on_one_pin_are_refused(db: PgPool) {
     );
     assert_eq!(seen.len(), 21, "{seen:?}");
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn scoped_dispute_only_releases_the_approved_two_minutes(db: PgPool) {
+    let h = Harness::new(db.clone());
+    let (owner, token, project, _, pin) = setup(&h).await;
+    let start: i64 =
+        sqlx::query_scalar("SELECT min(occurred_at_ms)+61234 FROM events WHERE project_id=$1")
+            .bind(project)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let end = start + 120000;
+    let request = json!({"request_key":"dispute-1","purpose":"dispute","extra":["intervals"],
+        "interval_from_ms":start,"interval_to_ms":end});
+    for (field, value) in [
+        ("interval_from_ms", json!(end)),
+        ("interval_to_ms", json!(null)),
+        ("interval_to_ms", json!(end + 2 * 86400000)),
+        ("extra", json!(["devices", "intervals"])),
+        ("purpose", json!("verification")),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = value;
+        assert_eq!(ask(&h, &token, pin, invalid).await.status, 400);
+    }
+    let made = ask(&h, &token, pin, request.clone()).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let id = made.body["id"].as_str().unwrap();
+    let url = format!("/api/v1/evidence-requests/{id}");
+    assert_eq!(ask(&h, &token, pin, request.clone()).await.body["id"], id);
+    let mut probe = request;
+    probe["interval_from_ms"] = json!(start + 1);
+    assert_eq!(ask(&h, &token, pin, probe.clone()).await.status, 409);
+    probe["request_key"] = json!("another-key");
+    assert_eq!(ask(&h, &token, pin, probe).await.status, 409);
+    let waiting = h.get(&url, &bearer(&token)).await;
+    for key in ["seed", "sample", "coverage", "evidence", "details"] {
+        assert!(waiting.body.get(key).is_none(), "{key}");
+    }
+    let list = h.get("/api/v1/evidence-requests", &owner).await;
+    let shown = &list.body["requests"][0];
+    assert_eq!(shown["interval_from_ms"], start);
+    assert_eq!(shown["interval_to_ms"], end);
+    let approved = h
+        .post(
+            &format!("{url}/decision"),
+            &owner,
+            json!({"decision":"approve"}),
+        )
+        .await;
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    let opened = h.get(&url, &bearer(&token)).await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    for key in ["seed", "sample", "coverage", "evidence"] {
+        assert!(opened.body.get(key).is_none(), "{key}");
+    }
+    let intervals = opened.body["details"]["intervals"].as_array().unwrap();
+    assert_eq!(intervals.len(), 1);
+    let row = &intervals[0];
+    let ms = |key: &str| {
+        chrono::DateTime::parse_from_rfc3339(row[key].as_str().unwrap())
+            .unwrap()
+            .timestamp_millis()
+    };
+    assert_eq!((ms("start"), ms("end")), (start, end));
+    assert_eq!(row["credited_ms"], 120000);
+    sqlx::query("UPDATE evidence_requests SET approved_until=now()-interval '1 second' WHERE measurement_id=$1")
+        .bind(pin).execute(&db).await.unwrap();
+    let expired = h.get(&url, &bearer(&token)).await;
+    assert_eq!(expired.body["status"], "expired");
+    assert!(expired.body.get("details").is_none());
+}

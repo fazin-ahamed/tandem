@@ -326,11 +326,14 @@
             <span>
               <b>{request.app_name ?? 'An app'}</b>
               <small>{purposeLabel(request.purpose)} · {requestLine(request)}</small>
-              {#if request.status === 'awaiting_owner'}<small>Approving opens {extraLabel(request.extra)}.</small>
+              {#if request.interval_from_ms != null && request.interval_to_ms != null}
+                <small>Only intervals from {new Date(request.interval_from_ms).toISOString()} until {new Date(request.interval_to_ms).toISOString()} (end excluded). No sample from the rest of the claim. Declining leaves your hours unchanged.</small>
+              {/if}
+              {#if request.status === 'awaiting_owner' && request.interval_from_ms == null}<small>Approving opens {extraLabel(request.extra)}.</small>
               {:else if badge.showsExpiry && request.approved_until}<small>Until {approvalExpiry.format(new Date(request.approved_until))}.</small>{/if}
               <small>{badge.hint}</small>
               <small>{requestProjects.data?.find(p => p.id === request.project_id)?.name ?? request.project_id} · {request.summary.policy_id} · {request.summary.revision}</small>
-              <small>From {request.summary.from} until {request.summary.to} (end excluded)</small>
+              <small>Pinned period from {request.summary.from} until {request.summary.to} (end excluded)</small>
               <small>Asked {when(request.created_at)}{request.extra.includes('devices') ? ' · Device reports reflect what is still available when the app reads them.' : ''}</small>
             </span>
             <span class="actions">

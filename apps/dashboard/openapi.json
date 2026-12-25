@@ -4761,6 +4761,21 @@
             "type": "string",
             "format": "uuid"
           },
+          "interval_from_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A scoped dispute releases only this half-open window after owner approval."
+          },
+          "interval_to_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "measurement_id": {
             "type": "string",
             "format": "uuid"
@@ -5709,6 +5724,22 @@
               "type": "string"
             },
             "description": "What is asked for beyond the summary and the representative sample: `intervals`, `devices` or `findings`.\nEach needs the owner's approval. A request that asks for none is answered as it arrives."
+          },
+          "interval_from_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For a dispute requesting only intervals. Inclusive UTC millisecond start within the pin."
+          },
+          "interval_to_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Exclusive UTC millisecond end. Both bounds are required together."
           },
           "purpose": {
             "type": "string",

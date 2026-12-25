@@ -89,3 +89,22 @@ test('the examples open whichever of their two files arrives first', async ({ pa
   await page.getByRole('button', { name: 'See how I can help' }).click();
   await expect(page.getByRole('button', { name: 'I agree, show an example' })).toBeVisible();
 });
+
+test('a scoped dispute previews the exact interval and allows a refusal without sharing', async ({ page }) => {
+  const { writes } = await serve(page);
+  await page.route('**/api/v1/evidence-requests', route => route.fulfill({ json: { next: null, requests: [{
+    id: 'window', app_name: 'Organizer', project_id: 'project', purpose: 'dispute', status: 'awaiting_owner',
+    extra: ['intervals'], created_at: '2026-12-18T00:00:00Z',
+    interval_from_ms: Date.parse('2026-12-15T12:00:00Z'), interval_to_ms: Date.parse('2026-12-15T12:02:00Z'),
+    summary: { from: '2026-12-11T00:00:00Z', to: '2026-12-18T00:00:00Z', status: 'ok', revision: 'r1', policy_id: 'test' },
+  }] } }));
+  await page.goto('/settings?section=privacy');
+  const card = page.locator('#evidence li').filter({ hasText: 'Organizer' });
+  await expect(card).toContainText('2026-12-15T12:00:00.000Z until 2026-12-15T12:02:00.000Z');
+  await expect(card).toContainText('No intervals are shared before approval');
+  await expect(card).not.toContainText('every stretch');
+  await expect(card).not.toContainText('small sample');
+  expect(writes).toEqual([]);
+  await card.getByRole('button', { name: 'Deny' }).click();
+  await expect.poll(() => writes).toEqual([{ path: '/api/v1/evidence-requests/window/decision', body: { decision: 'deny' } }]);
+});

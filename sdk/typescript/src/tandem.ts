@@ -77,6 +77,8 @@ export interface EvidenceRequestInput {
   purpose: 'verification' | 'dispute' | 'audit';
   /** What you want beyond the pinned figure and the representative sample. Each one waits for the owner. */
   extra?: ('intervals' | 'devices' | 'findings')[];
+  /** The exact half-open window returned by an inspect decision. A dispute can request intervals alone. */
+  intervalWindow?: { startMs: number; endMs: number };
 }
 
 /**
@@ -206,6 +208,15 @@ export class Tandem {
           }
           const body: Record<string, unknown> = { request_key: key, purpose: input.purpose };
           if (input.extra !== undefined) body['extra'] = input.extra;
+          if (input.intervalWindow !== undefined) {
+            const { startMs, endMs } = input.intervalWindow;
+            if (input.purpose !== 'dispute' || input.extra?.length !== 1 || input.extra[0] !== 'intervals' ||
+                !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) || startMs >= endMs) {
+              throw new TandemError({ code: 'invalid_argument', message: 'A dispute window needs ordered millisecond bounds and intervals alone.' });
+            }
+            body['interval_from_ms'] = startMs;
+            body['interval_to_ms'] = endMs;
+          }
           // A repeated requestKey answers with the request made first, so a retry cannot open a second one.
           return this.#transport.send(
             { method: 'POST', path: `/api/v1/measurements/${assertUuid(measurementId, 'measurement id')}/evidence-requests`, json: body, retryable: true },
