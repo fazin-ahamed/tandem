@@ -34,6 +34,55 @@ pub fn prompt_coverage(store: &Store, now: i64) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// One journal snapshot. A task's changed-file list can establish a reference, never a tested snapshot.
+pub fn handoff(store: &Store, project: &str) -> Result<String> {
+    use rusqlite::OptionalExtension;
+    let mut query = store.db.prepare(
+        "WITH latest AS (
+            SELECT seq, source, json_extract(body,'$.root_task_id') AS task,
+                   json_extract(body,'$.payload.revision') AS revision,
+                   json_extract(body,'$.payload.parent_revision') AS parent
+            FROM events WHERE project=?1 AND event_type='artifact.change' ORDER BY seq DESC LIMIT 1
+         ), reports AS (
+            SELECT e.seq, json_extract(e.body,'$.payload.outcome') AS outcome, r.value AS revision
+            FROM events e JOIN latest l ON e.source=l.source AND json_extract(e.body,'$.root_task_id')=l.task
+            JOIN json_each(e.body,'$.payload.revisions') r
+            WHERE e.project=?1 AND e.event_type IN ('test.result','build.result')
+         )
+         SELECT l.revision,
+            EXISTS(SELECT 1 FROM reports WHERE seq<l.seq AND revision=l.parent AND outcome='fail'),
+            EXISTS(SELECT 1 FROM reports WHERE seq>l.seq AND revision=l.revision AND outcome='fail'),
+            EXISTS(SELECT 1 FROM reports WHERE seq>l.seq AND revision=l.revision AND outcome='pass')
+         FROM latest l WHERE l.revision IS NOT NULL AND l.task IS NOT NULL")?;
+    let row = query
+        .query_row([project], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, bool>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, bool>(3)?,
+            ))
+        })
+        .optional()?;
+    let Some((revision, earlier_failed, failed, passed)) = row else {
+        return Ok("No task-linked revision for the latest retained change.".into());
+    };
+    let previous = if earlier_failed {
+        "A failed check listed the previous revision. "
+    } else {
+        ""
+    };
+    let latest = match (failed, passed) {
+        (true, true) => "Both passing and failing reports list this revision.",
+        (true, false) => "A failed check lists this revision.",
+        (false, true) => "A passing check lists this revision.",
+        (false, false) => "No later pass or fail report lists this revision.",
+    };
+    Ok(format!(
+        "Latest local file revision {revision:.8}\n{previous}{latest}\nThese are retained reports for the same task. They do not verify which files were tested."
+    ))
+}
+
 /// This computer's totals for today (UTC). The server's figure also includes your other devices.
 pub fn today(store: &Store, now: i64) -> Result<Totals> {
     let start = now.div_euclid(DAY_MS) * DAY_MS;
@@ -155,6 +204,53 @@ mod borrowed_row_tests {
         }
         Ok(events)
     }
+    #[test]
+    fn handoff_uses_explicit_task_references_and_preserves_negative_results() {
+        let (_dir, store) = journal();
+        let add = |project: &str, task: &str, kind: &str, payload: serde_json::Value| {
+            store
+                .db
+                .execute(
+                    "INSERT INTO events(occurred_at_ms, source, event_type, project, body)
+                VALUES(1,'claude',?1,?2,?3)",
+                    params![
+                        kind,
+                        project,
+                        json!({"root_task_id":task,"payload":payload}).to_string()
+                    ],
+                )
+                .unwrap();
+        };
+        let result = |outcome: &str, rev: &str| json!({"revisions":[rev],"outcome":outcome});
+        add("a", "one", "test.result", result("fail", "17"));
+        add(
+            "a",
+            "one",
+            "artifact.change",
+            json!({"revision":"18","parent_revision":"17"}),
+        );
+        add("b", "one", "test.result", result("pass", "18"));
+        add("a", "two", "test.result", result("pass", "18"));
+        add("a", "one", "test.result", result("ran", "18"));
+        let before = handoff(&store, "a").unwrap();
+        assert!(before.contains("previous revision") && before.contains("No later pass"));
+        add("a", "one", "test.result", result("fail", "18"));
+        let once = handoff(&store, "a").unwrap();
+        assert!(once.contains("failed check lists this revision"));
+        for _ in 0..5 {
+            add("a", "one", "test.result", result("fail", "18"));
+        }
+        assert_eq!(once, handoff(&store, "a").unwrap());
+        add("a", "one", "build.result", result("pass", "18"));
+        assert!(
+            handoff(&store, "a")
+                .unwrap()
+                .contains("Both passing and failing")
+        );
+        add("a", "one", "artifact.change", json!({}));
+        assert!(handoff(&store, "a").unwrap().contains("No task-linked"));
+    }
+
     const T: i64 = 1_800_000_100_000;
     const Q: &str = "SELECT seq,project,body FROM events WHERE occurred_at_ms>=?1 ORDER BY seq";
     #[test]

@@ -188,24 +188,49 @@ pub fn resolve(
             Evidence::Unavailable => Err(Reason::Unavailable),
             Evidence::Interrupted => Err(Reason::Interrupted),
         };
-        intervals.push((span, support));
+        intervals.push((span, support, s.epoch.device));
     }
     span::segments(
         &intervals,
         |x| x.0,
         |part, indices| {
-            let active = indices.iter().map(|&i| intervals[i].1);
-            // A veto is never a positive. Multiple simultaneous supported tasks must agree.
-            if let Some(reason) = active.clone().filter_map(Result::err).max() {
-                mask.note(reason, part.len());
-            } else if let Some((epoch, scope)) = active.clone().flatten().next() {
-                // Allow agreement across devices, but never two foreground epochs on one device.
-                let mut devices = BTreeMap::new();
-                if active.flatten().any(|(e, other)| {
-                    other != scope || devices.insert(e.device, e).is_some_and(|old| old != e)
-                }) {
-                    mask.note(Reason::Conflict, part.len());
-                } else if let Some((last, e, s)) = mask.support.last_mut()
+            // A missing signal or interruption ends support only on that device.
+            // Conflicting project claims still veto the whole account segment.
+            let mut stopped = BTreeMap::new();
+            let mut claims = BTreeMap::new();
+            let mut scope_claim = None;
+            for &i in indices {
+                let (_, evidence, device) = intervals[i];
+                match evidence {
+                    Err(Reason::Conflict) => {
+                        mask.note(Reason::Conflict, part.len());
+                        return;
+                    }
+                    Err(reason) => {
+                        stopped
+                            .entry(device)
+                            .and_modify(|r: &mut Reason| *r = (*r).max(reason))
+                            .or_insert(reason);
+                    }
+                    Ok((epoch, scope)) => {
+                        if scope_claim
+                            .replace(scope)
+                            .is_some_and(|other| other != scope)
+                            || claims.insert(device, epoch).is_some_and(|old| old != epoch)
+                        {
+                            mask.note(Reason::Conflict, part.len());
+                            return;
+                        }
+                    }
+                }
+            }
+            if let (Some(scope), Some((_, epoch))) = (
+                scope_claim,
+                claims
+                    .into_iter()
+                    .find(|(dev, _)| !stopped.contains_key(dev)),
+            ) {
+                if let Some((last, e, s)) = mask.support.last_mut()
                     && *e == epoch
                     && *s == scope
                     && last.end == part.start
@@ -214,6 +239,8 @@ pub fn resolve(
                 } else {
                     mask.support.push((part, epoch, scope));
                 }
+            } else if let Some(reason) = stopped.values().max() {
+                mask.note(*reason, part.len());
             }
         },
     );

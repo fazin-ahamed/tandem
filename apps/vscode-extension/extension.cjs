@@ -27,7 +27,11 @@ function localRequest(connection, body, focus, route = "/v1/editor-activity") {
       } : { Authorization: connection.authorization },
     }, response => {
       response.resume();
-      response.once("end", () => resolve(response.statusCode));
+      response.once("end", () => {
+        const binding = response.headers?.["x-tandem-binding"];
+        resolve(route === "/v1/review-binding" && response.statusCode === 200 && /^[0-9a-f]{32}$/.test(binding)
+          ? binding : response.statusCode);
+      });
       response.once("aborted", () => resolve(0));
       response.once("error", () => resolve(0));
     });
@@ -61,10 +65,82 @@ function localRecorder() {
   }
 }
 
+// In-memory diagnostics only. Do not infer time from focus, scroll, keyboard or an isolated click.
+// Positions are compared in the editor and never leave it. Only paths go to the loopback verifier.
+function reviewProbe(connected, disconnected) {
+  let gesture, generation = 0, nextProbe = 0;
+  const intervals = [];
+  const enabled = () => vscode.workspace.getConfiguration("tandem").get("reviewCapture") === true;
+  function clear() {
+    generation++;
+    nextProbe = 0;
+    gesture = undefined;
+    intervals.length = 0;
+  }
+  async function bind(editor) {
+    if (!enabled() || disconnected()) return "disabled";
+    const file = editor?.document.uri;
+    const folder = file?.scheme === "file" && vscode.workspace.getWorkspaceFolder(file)?.uri;
+    if (!vscode.workspace.isTrusted || folder?.scheme !== "file" || !vscode.window.state.focused ||
+        editor !== vscode.window.activeTextEditor) return "unsupported";
+    const connection = connected();
+    if (!connection) return "offline";
+    const result = await localRequest(connection, JSON.stringify({ file: file.fsPath, folder: folder.fsPath }),
+      undefined, "/v1/review-binding");
+    if (typeof result === "string") return { id: result };
+    if (result === 409) return "disabled (paused or locked)";
+    if (result === 422) return "unsupported (no exact tracked folder)";
+    return !result || result === 401 || result >= 500 ? "offline" : "unsupported";
+  }
+  function select({ textEditor, selections, kind }) {
+    const point = selections?.length === 1 && selections[0];
+    if (!enabled() || disconnected() || !vscode.workspace.isTrusted || !vscode.window.state.focused ||
+        textEditor !== vscode.window.activeTextEditor || kind !== vscode.TextEditorSelectionChangeKind.Mouse ||
+        !point || point.isEmpty) {
+      gesture = undefined;
+      return;
+    }
+    const now = performance.now(), wall = Date.now();
+    // A long drag can fire dozens of updates per second. Bound verification traffic.
+    if (now < nextProbe) return;
+    const last = gesture;
+    const gap = now - (last?.now ?? now);
+    if (!last || textEditor !== last.editor || !point.anchor.isEqual(last.anchor) || point.active.isEqual(last.active) ||
+        gap <= 0 || gap > 500 || Math.abs(wall - last.wall - gap) > 100) {
+      gesture = { editor: textEditor, anchor: point.anchor, active: point.active, now, wall, start: now, count: 1, binding: bind(textEditor) };
+      return;
+    }
+    last.now = now;
+    last.wall = wall;
+    last.active = point.active;
+    if (++last.count < 3) return;
+    gesture = undefined;
+    nextProbe = now + 500;
+    const epoch = generation;
+    void Promise.all([last.binding, bind(textEditor)]).then(([start, end]) => {
+      if (epoch !== generation || !enabled() || !vscode.window.state.focused ||
+          textEditor !== vscode.window.activeTextEditor || !start.id || start.id !== end.id) return;
+      intervals.push({ project: start.id, start: last.start, end: now });
+      if (intervals.length > 128) intervals.shift();
+    });
+  }
+  async function health() {
+    const epoch = generation;
+    const status = await bind(vscode.window.activeTextEditor);
+    if (epoch !== generation) return;
+    const count = intervals.filter(row => row.project === status.id).length;
+    const message = typeof status === "string" ? status :
+      count ? `recorded (${count} local selection intervals in this editor)` : "enabled, no selection interval observed yet";
+    void vscode.window.showInformationMessage(`Review capture is ${message}. This check adds no hours. Run tandem doctor for prompt timing.`);
+  }
+  return { clear, select, health };
+}
+
 async function activate(context) {
   // "off" means you chose Disconnect. A pasted code wins over the local file.
   let saved = await context.secrets.get(secretName).catch(() => undefined);
   const connected = () => saved === "off" ? undefined : parseConnection(saved) || localRecorder();
+  const review = reviewProbe(connected, () => saved === "off");
   let connection;
   let lastSent = Number.NEGATIVE_INFINITY;
   let pending = false;
@@ -77,6 +153,7 @@ async function activate(context) {
   let workspace;
 
   function resetFocus() {
+    review.clear();
     focus = undefined;
     lastSent = Number.NEGATIVE_INFINITY;
     lastViewport = Number.NEGATIVE_INFINITY;
@@ -113,7 +190,13 @@ async function activate(context) {
     vscode.workspace.getConfiguration("tandem").get("projectSignals") === true;
 
   context.subscriptions.push(
+    vscode.commands.registerCommand("tandem.captureHealth", review.health),
+    vscode.workspace.onDidChangeWorkspaceFolders?.(review.clear) ?? { dispose() {} },
+    vscode.workspace.onDidChangeTextDocument(({ document }) => {
+      if (document === vscode.window.activeTextEditor?.document) review.clear();
+    }),
     vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("tandem.reviewCapture")) review.clear();
       if (event.affectsConfiguration("tandem.projectSignals")) resetFocus();
     }),
     vscode.window.onDidChangeTextEditorVisibleRanges(({ textEditor }) => {
@@ -145,7 +228,7 @@ async function activate(context) {
       void localRequest(connection, JSON.stringify({ folder: execution.cwd.fsPath, command, exit: exitCode }),
         undefined, "/v1/check");
     }) ?? { dispose() {} },
-    vscode.window.onDidChangeActiveTextEditor(updateWorkspace),
+    vscode.window.onDidChangeActiveTextEditor(editor => { review.clear(); updateWorkspace(editor); }),
     vscode.window.onDidChangeWindowState(({ focused }) => {
       if (focused) return;
       const file = vscode.window.activeTextEditor?.document.uri;
@@ -157,6 +240,7 @@ async function activate(context) {
     context.secrets.onDidChange(async event => {
       if (event.key !== secretName) return;
       const revision = ++secretRevision;
+      review.clear();
       saved = "off";
       const updated = await context.secrets.get(secretName).catch(() => "off");
       if (revision === secretRevision && !changing) {
@@ -195,6 +279,7 @@ async function activate(context) {
       changing = true;
       secretRevision++;
       const previous = saved;
+      review.clear();
       saved = "off";
       try {
         await context.secrets.store(secretName, "off");
@@ -207,6 +292,7 @@ async function activate(context) {
       }
     }),
     vscode.window.onDidChangeTextEditorSelection(event => {
+      review.select(event);
       const { Keyboard, Mouse } = vscode.TextEditorSelectionChangeKind;
       if (!vscode.window.state.focused || event.textEditor !== vscode.window.activeTextEditor ||
           (event.kind !== Keyboard && event.kind !== Mouse)) return;
@@ -224,7 +310,7 @@ async function activate(context) {
       const body = event.kind === Mouse ? { file, mouse: true } : { file };
       void localRequest(connection, JSON.stringify(body), focus).finally(() => { pending = false; });
     }),
-    { dispose: () => clearInterval(presenceTimer) },
+    { dispose: () => { review.clear(); clearInterval(presenceTimer); } },
   );
 }
 

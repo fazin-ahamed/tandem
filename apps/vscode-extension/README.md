@@ -8,11 +8,13 @@ The extension reports spaced keyboard or mouse cursor movements in focused local
 
 The extension reads the recorder's `editor.code` file, which only your user account can read. A pasted code is saved in the editor's local secret storage. **Tandem: Disconnect Recorder** stops reporting until you connect again.
 
-Install version 0.6.1 from the current recorder bundle. When you return to the editor, the next activity carries a new random marker so the recorder can keep the two periods separate. The marker remains on your device.
+Install the extension from the matching recorder bundle. When you return to the editor, the next activity carries a new random marker so the recorder can keep the two periods separate. The marker remains on your device.
 
 **Problem loops.** Keyboard and mouse navigation can show that you interacted with the editor, not who wrote a change. The extension does not infer hand edits from nearby file changes or collect their contents. This means a real typed edit still supplies normal supported editor activity when the cursor moves, but no separate proof of authorship. Older extensions could misattribute an external write followed by a keyboard movement. This change does not rewrite previously recorded observations.
 
 **Tandem: Check Results** is on by default: when a terminal command that looks like a test, build or lint run ends, the extension sends the command and its exit status to the recorder on this computer. The recorder keeps the tool's name, such as `npm test`, a hash that tells targets apart, and pass, fail or ran. It drops the command text. Turn the setting off to send none. Terminal results need an editor with VS Code's shell integration.
+
+**Tandem: Capture Health** checks the separate **Review Capture** user setting, which is off by default. Open an existing file in a trusted, tracked workspace and drag to extend a selection. The recorder verifies the file and workspace paths locally. Only repeated mouse selections in the same focused editor can produce a diagnostic interval. The extension retains at most 128 intervals in memory, cleared on focus loss, editing, changing editors, disconnection or disabling. This check never uploads selections or adds time. Run `tandem doctor` for prompt timing.
 
 **Tandem: Project Signals** in VS Code User Settings is off by default. Enable it to estimate reading between nearby changes in the visible part of a focused editor, and count success or failure for folder-scoped build and test tasks. Paths go only to the recorder on this device for project matching. Commands, output, task names and visible line ranges stay in the editor. Inferred time can sync for paired projects. Task counts stay on this device and add zero elapsed time.
 

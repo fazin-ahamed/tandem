@@ -9,11 +9,13 @@ const extension = readFileSync(require.resolve("./extension.cjs"), "utf8");
 
 test("workspace switches break capture and focused polls report presence", async () => {
   let activeChanged, selectionChanged, windowChanged, viewportChanged, settingsChanged, taskEnded, presencePoll, now = 0;
-  let enabled = false;
+  let enabled = false, review = false, status = 200, binding = "c".repeat(32);
+  const messages = [], commands = {};
   const disposable = { dispose() {} };
   const posts = [], left = [];
   const window = {
     state: { focused: true },
+    showInformationMessage: message => messages.push(message),
     onDidChangeWindowState: callback => { windowChanged = callback; return disposable; },
     onDidChangeActiveTextEditor: callback => { activeChanged = callback; return disposable; },
     onDidChangeTextEditorSelection: callback => { selectionChanged = callback; return disposable; },
@@ -22,12 +24,12 @@ test("workspace switches break capture and focused polls report presence", async
   const mocked = {
     vscode: {
       window,
-      commands: { registerCommand: () => disposable },
+      commands: { registerCommand: (name, run) => { commands[name] = run; return disposable; } },
       workspace: {
-        isTrusted: true, getConfiguration: () => ({ get: () => enabled }),
+        isTrusted: true, getConfiguration: () => ({ get: key => key === "reviewCapture" ? review : enabled }),
         onDidChangeConfiguration: callback => { settingsChanged = callback; return disposable; },
         onDidChangeTextDocument: () => disposable,
-        getWorkspaceFolder: uri => ({ uri: `file:///${uri.fsPath.split("/")[1]}` }),
+        getWorkspaceFolder: uri => ({ uri: { scheme: "file", fsPath: "/" + uri.fsPath.split("/")[1], toString() { return this.fsPath; } } }),
       },
       tasks: { onDidEndTaskProcess: callback => { taskEnded = callback; return disposable; } },
       TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2, Command: 3 },
@@ -39,7 +41,8 @@ test("workspace switches break capture and focused polls report presence", async
           const post = { body: JSON.parse(body), focus: options.headers["X-Tandem-Focus"], path: options.path };
           (post.body.focused === false ? left : posts).push(post);
           const response = new EventEmitter();
-          response.statusCode = 201;
+          response.statusCode = options.path === "/v1/review-binding" ? status : 201;
+          response.headers = { "x-tandem-binding": binding };
           response.resume = () => {};
           receive(response);
           response.emit("end");
@@ -50,7 +53,7 @@ test("workspace switches break capture and focused polls report presence", async
   };
   const module = {};
   runInNewContext(extension, { module, require: name => mocked[name] ?? require(name),
-    AbortSignal, Buffer, performance: { now: () => now },
+    AbortSignal, Buffer, performance: { now: () => now }, Date: { now: () => now },
     setInterval: (callback, milliseconds) => { assert.equal(milliseconds, 10_000); presencePoll = callback; return 1; },
     clearInterval: () => {} });
   await module.exports.activate({ subscriptions: [], secrets: {
@@ -150,6 +153,48 @@ test("workspace switches break capture and focused polls report presence", async
     { body: { folder: "/a", group: "test", success: false }, path: "/v1/task-outcome", focus: undefined },
     { body: { folder: "/a", group: "build", success: true }, path: "/v1/task-outcome", focus: undefined },
   ]);
+
+  const health = async pattern => {
+    await commands["tandem.captureHealth"]();
+    assert.match(messages.at(-1), pattern);
+  };
+  window.state.focused = true;
+  await health(/disabled/);
+  assert.equal(posts.some(p => p.path === "/v1/review-binding"), false);
+  review = true;
+  for (const [code, state] of [[0, /offline/], [204, /unsupported/], [422, /tracked folder/], [409, /paused/], [200, /no selection/]]) {
+    status = code;
+    await health(state);
+  }
+  const position = n => ({ n, isEqual: other => other.n === n });
+  async function drag(n, kind = 2, gap = 70) {
+    now += gap;
+    selectionChanged({ textEditor: a, kind, selections: [{ anchor: position(0), active: position(n), isEmpty: !n }] });
+    await new Promise(setImmediate);
+  }
+  await drag(0);
+  await drag(1);
+  await drag(2, 3); // command
+  await drag(3);
+  await drag(4);
+  binding = "d".repeat(32); // remapped during the gesture
+  await drag(5);
+  await health(/no selection/);
+  await drag(6, 2, 600);
+  await drag(7, 2, 900); // gap
+  await drag(8);
+  await health(/no selection/);
+  await drag(9);
+  await health(/recorded \(1 local/);
+  for (const post of posts.filter(p => p.path === "/v1/review-binding")) {
+    assert.deepEqual(post.body, { file: "/a/one.txt", folder: "/a" });
+  }
+  activeChanged(b);
+  await health(/no selection/);
+  review = false;
+  settingsChanged({ affectsConfiguration: key => key === "tandem.reviewCapture" });
+  await health(/disabled/);
+
 });
 
 test("connects to the local recorder without a pasted code, and stays off after disconnect", async () => {
@@ -169,7 +214,7 @@ test("connects to the local recorder without a pasted code, and stays off after 
   const files = { "/home/me/.local/share/tandem/state/editor.code": `9001:${"b".repeat(64)}\n` };
   const mocked = {
     vscode: { window, commands: { registerCommand: (name, run) => { commands[name] = run; return disposable; } },
-      workspace: { getWorkspaceFolder: () => ({ uri: "file:///a" }), onDidChangeConfiguration: () => disposable,
+      workspace: { getConfiguration: () => ({ get: () => false }), getWorkspaceFolder: () => ({ uri: "file:///a" }), onDidChangeConfiguration: () => disposable,
         onDidChangeTextDocument: () => disposable },
       tasks: { onDidEndTaskProcess: () => disposable }, TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2 } },
     "node:fs": { readFileSync: file => { if (!(file in files)) throw new Error("missing"); return files[file]; } },

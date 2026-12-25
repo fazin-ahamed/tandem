@@ -1399,17 +1399,21 @@ pub async fn ask_to_sync(ctx: &Context) -> Option<Result<u64>> {
 }
 
 /// What the running recorder says about its idle reading.
-async fn idle_status(ctx: &Context) -> Option<String> {
+async fn idle_status(ctx: &Context) -> Option<(String, bool, bool)> {
     let (port, key) = recorder(ctx)?;
     let response = admin(&key, port, reqwest::Method::GET, "/admin/idle").await?;
     let value: serde_json::Value = serde_json::from_slice(&response.bytes().await.ok()?).ok()?;
-    Some(match value["source"].as_str() {
-        Some(source) => format!("on ({source})"),
-        None => format!(
-            "not available: {}. Unmarked automated prompts are harder to spot, and scrolling isn't counted",
-            value["unavailable"].as_str().unwrap_or("no reading")
-        ),
-    })
+    Some((
+        match value["source"].as_str() {
+            Some(source) => format!("on ({source})"),
+            None => format!(
+                "not available: {}. Unmarked automated prompts are harder to spot, and scrolling isn't counted",
+                value["unavailable"].as_str().unwrap_or("no reading")
+            ),
+        },
+        value["proves_input"].as_bool().unwrap_or(false),
+        value["lately"].is_object(),
+    ))
 }
 
 /// Stops only a recorder that proves it serves this journal.
@@ -2206,9 +2210,34 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
             }
         );
     }
-    if let Some(reading) = idle_status(ctx).await {
-        println!("  idle check {reading}");
+    let reading = idle_status(ctx).await;
+    if let Some((status, ..)) = &reading {
+        println!("  idle check {status}");
     }
+    let now = now_ms();
+    let timing = if store.paused()? || store.meta("presence_check")?.as_deref() == Some("off") {
+        "disabled"
+    } else if !running || reading.is_none() {
+        "offline"
+    } else if matches!(reading, Some((_, false, false))) {
+        "unsupported on this input source"
+    } else if matches!(reading, Some((_, true, false))) {
+        "enabled, waiting for an input history"
+    } else if store.db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM events WHERE event_type='human.prompt.submit'
+         AND occurred_at_ms BETWEEN ?1 AND ?2 AND json_extract(body,'$.actor')='human'
+         AND json_extract(body,'$.payload.typed_ms') IS NOT NULL)",
+        [now - 7 * crate::store::DAY_MS, now],
+        |r| r.get::<_, bool>(0),
+    )? {
+        "recorded in the past 7 days"
+    } else {
+        "enabled, no timed prompt observed in the past 7 days"
+    };
+    println!("  prompt timing   {timing} (device input estimate across tools)");
+    println!(
+        "  T3 reply review unsupported. For editor selections use Tandem: Capture Health in VS Code."
+    );
     let coverage = report::prompt_coverage(&store, now_ms())?;
     if !coverage.is_empty() {
         println!("  Prompt timing on this computer over the past 7 days");

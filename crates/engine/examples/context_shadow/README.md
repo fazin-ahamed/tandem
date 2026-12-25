@@ -16,8 +16,7 @@ and accepts only the portion of the third run that matches measured input.
 
 Each input needs an independently supplied project binding, the same task when known, an
 uninterrupted foreground epoch and matching monotonic and wall clocks. The simulator assumes
-exact alignment. A new device boot, handoff or gap requires a fresh binding. Scope conflicts
-and interruptions veto additions. Observations with an invalid clock, conflicting copies or
+exact alignment. A new device boot, handoff or gap requires a fresh binding. Conflicting positive claims veto the disputed account interval. An interruption or unavailable signal only blocks its own device. Observations with an invalid clock, conflicting copies or
 more than 512 distinct authorized records per input collection invalidate the batch.
 Replaying without an active grant yields no observations. A new grant cannot reuse the old one.
 

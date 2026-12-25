@@ -143,6 +143,40 @@ async fn journal<T: Send + 'static>(
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
+/// Local preflight only. Do not discover projects or journal the path.
+async fn review_binding(State(app): State<Arc<App>>, body: Bytes) -> Result<Response, StatusCode> {
+    let body: Value = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let path = |k: &str| {
+        body[k]
+            .as_str()
+            .and_then(crate::projects::resolve)
+            .ok_or(StatusCode::UNPROCESSABLE_ENTITY)
+    };
+    let file = path("file")?;
+    let folder = path("folder")?;
+    if !file.is_file() || !file.starts_with(&folder) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    journal(&app, move |store| {
+        if store.paused()? || crate::lock::open_since(store)?.is_some() {
+            return Ok(StatusCode::CONFLICT.into_response());
+        }
+        let known = store.projects()?;
+        let project = known.iter().find(|p| file.starts_with(&p.root));
+        let Some(project) = project.filter(|p| p.root == folder) else {
+            return Ok(StatusCode::UNPROCESSABLE_ENTITY.into_response());
+        };
+        if crate::projects::excluded(file.strip_prefix(&folder)?)
+            || crate::projects::git_root(&file, &store.home).is_some_and(|root| root != folder)
+        {
+            return Ok(StatusCode::UNPROCESSABLE_ENTITY.into_response());
+        }
+        let binding = store.hash("review-binding", &project.id);
+        Ok(([("x-tandem-binding", binding)], ()).into_response())
+    })
+    .await
+}
+
 async fn editor(
     State(app): State<Arc<App>>,
     method: Method,
@@ -312,6 +346,7 @@ async fn sync(State(app): State<Arc<App>>) -> Response {
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
+        .route("/v1/review-binding", post(review_binding))
         .route("/v1/{route}", get(editor).post(editor))
         .route("/api/v1/users/current/heartbeats", post(heartbeat))
         .route("/api/v1/users/current/heartbeats.bulk", post(bulk))

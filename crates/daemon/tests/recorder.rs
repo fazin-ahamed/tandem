@@ -796,6 +796,19 @@ fn setup_connects_tools_serves_editors_and_uninstall_puts_everything_back() {
         401
     );
 
+    let before = machine.types();
+    let scope = json!({"file":file, "folder":machine.project}).to_string();
+    let wrong = json!({"file":file, "folder":machine.project.join("src")}).to_string();
+    assert_eq!(http(port, "POST", "/v1/review-binding", &[], &scope).0, 401);
+    assert_eq!(
+        http(port, "POST", "/v1/review-binding", &auth, &scope).0,
+        200
+    );
+    assert_eq!(
+        http(port, "POST", "/v1/review-binding", &auth, &wrong).0,
+        422
+    );
+    assert_eq!(machine.types(), before);
     let opened = json!({"file": file}).to_string();
     let other = machine.project.join("src/other.ts");
     let elsewhere = json!({"file": other}).to_string();

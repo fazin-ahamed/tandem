@@ -2,7 +2,7 @@
   "name": "tandem-recorder",
   "displayName": "Tandem Recorder",
   "description": "Send project-scoped editor activity to your local Tandem recorder.",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "publisher": "tandem",
   "license": "AGPL-3.0-only",
   "files": ["extension.cjs", "LICENSE"],
@@ -25,6 +25,12 @@
           "scope": "application",
           "description": "Tell the recorder on this computer whether test, build and lint commands in the editor terminal passed or failed, to show how you worked problems through. The command text is never stored."
         },
+        "tandem.reviewCapture": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Measure repeated mouse selection changes in a trusted, tracked editor. File and workspace paths go only to the local recorder for verification. Intervals stay in editor memory and add no hours."
+        },
         "tandem.projectSignals": {
           "type": "boolean",
           "default": false,
@@ -34,6 +40,7 @@
       }
     },
     "commands": [
+      { "command": "tandem.captureHealth", "title": "Tandem: Capture Health" },
       { "command": "tandem.connect", "title": "Tandem: Connect Recorder" },
       { "command": "tandem.disconnect", "title": "Tandem: Disconnect Recorder" }
     ]

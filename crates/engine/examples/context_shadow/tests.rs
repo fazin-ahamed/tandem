@@ -172,6 +172,22 @@ fn simultaneous_devices_projects_and_tasks_share_one_clock() {
         device: Uuid::from_u128(33),
         ..EPOCH
     };
+    for evidence in [
+        Evidence::Unavailable,
+        Evidence::Interrupted,
+        Evidence::Unbound,
+    ] {
+        let other = Binding { epoch: device, ..b };
+        let gap = Sample {
+            epoch: device,
+            evidence,
+            ..s
+        };
+        assert_eq!(
+            resolve(Some(1), WINDOW, &[b, other], &[gap, s]),
+            resolve(Some(1), WINDOW, &[b], &[s])
+        );
+    }
     for scope in [
         REVIEW,
         Scope {
