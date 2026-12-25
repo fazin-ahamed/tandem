@@ -41,6 +41,7 @@
   const days = createQuery(() => ({ queryKey: ['days', id, window], enabled: tab === 'overview' || tab === 'activity', queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/days', { params })) }));
   const evidence = createQuery(() => ({ queryKey: ['evidence', id, window], enabled: tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/evidence', { params })) }));
   const analytics = createQuery(() => ({ queryKey: ['analytics', id, window], enabled: tab === 'overview' || tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/analytics', { params })) }));
+  const proposal = $derived(analytics.data?.proposal);
   // Session-only, and a refusal is the normal answer for a member with no shadow pass yet, so a failure hides the
   // card instead of reporting a problem about a figure nobody asked for.
   const experimental = createQuery(() => ({ queryKey: ['experimental', id, window], retry: false, enabled: (wanted || opted) && tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/experimental/time', { params: { query: { ...window, project: id } } })) }));
@@ -106,6 +107,24 @@
   const label = (iso: string) => monthDay.format(new Date(`${iso.slice(0, 10)}T12:00:00Z`));
 </script>
 
+{#snippet delegation()}
+  {#if proposal?.policy_id === 'delegated-v3' && analytics.data?.agent_wall_seconds}
+    <section class="card panel stat--solo" aria-labelledby="delegation">
+      <h2 id="delegation">Human + delegated work</h2>
+      <p><strong>{duration(proposal.total_seconds)}</strong> in this private estimate, including <strong>{duration(proposal.delegated_seconds)}</strong> of discounted agent work. Programs and rankings still use your counted human time.</p>
+      {#if proposal.pending_runs}
+        <p>{proposal.pending_runs} {proposal.pending_runs === 1 ? 'run earned' : 'runs earned'} the lower rate without a matching review.</p>
+      {/if}
+      <details>
+        <summary>How the estimate works</summary>
+        <p>A measured prompt and project activity can earn up to 10% of unattended runtime. Evidence of reading and following up on the same task raises the starting rate to 30%.</p>
+        <p>After an hour of eligible work the rate drops to a quarter of its starting value. Parallel agents share one clock across projects. Your counted time always takes priority.</p>
+        <p>Only recent runs with retained prompt timing qualify. Older estimates may change as those records expire.</p>
+      </details>
+    </section>
+  {/if}
+{/snippet}
+
 <svelte:head><title>{project.data?.name ?? 'Project'} · Tandem</title></svelte:head>
 
 <main class="view" id="main" tabindex="-1">
@@ -153,6 +172,8 @@
         </figure>
       {/if}
     </section>
+
+    {@render delegation()}
 
     <section class="card panel" aria-labelledby="agents">
       <h2 id="agents">Agent execution observed</h2>
@@ -230,8 +251,8 @@
       {/if}
     </section>
 
-    {#if analytics.data?.proposal && analytics.data.proposal.delegated_seconds + analytics.data.proposal.pending_runs > 0}
-      {@const proposal = analytics.data.proposal}
+    {@render delegation()}
+    {#if proposal && proposal.policy_id !== 'delegated-v3' && proposal.delegated_seconds + proposal.pending_runs > 0}
       <section class="card panel stat--solo" aria-labelledby="proposal">
         <h2 id="proposal">Proposed: directed agent work</h2>
         <p>Under a delegation policy still being studied, this range would count <strong>{duration(proposal.total_seconds)}</strong>, including <strong>{duration(proposal.delegated_seconds)}</strong> of agent work you directed and checked.</p>

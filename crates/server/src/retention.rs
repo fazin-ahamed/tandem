@@ -320,19 +320,21 @@ pub(crate) async fn carry_forward(
     }
     wall.retain(|_, spans| !spans.is_empty());
 
-    // Runs are merged by device and run ID, so one crossing the boundary is still counted once.
-    let mut runs: BTreeMap<(Uuid, String), Run> = BTreeMap::new();
+    // Runs are merged by device, project and run ID, so one crossing the boundary is still counted once.
+    let mut runs: BTreeMap<(Uuid, Uuid, String), Run> = BTreeMap::new();
     let old_runs: Vec<Run> = serde_json::from_value(previous["runs"].clone())?;
     let new_runs: Vec<Run> = serde_json::from_value(detail["runs"].take())?;
     for (source, window) in [(old_runs, before), (new_runs, after)] {
         for mut run in source {
             run.active = clip(&run.active, window);
             run.repeated = clip(&run.repeated, window);
-            run.activity = clip(&run.activity, window);
+            // Keep an operation on the side where it started. Clipping drops
+            // point observations and invents a second start at the boundary.
+            run.activity.retain(|a| window.contains(a.start));
             if run.active.is_empty() {
                 continue;
             }
-            match runs.entry((run.device, run.run.clone())) {
+            match runs.entry((run.device, run.project, run.run.clone())) {
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     entry.insert(run);
                 }

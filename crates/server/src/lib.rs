@@ -9,6 +9,7 @@ pub mod breakdown;
 pub mod cache;
 pub mod checkpoints;
 pub mod compat;
+mod delegation;
 pub mod error;
 pub mod evidence_requests;
 pub mod export;

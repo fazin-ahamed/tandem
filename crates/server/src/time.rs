@@ -96,7 +96,7 @@ impl Current {
     }
 
     pub fn runs(&self) -> Vec<Run> {
-        serde_json::from_value(self.detail["runs"].clone()).unwrap_or_default()
+        Vec::<Run>::deserialize(&self.detail["runs"]).unwrap_or_default()
     }
 }
 
@@ -760,7 +760,8 @@ pub async fn project_analytics(
     .fetch_one(&state.db)
     .await?;
     let mut harnesses: BTreeMap<(String, Option<String>), (usize, i64)> = BTreeMap::new();
-    for run in ledger.runs().into_iter().filter(|r| r.project == id) {
+    let runs = ledger.runs();
+    for run in runs.iter().filter(|r| r.project == id) {
         let ms: i64 = run
             .active
             .iter()
@@ -768,12 +769,18 @@ pub async fn project_analytics(
             .map(|s| s.len())
             .sum();
         if ms > 0 {
-            let entry = harnesses.entry((run.harness, run.model)).or_default();
+            let entry = harnesses
+                .entry((run.harness.clone(), run.model.clone()))
+                .or_default();
             entry.0 += 1;
             entry.1 += ms;
         }
     }
-    let proposal = if matches!(caller.credential, Credential::Session) {
+    let proposal = if !matches!(caller.credential, Credential::Session) {
+        None
+    } else if ledger.policy_id == "strict-v4" {
+        Some(crate::delegation::proposal(&state, user, &ledger, &runs, id, window).await?)
+    } else {
         let shadow = Policy::diminishing();
         let ledger = current(&state, user, &shadow.id, None).await?;
         let kinds = credit(&state, user, &ledger, Some(&[id]), window).await?;
@@ -793,8 +800,6 @@ pub async fn project_analytics(
                 })
                 .count(),
         })
-    } else {
-        None
     };
     log_access(&state, &caller, "analytics.read", Some(id)).await?;
     Ok(Json(Analytics {

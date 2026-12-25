@@ -18,6 +18,17 @@ A foreground shell or editor failure followed by sustained activity on the same 
 
 A reply needs a measured request, a matching run with project activity, visible output and a follow-up on the same device and project. The [evaluation](attention-evidence.md) explains gap limits, the synthetic tests and what the recorder cannot tell.
 
+## Human + delegated work
+
+The project overview shows a private estimate called `delegated-v3`. It adds discounted agent work to your V4 time. Programs, rankings, webhooks and saved measurements still use the human figure. Only runs with retained prompt evidence can earn an allowance. It can change as that evidence expires.
+
+* A measured prompt needs at least five seconds of credited composition. It can direct one qualifying run starting within 30 seconds on the same device, project and task. Duplicate claims on a submission and projects marked inconsistent are excluded. Prompt text, labels and model names carry no weight.
+* A run needs an observed stop, reliable timing and project activity. Each operation or file change can support up to one minute from its start, limited to active runtime. Waits, recognized repeats, conflicting intervals and time already counted for you on any project earn nothing extra. Parallel runs share one clock. The first eligible interval owns any overlap.
+* Unattended work starts at 10%. The rate starts at 30% if the next measured direction on that task follows at least five seconds of estimated reading after the run and arrives within 90 minutes. This is evidence of follow-up, not proof of understanding. The allowance is capped at twice the measured direction for the lower rate or five times for the higher rate. At most one minute of each direction sets the cap.
+* After `u` eligible hours across all projects, the marginal rate is `starting rate / (1 + u)²`. After one hour the next minute earns at most 1.5 seconds unattended or 4.5 seconds with follow-up. A six-hour break in eligible work resets the rate. Starting a new run or changing the date range never resets it.
+
+These rates are pilot settings. The recorder can miss legitimate work, and fabricated but internally consistent client events can look real. The estimate measures how much execution the evidence supports under these rules. It cannot establish intent or prove fraud.
+
 ## Problem loops
 
 | Term | What Tandem observes |

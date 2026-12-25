@@ -429,6 +429,95 @@ async fn events_become_one_total_with_evidence(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn v4_delegation_is_private_and_survives_a_frozen_prefix(db: PgPool) {
+    let state = AppState::new(
+        db.clone(),
+        Config::new(ORIGIN, Policy::strict_v4()).unwrap(),
+    );
+    let h = Harness {
+        app: app(state.clone()),
+        state,
+    };
+    let member = h.sign_in("directed").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Directed").await;
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let start = recent(60);
+    let mut batch = vec![];
+    for (at, kind, payload) in [
+        (
+            0,
+            "human.prompt.submit",
+            json!({"turn_id":"p","typed_ms":20000}),
+        ),
+        (0, "agent.run.start", json!({"harness":"claude-code"})),
+        (
+            1,
+            "agent.tool.start",
+            json!({"tool":"test","operation_id":"o1"}),
+        ),
+        (5, "agent.run.end", json!({"status":"completed"})),
+    ] {
+        let human = kind == "human.prompt.submit";
+        let mut event = events.event(
+            start + at * M,
+            kind,
+            if human { "human" } else { "agent" },
+            project,
+            payload,
+        );
+        if !human {
+            event["run_id"] = json!("run");
+        }
+        event["root_task_id"] = json!("task");
+        batch.push(event);
+    }
+    let response = h
+        .post("/api/v1/events/batch", &device, json!({"events":batch}))
+        .await;
+    assert_eq!(response.status, 202, "{}", response.body);
+    h.drain().await;
+    let path = format!("/api/v1/projects/{project}/analytics?{}", window());
+    let before = h.get(&path, &member).await.body;
+    assert_eq!(before["proposal"]["policy_id"], "delegated-v3", "{before}");
+    assert_eq!(before["proposal"]["delegated_seconds"], 5, "{before}");
+    assert_eq!(before["proposal"]["total_seconds"], 25);
+    assert_eq!(before["proposal"]["pending_runs"], 1);
+    let published = h
+        .get(
+            &format!("/api/v1/projects/{project}/time?{}", window()),
+            &member,
+        )
+        .await;
+    assert_eq!(published.body["total_seconds"], 20);
+    // Cover both an older freeze and one crossing the long operation.
+    for boundary in [start - 2 * M, start + 2 * M] {
+        sqlx::query("INSERT INTO retention (user_id,frozen_before_ms) SELECT id,$1 FROM users ON CONFLICT (user_id) DO UPDATE SET frozen_before_ms=$1")
+        .bind(boundary)
+        .execute(&db)
+        .await
+        .unwrap();
+        let mut tx = db.begin().await.unwrap();
+        let user: Uuid = sqlx::query_scalar("SELECT id FROM users")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        reconcile::recompute(&h.state, &mut tx, user).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(h.get(&path, &member).await.body, before);
+    }
+    let token = authorize(&h, &member, "time:read analytics:read projects:read", None)
+        .await
+        .0;
+    let seen = h.get(&path, &bearer(&token)).await;
+    assert_eq!(seen.status, 200);
+    assert!(seen.body.get("proposal").is_none());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn the_proposal_shows_only_to_its_owner(db: PgPool) {
     let h = Harness::new(db);
     let member = h.sign_in("builder-two").await;
