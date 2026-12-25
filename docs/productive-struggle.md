@@ -12,6 +12,10 @@ The server, recorder and tray use [strict-v4](../policies/strict-v4.toml) by def
 
 When the server switches from `strict-v1` or `strict-v2`, it recounts recent activity from retained events. Totals can rise or fall. Time frozen by retention carries forward, and saved measurements keep their original policy and total. Older recorders can continue uploading events. Local estimates can differ until their engine updates.
 
+An interrupted task with no visible output does not replace another task’s answer. To count later review, you must return to the original task with measured presence. The estimate begins after the interruption.
+
+A foreground shell or editor failure followed by sustained activity on the same project can support a brief estimate for reviewing the error. The gap cannot exceed 30 seconds or three times the follow-up activity. A failure alone earns nothing.
+
 A reply needs a measured request, a matching run with project activity, visible output and a follow-up on the same device and project. The [evaluation](attention-evidence.md) explains gap limits, the synthetic tests and what the recorder cannot tell.
 
 ## Problem loops
@@ -32,13 +36,15 @@ A problem loop adds no time and changes no credit rate. It is context for time T
 
 Tandem recognises common tools by name, such as pytest, Jest, Vitest, `go test`, `cargo test`, `npm test`, `npm run build`, TypeScript, ESLint, Ruff, Gradle, Maven and Make. [The full list](../crates/daemon/src/checks.rs) is short on purpose. A command that only mentions a tool, such as a commit message, doesn't count.
 
+An agent hook can provide an explicit exit code. When the status is ambiguous, the recorder can also recognize single-run Vitest, Bun test and Python unittest summaries, and a failing Rust test summary. It cannot infer that a whole Rust workspace passed from a single passing suite. Old records without results stay unknown.
+
 An exit status only shows a result when it belongs to the check. In `npm test | tail` the status is from `tail`, so Tandem records that the check ran, with no result. With `set -o pipefail`, it believes the result. A shell that couldn't start the command, or one you interrupted, also gives no result.
 
 ## Where results come from
 
 | Source | What reaches Tandem | Who ran it |
 | --- | --- | --- |
-| Claude Code, also inside T3 Code | Hooks on shell commands, running in the background | The agent |
+| Claude Code, Codex and Cursor | Hooks on completed shell commands | The agent |
 | VS Code family terminals | Commands that finish, from VS Code's shell integration. **Tandem: Check Results** turns this off | You, unless an agent turn is open or this computer had no input for a minute. Then it's marked unclear |
 | Other terminals, once you add the shell hook: `tandem shell zsh`, `bash` or `fish` prints it, and the line to add | Commands that finish at the prompt | The same rule |
 | VS Code build and test tasks, with **Tandem: Project Signals** on | Pass or fail | The same rule as terminals |

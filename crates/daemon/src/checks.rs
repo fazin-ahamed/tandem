@@ -427,6 +427,140 @@ pub fn observed(command: &str, exit_code: Option<i64>) -> Option<Check> {
     })
 }
 
+/// A pipeline like "vitest run | tail" reports tail's exit code. Only use
+/// a runner's own aggregate when there is one possible producer. Never
+/// interpret generic success text, per-test lines or partial Rust passes.
+pub fn report(check: &mut Check, command: &str, output: &str, code: Option<i64>) {
+    if check.outcome != Outcome::Ran
+        || check.category != Test
+        || output.len() > 1 << 20
+        || code.is_some_and(|n| NOT_A_RESULT.contains(&n))
+    {
+        return;
+    }
+    let Some(parts) = segments(command) else {
+        return;
+    };
+    let Some(i) = parts
+        .iter()
+        .position(|(words, _)| recognise(words).is_some())
+    else {
+        return;
+    };
+    if !parts[..i].iter().all(|(w, op)| {
+        matches!(w[0].as_str(), "cd" | "export" | "set") && matches!(op.as_str(), ";" | "&&")
+    }) {
+        return;
+    }
+    match &parts[i..] {
+        [(_, op)] if op.is_empty() => {}
+        [(_, pipe), (tail, end)]
+            if pipe == "|"
+                && end.is_empty()
+                && tail[0] == "tail"
+                && tail[1..].iter().all(|arg| {
+                    arg == "-n" || arg.trim_start_matches('-').parse::<u32>().is_ok()
+                }) => {}
+        _ => return,
+    }
+    let mut verdict = None;
+    let mut ran = false;
+    let mut bun_pass = false;
+    for raw in output.lines() {
+        // Strip only ANSI colour codes. Ignore other terminal control sequences.
+        let line;
+        let raw = if raw.contains('\x1b') {
+            let mut chars = raw.chars().peekable();
+            let mut plain = String::new();
+            while let Some(c) = chars.next() {
+                if c == '\x1b' {
+                    if chars.next() != Some('[') {
+                        return;
+                    }
+                    while chars.next_if(|c| c.is_ascii_digit() || *c == ';').is_some() {}
+                    if chars.next() != Some('m') {
+                        return;
+                    }
+                } else {
+                    plain.push(c);
+                }
+            }
+            line = plain;
+            &line
+        } else {
+            raw
+        };
+        let s = raw.trim();
+        let positive = |n: &str| n.parse::<usize>().is_ok_and(|n| n > 0);
+        let outcome = match check.tool.as_str() {
+            "vitest" => {
+                let mut words = s.split_whitespace();
+                if words.next() != Some("Test") || words.next() != Some("Files") {
+                    continue;
+                }
+                let Some(count) = words.next().filter(|n| positive(n)) else {
+                    continue;
+                };
+                match words.next() {
+                    Some("failed") if s.ends_with(')') => Outcome::Fail,
+                    Some("passed")
+                        if words.next() == Some(format!("({count})").as_str())
+                            && words.next().is_none() =>
+                    {
+                        Outcome::Pass
+                    }
+                    _ => return,
+                }
+            }
+            "bun test" => {
+                let Some((n, status)) = s.split_once(' ') else {
+                    continue;
+                };
+                match status {
+                    "pass" => {
+                        bun_pass = positive(n);
+                        continue;
+                    }
+                    "fail" if positive(n) => Outcome::Fail,
+                    "fail" if n == "0" && bun_pass => Outcome::Pass,
+                    _ => continue,
+                }
+            }
+            "unittest" => {
+                if let Some(t) = s.strip_prefix("Ran ") {
+                    ran = t.split_once(' ').is_some_and(|(n, rest)| {
+                        positive(n)
+                            && (rest.starts_with("tests in ") || rest.starts_with("test in "))
+                    });
+                    continue;
+                }
+                if !ran {
+                    continue;
+                }
+                if s == "OK" {
+                    Outcome::Pass
+                } else if s.starts_with("FAILED (") && s.ends_with(')') {
+                    Outcome::Fail
+                } else {
+                    continue;
+                }
+            }
+            "cargo test" if s.starts_with("test result: FAILED.") && s.contains(" failed;") => {
+                Outcome::Fail
+            }
+            _ => continue,
+        };
+        if verdict.replace(outcome).is_some() {
+            return;
+        }
+    }
+    if let Some(outcome) = verdict
+        && (outcome == Outcome::Fail || code.unwrap_or_default() == 0)
+    {
+        check.outcome = outcome;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

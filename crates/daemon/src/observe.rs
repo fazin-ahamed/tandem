@@ -843,57 +843,69 @@ fn result_of(source: &str, phase: Phase, payload: &Value) -> &'static str {
     }
 }
 
-/// What a shell call checked, from the fields this harness documents. Codex reports no result, so its commands
-/// count as having run; Cursor puts the exit code in the tool's own JSON output, which is read for that number.
+/// Prefer the shell's exit status. A generic tool success flag says
+/// nothing about the command. Never treat stdout as a shell status.
 fn shell_outcome(source: &str, payload: &Value, phase: Phase) -> Option<checks::Check> {
-    if source == "codex" || source == "cursor" {
-        if phase != Phase::ToolOk {
-            return None;
-        }
-        let command = payload.get("tool_input").and_then(|i| i.get("command"));
-        // A patch handed over as a bare patch file names no command, so there is nothing checked.
-        let command = match command {
-            Some(Value::String(command)) => command.as_str(),
-            _ => return None,
-        };
-        // Cursor's exit code sits in the tool's own JSON result. A result too large to read here leaves the
-        // command reported as having run, with no verdict.
-        let code = text(payload, "tool_output")
-            .filter(|output| output.len() <= CHECK_OUTPUT_BYTES)
-            .and_then(|output| serde_json::from_str::<Value>(output).ok())
-            .and_then(|output| output.get("exitCode").and_then(Value::as_i64));
-        return checks::observed(command, code);
-    }
-    shell_check(payload, phase == Phase::ToolFailed)
-}
-
-/// What a Claude Code Bash call checked. A background or interrupted command has no result.
-fn shell_check(payload: &Value, failed: bool) -> Option<checks::Check> {
     let input = payload.get("tool_input")?;
-    let command = input.get("command")?.as_str()?;
-    let code = if failed {
-        if payload.get("is_interrupt").and_then(Value::as_bool) == Some(true) {
-            return None;
-        }
-        text(payload, "error")
-            .and_then(|e| e.strip_prefix("Exit code "))
-            .and_then(|e| {
-                let digits: String = e.chars().take_while(char::is_ascii_digit).collect();
-                digits.parse().ok()
-            })
-    } else {
-        let background = input.get("run_in_background").and_then(Value::as_bool) == Some(true);
-        let interrupted = payload
-            .get("tool_response")
-            .and_then(|r| r.get("interrupted"))
-            .and_then(Value::as_bool)
-            == Some(true);
-        if background || interrupted {
-            return None;
-        }
-        Some(0)
+    let command = text(input, "command")?;
+    let response = &payload["tool_response"];
+    if input["run_in_background"] == true
+        || payload["is_interrupt"] == true
+        || response["interrupted"] == true
+        || response["backgroundTaskId"].is_string()
+    {
+        return None;
+    }
+    let output = payload.get("tool_output");
+    let parsed = output
+        .and_then(Value::as_str)
+        .filter(|s| s.len() <= CHECK_OUTPUT_BYTES)
+        .and_then(|s| serde_json::from_str::<Value>(s).ok());
+    let code_of = |v: &Value| {
+        v["exit_code"]
+            .as_i64()
+            .or_else(|| v["exitCode"].as_i64())
+            .or_else(|| v["metadata"]["exit_code"].as_i64())
     };
-    checks::observed(command, code)
+    let structured = code_of(response)
+        .or_else(|| output.and_then(code_of))
+        .or_else(|| parsed.as_ref().and_then(code_of));
+    let code = match phase {
+        Phase::ToolFailed if source == "cursor" => return None,
+        Phase::ToolFailed => structured.filter(|n| *n != 0).or_else(|| {
+            text(payload, "error")?
+                .lines()
+                .next()?
+                .strip_prefix("Exit code ")?
+                .trim()
+                .parse::<i64>()
+                .ok()
+                .filter(|n| *n != 0)
+        }),
+        Phase::ToolOk if source == "codex" || source == "cursor" => structured,
+        Phase::ToolOk => structured.or(Some(0)),
+        _ => return None,
+    };
+    let mut found = checks::observed(command, code)?;
+    if found.outcome == checks::Outcome::Ran && found.category == Category::Test {
+        let stdout = text(response, "stdout")
+            .or_else(|| text(response, "output"))
+            .or_else(|| response.as_str())
+            .unwrap_or_default();
+        let stderr = text(response, "stderr").unwrap_or_default();
+        let error = text(payload, "error").unwrap_or_default();
+        if stdout.len() + stderr.len() + error.len() <= CHECK_OUTPUT_BYTES
+            && !(stdout.is_empty() && stderr.is_empty() && error.is_empty())
+        {
+            checks::report(
+                &mut found,
+                command,
+                &format!("{stdout}\n{stderr}\n{error}"),
+                code,
+            );
+        }
+    }
+    Some(found)
 }
 
 fn tool(
@@ -1798,6 +1810,81 @@ mod tests {
     const START: i64 = 1_795_903_200_000;
     const SECOND: i64 = 1_000;
     const MINUTE: i64 = 60 * SECOND;
+
+    #[test]
+    fn shell_verdicts_require_an_exit_code_or_an_unambiguous_runner_report() {
+        use checks::Outcome::*;
+        let result = |cmd: &str, response: Value| {
+            shell_outcome(
+                "codex",
+                &json!({"tool_input":{"command":cmd},"tool_response":response}),
+                Phase::ToolOk,
+            )
+            .map(|c| c.outcome)
+        };
+        assert_eq!(result("cargo test", json!({"exit_code":101})), Some(Fail));
+        assert_eq!(
+            result("cargo build", json!({"metadata":{"exit_code":0}})),
+            Some(Pass)
+        );
+        assert_eq!(result("cargo check", json!({"exitCode":130})), Some(Ran));
+        assert_eq!(result("cargo check", json!({"success":true})), Some(Ran));
+        assert_eq!(
+            result("cargo test", json!({"interrupted":true,"exit_code":0})),
+            None
+        );
+        assert_eq!(
+            result(
+                "cargo test",
+                json!({"stdout":"test result: ok. 9 passed; 0 failed;"})
+            ),
+            Some(Ran)
+        );
+        assert_eq!(
+            result(
+                "cargo test | tail",
+                json!({"stdout":"test result: FAILED. 9 passed; 1 failed;"})
+            ),
+            Some(Fail)
+        );
+        let summary = json!({"stdout":"  Test Files  \u{1b}[32m2 passed\u{1b}[0m (2)\n"});
+        assert_eq!(
+            result("cd web && pnpm vitest run | tail -n 10", summary.clone()),
+            Some(Pass)
+        );
+        assert_eq!(result("vitest | tail file", summary.clone()), Some(Ran));
+        assert_eq!(result("vitest && vitest", summary), Some(Ran));
+        assert_eq!(
+            result(
+                "vitest",
+                json!({"stdout":"Test Files 1 failed | 2 passed (3)"})
+            ),
+            Some(Fail)
+        );
+        assert_eq!(
+            result(
+                "vitest",
+                json!({"stdout":"Test Files 1 failed (1)\nTest Files 1 passed (1)"})
+            ),
+            Some(Ran)
+        );
+        assert_eq!(
+            result("bun test", json!({"stderr":"2 pass\n0 fail"})),
+            Some(Pass)
+        );
+        assert_eq!(
+            result(
+                "python -m unittest",
+                json!({"stderr":"Ran 3 tests in 1.0s\n\nFAILED (errors=1)"})
+            ),
+            Some(Fail)
+        );
+        assert_eq!(
+            result("python -m unittest", json!({"stderr":"OK"})),
+            Some(Ran)
+        );
+        assert_eq!(shell_outcome("claude",&json!({"tool_input":{"command":"vitest run | tail"},"tool_response":{"stdout":"Test Files 1 failed (1)"}}),Phase::ToolOk).unwrap().outcome,Fail);
+    }
 
     struct Session {
         store: Store,

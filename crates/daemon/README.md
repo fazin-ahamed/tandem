@@ -142,7 +142,7 @@ Hooks write to the local journal and never wait for the network, so recording wo
 
 ## Problem loops
 
-The dashboard's **Observed check activity** card groups failed tests, builds and lint checks with later attempts. It uses Claude Code shell commands, VS Code terminals and tasks, and the optional shell hook. Five seconds of editor typing between runs can count as an attempt. Each failing target has its own [problem loop](../../docs/productive-struggle.md#problem-loops). A VS Code command that finishes after more than 60 seconds without input has an unclear author.
+The dashboard's **Observed check activity** card groups failed tests, builds and lint checks with later attempts. It uses Claude Code, Codex and Cursor shell hooks, VS Code terminals and tasks, and the optional shell hook. For ambiguous exit statuses the recorder can recognize a few aggregate test reports locally. No output is stored or sent. Five seconds of editor typing between runs can count as an attempt. Each failing target has its own [problem loop](../../docs/productive-struggle.md#problem-loops). A VS Code command that finishes after more than 60 seconds without input has an unclear author.
 
 ## The idle check
 

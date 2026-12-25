@@ -68,13 +68,22 @@ fn replies<'a>(
             continue;
         };
         let at = e.occurred_at_ms;
-        // An automatic or unidentified completion also supersedes the old answer.
-        if matches!(event.payload, Payload::RunEnd(_))
+        // Supersede even on an unidentified completion, except when a different
+        // task was interrupted without showing a reply. Never bridge that wait.
+        if let Payload::RunEnd(end) = &event.payload
             && let Some(last) = out
                 .get_mut(&(e.device_id, project))
                 .and_then(|v| v.last_mut())
         {
-            last.until = last.until.min(at);
+            let silent = a.followup_words_per_minute.is_some()
+                && end.status == tandem_events::payload::RunStatus::Interrupted
+                && end.visible_words.unwrap_or(0) == 0
+                && e.root_task_id
+                    .as_ref()
+                    .is_some_and(|task| task.as_str() != last.task);
+            if !silent {
+                last.until = last.until.min(at);
+            }
         }
         let Some(task) = &e.root_task_id else {
             continue;

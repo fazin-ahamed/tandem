@@ -140,6 +140,7 @@ struct Device {
     /// Even an unmatched completion interrupts inferred work.
     completions: BTreeMap<Uuid, Vec<i64>>,
     checks: BTreeMap<Uuid, Vec<i64>>,
+    failures: Vec<(i64, Uuid)>,
     /// Requested replies with project operations, by project and by completion event.
     activity: BTreeMap<Uuid, Vec<i64>>,
     answers: BTreeMap<Uuid, i64>,
@@ -322,10 +323,16 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                     device.focus.push((at, project, focus.focused));
                 }
             }
-            // A check supplies context only, regardless of its outcome.
-            Payload::Test(_) | Payload::Build(_) if adaptive => {
+            // Even an inconclusive check supplies context between two actions.
+            Payload::Test(check) | Payload::Build(check) if adaptive => {
                 if let Some(project) = env.project_id {
                     device.checks.entry(project).or_default().push(at);
+                    if check.outcome == tandem_events::payload::Outcome::Fail
+                        && env.actor != Actor::Agent
+                        && matches!(env.source_id.as_str(), "shell" | "vscode")
+                    {
+                        device.failures.push((at, project));
+                    }
                 }
             }
             Payload::RunEnd(_) if scoped || adaptive => {
@@ -565,6 +572,42 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
                 role,
                 anchor.click,
             );
+        }
+        // A foreground failure followed promptly by sustained work can
+        // explain a brief pause to read the error and plan the next change.
+        // Only the first subsequent action can close it. No hold per retry.
+        for &(at, project) in &device.failures {
+            let Some(next) = since(&device.anchors, |x| x.span.start, at).first() else {
+                continue;
+            };
+            let to = next.span.start;
+            if next.project == project
+                && next.grade == Grade::Act
+                && !next.unplaced
+                && next.span.len() >= SUSTAINED_MS
+                && next.span.end <= cutoff
+                && to > at
+                && to - at <= rules.focus_validity_ms.min(next.span.len() * 3)
+                && next.present_from <= at
+                && !device.left(project, at - 1, to)
+                && !touches(&device.absent, at, to)
+                && !busy
+                    .get(&project)
+                    .is_some_and(|wall| touches(wall, at, to - 1))
+                && !since(&device.submissions, |s| s.0, at)
+                    .first()
+                    .is_some_and(|s| s.0 < to)
+            {
+                push(
+                    Span::new(at, to),
+                    project,
+                    Tier::Corroborated,
+                    Reason::TwoSidedBridge,
+                    None,
+                    Role::Evaluation,
+                    false,
+                );
+            }
         }
         bridges(device, rules, &busy, &mut push);
     }
@@ -1017,13 +1060,24 @@ fn reading_before_acts(
         let (to, present_from, next_task) = (act.span.start, act.present_from, act.task.as_deref());
         let same =
             next_task.is_some() && next_task == env.root_task_id.as_ref().map(|s| s.as_str());
-        if adaptive
-            && device
-                .answers
-                .get(&env.event_id)
-                .is_none_or(|&until| to >= until)
-        {
-            continue;
+        let mut resume = at;
+        if adaptive {
+            let Some(&until) = device.answers.get(&env.event_id) else {
+                continue;
+            };
+            if to >= until {
+                continue;
+            }
+            // Only silent interruptions of other tasks can occur before 'until'.
+            let ends = &device.completions[&project];
+            if let Some(&interrupted) = ends[..ends.partition_point(|&x| x <= to)].last()
+                && interrupted > at
+            {
+                if !same || present_from == i64::MIN {
+                    continue;
+                }
+                resume = interrupted;
+            }
         }
         // A different task is at most project-level support. Without a presence
         // sample, it cannot vouch for what happened before the switch.
@@ -1072,7 +1126,7 @@ fn reading_before_acts(
             }
             away = !here && (away || focused || p == project || p == ANY_PROJECT);
         }
-        let from = at.max(to - budget).max(present_from).max(back);
+        let from = resume.max(to - budget).max(present_from).max(back);
         // Work on something else in between isn't reading this.
         let other = since(&device.anchors, |a| a.span.start, from - LONGEST_ANCHOR_MS)
             .iter()

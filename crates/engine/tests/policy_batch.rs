@@ -102,8 +102,8 @@ fn separate(events: &[Event], policies: &[Policy], cutoff: i64) -> (String, Vec<
 fn frozen_pre_batch_output_covers_every_serialized_ledger_field() {
     use sha2::{Digest, Sha256};
 
-    // The original snapshot came from the pre-batch path at dc0ece1. For 1.4.0, run separate()
-    // at 6e8442e with ONLY the engine version changed; these histories contain no colliding run
+    // The original snapshot came from the pre-batch path at dc0ece1. For 1.4.1, run separate()
+    // at f49cfb9 with ONLY the engine version changed; these histories contain no colliding run
     // names. This re-seals the versioned digests without blessing candidate implementation changes.
     let mut policies = [
         Policy::strict(),
@@ -119,11 +119,11 @@ fn frozen_pre_batch_output_covers_every_serialized_ledger_field() {
         "sha256:e7cc13514dae40514bba14cf06a89cdd653b53fbb96376322178d9c9590f4c7e"
     );
     let golden = [
-        "4e212567fa5bf0af99bab6ebca0b8babbb9438ee6d9e84625d7d72171d16125b",
-        "b5a10e71e3e4ab0faf5815f003fe574c51d579516624cc5e0cc3d0d6721467df",
-        "11ca6e71842b0b4cc9a0a92f0ff8eb7604aa47a6680359c7b4899f866ff0c502",
-        "290b9b460c9670b8d0b2e024148a7d5b73a792caaa90620f8730be1ce725d1df",
-        "c87834472204739876065915e5822d6947caaf34c0bbcbfcf7212ae6fcaae3bb",
+        "4fa03e2002c24ae69580b5caab326956009eda23da11a8e3babae9b4c255cbed",
+        "b4b43f573164e844e454f11c14845a5b3c120755f3581c03d91e2ad58e3729f6",
+        "f9b179cff7b7ddfc90fd95c5bcbdf1e6ecdeea1a12b99457686c9e21f8964186",
+        "59aa59f5e2b09cd75c5a43b010c5a2e0c39162639c8d7b5cfd50cb5cf4927813",
+        "fad53d7c8d566b359cbe0bfd8d9b711fd8dca6bee750f45e2b33457abb47be25",
     ];
     assert_eq!(golden.len(), ledgers.len());
     for (expected, ledger) in golden.iter().zip(ledgers) {

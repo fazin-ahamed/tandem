@@ -788,6 +788,49 @@ mod strict_v4 {
     }
 
     #[test]
+    fn silent_interruption_on_another_task_preserves_only_the_later_review() {
+        let mut t = Trace::default();
+        t.prompt(0, APP, Some(15 * S)).run(0, M, APP, 69).push(
+            S,
+            "claude",
+            "artifact.change",
+            "agent",
+            APP,
+            None,
+            json!({"category":"source"}),
+        );
+        t.0[3].envelope.run_id = t.0[1].envelope.run_id.clone();
+        t.push(
+            M + 7 * S,
+            "claude",
+            "agent.run.end",
+            "agent",
+            APP,
+            None,
+            json!({"status":"interrupted"}),
+        );
+        let other = t.0[4]
+            .envelope
+            .root_task_id
+            .replace(tandem_events::Opaque::new("other").unwrap());
+        t.0[4].envelope.run_id = tandem_events::Opaque::new("silent");
+        t.push(
+            20 * M,
+            "claude",
+            "human.prompt.submit",
+            "human",
+            APP,
+            None,
+            json!({"turn_id":"next","typed_ms":90*S,"present_ms":900*S}),
+        );
+        assert_eq!(review(&t), 28 * S);
+        t.0[4].envelope.occurred_at_ms = T0 + 20 * M - 100 * S;
+        assert_eq!(review(&t), 10 * S);
+        t.0[4].envelope.root_task_id = other;
+        assert_eq!(review(&t), 0);
+    }
+
+    #[test]
     fn saves_alone_never_sustain_a_session() {
         let mut t = Trace::default();
         for i in 0..12 {
@@ -802,6 +845,42 @@ mod strict_v4 {
             );
         }
         assert_eq!(score(&t, 0, 3 * M), 0);
+    }
+
+    #[test]
+    fn only_an_attended_failure_followed_by_sustained_work_supports_review() {
+        let example = |source, actor, outcome: &str, delay, duration| {
+            let mut t = Trace::default();
+            t.push(
+                0,
+                source,
+                "test.result",
+                actor,
+                APP,
+                None,
+                json!({"tool":"cargo test","outcome":outcome}),
+            );
+            t.input(delay, "edit", duration, APP);
+            t
+        };
+        let mut t = example("shell", "unknown", "fail", 20 * S, 10 * S);
+        assert_eq!(score(&t, 0, 20 * S), 20 * S);
+        t.run(-S, 19 * S, APP, 0);
+        assert_eq!(score(&t, 0, 20 * S), 0);
+        for mut t in [
+            example("shell-unclear", "unknown", "fail", 20 * S, 10 * S),
+            example("shell", "agent", "fail", 20 * S, 10 * S),
+            example("shell", "unknown", "ran", 20 * S, 10 * S),
+            example("shell", "unknown", "fail", 20 * S, S),
+            example("shell", "unknown", "fail", 31 * S, 15 * S),
+        ] {
+            assert_eq!(score(&t, 0, 20 * S), 0);
+            t.0.pop();
+            assert_eq!(score(&t, 0, M), 0);
+        }
+        let mut t = example("shell", "unknown", "fail", 20 * S, 10 * S);
+        t.prompt(S, SITE, Some(0));
+        assert_eq!(score(&t, 0, 20 * S), 0);
     }
 
     #[test]
