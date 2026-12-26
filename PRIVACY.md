@@ -102,7 +102,7 @@ The recorder looks once a second and remembers, in memory only, which of the las
 - **Works on:** Linux, on X11 and on Wayland desktops that say which window is in front, such as Hyprland, Sway and niri. Not on GNOME, Windows or macOS yet.
 - **Turn off:** `tandem windows off`.
 
-### Screen lock (Linux only)
+### Screen lock
 
 On Linux with systemd, the recorder asks the system whether your session is locked and records lock and unlock as presence changes. On macOS it asks the current graphical session. On Windows 10 and 11 it checks the current session’s lock flags. Run `tandem doctor` to see whether a lock has actually been observed. An unavailable check cannot establish presence.
 

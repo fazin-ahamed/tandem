@@ -8,7 +8,7 @@ Linux is automated. Windows and macOS are by hand, because they need those machi
 ## Linux (automated, clean container)
 
 ```sh
-docker run --rm -i -e TANDEM_VERSION=v3.0.0-beta.20 ubuntu:24.04 \
+docker run --rm -i -e TANDEM_VERSION=v3.0.0-beta.21 ubuntu:24.04 \
   sh -c 'cat > /smoke.sh && sh /smoke.sh' < packaging/smoke-linux.sh
 ```
 
@@ -28,8 +28,8 @@ Start from a fresh user or a clean VM. Write down the time at each numbered step
 
 1. Open the install page and copy the Windows command, or run:
    ```powershell
-   $env:TANDEM_VERSION = 'v3.0.0-beta.20'
-   irm https://github.com/fazin-ahamed/tandem/releases/download/v3.0.0-beta.20/install.ps1 -OutFile install.ps1
+   $env:TANDEM_VERSION = 'v3.0.0-beta.21'
+   irm https://github.com/fazin-ahamed/tandem/releases/download/v3.0.0-beta.21/install.ps1 -OutFile install.ps1
    powershell -ExecutionPolicy Bypass -File install.ps1
    ```
    Expect: a checksum line, `tandem` in `%LOCALAPPDATA%\Programs\Tandem\bin`, and a PATH hint if that folder is not on
@@ -49,7 +49,7 @@ Report: the time of each step, anything that asked a question you did not expect
 
 1. Terminal route:
    ```sh
-   curl -fsSL https://github.com/fazin-ahamed/tandem/releases/download/v3.0.0-beta.20/install.sh | TANDEM_VERSION=v3.0.0-beta.20 sh
+   curl -fsSL https://github.com/fazin-ahamed/tandem/releases/download/v3.0.0-beta.21/install.sh | TANDEM_VERSION=v3.0.0-beta.21 sh
    ```
    or the disk image: open `tandem-recorder-<target>.dmg`, start `Tandem.app`, choose System Settings, Privacy &
    Security, Open Anyway when macOS refuses it (the image is not notarized), then answer the dialog before it connects
