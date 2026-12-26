@@ -105,7 +105,7 @@ Each item names the code that does the work.
 
 **The local recorder and its loopback server**
 
-- The loopback server listens only on `127.0.0.1`, checks the `Host` header and requires a key on every route. Only `POST /t3/recovery` responds with CORS headers, exclusively for `t3code://app` on the numeric loopback host. This route requires a separate, revocable desktop key. It accepts a consent check or a bounded private interaction and gives no access to journal contents, admin or editor routes.
+- The loopback server listens only on `127.0.0.1`, checks the `Host` header and requires a key on every route. Only `POST /t3/recovery` responds with CORS headers, exclusively for `t3code://app` on the numeric loopback host. T3 Desktop strips the origin and fetch metadata headers on production loopback requests. For that case the recorder accepts only the frontend's plain-text format without a referrer or fetch metadata. It rejects any explicit origin other than `t3code://app`, including `null`. Both formats require a separate, revocable desktop key. It accepts a consent check or a bounded private interaction and gives no access to journal contents, admin or editor routes.
 - Three keys are derived from a per-computer secret: one for the VS Code extension, one for WakaTime plugins, and one for the `tandem` command. They are compared without stopping at the first difference (`local.rs` `Keys::of`, `same`).
 - The VS Code extension reads its key from `editor.code`, which is written with mode 0600 (`crates/daemon/src/main.rs` `write_private`).
 - The journal folder is mode 0700 and the file 0600. `secure_delete` is on (`crates/daemon/src/store.rs` `private_folder`, `private_file`, `open`).

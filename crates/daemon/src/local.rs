@@ -117,6 +117,25 @@ fn allowed(app: &App, path: &str, headers: &HeaderMap) -> bool {
 const DESKTOP_ROUTE: &str = "/t3/recovery";
 const DESKTOP_ORIGIN: &str = "t3code://app";
 
+// T3's production main window strips Origin and Sec-Fetch-* from requests
+// to loopback. Recognize only the simple, referrer-free POST our client sends.
+// Neither form authenticates the client. Both need the revocable desktop key.
+fn desktop_headers(headers: &HeaderMap) -> bool {
+    let mut origins = headers.get_all(header::ORIGIN).into_iter();
+    if let Some(origin) = origins.next() {
+        return origin == DESKTOP_ORIGIN && origins.next().is_none();
+    }
+    !headers.contains_key(header::REFERER)
+        && !headers
+            .keys()
+            .any(|name| name.as_str().starts_with("sec-fetch-"))
+        && headers.get(header::CONTENT_TYPE).is_some_and(|value| {
+            value
+                .as_bytes()
+                .eq_ignore_ascii_case(b"text/plain;charset=UTF-8")
+        })
+}
+
 async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     let host = request
         .headers()
@@ -127,14 +146,7 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
         return StatusCode::MISDIRECTED_REQUEST.into_response();
     }
     if request.uri().path() == DESKTOP_ROUTE {
-        // Simple POST only. The dedicated receiver also verifies its own capability.
-        if host != app.hosts[0]
-            || request
-                .headers()
-                .get(header::ORIGIN)
-                .and_then(|v| v.to_str().ok())
-                != Some(DESKTOP_ORIGIN)
-        {
+        if host != app.hosts[0] || !desktop_headers(request.headers()) {
             return StatusCode::FORBIDDEN.into_response();
         }
     } else if !allowed(&app, request.uri().path(), request.headers()) {
@@ -693,7 +705,7 @@ async fn review_binding_expires_after_pause_remap_and_daemon_restart() {
 }
 
 #[tokio::test]
-async fn desktop_is_confined_to_one_origin_route_and_grant() {
+async fn desktop_accepts_t3_production_headers_and_requires_its_own_grant() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path(), dir.path()).unwrap();
     crate::recovery::consent(&store, true).unwrap();
@@ -739,6 +751,44 @@ async fn desktop_is_confined_to_one_origin_route_and_grant() {
         .status(),
         StatusCode::UNAUTHORIZED
     );
+    // The production T3 main window removes Origin and Sec-Fetch-* on loopback.
+    let production = || {
+        client
+            .post(format!("http://127.0.0.1:{port}{DESKTOP_ROUTE}"))
+            .header("content-type", "text/plain;charset=UTF-8")
+            .body(key.clone())
+    };
+    let r = production().send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        r.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        DESKTOP_ORIGIN
+    );
+    for (name, value) in [
+        ("origin", "null"),
+        ("origin", "https://example.org"),
+        ("sec-fetch-site", "cross-site"),
+        ("referer", "https://example.org/"),
+    ] {
+        assert_eq!(
+            production()
+                .header(name, value)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        production()
+            .body(uuid::Uuid::new_v4().to_string())
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
     let check = || {
         client
             .post(format!("http://127.0.0.1:{port}{DESKTOP_ROUTE}"))
@@ -766,6 +816,10 @@ async fn desktop_is_confined_to_one_origin_route_and_grant() {
     );
     crate::recovery::consent(&lock(&app.store), false).unwrap();
     assert_eq!(check().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        production().send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(
         send(DESKTOP_ORIGIN, &key, DESKTOP_ROUTE)
             .await
