@@ -16,6 +16,7 @@
     laptop: 'M5 6h14v9H5zM3 18h18',
     terminal: 'M4 5h16v14H4zM8 10l3 2-3 2m5 1h3',
     check: 'm5 12.5 4.5 4.5L19 7.5',
+    chevron: 'm6 9 6 6 6-6',
     key: 'M15 7a4 4 0 1 1-3.9 4.9L4 19v2h3v-2h2v-2h2l1.1-1.1A4 4 0 0 1 15 7Zm1.5 2.5h.01',
   } as const;
 

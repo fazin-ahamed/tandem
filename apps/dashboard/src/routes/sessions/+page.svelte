@@ -190,8 +190,7 @@
                       <span class="session-when">{range(session)}</span>
                       <span class="session-what">
                         <strong>{name(session)}<span class="session-when-inline">{range(session)}</span></strong>
-                        <small>{sessionActivity(session)}</small>
-                        {#if session.alone && session.counted}<small class="session-note">{duration(session.alone)} of agent activity without observed overlap, not counted</small>{/if}
+                        <small>{session.alone && session.counted ? `${duration(session.alone)} agent alone, not counted` : sessionActivity(session)}</small>
                       </span>
                       <Meter zones={zonesOf(session)} of={longest} />
                       <span class="session-time" class:is-quiet={kind(session) === 'alone'}>{duration(session.counted || session.alone)}</span>

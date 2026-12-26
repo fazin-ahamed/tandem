@@ -2,6 +2,8 @@
 <!-- Kubai Icons, MIT. Outline paths from icons-line at weight 2. -->
 <script lang="ts">
   const paths = {
+    "chevron-down": "M6 9L12 15L18 9",
+    "podium": "M9 21L9 9L15 9L15 21M9 13L3 13L3 21L21 21L21 16L15 16",
     "activity": "M2 12L6.5 12L9.25 4L14.75 20L17.5 12L22 12",
     "arrow-up-right": "M5 19L18 6M10.222 6L18 6L18 13.778",
     "clock": "M2.25 12A9.75 9.75 0 1 1 21.75 12A9.75 9.75 0 1 1 2.25 12ZM12 12L12 6.25M12 12L16.3 14.5",

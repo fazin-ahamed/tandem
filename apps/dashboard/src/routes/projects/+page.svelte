@@ -5,6 +5,7 @@
   import ProjectGrid from '#lib/components/ProjectGrid.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
   import Problem from '#lib/ui/Problem.svelte';
+  import Select from '#lib/ui/Select.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
   import { weekData } from '#lib/week-data.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
@@ -35,7 +36,7 @@
 
   <div class="finder">
     <label class="field">Find a project<input class="input" type="search" bind:value={find} placeholder="Name or repository" /></label>
-    <label class="field">Order<select class="input" bind:value={order}><option value="time">Most time first</option><option value="name">By name</option></select></label>
+    <div class="field"><span>Order</span><Select label="Order" bind:value={order} options={[{ value: 'time', label: 'Most time first' }, { value: 'name', label: 'By name' }]} /></div>
   </div>
 
   <section class="card projects" aria-labelledby="week-projects">

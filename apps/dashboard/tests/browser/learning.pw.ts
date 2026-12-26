@@ -31,7 +31,8 @@ test('shared learning only enrolls on request and distinguishes missing scores f
   await expect(page.getByText('Waiting for enough activity')).toBeVisible();
   await toggle.click();
   await expect(page.getByText('0.0000')).toBeVisible();
-  await page.getByLabel('Recent activity').selectOption({index:1});
+  await page.getByRole('combobox',{name:'Recent activity'}).click();
+  await page.getByRole('option').first().click();
   await page.getByLabel('Minutes you worked').fill('0');
   await page.getByRole('button',{name:'Send time review'}).click();
   await expect(page.getByText('Review saved.')).toBeVisible();

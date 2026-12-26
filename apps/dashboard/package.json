@@ -28,6 +28,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@internationalized/date": "^3.12.4",
     "@tanstack/svelte-query": "^6.4.7",
     "bits-ui": "^2.22.0",
     "openapi-fetch": "^0.17.0"

@@ -17,6 +17,7 @@
   import { money, perHour, plans, setPlan, supportsPlan, tierName, TIERS } from '#lib/plans.svelte.ts';
   import { toolLimits, monthBreakdown } from '#lib/queries.ts';
   import BarList from '#lib/ui/charts/BarList.svelte';
+  import Select from '#lib/ui/Select.svelte';
   import Problem from '#lib/ui/Problem.svelte';
   import { weekData } from '#lib/week-data.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
@@ -160,13 +161,10 @@
             <div><UsageLimits snapshot={snapshot(row.id)} /></div>
             {#if editing === row.id}
               <form class="plan-form" onsubmit={(e) => (e.preventDefault(), save(row.id))}>
-                <label class="field">
+                <div class="field">
                   <span>Plan</span>
-                  <select class="input" bind:value={tier} disabled={!!detected(row.id)}>
-                    {#if detected(row.id)}<option value={detected(row.id)}>{detected(row.id)}</option>{:else}
-                    {#each TIERS as t (t)}<option value={t}>{t}</option>{/each}{/if}
-                  </select>
-                </label>
+                  <Select label="Plan" bind:value={tier} disabled={!!detected(row.id)} options={(detected(row.id) ? [detected(row.id)!] : [...TIERS]).map((t) => ({ value: t, label: t }))} />
+                </div>
                 <label class="field">
                   <span>Dollars a month</span>
                   <input class="input" type="number" min="0" step="0.01" required inputmode="decimal" bind:value={price} />

@@ -194,6 +194,57 @@ export const MARKS: Record<Mark, { color: string; path: string }> = {
 export const TANDEM_MARK =
   'M14.5 2h3a5.5 5.5 0 0 1 0 11H16a1 1 0 0 0-1 1v2.5a5.5 5.5 0 0 1-5.5 5.5h-3a5.5 5.5 0 0 1 0-11H8a1 1 0 0 0 1-1V7.5A5.5 5.5 0 0 1 14.5 2Zm.7 5.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Zm-11 9a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z';
 
+/** What the recorder is doing, in a word, for the pill beside the mark. */
+export function status(state: Pick<State, 'paused' | 'problem' | 'current'>): { label: string; tone: 'on' | 'idle' | 'warn' } {
+  if (state.paused) return { label: 'Paused', tone: 'warn' };
+  if (state.problem) return { label: 'Sync issue', tone: 'warn' };
+  return state.current ? { label: 'Recording', tone: 'on' } : { label: 'Waiting', tone: 'idle' };
+}
+
+export function synced(state: Pick<State, 'paired' | 'problem' | 'sent_ms' | 'now_ms'>): string {
+  if (!state.paired) return 'Not paired';
+  if (state.problem) return 'Sending paused';
+  return state.sent_ms ? `Synced ${ago(state.sent_ms, state.now_ms)}` : 'Nothing sent yet';
+}
+
+/** Where a stretch of time sits along the strip, in percent, or null when none of it is inside. */
+export function place(from: number, to: number, [start, end]: [number, number]) {
+  const left = Math.max(from, start);
+  const right = Math.min(to, end);
+  if (right <= left) return null;
+  return { left: (100 * (left - start)) / (end - start), width: (100 * (right - left)) / (end - start) };
+}
+
+/** Whole hours to label along the strip, about six of them. */
+export function hourMarks([start, end]: [number, number]) {
+  const step = Math.max(1, Math.ceil((end - start) / HOUR / 6));
+  const marks: { at: number; left: number; label: string }[] = [];
+  for (let at = start; at <= end; at += step * HOUR) {
+    marks.push({ at, left: (100 * (at - start)) / (end - start), label: String(new Date(at).getHours()).padStart(2, '0') });
+  }
+  return marks;
+}
+
+const REPORT_KEYS =
+  /^ {2}(recorder|today|projects|server|waiting|warning|held|journal|hooks|capture|device key|screen lock|repo links|windows|idle check|prompt timing|T3 Desktop|thread scope)\s+(.+)$/;
+const REPORT_TOOL = /^ {2}(.+?)\s+(auto-connected|not connected|connected)\s+(\S.*)$/;
+
+/** `tandem doctor`'s text as rows to lay out. A line it doesn't know is kept as a note, so nothing is dropped. */
+export function parseReport(text: string) {
+  const facts: { key: string; value: string }[] = [];
+  const tools: { name: string; connected: boolean; detail: string }[] = [];
+  const notes: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || line.trim() === 'Tandem doctor') continue;
+    const tool = line.match(REPORT_TOOL);
+    const fact = tool ? null : line.match(REPORT_KEYS);
+    if (tool) tools.push({ name: tool[1].trim(), connected: tool[2] !== 'not connected', detail: tool[3] });
+    else if (fact) facts.push({ key: fact[1], value: fact[2] });
+    else notes.push(line.trim());
+  }
+  return { facts, tools, notes };
+}
+
 /** Elapsed hours, including the extra or missing hour when clocks change. */
 export function hourly({ day, segments }: Pick<State, 'day' | 'segments'>) {
   return Array.from({ length: Math.ceil((day.end_ms - day.start_ms) / HOUR) }, (_, i) => {

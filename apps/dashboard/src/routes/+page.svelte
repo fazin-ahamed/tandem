@@ -150,9 +150,10 @@
           {range}
           {#if change != null}<span class="stat-change" class:is-down={change < 0}>{change > 0 ? '+' : ''}{change}%</span> vs last week{/if}
         </p>
+        <div class="hero-notes">
         {#if activity?.reasons.length}
           <details class="hero-note credit-breakdown">
-            <summary>What counted{#if shown.inferred > 0} · {duration(shown.inferred)} estimated{/if}</summary>
+            <summary>What counted{shown.inferred > 0 ? ` · ${duration(shown.inferred)} estimated` : ''}</summary>
             <dl>
               {#each activity.reasons as [label, ms] (label)}
                 <div><dt>{label}</dt><dd>{duration(ms / 1000)}</dd></div>
@@ -162,6 +163,12 @@
           </details>
         {:else if shown.inferred >= 60}
           <p class="hero-note">{duration(shown.inferred)} of it is estimated</p>
+        {/if}
+        {#if activity && activity.agent > 0}
+          <details class="hero-note">
+            <summary><strong>{duration(activity.combined / 1000)}</strong> of activity across all projects</summary>
+            <p>Agents ran for {duration(activity.agent / 1000)}. Of that, {duration(activity.overlap / 1000)} overlapped your work. This clock counts each moment once, even across parallel projects. It uses full intervals before weighting and adds no credit.</p>
+          </details>
         {/if}
         {#if shown.delegatedMs >= 1000}
           <details class="hero-note">
@@ -176,12 +183,7 @@
             <button type="button" class="pill pill--small" onclick={data.requestDelegation}>Show private delegated estimate</button>
           {/if}
         {/if}
-        {#if activity && activity.agent > 0}
-          <details class="hero-note">
-            <summary><strong>{duration(activity.combined / 1000)}</strong> of activity across all projects</summary>
-            <p>Agents ran for {duration(activity.agent / 1000)}. Of that, {duration(activity.overlap / 1000)} overlapped your work. This clock counts each moment once, even across parallel projects. It uses full intervals before weighting and adds no credit.</p>
-          </details>
-        {/if}
+        </div>
         {#if !data.period}
           <div class="day-pick" role="group" aria-label="Day">
             {#each data.dates.slice(0, 7) as date, i (i)}

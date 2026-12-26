@@ -24,7 +24,8 @@
         "skipTaskbar": true,
         "alwaysOnTop": true,
         "focus": true,
-        "backgroundColor": "#101010"
+        "backgroundColor": "#131313",
+        "theme": "Dark"
       }
     ],
     "security": {

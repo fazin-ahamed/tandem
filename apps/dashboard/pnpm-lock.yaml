@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@internationalized/date':
+        specifier: ^3.12.4
+        version: 3.12.4
       '@tanstack/svelte-query':
         specifier: ^6.4.7
         version: 6.4.7(svelte@5.59.2)

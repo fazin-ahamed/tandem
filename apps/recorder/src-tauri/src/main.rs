@@ -16,9 +16,14 @@ use std::time::Duration;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, WebviewWindow, WindowEvent};
+use tauri::window::Color;
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, Rect, Theme, WebviewWindow, WindowEvent,
+};
 
 const EVERY: Duration = Duration::from_secs(5);
+/// The pages' own ground, so no window flashes white before it draws.
+const GROUND: Color = Color(0x13, 0x13, 0x13, 0xff);
 /// Held work this long or more is worth asking about.
 const ASK_FROM_MS: i64 = 2 * 60_000;
 /// After "keep paused", ask again only once this much more has been held.
@@ -317,6 +322,9 @@ async fn open_dashboard(app: AppHandle, path: Option<String>) -> Result<(), Stri
                 .title("Tandem · Dashboard")
                 .inner_size(1180., 800.)
                 .min_inner_size(400., 440.)
+                // A dark system top bar: the dashboard is a web page and draws none of its own.
+                .theme(Some(Theme::Dark))
+                .background_color(GROUND)
                 .on_navigation(|url| url.scheme() == "https" || url.as_str() == "about:blank")
                 .build()
                 .map_err(|e| e.to_string())?
@@ -359,13 +367,24 @@ fn quit(app: AppHandle) {
 async fn desktop(app: AppHandle) -> Result<(), String> {
     let window = match app.get_webview_window("desktop") {
         Some(window) => window,
-        None => tauri::WebviewWindowBuilder::new(&app, "desktop", tauri::WebviewUrl::default())
-            .title("Tandem")
-            .inner_size(860., 680.)
-            .min_inner_size(540., 440.)
-            .center()
-            .build()
-            .map_err(|e| e.to_string())?,
+        None => {
+            let builder =
+                tauri::WebviewWindowBuilder::new(&app, "desktop", tauri::WebviewUrl::default())
+                    .title("Tandem")
+                    .inner_size(980., 700.)
+                    .min_inner_size(540., 440.)
+                    .theme(Some(Theme::Dark))
+                    .background_color(GROUND)
+                    .center();
+            // The page draws the top bar. macOS keeps its own window buttons over it.
+            #[cfg(target_os = "macos")]
+            let builder = builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true);
+            #[cfg(not(target_os = "macos"))]
+            let builder = builder.decorations(false);
+            builder.build().map_err(|e| e.to_string())?
+        }
     };
     let _ = window.unminimize();
     window.show().map_err(|e| e.to_string())?;
@@ -439,6 +458,8 @@ fn main() {
             // A tray app: no Dock icon.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            // The tray menu follows the app, not a light system theme.
+            app.handle().set_theme(Some(Theme::Dark));
             let desktop_item =
                 MenuItem::with_id(app, "desktop", "Open Tandem", true, None::<&str>)?;
             let show_item = MenuItem::with_id(app, "show", "Show widget", true, None::<&str>)?;

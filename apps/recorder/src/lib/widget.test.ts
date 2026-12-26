@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { hourly, agentName, cells, dur, markOf, recentAgentReport, span, stripWindow, ticks } from './widget.ts';
+import { hourly, agentName, cells, dur, markOf, parseReport, place, recentAgentReport, span, status, stripWindow, synced, ticks } from './widget.ts';
 
 const H = 3_600_000;
 const M = 60_000;
@@ -78,4 +78,37 @@ it('splits work across hours without counting unattended runs as collaboration',
   expect(hours).toHaveLength(25);
   expect(hours[0].with_agent).toBe(15 * M);
   expect(hours[1]).toMatchObject({ with_agent: 10 * M, agent_alone: 10 * M, you: 0 });
+});
+
+describe('the desktop window', () => {
+  it('names what the recorder is doing and when it last sent', () => {
+    const quiet = { paused: null, problem: null, current: null };
+    expect(status(quiet).label).toBe('Waiting');
+    expect(status({ ...quiet, problem: 'offline', paused: { since_ms: null, until_ms: null } }).label).toBe('Paused');
+    expect(synced({ paired: true, problem: null, sent_ms: day0, now_ms: day0 + 2 * M })).toBe('Synced 2 min ago');
+    expect(synced({ paired: false, problem: null, sent_ms: null, now_ms: day0 })).toBe('Not paired');
+  });
+
+  it('places a stretch inside the strip and drops one outside it', () => {
+    const window: [number, number] = [day0 + 9 * H, day0 + 21 * H];
+    expect(place(day0 + 6 * H, day0 + 12 * H, window)).toEqual({ left: 0, width: 25 });
+    expect(place(day0 + 6 * H, day0 + 9 * H, window)).toBeNull();
+  });
+
+  it('lays out the connection report and keeps lines it does not know', () => {
+    const report = parseReport(
+      'Tandem doctor\n\n  recorder   running\n  device key kept in the system keychain\n  something new here\n\n' +
+        `  ${'Claude Code'.padEnd(40)} ${'auto-connected'.padEnd(14)} last report 2 min ago\n` +
+        `  ${'Codex'.padEnd(40)} ${'not connected'.padEnd(14)} no reports yet\n`,
+    );
+    expect(report.facts).toEqual([
+      { key: 'recorder', value: 'running' },
+      { key: 'device key', value: 'kept in the system keychain' },
+    ]);
+    expect(report.tools).toEqual([
+      { name: 'Claude Code', connected: true, detail: 'last report 2 min ago' },
+      { name: 'Codex', connected: false, detail: 'no reports yet' },
+    ]);
+    expect(report.notes).toEqual(['something new here']);
+  });
 });

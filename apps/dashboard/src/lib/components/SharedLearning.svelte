@@ -5,6 +5,7 @@
   import { when } from '#lib/format.ts';
   import Switch from '#lib/ui/Switch.svelte';
   import Problem from '#lib/ui/Problem.svelte';
+  import Select from '#lib/ui/Select.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
 
   const status = createQuery(() => ({
@@ -52,14 +53,10 @@
           e.preventDefault();
           if (start != null && minutes != null && reviews.data) submit.mutate({start_ms: start, minutes, release: reviews.data.release});
         }}>
-          <label class="field">Recent activity
-            <select class="input" required bind:value={start} onchange={() => { minutes = undefined; submit.reset(); }}>
-              <option value={undefined} disabled>Choose a ten-minute window</option>
-              {#each reviews.data.starts as at (at)}
-                <option value={at}>{new Date(at).toLocaleDateString()} · {clock(at)} – {clock(at + 600000)}</option>
-              {/each}
-            </select>
-          </label>
+          <div class="field"><span>Recent activity</span>
+            <Select label="Recent activity" placeholder="Choose a ten-minute window" bind:value={start} onchange={() => { minutes = undefined; submit.reset(); }}
+              options={reviews.data.starts.map((at) => ({ value: at, label: `${new Date(at).toLocaleDateString()} · ${clock(at)} – ${clock(at + 600000)}` }))} />
+          </div>
           <label class="field">Minutes you worked
             <input class="input" type="number" required min="0" max="10" step="1" placeholder="0–10" bind:value={minutes} />
           </label>

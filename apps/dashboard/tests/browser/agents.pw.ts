@@ -172,11 +172,12 @@ test('phone overview keeps the week picker beside the title and shows seven sele
   } }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/dashboard');
-  const picker = page.getByRole('combobox', { name: 'Choose time range' });
+  const picker = page.getByRole('button', { name: /^Choose time range/ });
   const chart = page.getByRole('group', { name: 'Pick a day' });
   await expect(chart.getByRole('button')).toHaveCount(7);
   await expect(page.locator('.fortnight .rule')).toContainText('7 days');
-  await picker.selectOption('Last week');
+  await picker.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Last week', exact: true }).click();
   await expect(page).toHaveURL(/week=/);
   await chart.getByRole('button').first().click();
   await expect(page).toHaveURL(/day=/);
@@ -220,16 +221,22 @@ test('90 days split at the API boundary, then a custom day opens on mobile', asy
   });
   await page.setViewportSize({width:360,height:800});
   await page.goto('/dashboard');
-  const picker = page.getByRole('combobox',{name:'Choose time range'});
-  await picker.selectOption('90');
+  const picker = page.getByRole('button',{name:/^Choose time range/});
+  const panel = page.getByRole('dialog');
+  await picker.click();
+  await panel.getByRole('button',{name:'Last 90 days'}).click();
   await expect(page.locator('.fortnight .rule')).toContainText('90 days');
   await expect.poll(()=>sizes).toEqual(expect.arrayContaining([62,28]));
   await page.getByRole('button',{name:'Earlier days'}).click();
   await expect(page.getByRole('button',{name:'Newer days'})).toBeEnabled();
-  await picker.selectOption('custom');
-  await page.getByLabel('From',{exact:true}).fill('2025-10-01');
-  await page.getByLabel('Through').fill('2025-10-01');
-  await page.getByRole('button',{name:'Apply'}).click();
+  await picker.click();
+  // Type one day into both ends of the range.
+  for (const end of ['From','Through']) {
+    await panel.getByRole('group',{name:end}).getByRole('spinbutton',{name:/month/i}).click();
+    await page.keyboard.type('10012025');
+  }
+  await panel.getByRole('button',{name:'Apply'}).click();
+  await expect(page).toHaveURL(/from=2025-10-01&to=2025-10-01/);
   await expect(page.getByRole('group',{name:'Pick a day'}).getByRole('button')).toHaveCount(1);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
 });
