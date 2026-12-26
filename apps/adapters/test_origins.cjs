@@ -5,11 +5,12 @@ const { readFileSync } = require("node:fs");
 const { runInNewContext } = require("node:vm");
 
 // Execute the installed plugin source. Only the child process and the host API are fake.
-function host(file, exit = 0) {
+function host(file, exit = 0, argv = []) {
   const sent = [], handlers = {};
   const source = readFileSync(require.resolve("./" + file), "utf8")
     .replace(/^import .*$/m, "").replace(/export (default|const TandemPlugin =)/, "plugin =");
   const plugin = runInNewContext(source, {
+    process: { argv },
     __TANDEM_COMMAND__: ["tandem"], setTimeout, clearTimeout, AbortSignal,
     spawn: () => ({
       on(event, f) { if (event === "exit") Promise.resolve().then(() => f(exit)); }, unref() {},
@@ -53,6 +54,21 @@ test("OpenCode retries uncertain parents and suppresses child and synthetic inpu
   }
   await new Promise(setImmediate);
   assert.deepEqual(h.sent, ["prompt", "start", "stop"].map(event => ({ event, session_id: "one", cwd: "/p", ...(event === "prompt" ? {word_count:1} : {}) })));
+});
+
+test("OpenCode run keeps agent activity without asserting a human prompt", async () => {
+  for (const args of [["run"], ["--log-level", "DEBUG", "run"]]) {
+    const h = host("opencode.js", 0, ["node", "opencode", ...args]);
+    const sessionID = "one";
+    const client = { session: { get: async () => ({ data: { id: sessionID } }) } };
+    const plugin = await h.plugin({ directory: "/p", client });
+    await plugin["chat.message"]({ sessionID }, { parts: [{ type: "text", text: "automatic" }] });
+    for (const type of ["busy", "idle"]) {
+      await plugin.event({ event: { type: "session.status", properties: { sessionID, status: { type } } } });
+    }
+    await new Promise(setImmediate);
+    assert.deepEqual(h.sent.map(row => row.event), ["start", "stop"]);
+  }
 });
 
 test("Amp starts are never prompts and unknown parentage fails closed", async () => {

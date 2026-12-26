@@ -47,6 +47,9 @@ export const TandemPlugin = async ({ directory, client }) => {
 
   return {
     "chat.message": async (input, output) => {
+      // The run subcommand also sends plain text for automated jobs.
+      // Keep the session lifecycle, but don't infer a person from that text.
+      if (typeof process !== "undefined" && process.argv?.includes("run", 2)) return;
       const parts = output?.parts ?? [];
       // Compaction and other automatic follow-ups send only synthetic parts.
       if (!input?.sessionID || !Array.isArray(parts)) return;
