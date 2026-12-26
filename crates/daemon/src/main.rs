@@ -8,6 +8,7 @@ mod browser;
 mod checks;
 mod codex;
 mod composing;
+mod continuity;
 mod features;
 mod front;
 mod harness;
@@ -148,11 +149,23 @@ enum Do {
     },
     /// Stop sending to the server. Recording continues here.
     Unpair,
+    /// Replay retained local evidence without changing hours or contacting the server.
+    Continuity {
+        /// Number of 24-hour periods, ending now unless --until is given.
+        #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(i64).range(1..=30))]
+        days: i64,
+        /// Exclusive end, including timezone (RFC 3339).
+        #[arg(long)]
+        until: Option<chrono::DateTime<chrono::FixedOffset>>,
+    },
     /// Show the most recent file change and linked check reports for this tracked folder. Local only.
     Handoff {
         /// Choose the local task ID shown when several tasks changed this checkout.
         #[arg(long)]
         task: Option<String>,
+        /// Revisit an exact retained file revision even after newer changes.
+        #[arg(long, requires = "task")]
+        revision: Option<String>,
     },
     /// Today's time on this computer, and what's waiting to be sent.
     Status,
@@ -732,7 +745,18 @@ fn run(cli: Cli) -> Result<bool> {
             upload::unpair(&open()?)?;
             println!("Unpaired. Revoke this computer's key under Settings in your dashboard too.");
         }
-        Do::Handoff { task } => {
+        Do::Continuity { days, until } => {
+            let end = until.map_or_else(now_ms, |time| time.timestamp_millis());
+            let start = end - days * store::DAY_MS;
+            if start < 0 || end > now_ms() {
+                bail!("Choose a past window starting after 1970.");
+            }
+            println!(
+                "{}",
+                continuity::replay(&state, tandem_engine::Span::new(start, end))?
+            );
+        }
+        Do::Handoff { task, revision } => {
             let store = open()?;
             let cwd = std::env::current_dir()?.canonicalize()?;
             let (project, checkout) = store
@@ -740,7 +764,13 @@ fn run(cli: Cli) -> Result<bool> {
                 .context("Run tandem handoff in a tracked project folder.")?;
             println!(
                 "{}",
-                report::handoff(&store, &project.id, &checkout, task.as_deref())?
+                report::handoff(
+                    &store,
+                    &project.id,
+                    &checkout,
+                    task.as_deref(),
+                    revision.as_deref()
+                )?
             );
         }
         Do::Status => print_status(&open()?)?,

@@ -1,5 +1,5 @@
 // Managed by tandem setup. SPDX-License-Identifier: AGPL-3.0-only
-// For Amp (untested against a live Amp). Reports your prompts and when the agent finishes.
+// For Amp (untested against a live Amp). Reports agent runs. A run start alone does not establish a human prompt.
 // It sends the thread id and workspace folder to the local recorder, never prompts, replies or code.
 import { spawn } from "node:child_process";
 
@@ -19,20 +19,20 @@ export default function tandem(amp) {
       // Tracking must never break the agent.
     }
   };
-  // A subagent's thread has a parent. Nobody typed its prompt, and the parent's run already covers it.
-  const isSubagent = async ctx => {
-    try {
-      return Boolean(await ctx?.thread?.parentThreadID?.());
-    } catch {
-      return false;
-    }
-  };
+  // A thread start has no reliable human origin. Keep top-level machine
+  // runs, and pair stops only with starts we actually reported.
+  const running = new Set();
   amp.on("agent.start", async (event, ctx) => {
-    if (await isSubagent(ctx)) return;
-    report("prompt", event?.thread?.id);
-    report("start", event?.thread?.id);
+    const id = event?.thread?.id;
+    if (!id || typeof ctx?.thread?.parentThreadID !== "function") return;
+    try {
+      if (await ctx.thread.parentThreadID() != null || running.has(id)) return;
+      running.add(id);
+      report("start", id);
+    } catch {}
   });
-  amp.on("agent.end", async (event, ctx) => {
-    if (!(await isSubagent(ctx))) report("stop", event?.thread?.id);
+  amp.on("agent.end", async event => {
+    const id = event?.thread?.id;
+    if (running.delete(id)) report("stop", id);
   });
 }

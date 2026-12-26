@@ -580,6 +580,14 @@ async fn review_binding_expires_after_pause_remap_and_daemon_restart() {
     open().set_meta("paused", None).unwrap();
     let resumed = id(get(app.clone()).await.unwrap());
     assert_ne!(first, resumed);
+    crate::lock::set(&open(), true, 10).unwrap();
+    assert_eq!(
+        get(app.clone()).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    crate::lock::set(&open(), false, 20).unwrap();
+    let unlocked = id(get(app.clone()).await.unwrap());
+    assert_ne!(resumed, unlocked);
     open()
         .db
         .execute_batch(
@@ -587,7 +595,7 @@ async fn review_binding_expires_after_pause_remap_and_daemon_restart() {
         )
         .unwrap();
     let remapped = id(get(app.clone()).await.unwrap());
-    assert_ne!(resumed, remapped);
+    assert_ne!(unlocked, remapped);
     drop(app);
     assert_ne!(remapped, id(get(App::new(open(), 8765)).await.unwrap()));
     std::fs::remove_dir_all(root).unwrap();

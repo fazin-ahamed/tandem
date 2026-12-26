@@ -231,6 +231,26 @@ pub async fn watch(app: &App, ctx: &setup::Context) {
         return std::future::pending().await;
     };
     tokio::time::sleep(Duration::from_secs(60)).await;
+    // A signed recorder replacement also carries fixes to managed adapters.
+    // Never retain the journal lock while invoking the editor or touching files.
+    let connected = {
+        let store = lock(&app.store);
+        if enabled(&store).unwrap_or(false) {
+            setup::refreshable(&store).unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    };
+    if !connected.is_empty() {
+        let mut copy = ctx.clone();
+        tokio::task::spawn_blocking(move || {
+            for tool in connected {
+                if let Err(error) = setup::refresh_connected(&mut copy, tool) {
+                    eprintln!("Tandem integration update deferred: {error}");
+                }
+            }
+        });
+    }
     loop {
         let due = {
             let store = lock(&app.store);

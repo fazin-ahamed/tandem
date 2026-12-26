@@ -45,3 +45,17 @@ class Pilot(unittest.TestCase):
         self.assertEqual(evaluate(key, labels, base, {**base, 0: (800, "a")})["both"]["candidate"]["correct_project_ms"], 800)
         with self.assertRaises(ValueError):
             evaluate(key, {0: ("typing", "a", ["away"])}, base, base)
+
+
+class ContextBreakdown(unittest.TestCase):
+    def test_context_cannot_establish_work_or_hide_a_wrong_project(self):
+        from pilot import by_context
+        key = {0: "neither", 1000: "neither"}
+        labels = {0: ("typing", "a", ["ime", "project_switch"]),
+                  1000: ("uncertain", None, ["assistive_input"])}
+        result = by_context(key, labels, {0: (0, None)}, {0: (1000, "b")})
+        for tag in ("overall", "ime", "project_switch"):
+            row = result[tag]["neither"]["candidate"]
+            self.assertEqual(row["wrong_project_ms"], 1000)
+            self.assertEqual(row["missed_correct_project_ms"], 1000)
+        self.assertEqual(result["assistive_input"]["neither"]["candidate"]["unknown_label_ms"], 1000)

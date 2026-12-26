@@ -185,6 +185,14 @@ On Wayland, a short idle time is trusted only after the recorder has seen your i
 
 When timing is available, the recorder distinguishes an omitted prompt length, an empty prompt and a length limit that shortened the observed duration. The missing-length count includes its capped subset. Five seconds is the existing ceiling when no words are available. Older records lack this diagnostic, so a five-second observation alone is never labelled as capped. The local journal stores the category with the event and deletes it on the same schedule. The category, text and exact word count are absent from the uploaded prompt event.
 
+### Private continuity checks
+
+Run `tandem continuity` to replay the last seven 24-hour periods on this computer. Set `--days 1` through `--days 30` and optionally `--until` with an RFC 3339 end time including the UTC offset. The command opens the journal read-only. It compares published-policy time with a second replay that removes generic window input. The report shows how much project credit depends on that input and how much of it overlaps intervals crossing a recorded interruption. A different result identifies uncertainty. It cannot prove where work happened. Account totals can also include preserved estimates from the previous policy, linked projects, later uploads and other devices.
+
+Use `tandem handoff --task ID --revision REVISION` to revisit the same file revision after later changes in that checkout. Only retained check reports listing it for that task qualify. No check, decision or time waiting for an agent adds minutes here.
+
+Pi and oh-my-pi need interactive UI input for a prompt. Command-line, RPC and extension input can still start a recorded run. OpenCode and Kilo skip empty or synthetic-only messages and retry missing parent information on the next event. Amp reports top-level runs only. The plugins cannot authenticate human presence. Earlier journal events cannot distinguish every input origin and are left unchanged.
+
 ## The window check
 
 Off by default. `tandem windows on` makes input count only with a terminal, an editor or an agent's app in front. The list is in [front.rs](src/front.rs). The recorder sends stretches of input and moments you left or came back, under the source name `presence`, and never an app's name. Both `strict-v2` and `strict-v5` read them; `strict-v1` ignores that source. `tandem idle` shows what it sees. Tried on Hyprland; X11 is untested; GNOME, KDE, Windows and macOS are not supported.
@@ -240,5 +248,7 @@ Folder paths stay in the local journal. Prompts, replies, commands, file content
 If you installed beta.11 or earlier, quit the tray and [run setup once more](https://tandem.fazin.surf/setup) on each computer. Existing pairings and queued events stay on the computer.
 
 From beta.12, the installed recorder checks tandem.fazin.surf daily when paired to hosted Tandem. It downloads newer signed v3 releases from GitHub and checks the archive and version before replacing the installed recorder and tray. The recorder restarts automatically. A running tray uses its new version when reopened. Downloaded archives, installer copies and standalone apps outside the setup folder stay unchanged.
+
+Beta.19 can refresh already-connected, unchanged managed Pi, oh-my-pi, OpenCode, Kilo and Amp plugins and the managed VS Code extension at version 0.7.0. Restart the editor or agent to load the new version. Private Checks stays off unless you enable it. An older or customized integration can be refreshed selectively with `tandem setup --only TOOL` after reviewing your changes.
 
 Run `tandem auto-update off` to opt out. Self-hosted users can opt in with `tandem auto-update on`. Unpaired recorders and development builds skip these requests. Update checks send no pairing credentials or activity data. Failed checks retry after an hour.

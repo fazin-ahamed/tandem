@@ -7,19 +7,24 @@ const COMMAND = __TANDEM_COMMAND__;
 
 export const TandemPlugin = async ({ directory, client }) => {
   const busy = new Set();
-  const subagents = new Map();
+  const roots = new Map();
   let queue = Promise.resolve();
 
-  // The task tool runs subagents as child sessions. Only your own sessions count.
-  const isSubagent = async id => {
-    if (!subagents.has(id)) {
-      let parent;
-      try {
-        parent = (await client.session.get({ path: { id } }))?.data?.parentID;
-      } catch {}
-      subagents.set(id, Boolean(parent));
-    }
-    return subagents.get(id);
+  // Never cache a failed, partial or mismatched lookup as a root. The next
+  // event retries, but cannot retrospectively turn a missed prompt into input.
+  const isRoot = async id => {
+    if (roots.has(id)) return roots.get(id);
+    const signal = AbortSignal.timeout(1000);
+    const result = await Promise.race([
+      client.session.get({ path: { id }, signal }),
+      new Promise(resolve => signal.addEventListener("abort", () => resolve(null), { once: true })),
+    ]);
+    if (result?.error || result?.data?.id !== id) return false;
+    const parent = result.data.parentID;
+    if (parent != null && (typeof parent !== "string" || !parent)) return false;
+    if (roots.size >= 512) roots.delete(roots.keys().next().value);
+    roots.set(id, parent == null);
+    return parent == null;
   };
 
   const send = payload => {
@@ -33,7 +38,7 @@ export const TandemPlugin = async ({ directory, client }) => {
   // Reports leave in order and never make opencode wait.
   const report = (event, id) => {
     queue = queue.then(async () => {
-      if (!(await isSubagent(id))) send({ event, session_id: id, cwd: directory });
+      if (await isRoot(id)) send({ event, session_id: id, cwd: directory });
     }).catch(() => {});
   };
 
@@ -41,7 +46,8 @@ export const TandemPlugin = async ({ directory, client }) => {
     "chat.message": async (input, output) => {
       const parts = output?.parts ?? [];
       // Compaction and other automatic follow-ups send only synthetic parts.
-      if (input?.sessionID && !(parts.length && parts.every(part => part.synthetic))) report("prompt", input.sessionID);
+      if (input?.sessionID && Array.isArray(parts) && parts.some(part =>
+        part?.type === "text" && !part.synthetic && !part.ignored)) report("prompt", input.sessionID);
     },
     event: async ({ event }) => {
       if (event?.type !== "session.status") return;
@@ -49,7 +55,7 @@ export const TandemPlugin = async ({ directory, client }) => {
       if (!sessionID) return;
       if (status?.type === "idle") {
         if (busy.delete(sessionID)) report("stop", sessionID);
-      } else if (!busy.has(sessionID)) {
+      } else if (status?.type === "busy" && !busy.has(sessionID)) {
         busy.add(sessionID);
         report("start", sessionID);
       }

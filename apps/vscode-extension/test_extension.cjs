@@ -26,7 +26,7 @@ test("workspace switches break capture and focused polls report presence", async
       window,
       commands: { registerCommand: (name, run) => { commands[name] = run; return disposable; } },
       workspace: {
-        isTrusted: true, getConfiguration: () => ({ get: key => key === "reviewCapture" ? review : enabled }),
+        isTrusted: true, getConfiguration: () => ({ get: key => key === "reviewCapture" ? review : key === "projectSignals" && enabled }),
         onDidChangeConfiguration: callback => { settingsChanged = callback; return disposable; },
         onDidChangeTextDocument: () => disposable,
         getWorkspaceFolder: uri => ({ uri: { scheme: "file", fsPath: "/" + uri.fsPath.split("/")[1], toString() { return this.fsPath; } } }),
@@ -371,4 +371,87 @@ test("reports enabled terminal check results without treating them as human auth
   await new Promise(setImmediate);
   assert.deepEqual(h.posts,
     [{ path: "/v1/check", body: { folder: "/a", command: "npm test", exit: 1 } }]);
+});
+
+test("private scratchpad emits one choice, no text, key, paste duration or synthetic input", () => {
+  const { html } = runInNewContext(extension + "\n;({ html: composerHtml('p','d') })",
+    { module: {}, require: name => name === "vscode" ? {} : require(name) });
+  const script = html.match(/<script nonce="d">([\s\S]*?)<\/script>/)[1];
+  for (const [type, trusted, expected] of [
+    ["insertFromPaste", true, false], ["insertText", false, false],
+    ["insertText", true, true], ["insertCompositionText", true, true],
+  ]) {
+    const messages = [];
+    const pad = { addEventListener(_, cb) { this.input = cb; }, get value() { throw Error(); } };
+    const button = { addEventListener(_, cb) { this.click = cb; } };
+    runInNewContext(script, { acquireVsCodeApi: () => ({ postMessage: m => messages.push(JSON.stringify(m)) }),
+      document: { activeElement: pad, hasFocus: () => true, querySelector: () => pad, querySelectorAll: () => [button] } });
+    pad.input({ inputType: type, isTrusted: trusted, get data() { throw Error(); } });
+    for (const isTrusted of [false, true, true]) button.click({ isTrusted });
+    assert.deepEqual(messages, [JSON.stringify({ parent: "p", draft: "d", choice: 0, edited: expected })]);
+  }
+});
+
+test("a return requires the exact check, draft, document, consent and local binding", async () => {
+  let enabled = false, binding = "local", now = 0, panel, items, selected = 0, tick;
+  const messages = [];
+  const editor = { document: { version: 1, uri: {} } }, folder = { uri: { scheme: "file", fsPath: "/p" } };
+  const vscode = {
+    ViewColumn: { Beside: 2 },
+    workspace: { isTrusted: true, getConfiguration: () => ({ get: () => enabled }), getWorkspaceFolder: () => folder },
+    window: { activeTextEditor: editor, state: { focused: true }, showInformationMessage: m => messages.push(m),
+      showQuickPick: async rows => { items = rows; return rows[selected]; },
+      createWebviewPanel: (_kind, _label, _column, options) => {
+        assert.equal(options.localResourceRoots.length, 0);
+        panel = { active: true, onDidDispose(cb) { this.closed = cb; }, onDidChangeViewState() {},
+          dispose() { this.active = false; this.closed(); },
+          webview: { onDidReceiveMessage(cb) { this.submit = cb; } } };
+        return panel;
+      } },
+  };
+  const create = runInNewContext(extension + "\n;privateChecks", {
+    module: {}, require: name => name === "vscode" ? vscode : require(name),
+    performance: { now: () => now }, Date: class extends Date { static now() { return now; } },
+    setInterval: cb => { tick = cb; return 1; }, clearInterval() {},
+  });
+  const checks = create(async () => ({ id: binding }), () => false);
+  const event = () => ({ execution: { task: { group: { id: "test" }, scope: folder } }, exitCode: 1 });
+  await checks.outcome(event());
+  enabled = true;
+  const first = event();
+  await checks.outcome(first);
+  await checks.outcome(first);
+  await checks.outcome(event());
+  await checks.open();
+  assert.equal(items.length, 2);
+  const msg = () => ({ parent: items[selected].row.id, draft: panel.webview.html.match(/script nonce="(\w+)"/)[1],
+    choice: 1, edited: true });
+  const original = msg();
+  await panel.webview.submit({ ...original, parent: items[1].row.id });
+  await panel.webview.submit({ ...original, draft: "wrong" });
+  assert.equal(messages.length, 0);
+  await panel.webview.submit(original);
+  await panel.webview.submit(original);
+  assert.equal(messages.length, 1);
+  selected = 1;
+  await checks.open();
+  assert.match(items[0].description, /another approach/);
+  assert.match(items[1].description, /No next step/);
+  await panel.webview.submit(original);
+  editor.document.version++;
+  await panel.webview.submit(msg());
+  await checks.open();
+  binding = "remapped";
+  await panel.webview.submit(msg());
+  assert.equal(messages.length, 1);
+  assert.equal(panel.active, false);
+  binding = "local";
+  await checks.outcome(event());
+  selected = 0;
+  await checks.open();
+  now += 900_000;
+  tick();
+  assert.equal(panel.active, false);
+  await panel.webview.submit(msg());
+  assert.equal(messages.length, 1);
 });

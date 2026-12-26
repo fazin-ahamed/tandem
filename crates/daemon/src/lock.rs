@@ -70,6 +70,8 @@ pub fn observe(store: &Store, reading: Result<bool, String>, at: i64) -> Result<
 pub fn set(store: &Store, locked: bool, at: i64) -> Result<()> {
     match (locked, open_since(store)?) {
         (true, None) => {
+            // Invalidate private editor bindings even if the editor sees neither edge.
+            store.set_meta("review_epoch", Some(&uuid::Uuid::new_v4().to_string()))?;
             crate::presence(store, "lock", at)?;
             store.set_meta(OPEN, Some(&at.to_string()))?;
             store.set_meta(SEEN, Some("1"))?;

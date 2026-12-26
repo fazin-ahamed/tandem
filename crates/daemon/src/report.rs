@@ -40,6 +40,7 @@ pub fn handoff(
     project: &str,
     checkout: &str,
     selected: Option<&str>,
+    revision: Option<&str>,
 ) -> Result<String> {
     use rusqlite::OptionalExtension;
     let tx = store.db.unchecked_transaction()?;
@@ -71,7 +72,8 @@ pub fn handoff(
             SELECT seq, source, json_extract(body,'$.root_task_id') AS task,
                    json_extract(body,'$.payload.revision') AS revision,
                    json_extract(body,'$.payload.parent_revision') AS parent
-            FROM events WHERE project=?1 AND checkout=?2 AND source=?3 AND json_extract(body,'$.root_task_id')=?4 AND event_type='artifact.change' ORDER BY seq DESC LIMIT 1
+            FROM events WHERE project=?1 AND checkout=?2 AND source=?3 AND json_extract(body,'$.root_task_id')=?4 AND event_type='artifact.change'
+              AND (?5 IS NULL OR json_extract(body,'$.payload.revision')=?5) ORDER BY seq DESC LIMIT 1
          ), reports AS (
             SELECT e.seq, json_extract(e.body,'$.payload.outcome') AS outcome, r.value AS revision
             FROM events e JOIN latest l ON e.source=l.source AND json_extract(e.body,'$.root_task_id')=l.task
@@ -84,17 +86,25 @@ pub fn handoff(
             EXISTS(SELECT 1 FROM reports WHERE seq>l.seq AND revision=l.revision AND outcome='pass')
          FROM latest l WHERE l.revision IS NOT NULL AND l.task IS NOT NULL")?;
     let row = query
-        .query_row(rusqlite::params![project, checkout, source, task], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, bool>(1)?,
-                r.get::<_, bool>(2)?,
-                r.get::<_, bool>(3)?,
-            ))
-        })
+        .query_row(
+            rusqlite::params![project, checkout, source, task, revision],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            },
+        )
         .optional()?;
+    let which = if revision.is_some() {
+        "Selected"
+    } else {
+        "Latest"
+    };
     let Some((revision, earlier_failed, failed, passed)) = row else {
-        return Ok("No task-linked revision for the latest retained change.".into());
+        return Ok("No task-linked revision for this selection.".into());
     };
     let previous = if earlier_failed {
         "A failed check listed the previous revision. "
@@ -108,7 +118,7 @@ pub fn handoff(
         (false, false) => "No later pass or fail report lists this revision.",
     };
     Ok(format!(
-        "Task {task} ({source})\nLatest local file revision {revision}\n{previous}{latest}\nThese are retained reports for the same task. They do not verify which files were tested."
+        "Task {task} ({source})\n{which} local file revision {revision}\n{previous}{latest}\nThese are retained reports for the same task. They do not verify which files were tested."
     ))
 }
 
@@ -127,7 +137,15 @@ pub fn today(store: &Store, now: i64) -> Result<Totals> {
 
 /// Reads stored events with a query that returns `seq, project, body`.
 pub fn load(store: &Store, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Event>> {
-    let mut statement = store.db.prepare(sql)?;
+    load_from(&store.db, sql, params)
+}
+
+pub fn load_from(
+    db: &rusqlite::Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Event>> {
+    let mut statement = db.prepare(sql)?;
     let mut rows = statement.query(params)?;
     let mut events = Vec::new();
     while let Some(row) = rows.next()? {
@@ -261,45 +279,51 @@ mod borrowed_row_tests {
         add("b", "one", "test.result", result("pass", "18"));
         add("a", "two", "test.result", result("pass", "18"));
         add("a", "one", "test.result", result("ran", "18"));
-        let before = handoff(&store, "a", "checkout", None).unwrap();
+        let before = handoff(&store, "a", "checkout", None, None).unwrap();
         assert!(before.contains("previous revision") && before.contains("No later pass"));
         add("a", "one", "test.result", result("fail", "18"));
-        let once = handoff(&store, "a", "checkout", None).unwrap();
+        let once = handoff(&store, "a", "checkout", None, None).unwrap();
         assert!(once.contains("failed check lists this revision"));
         for _ in 0..5 {
             add("a", "one", "test.result", result("fail", "18"));
         }
-        assert_eq!(once, handoff(&store, "a", "checkout", None).unwrap());
+        assert_eq!(once, handoff(&store, "a", "checkout", None, None).unwrap());
         add("a", "one", "build.result", result("pass", "18"));
         assert!(
-            handoff(&store, "a", "checkout", None)
+            handoff(&store, "a", "checkout", None, None)
                 .unwrap()
                 .contains("Both passing and failing")
         );
         add("a", "two", "artifact.change", json!({"revision":"20"}));
         assert!(
-            handoff(&store, "a", "checkout", None)
+            handoff(&store, "a", "checkout", None, None)
                 .unwrap()
                 .contains("--task")
         );
         assert!(
-            handoff(&store, "a", "checkout", Some("one"))
+            handoff(&store, "a", "checkout", Some("one"), None)
                 .unwrap()
                 .contains("revision 18")
         );
         assert!(
-            handoff(&store, "a", "checkout", Some("two"))
+            handoff(&store, "a", "checkout", Some("two"), None)
                 .unwrap()
                 .contains("revision 20")
         );
         assert!(
-            handoff(&store, "a", "other", Some("two"))
+            handoff(&store, "a", "other", Some("two"), None)
                 .unwrap()
                 .contains("No task-linked")
         );
+        let selected =
+            |task, revision| handoff(&store, "a", "checkout", Some(task), Some(revision)).unwrap();
+        assert!(selected("two", "18").contains("No task-linked"));
+        assert!(selected("one", "20").contains("No task-linked"));
+        assert!(selected("one", "18").contains("Both passing and failing"));
         add("a", "one", "artifact.change", json!({}));
+        assert!(selected("one", "18").contains("Selected local file revision 18"));
         assert!(
-            handoff(&store, "a", "checkout", Some("one"))
+            handoff(&store, "a", "checkout", Some("one"), None)
                 .unwrap()
                 .contains("No task-linked")
         );

@@ -19,7 +19,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      - run: node --test apps/vscode-extension/test_extension.cjs
+      - run: node --test apps/vscode-extension/test_extension.cjs apps/adapters/test_origins.cjs
+      - run: python3 -m unittest discover -s research/paired-accounting
       - name: Package the extension
         run: |
           mkdir -p build/vscode
@@ -68,6 +69,7 @@ jobs:
       # rustfmt's output changes between releases, so the check is pinned to the one the code is formatted with.
       - run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt
       - run: cargo +1.99.1 fmt --all --check
+      - run: cargo test --locked -p tandem-engine --example context_shadow
       - run: cargo test --locked
         env:
           DATABASE_URL: postgres://postgres:fixture@127.0.0.1:5432/postgres

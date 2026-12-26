@@ -2,6 +2,8 @@
 //! Run with cargo run -p tandem-engine --example context_shadow -- --synthetic
 mod guard;
 mod receipts;
+#[cfg(test)]
+mod returns;
 
 use guard::{Binding, Epoch, Evidence, Sample, Scope, Surface};
 use serde_json::{Value, json};

@@ -5,7 +5,7 @@ from random import Random
 
 BINS = ("neither", "competitor_only", "tandem_only", "both")
 LABELS = {"quiet_work", "away", "dictation", "typing", "uncertain"}
-CONTEXT = {"multi_device", "project_switch"}
+CONTEXT = {"multi_device", "project_switch", "ime", "assistive_input"}
 
 
 def sample(windows, *, per_bin, seed):
@@ -86,3 +86,13 @@ def evaluate(key, labels, baseline, candidate):
                 if project != predicted:
                     totals["wrong_project_ms"] += ms
     return report
+
+
+def by_context(key, labels, baseline, candidate):
+    """Overlapping diagnostic groups. Never add their totals together."""
+    result = {"overall": evaluate(key, labels, baseline, candidate)}
+    for tag in sorted(CONTEXT):
+        selected = {t: group for t, group in key.items()
+                    if t in labels and len(labels[t]) == 3 and tag in labels[t][2]}
+        result[tag] = evaluate(selected, labels, baseline, candidate)
+    return result

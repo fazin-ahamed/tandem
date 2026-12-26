@@ -1991,6 +1991,70 @@ pub fn due(store: &Store, ctx: &Context) -> Result<Vec<&'static Tool>> {
     Ok(due)
 }
 
+/// Upgrade only previously connected integrations in a managed, updating install.
+/// Treat a removed, edited or linked file as a user decision. Do not run setup
+/// again or change the defaults of any integration.
+pub fn refreshable(store: &Store) -> Result<Vec<&'static Tool>> {
+    let mut tools = vec![];
+    if store.paused()? {
+        return Ok(tools);
+    }
+    for tool in &TOOLS {
+        if matches!(tool.kind, Kind::VsCode | Kind::Plugin)
+            && store
+                .meta(&decision_key(tool))?
+                .is_some_and(|s| s == "connected" || s.starts_with("auto:"))
+        {
+            tools.push(tool);
+        }
+    }
+    Ok(tools)
+}
+
+pub fn refresh_connected(ctx: &mut Context, tool: &Tool) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    if matches!(tool.kind, Kind::VsCode) {
+        let package = ctx.data.join("tandem-recorder.vsix");
+        if package.is_symlink() || !package.is_file() || !tool.detect(ctx) {
+            return Ok(());
+        }
+        let installed = std::fs::read(&package)?;
+        if installed != EXTENSION
+            && format!("{:x}", Sha256::digest(&installed))
+                != "51d9e9883b49787f44b043386e06c6fb977fdccf5fe14a4f62fa2b60389943d7"
+        {
+            return Ok(());
+        }
+        let versions = tool.run_editor(&["--list-extensions", "--show-versions"])?;
+        if versions.lines().any(|line| {
+            line.trim()
+                .eq_ignore_ascii_case("tandem.tandem-recorder@0.7.0")
+        }) {
+            tool.install(ctx)?;
+        }
+        return Ok(());
+    }
+    // Exact templates shipped in beta.18, before substitution of the local command.
+    let prior = match tool.name {
+        "pi" | "omp" => "e87712f1fc506011eae550d8a49137d091d5a47060ecb00dbfcd745522d0275a",
+        "opencode" | "kilo" => "f5259712e197f2ea084551e78b7a66710ea07e16e27f00308219d90dd20b1bc3",
+        "amp" => "a21037002e5329d5de47ae4cbee7725f841b5ae28054c189cc2b03d8ef2b65ce",
+        _ => return Ok(()),
+    };
+    let argv = serde_json::to_string(&ctx.hook_argv(tool.source))?;
+    for file in tool.files(ctx) {
+        if file.is_symlink() || !file.is_file() || file.metadata()?.len() > 16_384 {
+            continue;
+        }
+        let current = std::fs::read_to_string(&file)?;
+        let template = current.replacen(&argv, "__TANDEM_COMMAND__", 1);
+        if current != template && format!("{:x}", Sha256::digest(template.as_bytes())) == prior {
+            write(ctx, &file, &tool.plugin(ctx))?;
+        }
+    }
+    Ok(())
+}
+
 /// Connects one tool exactly as setup does, and returns the decision to keep for it.
 pub fn connect_by_itself(ctx: &mut Context, tool: &Tool) -> String {
     match tool.install(ctx) {
@@ -2286,4 +2350,24 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
         println!("  {:40} {state:14} {last}", tool.label);
     }
     Ok(running)
+}
+
+#[test]
+fn refresh_respects_connection_decisions_and_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("state"), dir.path()).unwrap();
+    let tool = TOOLS.iter().find(|t| t.name == "omp").unwrap();
+    for (decision, expected) in [
+        ("absent", false),
+        ("skipped", false),
+        ("left", false),
+        ("disconnected", false),
+        ("connected", true),
+        ("auto:1", true),
+    ] {
+        decide(&store, tool, decision).unwrap();
+        assert_eq!(refreshable(&store).unwrap().len(), usize::from(expected));
+    }
+    store.set_meta("paused", Some("1")).unwrap();
+    assert!(refreshable(&store).unwrap().is_empty());
 }

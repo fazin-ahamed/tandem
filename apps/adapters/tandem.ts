@@ -25,25 +25,26 @@ export default function tandem(pi) {
     }
   });
   // Every handler resolves to nothing, so your input and the agent run pass through untouched.
-  let prompted = false; // pi fires "input" in headless mode too, so each prompt must be reported once
   let running = false;
   let stopping = Promise.resolve();
   const stop = (_event, ctx) => {
-    if (!running) return stopping;
-    running = prompted = false;
+    if (!running || ctx?.agent?.kind === "sub") return stopping;
+    running = false;
     stopping = report("stop", ctx);
     return stopping;
   };
-  // "extension" input is another extension talking, not you.
+  // Pi may emit "interactive" even for command-line input. Require a UI too.
+  // OMP also tells us its mode. RPC, print, JSON and unknown modes are not the TUI.
   pi.on("input", (message, ctx) => {
-    if (message?.source === "extension") return undefined;
-    prompted = true;
+    if (message?.source !== "interactive" || ctx?.hasUI !== true ||
+        (ctx.mode !== undefined && ctx.mode !== "tui")) return;
     return report("prompt", ctx);
   });
-  // Headless oh-my-pi runs take the prompt from the command line and never emit "input".
-  pi.on("before_agent_start", (event, ctx) =>
-    (!prompted && ctx?.mode === "print" && event?.reason !== "revive" ? report("prompt", ctx) : undefined));
-  pi.on("agent_start", (_event, ctx) => { running = true; return report("start", ctx); });
+  pi.on("agent_start", (_event, ctx) => {
+    if (running || ctx?.agent?.kind === "sub") return;
+    running = true;
+    return report("start", ctx);
+  });
   pi.on("agent_end", stop);
   // Covers a session closed mid-run. oh-my-pi's headless mode doesn't wait for agent_end, but it does wait here,
   // so this also holds the exit until the stop report has gone.
