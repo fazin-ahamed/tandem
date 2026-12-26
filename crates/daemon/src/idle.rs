@@ -54,6 +54,7 @@ impl Monitor {
         self: &Arc<Self>,
         mut windows: impl FnMut() -> bool + Send + 'static,
         mut report: impl FnMut(Report) + Send + 'static,
+        mut private: impl FnMut(Option<bool>) + Send + 'static,
     ) {
         let monitor = Arc::downgrade(self);
         std::thread::spawn(move || {
@@ -98,6 +99,8 @@ impl Monitor {
                     input.map(|input| input && !matches!(work, Some(Ok(false)))),
                     passed,
                 );
+                // Independent of window_check. Private samples never filter normal prompt timing.
+                private(input);
                 if let (Some(input), Some(Ok(work))) = (input, work) {
                     let second = now
                         .duration_since(SystemTime::UNIX_EPOCH)

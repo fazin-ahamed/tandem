@@ -1399,7 +1399,7 @@ pub async fn ask_to_sync(ctx: &Context) -> Option<Result<u64>> {
 }
 
 /// What the running recorder says about its idle reading.
-async fn idle_status(ctx: &Context) -> Option<(String, bool, bool)> {
+async fn idle_status(ctx: &Context) -> Option<(String, bool, bool, String)> {
     let (port, key) = recorder(ctx)?;
     let response = admin(&key, port, reqwest::Method::GET, "/admin/idle").await?;
     let value: serde_json::Value = serde_json::from_slice(&response.bytes().await.ok()?).ok()?;
@@ -1413,6 +1413,7 @@ async fn idle_status(ctx: &Context) -> Option<(String, bool, bool)> {
         },
         value["proves_input"].as_bool().unwrap_or(false),
         value["lately"].is_object(),
+        value["t3"].as_str().unwrap_or("unavailable").to_owned(),
     ))
 }
 
@@ -2283,9 +2284,9 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
         "disabled"
     } else if !running || reading.is_none() {
         "offline"
-    } else if matches!(reading, Some((_, false, false))) {
+    } else if matches!(reading, Some((_, false, false, _))) {
         "unsupported on this input source"
-    } else if matches!(reading, Some((_, true, false))) {
+    } else if matches!(reading, Some((_, true, false, _))) {
         "enabled, waiting for an input history"
     } else if store.db.query_row(
         "SELECT EXISTS(SELECT 1 FROM events WHERE event_type='human.prompt.submit'
@@ -2299,9 +2300,25 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
         "enabled, no timed prompt observed in the past 7 days"
     };
     println!("  prompt timing   {timing} (device input estimate across tools)");
-    println!(
-        "  T3 desktop reply review unsupported. For private T3 web estimates run tandem recovery --help. For editor selections use Tandem: Capture Health in VS Code."
-    );
+    if store.meta("t3_desktop")?.is_some() {
+        let status = if store.paused()? {
+            "paused"
+        } else if crate::lock::open_since(&store)?.is_some() {
+            "locked"
+        } else {
+            match reading.as_ref() {
+                None => "offline",
+                Some((_, false, _, _)) => "waiting for verified desktop input",
+                Some(s) => s.3.as_str(),
+            }
+        };
+        println!(
+            "  T3 Desktop   {status} (private, unassigned). See tandem recovery for recorded segments."
+        );
+    } else {
+        println!("  T3 Desktop   off. See tandem recovery --help for private estimates.");
+    }
+    println!("  For editor selections use Tandem: Capture Health in VS Code.");
     let coverage = report::prompt_coverage(&store, now_ms())?;
     if !coverage.is_empty() {
         println!("  Prompt timing on this computer over the past 7 days");

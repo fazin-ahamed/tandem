@@ -20,6 +20,7 @@ pub fn consent(store: &Store, on: bool) -> Result<()> {
     invalidate(store)?;
     store.set_meta("recovery", on.then_some("v1"))?;
     if !on {
+        store.set_meta("t3_desktop", None)?;
         store
             .db
             .execute_batch("DELETE FROM recovery; DELETE FROM recovery_hooks;")?;
@@ -75,7 +76,21 @@ impl Probe {
     }
 
     pub fn record(&self, store: &Store, reading: Option<Reading>, now: i64) -> Result<Reply> {
-        if !enabled(store)? {
+        self.record_at(store, reading, now, None)
+    }
+
+    pub fn record_at(
+        &self,
+        store: &Store,
+        reading: Option<Reading>,
+        now: i64,
+        focus: Option<Uuid>,
+    ) -> Result<Reply> {
+        if !enabled(store)?
+            || (focus.is_some()
+                && (store.meta("t3_desktop")?.is_none()
+                    || store.meta("presence_check")?.as_deref() == Some("off")))
+        {
             return Ok(Reply::Skipped("disabled"));
         }
         let Some(r) = reading else {
@@ -89,7 +104,14 @@ impl Probe {
         let epoch = store
             .meta("review_epoch")?
             .context("missing consent epoch")?;
-        let token = store.key("recovery-v1", &format!("{epoch}:{}:{}", self.kind, self.at));
+        let (epoch, kind) = match focus {
+            Some(id) => (
+                format!("{epoch}:desktop:{id}"),
+                format!("desktop-{}", self.kind),
+            ),
+            None => (epoch, self.kind.clone()),
+        };
+        let token = store.key("recovery-v1", &format!("{epoch}:{kind}:{}", self.at));
         let Some(finish) = &self.finish else {
             if self.at > now || now - self.at > 1500 {
                 return Ok(Reply::Skipped("stale"));
@@ -112,7 +134,7 @@ impl Probe {
                 token,
                 self.at,
                 self.at + finish.elapsed_ms,
-                self.kind,
+                kind,
                 finish.active_ms
             ],
         )?;
@@ -150,7 +172,7 @@ pub fn report(state: &Path, window: Span) -> Result<String> {
             "SELECT start_ms,end_ms,active_ms,kind FROM recovery WHERE end_ms>?1 AND start_ms<?2",
         )?;
         let mut rows = stmt.query([window.start, window.end])?;
-        let mut counts = [0; 3];
+        let mut counts = [0; 7];
         while let Some(row) = rows.next()? {
             let span = Span::new(row.get(0)?, row.get(1)?);
             let active: i64 = row.get(2)?;
@@ -158,6 +180,10 @@ pub fn report(state: &Path, window: Span) -> Result<String> {
                 "compose" => 0,
                 "reply" => 1,
                 "diff" => 2,
+                "desktop-compose" => 3,
+                "desktop-reply" => 4,
+                "desktop-diff" => 5,
+                "desktop-input" => 6,
                 _ => continue,
             };
             if let Some(inside) = span.clip(window) {
@@ -174,6 +200,19 @@ pub fn report(state: &Path, window: Span) -> Result<String> {
             "T3 web sessions observed in this window · {} draft, {} reply, {} diff segments",
             counts[0], counts[1], counts[2]
         );
+        let desktop = if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key='t3_desktop')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            "enabled"
+        } else {
+            "off"
+        };
+        detail.push_str(&format!(
+            "\nT3 Desktop {desktop} · {} foreground input, {} draft, {} reply, {} diff segments",
+            counts[6], counts[3], counts[4], counts[5]
+        ));
         let mut hooks=tx.prepare("SELECT outcome,sum(n) FROM recovery_hooks WHERE day BETWEEN ?1 AND ?2 GROUP BY outcome ORDER BY outcome")?;
         let mut rows = hooks.query([
             window.start.div_euclid(DAY_MS),
@@ -204,7 +243,7 @@ pub fn report(state: &Path, window: Span) -> Result<String> {
     let duration = crate::continuity::duration;
     let status = if enabled { "enabled" } else { "disabled" };
     Ok(format!(
-        "Private V6 trial · capture {status} · this device only\nStrict-v5 {}\nV6 scoped review replay {}\nUnassigned T3 estimate +{}\nV6 private estimate {}\n{detail}\nT3 desktop reply capture is unsupported. No official hours change.\nThe extra amount assumes the observed gesture sequences indicate work and maximizes overlap with existing time. It cannot establish attention. Server history and other devices are excluded.",
+        "Private V6 trial · capture {status} · this device only\nStrict-v5 {}\nV6 scoped review replay {}\nUnassigned T3 estimate +{}\nV6 private estimate {}\n{detail}\nForeground input alone cannot identify a pane or project. No official hours change.\nThe extra amount assumes the observed gesture sequences indicate work and maximizes overlap with existing time. It cannot establish attention. Server history and other devices are excluded.",
         duration(v5),
         duration(estimate),
         duration(additional),
@@ -317,6 +356,39 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn desktop_pane_needs_continuous_focus_and_cannot_redeem_web_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path(), dir.path()).unwrap();
+        consent(&s, true).unwrap();
+        crate::desktop::allow(&s).unwrap();
+        let mut p = open(&s, recent());
+        let id = Uuid::new_v4();
+        let finish = p.finish.take().unwrap();
+        let send = |p: &Probe, focus| {
+            p.record_at(&s, Some(recent()), START + 6000, focus)
+                .unwrap()
+        };
+        let Reply::Binding(token) = p.record_at(&s, Some(recent()), START, Some(id)).unwrap()
+        else {
+            panic!()
+        };
+        p.finish = Some(finish);
+        assert_eq!(send(&p, Some(id)), Reply::Skipped("invalid"));
+        p.finish.as_mut().unwrap().token = token;
+        assert_eq!(send(&p, None), Reply::Skipped("invalid"));
+        assert_eq!(send(&p, Some(Uuid::new_v4())), Reply::Skipped("invalid"));
+        assert_eq!(send(&p, Some(id)), Reply::Recorded);
+        assert_eq!(send(&p, Some(id)), Reply::Skipped("duplicate"));
+        let text = report(dir.path(), Span::new(START, START + 6001)).unwrap();
+        assert!(text.contains("0 foreground input, 1 draft"));
+        assert_eq!(
+            s.db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+
     #[test]
     fn no_free_form_data() {
         let mut value = json!({"v":1,"type":"recovery","kind":"reply","at":START});

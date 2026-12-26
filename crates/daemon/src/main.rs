@@ -9,6 +9,7 @@ mod checks;
 mod codex;
 mod composing;
 mod continuity;
+mod desktop;
 mod features;
 mod front;
 mod harness;
@@ -164,6 +165,9 @@ enum Do {
         /// Allow private T3 web activity estimates and daily hook diagnostics on this computer.
         #[arg(long, conflicts_with = "disable")]
         enable: bool,
+        /// Also allow private T3 Desktop input estimates on this Wayland computer.
+        #[arg(long, conflicts_with = "disable")]
+        desktop: bool,
         /// Withdraw consent and erase all private recovery data.
         #[arg(long)]
         disable: bool,
@@ -761,6 +765,7 @@ fn run(cli: Cli) -> Result<bool> {
             println!("Unpaired. Revoke this computer's key under Settings in your dashboard too.");
         }
         Do::Recovery {
+            desktop,
             enable,
             disable,
             days,
@@ -772,12 +777,31 @@ fn run(cli: Cli) -> Result<bool> {
             if start < 0 || end > now {
                 bail!("Choose a past window starting after 1970.");
             }
-            if enable || disable {
+            if enable || disable || desktop {
                 let store = open()?;
-                atomically(&store, || recovery::consent(&store, enable))?;
+                if desktop {
+                    if store.meta("presence_check")?.as_deref() == Some("off") {
+                        bail!("T3 Desktop needs the recorder's local input check enabled.");
+                    }
+                    front::Front::open()
+                        .and_then(|w| w.t3_focus())
+                        .map_err(anyhow::Error::msg)?;
+                }
+                atomically(&store, || {
+                    recovery::consent(&store, !disable)?;
+                    if desktop {
+                        desktop::allow(&store)?;
+                    } else if disable {
+                        // The transaction revokes the key even if the file is absent or read-only.
+                        let _ = std::fs::remove_file(store.state.join("t3.code"));
+                    }
+                    Ok(())
+                })?;
                 println!(
                     "{}",
-                    if enable {
+                    if desktop {
+                        "Private T3 Desktop input estimates enabled. Use tandem doctor to check capture."
+                    } else if enable {
                         "Private recovery enabled. Use the browser companion on a local T3 web tab to start capture."
                     } else {
                         "Private recovery disabled and its data deleted."

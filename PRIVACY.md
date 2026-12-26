@@ -69,6 +69,10 @@ There are two ways to connect a WakaTime plugin, and they behave differently:
 - In Chrome, Chromium, Edge and Brave it never runs in private windows. The Firefox build does not set that rule.
 - **Pause in this browser** stops it sending anything.
 
+### Optional T3 Desktop trial
+
+Use `tandem recovery --desktop` to allow the private trial and foreground input estimates on supported Wayland desktops. This checks which application has focus by matching the exact T3 app ID. Screen contents, window titles, key values and pointer coordinates are never used. Short, irregular groups of input produce unassigned local estimates. The optional custom frontend can report the same interaction categories as the web trial on this machine, across the conversations you use there. No browser extension is needed. The browser pause switch applies only to the browser. Pause the recorder to suspend desktop estimates, or use `tandem recovery --disable` to revoke both trials and delete private records. [Setup, limits and removal](docs/recovery.md)
+
 ### Idle check
 
 Tandem reads only how many seconds it has been since your last keyboard or mouse input. It does not read which keys, and it does not read where the mouse is. The number stays in memory. It tells Tandem whether you were there. `tandem setup --remote` turns off desktop idle checks.

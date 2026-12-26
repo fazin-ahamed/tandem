@@ -93,6 +93,15 @@ impl Front {
         platform::Source::open().map(Front)
     }
 
+    /// Exact application match. An interruption between two samples changes the token.
+    pub fn t3_focus(&self) -> Result<Option<uuid::Uuid>, String> {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let platform::Source::Wayland(windows) = &self.0 {
+            return windows.t3_focus();
+        }
+        Err("T3 desktop monitoring needs Wayland foreground reports".into())
+    }
+
     pub fn works(&mut self) -> Result<bool, String> {
         Ok(self.surface()?.is_some())
     }
@@ -210,6 +219,7 @@ mod platform {
         struct Seen {
             /// Each window's app, and whether it is in front.
             windows: HashMap<ObjectId, (String, bool)>,
+            focus: uuid::Uuid,
             closed: bool,
         }
 
@@ -279,6 +289,10 @@ mod platform {
                 let mut seen = listener.seen();
                 match change {
                     Change::AppId { app_id } => {
+                        let entry = seen.windows.entry(window.id()).or_default();
+                        if entry.0 != app_id && entry.1 {
+                            seen.focus = uuid::Uuid::new_v4();
+                        }
                         seen.windows.entry(window.id()).or_default().0 = app_id;
                     }
                     // A list of native-endian numbers. The title arrives here too, and is never looked at.
@@ -286,10 +300,20 @@ mod platform {
                         let front = state
                             .chunks_exact(4)
                             .any(|n| n == (State::Activated as u32).to_ne_bytes());
-                        seen.windows.entry(window.id()).or_default().1 = front;
+                        let entry = seen.windows.entry(window.id()).or_default();
+                        if entry.1 != front {
+                            entry.1 = front;
+                            seen.focus = uuid::Uuid::new_v4();
+                        }
                     }
                     Change::Closed => {
-                        seen.windows.remove(&window.id());
+                        if seen
+                            .windows
+                            .remove(&window.id())
+                            .is_some_and(|(_, active)| active)
+                        {
+                            seen.focus = uuid::Uuid::new_v4();
+                        }
                         window.destroy();
                     }
                     _ => {}
@@ -326,6 +350,19 @@ mod platform {
                     connection,
                     manager,
                 })
+            }
+
+            pub fn t3_focus(&self) -> Result<Option<uuid::Uuid>, String> {
+                let seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+                if seen.closed {
+                    return Err("Wayland disconnected".into());
+                }
+                let mut active = seen.windows.values().filter(|(_, active)| *active);
+                Ok((active
+                    .next()
+                    .is_some_and(|(id, _)| id == "com.t3tools.T3Code")
+                    && active.next().is_none())
+                .then_some(seen.focus))
             }
 
             pub fn app(&self) -> Result<Option<String>, String> {

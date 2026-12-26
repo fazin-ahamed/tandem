@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The loopback server the VS Code extension and WakaTime plugins report to, and the daemon's upload loop.
 //! Other programs on this computer are untrusted: every route needs a local key, the Host header must name this
-//! server, and there is no CORS.
+//! server. Only the dedicated opt-in T3 route replies to the exact desktop origin.
 
 use crate::idle::{Monitor, Reading};
 use crate::lock;
@@ -39,6 +39,7 @@ const LOCK_EVERY: Duration = Duration::from_secs(2);
 pub struct App {
     pub store: Mutex<Store>,
     keys: Keys,
+    desktop: Mutex<crate::desktop::Tracker>,
     review_session: uuid::Uuid,
     hosts: [String; 2],
     stop: Notify,
@@ -113,6 +114,9 @@ fn allowed(app: &App, path: &str, headers: &HeaderMap) -> bool {
     given.is_some_and(|given| same(&given, expected))
 }
 
+const DESKTOP_ROUTE: &str = "/t3/recovery";
+const DESKTOP_ORIGIN: &str = "t3code://app";
+
 async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     let host = request
         .headers()
@@ -122,7 +126,18 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
     if !app.hosts.iter().any(|h| h == host) {
         return StatusCode::MISDIRECTED_REQUEST.into_response();
     }
-    if !allowed(&app, request.uri().path(), request.headers()) {
+    if request.uri().path() == DESKTOP_ROUTE {
+        // Simple POST only. The dedicated receiver also verifies its own capability.
+        if host != app.hosts[0]
+            || request
+                .headers()
+                .get(header::ORIGIN)
+                .and_then(|v| v.to_str().ok())
+                != Some(DESKTOP_ORIGIN)
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    } else if !allowed(&app, request.uri().path(), request.headers()) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     next.run(request).await
@@ -142,6 +157,66 @@ async fn journal<T: Send + 'static>(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     // The sender keeps its copy and tries again.
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+}
+
+async fn desktop(State(app): State<Arc<App>>, body: Bytes) -> Result<Response, StatusCode> {
+    // text/plain avoids granting a browser preflight for Authorization or any other route.
+    let (key, bytes) = body.split_at_checked(36).ok_or(StatusCode::BAD_REQUEST)?;
+    let key = std::str::from_utf8(key)
+        .map_err(|_| StatusCode::BAD_REQUEST)?
+        .to_owned();
+    // A key alone checks consent before the frontend sends any interaction details.
+    // Check again in the write transaction in case consent changes in between.
+    let headers = [
+        (header::ACCESS_CONTROL_ALLOW_ORIGIN, DESKTOP_ORIGIN),
+        (header::CACHE_CONTROL, "no-store"),
+    ];
+    {
+        let store = app
+            .store
+            .try_lock()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if !store
+            .meta("t3_desktop")
+            .ok()
+            .flatten()
+            .is_some_and(|k| same(&key, &k))
+        {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        if bytes.is_empty() {
+            if crate::desktop::epoch(&store).ok().flatten().is_none() {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            app.desktop
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pane_seen = Some(Instant::now());
+            return Ok((StatusCode::NO_CONTENT, headers).into_response());
+        }
+    }
+    let probe = crate::recovery::Probe::parse(bytes).ok_or(StatusCode::BAD_REQUEST)?;
+    let reading = idle_reading(&app).await.ok().map(|r| r.0);
+    let receiver = app.clone();
+    let result = journal(&app, move |store| {
+        if !store.meta("t3_desktop")?.is_some_and(|k| same(&key, &k)) {
+            return Ok(None);
+        }
+        let Some(focus) = receiver
+            .desktop
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .focus()
+        else {
+            return Ok(Some(crate::native::Reply::Skipped("foreground")));
+        };
+        probe
+            .record_at(store, reading, now_ms(), Some(focus))
+            .map(Some)
+    })
+    .await?
+    .ok_or(StatusCode::UNAUTHORIZED)?;
+    Ok((headers, axum::Json(result.json())).into_response())
 }
 
 /// Local preflight only. Do not discover projects or journal the path.
@@ -241,6 +316,7 @@ async fn idle(State(app): State<Arc<App>>, method: Method, headers: HeaderMap) -
             "proves_input": reading.proves_input,
             "lately": reading.lately,
             "source": source,
+            "t3": app.desktop.lock().unwrap_or_else(|e| e.into_inner()).status(),
         }),
         Err(why) => json!({ "idle_ms": null, "unavailable": why }),
     };
@@ -354,6 +430,10 @@ async fn sync(State(app): State<Arc<App>>) -> Response {
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
+        .route(
+            DESKTOP_ROUTE,
+            post(desktop).layer(DefaultBodyLimit::max(512)),
+        )
         .route("/v1/review-binding", post(review_binding))
         .route("/v1/{route}", get(editor).post(editor))
         .route("/api/v1/users/current/heartbeats", post(heartbeat))
@@ -379,6 +459,7 @@ impl App {
                 && matches!(store.meta("tmux_timing"), Ok(Some(v)) if v == "on"))
             .then(Arc::default),
             keys: Keys::of(&store),
+            desktop: Default::default(),
             review_session: uuid::Uuid::new_v4(),
             hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
             store: Mutex::new(store),
@@ -523,12 +604,20 @@ pub async fn serve(store: Store, mut context: setup::Context) -> Result<bool> {
     // Start watching now: some sources only report changes, so they learn nothing until they have run a while.
     let _ = idle_reading(&app).await;
     if let Some(monitor) = &app.idle {
-        let (asking, telling) = (app.clone(), app.clone());
+        let (asking, telling, observing) = (app.clone(), app.clone(), app.clone());
         monitor.watch(
             move || matches!(lock(&asking.store).meta("window_check"), Ok(Some(v)) if v == "on"),
             move |report| {
                 let store = lock(&telling.store);
                 let _ = crate::atomically(&store, || observe::stay(&store, report));
+            },
+            move |input| {
+                if let Ok(store) = observing.store.try_lock() {
+                    let mut tracker = observing.desktop.lock().unwrap_or_else(|e| e.into_inner());
+                    if tracker.tick(&store, input, now_ms()).is_err() {
+                        *tracker = Default::default();
+                    }
+                }
             },
         );
     }
@@ -601,4 +690,88 @@ async fn review_binding_expires_after_pause_remap_and_daemon_restart() {
     drop(app);
     assert_ne!(remapped, id(get(App::new(open(), 8765)).await.unwrap()));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn desktop_is_confined_to_one_origin_route_and_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path(), dir.path()).unwrap();
+    crate::recovery::consent(&store, true).unwrap();
+    crate::desktop::allow(&store).unwrap();
+    let key = store.meta("t3_desktop").unwrap().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = App::new(store, port);
+    let routes = router(app.clone());
+    let task = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let send = |origin: &str, key: &str, path: &str| {
+        client
+            .post(format!("http://127.0.0.1:{port}{path}"))
+            .header("origin", origin)
+            .body(format!(
+                r#"{key}{{"v":1,"type":"recovery","kind":"reply","at":1}}"#
+            ))
+            .send()
+    };
+    for origin in [
+        "null",
+        "https://t3code",
+        "t3code://app.evil",
+        "http://localhost",
+    ] {
+        let r = send(origin, &key, DESKTOP_ROUTE).await.unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        assert!(
+            !r.headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        );
+    }
+    assert_eq!(
+        send(
+            DESKTOP_ORIGIN,
+            &uuid::Uuid::new_v4().to_string(),
+            DESKTOP_ROUTE
+        )
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let check = || {
+        client
+            .post(format!("http://127.0.0.1:{port}{DESKTOP_ROUTE}"))
+            .header("origin", DESKTOP_ORIGIN)
+            .body(key.clone())
+            .send()
+    };
+    assert_eq!(check().await.unwrap().status(), StatusCode::NO_CONTENT);
+    let r = send(DESKTOP_ORIGIN, &key, DESKTOP_ROUTE).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(
+        r.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        DESKTOP_ORIGIN
+    );
+    assert!(r.text().await.unwrap().contains("foreground"));
+    assert_eq!(
+        client
+            .post(format!("http://127.0.0.1:{port}/admin/stop"))
+            .bearer_auth(&key)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    crate::recovery::consent(&lock(&app.store), false).unwrap();
+    assert_eq!(check().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        send(DESKTOP_ORIGIN, &key, DESKTOP_ROUTE)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    task.abort();
 }
