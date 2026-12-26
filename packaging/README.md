@@ -126,8 +126,8 @@ The Linux archives don't need a Wayland or X11 library at install time. The idle
    ```
 
    Don't reuse a tag that has a published release. Pick a new one. A tag with `-beta` in it, such as `v3.0.0-beta.2`, is drafted as a pre-release, so it never becomes "latest".
-3. Wait for the **Release** workflow in the Actions tab. All five build jobs must pass, then the `release` job. Each build gets the tag as `TANDEM_RELEASE_VERSION`, which is what `tandem --version` prints.
-4. Open the draft under Releases. Check that it has exactly eleven assets: the Windows installer, five archives, two macOS disk images, `SHA256SUMS`, `install.sh` and `install.ps1`. The draft is not public, and the installers can't see it.
+3. Wait for the **Release** workflow in the Actions tab. Check all five recorder builds, the browser companion build and the `release` job. Each build gets the tag as `TANDEM_RELEASE_VERSION`, which is what `tandem --version` prints.
+4. Open the draft under Releases. For beta.20 and later, expect thirteen assets. These include the Windows installer, five recorder archives, two macOS disk images, both browser companion ZIPs, `SHA256SUMS`, `install.sh` and `install.ps1`. The draft is not public, and the installers can't see it.
 5. Download `SHA256SUMS` and one archive, run the checksum command above, and run `gh attestation verify` on both.
 6. Install from the draft on a machine you can throw away, with `TANDEM_VERSION=v3.1.0 sh install.sh`. Run `tandem --version`. Don't run `tandem setup` on your own machine just to test.
 7. Edit the notes if needed and publish. Publishing makes the unpinned installer (`latest`) use this release.

@@ -205,7 +205,17 @@ jobs:
           codesign --verify --verbose=2 "$app"
           hdiutil create -quiet -volname Tandem -srcfolder "$app" -ov -format UDZO \
             "dist/tandem-recorder-$TARGET.dmg"
-          hdiutil verify "dist/tandem-recorder-$TARGET.dmg"
+          # macOS can still hold the newly created image briefly. Every release
+          # must pass verification. Retry only the transient busy-image error.
+          for attempt in 1 2 3; do
+            if output=$(hdiutil verify "dist/tandem-recorder-$TARGET.dmg" 2>&1); then
+              echo "$output"
+              break
+            fi
+            echo "$output" >&2
+            [[ "$output" == *"Resource temporarily unavailable"* && "$attempt" -lt 3 ]] || exit 1
+            sleep "$attempt"
+          done
           # It must run from the mounted, read-only volume: setup copies itself to a stable folder first.
           hdiutil attach -quiet -nobrowse -mountpoint /Volumes/tandem-check "dist/tandem-recorder-$TARGET.dmg"
           /Volumes/tandem-check/Tandem.app/Contents/MacOS/tandem --version

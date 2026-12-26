@@ -355,9 +355,28 @@ async fn a_signed_synthetic_model_decides_the_shadow_figures_and_nothing_officia
     assert_eq!(without["delegated"], Value::Null);
     assert_eq!(body["official"], json!(false));
 
-    // Asking again computes nothing new; new evidence does.
+    // The cache cutoff advances on the minute even for identical evidence.
+    // Check that timestamp against the clock, and compare every other field exactly.
     assert_eq!(h.state.experimental.delegated.len(), 1);
-    assert_eq!(read(&h, &member, now).await["delegated"], body["delegated"]);
+    let mut repeated = read(&h, &member, now).await["delegated"].clone();
+    let cutoff = |ms: i64| ms - ms.rem_euclid(M);
+    let stamp = |v: &Value| {
+        chrono::DateTime::parse_from_rfc3339(v["as_of"].as_str().unwrap())
+            .unwrap()
+            .timestamp_millis()
+    };
+    let first = stamp(&body["delegated"]);
+    let last = stamp(&repeated);
+    assert_eq!(first, cutoff(first));
+    assert_eq!(last, cutoff(last));
+    assert!(
+        cutoff(now) <= first
+            && first <= last
+            && last <= cutoff(chrono::Utc::now().timestamp_millis())
+    );
+    repeated["as_of"] = body["delegated"]["as_of"].clone();
+    assert_eq!(repeated, body["delegated"]);
+    assert_eq!(h.state.experimental.delegated.len(), 1);
     send(
         &h,
         &device,

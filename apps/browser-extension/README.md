@@ -4,11 +4,11 @@ A small companion for the Tandem recorder on this computer. While you test a loc
 documentation in the focused tab, it tells the recorder that the work is happening, so that time counts. It sends
 nothing to any server. The only destination is the recorder, through Chrome or Firefox native messaging.
 
-This extension is not published to any store. You load it yourself from a build.
+This extension is not published to any store. Load it from a local build or unzip the matching companion from the recorder release.
 
 ## What is sent
 
-Each message is one slice of focused time, at most 15 seconds, sent to the native host `surf.fazin.tandem`:
+The standard probe sends slices of focused time of up to 15 seconds to the native host `surf.fazin.tandem`.
 
 | Page | Message fields | Example |
 | --- | --- | --- |
@@ -22,6 +22,10 @@ your last click, key press, wheel, touch or scroll in that tab. Only the time is
 
 Never sent: the address, the host name of a documentation or AI site, page titles, page content, key codes,
 coordinates, cookies or history. A documentation site is reported only as the category `docs`.
+
+## Optional T3 web trial
+
+See [private recovery](../../docs/recovery.md) for the two opt-in steps. On supported localhost tabs, the additional probe checks interface markers for the active composer, reply or diff. It sends the recorder a surface category and a start time, then a short-lived binding, elapsed milliseconds and estimated activity milliseconds. The recorder checks independent desktop input and keeps private estimates separate from uploaded activity. The trial does not read text, send identifiers from the page or change the standard preview rules.
 
 ## When a slice is sent
 
