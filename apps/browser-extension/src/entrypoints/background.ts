@@ -148,6 +148,17 @@ export default defineBackground(() => {
       const tabId = (message as { tabId?: unknown }).tabId;
       return serial(() => popupState(typeof tabId === 'number' ? tabId : undefined));
     }
+    if (typeof message === 'object' && message !== null && (message as {kind?:unknown}).kind === 't3-private') {
+      const id = sender.tab?.id;
+      if (sender.frameId !== 0 || id === undefined || sender.tab?.incognito ||
+          !sender.url || matchPage(sender.url)?.kind !== 'preview') return undefined;
+      return serial(async () => {
+        if (await isPaused() || (await focusedTab()).tabId !== id) return undefined;
+        const request = (message as {request: import('../lib/recovery').Request}).request;
+        if (request?.type !== 'recovery') return undefined;
+        return exchange(request);
+      });
+    }
     const beat = parseBeat(message);
     // Only the top frame of a matched page can report. Everything else is ignored.
     if (!beat || sender.frameId !== 0 || sender.tab?.id === undefined || sender.tab.windowId === undefined) return undefined;

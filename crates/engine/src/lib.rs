@@ -9,6 +9,7 @@ pub mod policy;
 pub mod prior;
 pub mod reason;
 pub mod reconstruct;
+pub mod recovery;
 pub mod span;
 pub mod weighted;
 

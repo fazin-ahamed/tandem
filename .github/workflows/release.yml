@@ -314,9 +314,40 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  companion:
+    name: Build browser companions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - run: npm install --global pnpm@11.7.0
+      - name: Test and package both companions
+        working-directory: apps/browser-extension
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+          pnpm build
+          for browser in chrome firefox; do
+            (cd ".output/$browser-mv3" && zip -qr "../../tandem-browser-$browser.zip" .)
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tandem-browser
+          path: apps/browser-extension/tandem-browser-*.zip
+          if-no-files-found: error
+
   release:
     name: Checksums and draft release
-    needs: build
+    needs: [build, companion]
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:
@@ -335,6 +366,11 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: tandem-browser
+          path: dist
+
       - name: Write SHA256SUMS
         shell: bash
         working-directory: dist
@@ -344,7 +380,7 @@ jobs:
           set -- tandem-recorder-*
           # Five archives, two disk images and the Windows installer.
           if [ "$#" -ne 8 ]; then echo "::error::expected 8 release files, found $#"; exit 1; fi
-          sha256sum tandem-recorder-* install.sh install.ps1 > SHA256SUMS
+          sha256sum tandem-recorder-* tandem-browser-chrome.zip tandem-browser-firefox.zip install.sh install.ps1 > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
 
@@ -356,6 +392,7 @@ jobs:
             dist/SHA256SUMS
             dist/install.sh
             dist/install.ps1
+            dist/tandem-browser-*.zip
 
       - name: Keep the release files as a workflow artifact (manual runs)
         if: "!startsWith(github.ref, 'refs/tags/v3.')"
@@ -366,6 +403,7 @@ jobs:
             dist/SHA256SUMS
             dist/install.sh
             dist/install.ps1
+            dist/tandem-browser-*.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -399,6 +437,10 @@ jobs:
 
           If using the installer scripts below, set `TANDEM_VERSION` to this release’s tag before running the script, then run `tandem setup`. GitHub skips betas when looking for the latest release.
 
+          Optional local experiment
+
+          Run `tandem recovery` to compare private V6 estimates with strict-v5. The optional browser companion ZIPs are for manual loading. See [setup and limits](https://github.com/fazin-ahamed/tandem/blob/main/docs/recovery.md). Official hours do not change.
+
           Verify before you run anything
 
           - `sha256sum -c SHA256SUMS` (or `Get-FileHash` on Windows) against the archive you downloaded.
@@ -415,4 +457,4 @@ jobs:
           echo "Release flags: ${flags[*]}"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
             --title "Tandem for desktop $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
-            dist/tandem-recorder-* dist/SHA256SUMS dist/install.sh dist/install.ps1
+            dist/tandem-recorder-* dist/tandem-browser-*.zip dist/SHA256SUMS dist/install.sh dist/install.ps1

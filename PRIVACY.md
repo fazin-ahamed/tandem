@@ -64,7 +64,8 @@ There are two ways to connect a WakaTime plugin, and they behave differently:
 
 - **Localhost pages** (`localhost`, `127.0.0.1` and `[::1]`) count by default. The only thing sent to your computer is the port number. The recorder matches the port to a project folder on your computer. The server then sees preview time for that project.
 - **Docs and AI chat sites** are off until you turn each one on in the popup. The sites are MDN, docs.rs, the Rust std docs, Python docs, Node.js docs, Svelte, React, DevDocs, Stack Overflow, GitHub Docs, Claude, ChatGPT and Gemini. When a site is on, Tandem sends only a category (docs or AI chat) and a time. Never the address, the title or the page.
-- The extension does not read page content. It only notes when you last clicked or pressed a key. It does not note which key.
+- The standard probe notes recent interactions without reading text or recording which keys you pressed.
+- **Private recovery** is optional. Running `tandem recovery --enable` starts local daily counts of prompt hook outcomes, including unresolved projects. Starting the trial in the extension on a local T3 web tab also lets the extension identify the composer, reply or diff by its interface markers. It sends the recorder the surface category, start time, a short-lived binding and aggregate elapsed and estimated active durations. It never sends the address, thread or message IDs, text, titles, key values, screenshots or audio. The trial does not upload these records or change official hours. The recorder prunes them with its 30-day journal. Run `tandem recovery --disable` to stop the trial and delete its records. [Details](docs/recovery.md)
 - In Chrome, Chromium, Edge and Brave it never runs in private windows. The Firefox build does not set that rule.
 - **Pause in this browser** stops it sending anything.
 

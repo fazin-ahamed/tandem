@@ -1085,3 +1085,49 @@ mod strict_v5 {
         assert_eq!(score(10, SITE), 0);
     }
 }
+
+#[test]
+fn recovery_preserves_review_when_an_unrelated_editor_reports_later() {
+    use tandem_engine::{Reason, recovery::scoped_review};
+    let mut t = Trace::default();
+    t.prompt(0, APP, Some(10 * S))
+        .run(S, M, APP, 40)
+        .push(
+            10 * S,
+            "claude",
+            "artifact.change",
+            "agent",
+            APP,
+            None,
+            json!({"category":"source","lines_added":100}),
+        )
+        .prompt(3 * M, APP, Some(10 * S));
+    t.0[3].envelope.run_id = t.0[1].envelope.run_id.clone();
+    let read = |t: &Trace, private| {
+        let rows = if private {
+            scoped_review(&t.0, T0 + DAY_MS)
+        } else {
+            compute(&t.0, &Policy::published_strict(), T0 + DAY_MS).spans
+        };
+        rows.iter()
+            .filter(|s| s.reason == Reason::BoundedRead && s.project == APP)
+            .map(|s| s.span.len())
+            .sum::<i64>()
+    };
+    let before = read(&t, true);
+    assert!(before > 20 * S, "{before}");
+    assert_eq!(before, read(&t, false));
+    t.input(5 * M, "edit", 2 * S, SITE);
+    t.0[5].envelope.device_id = Uuid::from_u128(99);
+    assert!(
+        read(&t, false) < before,
+        "exercise the published V5 regression"
+    );
+    assert_eq!(read(&t, true), before);
+    t.0[5].envelope.device_id = t.0[0].envelope.device_id;
+    assert_eq!(read(&t, true), before);
+    t.0[5].envelope.project_id = Some(APP);
+    assert_eq!(read(&t, true), before);
+    t.0.reverse();
+    assert_eq!(read(&t, true), before);
+}

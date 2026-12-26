@@ -21,6 +21,7 @@ mod native;
 mod observe;
 mod pause;
 mod projects;
+mod recovery;
 mod repo;
 mod report;
 mod secrets;
@@ -152,6 +153,20 @@ enum Do {
     /// Replay retained local evidence without changing hours or contacting the server.
     Continuity {
         /// Number of 24-hour periods, ending now unless --until is given.
+        #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(i64).range(1..=30))]
+        days: i64,
+        /// Exclusive end, including timezone (RFC 3339).
+        #[arg(long)]
+        until: Option<chrono::DateTime<chrono::FixedOffset>>,
+    },
+    /// Compare V6 privately with strict-v5 over retained local events. Never changes official hours.
+    Recovery {
+        /// Allow private T3 web activity estimates and daily hook diagnostics on this computer.
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+        /// Withdraw consent and erase all private recovery data.
+        #[arg(long)]
+        disable: bool,
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(i64).range(1..=30))]
         days: i64,
         /// Exclusive end, including timezone (RFC 3339).
@@ -744,6 +759,36 @@ fn run(cli: Cli) -> Result<bool> {
         Do::Unpair => {
             upload::unpair(&open()?)?;
             println!("Unpaired. Revoke this computer's key under Settings in your dashboard too.");
+        }
+        Do::Recovery {
+            enable,
+            disable,
+            days,
+            until,
+        } => {
+            let now = now_ms();
+            let end = until.map_or(now, |time| time.timestamp_millis());
+            let start = end - days * store::DAY_MS;
+            if start < 0 || end > now {
+                bail!("Choose a past window starting after 1970.");
+            }
+            if enable || disable {
+                let store = open()?;
+                atomically(&store, || recovery::consent(&store, enable))?;
+                println!(
+                    "{}",
+                    if enable {
+                        "Private recovery enabled. Use the browser companion on a local T3 web tab to start capture."
+                    } else {
+                        "Private recovery disabled and its data deleted."
+                    }
+                );
+            } else {
+                println!(
+                    "{}",
+                    recovery::report(&state, tandem_engine::Span::new(start, end))?
+                );
+            }
         }
         Do::Continuity { days, until } => {
             let end = until.map_or_else(now_ms, |time| time.timestamp_millis());

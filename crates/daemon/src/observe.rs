@@ -1267,6 +1267,9 @@ pub fn hook(
                     .map(|(p, _)| p.id),
             };
             let Some(project) = project else {
+                if found == Phase::Prompt {
+                    crate::recovery::hook(store, now, "unresolved");
+                }
                 return Ok(());
             };
             let author = match found {
@@ -1312,7 +1315,19 @@ pub fn hook(
                     draft.payload["typed_ms"] = json!(typed_ms);
                     draft.payload["present_ms"] = json!(lately.present * 1000);
                 }
+                let timed = draft.prompt_limit.is_some();
                 store.append(draft)?;
+                crate::recovery::hook(
+                    store,
+                    now,
+                    match (actor, timed) {
+                        (Actor::Human, true) => "timed",
+                        (Actor::Human, false) => "untimed",
+                        _ => "unknown",
+                    },
+                );
+            } else if found == Phase::Prompt {
+                crate::recovery::hook(store, now, "filtered");
             }
             // A plugin reports the start itself, right after the prompt.
             let starts_here = found == Phase::Start || !PLUGINS.contains(&source);

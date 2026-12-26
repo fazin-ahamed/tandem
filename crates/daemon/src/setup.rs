@@ -2300,7 +2300,7 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
     };
     println!("  prompt timing   {timing} (device input estimate across tools)");
     println!(
-        "  T3 reply review unsupported. For editor selections use Tandem: Capture Health in VS Code."
+        "  T3 desktop reply review unsupported. For private T3 web estimates run tandem recovery --help. For editor selections use Tandem: Capture Health in VS Code."
     );
     let coverage = report::prompt_coverage(&store, now_ms())?;
     if !coverage.is_empty() {

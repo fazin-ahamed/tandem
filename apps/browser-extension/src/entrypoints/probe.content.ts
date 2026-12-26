@@ -1,3 +1,4 @@
+import { installTrial } from '../lib/t3';
 import { browser } from 'wxt/browser';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { BEAT_INTERVAL_MS, INTERACTION_EVENTS, LOCAL_MATCHES, buildBeat, isCountedInteraction } from '../lib/probe';
@@ -9,6 +10,7 @@ export default defineContentScript({
   runAt: 'document_idle',
   allFrames: false,
   main() {
+    installTrial();
     const pageId = crypto.randomUUID();
     let lastInteraction: number | null = null;
 

@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Explicit opt-in, local-only shadow observations. No raw input, project guesses or upload.
+use crate::{idle::Reading, native::Reply, store::Store};
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use serde::Deserialize;
+use std::path::Path;
+use tandem_engine::{
+    DAY_MS, Policy, Span, compute,
+    recovery::{minimum_extra, scoped_review},
+};
+use uuid::Uuid;
+
+pub fn invalidate(store: &Store) -> Result<()> {
+    store.set_meta("review_epoch", Some(&Uuid::new_v4().to_string()))?;
+    Ok(())
+}
+
+pub fn consent(store: &Store, on: bool) -> Result<()> {
+    invalidate(store)?;
+    store.set_meta("recovery", on.then_some("v1"))?;
+    if !on {
+        store
+            .db
+            .execute_batch("DELETE FROM recovery; DELETE FROM recovery_hooks;")?;
+    }
+    Ok(())
+}
+
+fn enabled(store: &Store) -> Result<bool> {
+    Ok(store.meta("recovery")?.as_deref() == Some("v1")
+        && !store.paused()?
+        && crate::lock::open_since(store)?.is_none())
+}
+
+/// Count outcomes only. Failure of a diagnostic must not abort an ordinary hook.
+pub fn hook(store: &Store, now: i64, outcome: &'static str) {
+    if enabled(store).unwrap_or(false) {
+        let _ = store.db.execute(
+            "INSERT INTO recovery_hooks VALUES (?1,?2,1)
+            ON CONFLICT(day,outcome) DO UPDATE SET n=n+1",
+            params![now.div_euclid(DAY_MS), outcome],
+        );
+    }
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Probe {
+    pub v: u8,
+    #[serde(rename = "type")]
+    pub action: String,
+    kind: String,
+    at: i64,
+    #[serde(default)]
+    finish: Option<Finish>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Finish {
+    token: String,
+    elapsed_ms: i64,
+    active_ms: i64,
+}
+
+impl Probe {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        let p: Self = serde_json::from_slice(bytes).ok()?;
+        (p.v == 1
+            && p.action == "recovery"
+            && matches!(p.kind.as_str(), "compose" | "reply" | "diff")
+            && p.at >= 0)
+            .then_some(p)
+    }
+
+    pub fn record(&self, store: &Store, reading: Option<Reading>, now: i64) -> Result<Reply> {
+        if !enabled(store)? {
+            return Ok(Reply::Skipped("disabled"));
+        }
+        let Some(r) = reading else {
+            return Ok(Reply::Unavailable);
+        };
+        // The browser establishes a fresh interaction boundary. An older held key
+        // in another draft cannot veto it. A current hold still vetoes the sample.
+        if !r.recent(2000) || r.lately.is_some_and(|l| l.held) {
+            return Ok(Reply::Skipped("idle"));
+        }
+        let epoch = store
+            .meta("review_epoch")?
+            .context("missing consent epoch")?;
+        let token = store.key("recovery-v1", &format!("{epoch}:{}:{}", self.kind, self.at));
+        let Some(finish) = &self.finish else {
+            if self.at > now || now - self.at > 1500 {
+                return Ok(Reply::Skipped("stale"));
+            }
+            return Ok(Reply::Binding(token));
+        };
+        if !crate::local::same(&finish.token, &token)
+            || !(2000..=15000).contains(&finish.elapsed_ms)
+            || !(1000..=finish.elapsed_ms).contains(&finish.active_ms)
+            || self.at > now
+            || now - self.at < finish.elapsed_ms
+            || now - self.at - finish.elapsed_ms > 2000
+        {
+            return Ok(Reply::Skipped("invalid"));
+        }
+        // One use per start. The database contains only bounded aggregate durations.
+        let added = store.db.execute(
+            "INSERT INTO recovery VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO NOTHING",
+            params![
+                token,
+                self.at,
+                self.at + finish.elapsed_ms,
+                self.kind,
+                finish.active_ms
+            ],
+        )?;
+        Ok(if added == 1 {
+            Reply::Recorded
+        } else {
+            Reply::Skipped("duplicate")
+        })
+    }
+}
+
+pub fn report(state: &Path, window: Span) -> Result<String> {
+    let mut db = Connection::open_with_flags(
+        state.join("recorder.sqlite3"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let tx = db.transaction()?;
+    let events = crate::report::load_from(
+        &tx,
+        "SELECT seq,project,body FROM events WHERE occurred_at_ms < ?1 ORDER BY seq",
+        [window.end],
+    )?;
+    let enabled = tx
+        .query_row(
+            "SELECT 1 FROM meta WHERE key='recovery' AND value='v1'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    let mut claims = Vec::new();
+    let mut detail = String::new();
+    if enabled {
+        let mut stmt = tx.prepare(
+            "SELECT start_ms,end_ms,active_ms,kind FROM recovery WHERE end_ms>?1 AND start_ms<?2",
+        )?;
+        let mut rows = stmt.query([window.start, window.end])?;
+        let mut counts = [0; 3];
+        while let Some(row) = rows.next()? {
+            let span = Span::new(row.get(0)?, row.get(1)?);
+            let active: i64 = row.get(2)?;
+            let i = match row.get::<_, String>(3)?.as_str() {
+                "compose" => 0,
+                "reply" => 1,
+                "diff" => 2,
+                _ => continue,
+            };
+            if let Some(inside) = span.clip(window) {
+                // For a straddling claim, assume every possible millisecond outside
+                // the selected window was occupied before demanding anything inside.
+                let amount = (active - (span.len() - inside.len())).max(0);
+                if amount > 0 {
+                    claims.push((inside, amount));
+                    counts[i] += 1;
+                }
+            }
+        }
+        detail = format!(
+            "T3 web sessions observed in this window · {} draft, {} reply, {} diff segments",
+            counts[0], counts[1], counts[2]
+        );
+        let mut hooks=tx.prepare("SELECT outcome,sum(n) FROM recovery_hooks WHERE day BETWEEN ?1 AND ?2 GROUP BY outcome ORDER BY outcome")?;
+        let mut rows = hooks.query([
+            window.start.div_euclid(DAY_MS),
+            (window.end - 1).div_euclid(DAY_MS),
+        ])?;
+        detail.push_str("\nHook outcomes across intersecting UTC dates (all harnesses)");
+        let mut any = false;
+        while let Some(row) = rows.next()? {
+            any = true;
+            detail.push_str(&format!(
+                " · {} {}",
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(0)?
+            ));
+        }
+        if !any {
+            detail.push_str(" · none observed");
+        }
+    }
+    tx.commit()?;
+    let baseline = compute(&events, &Policy::published_strict(), window.end);
+    let v5 = baseline.totals(None, window).credit_ms;
+    let review = scoped_review(&events, window.end);
+    let occupied: Vec<_> = review.iter().filter_map(|r| r.span.clip(window)).collect();
+    let estimate = review.iter().map(|s| s.credit_ms(window)).sum::<i64>();
+    let additional =
+        minimum_extra(&occupied, &[], &claims).context("inconsistent local activity bounds")?;
+    let duration = crate::continuity::duration;
+    let status = if enabled { "enabled" } else { "disabled" };
+    Ok(format!(
+        "Private V6 trial · capture {status} · this device only\nStrict-v5 {}\nV6 scoped review replay {}\nUnassigned T3 estimate +{}\nV6 private estimate {}\n{detail}\nT3 desktop reply capture is unsupported. No official hours change.\nThe extra amount assumes the observed gesture sequences indicate work and maximizes overlap with existing time. It cannot establish attention. Server history and other devices are excluded.",
+        duration(v5),
+        duration(estimate),
+        duration(additional),
+        duration(estimate + additional)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{atomically, composing::Seconds};
+    use serde_json::json;
+    const START: i64 = 1_800_000_000_000;
+    fn open(store: &Store, r: Reading) -> Probe {
+        let mut p =
+            Probe::parse(br#"{"v":1,"type":"recovery","kind":"compose","at":1800000000000}"#)
+                .unwrap();
+        let Reply::Binding(token) = p.record(store, Some(r), START).unwrap() else {
+            panic!("missing binding")
+        };
+        p.finish = Some(Finish {
+            token,
+            elapsed_ms: 6000,
+            active_ms: 4000,
+        });
+        p
+    }
+    fn recent() -> Reading {
+        Reading {
+            idle_ms: 10,
+            proves_input: true,
+            lately: None,
+        }
+    }
+    #[test]
+    fn independent_draft_survives_old_hold_but_rejects_current_hold_and_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path(), dir.path()).unwrap();
+        consent(&s, true).unwrap();
+        let mut secs = Seconds::default();
+        for _ in 0..120 {
+            secs.push(true);
+        }
+        let held = Reading {
+            lately: secs.lately(),
+            ..recent()
+        };
+        for _ in 0..21 {
+            secs.push(false);
+        }
+        for i in 0..60 {
+            secs.push(i % 5 < 3);
+        }
+        let new = Reading {
+            lately: secs.lately(),
+            ..recent()
+        };
+        assert_eq!(new.lately.unwrap().typing, 0);
+        let p = open(&s, new);
+        let send = |r| p.record(&s, Some(r), START + 6000).unwrap();
+        assert_eq!(send(held), Reply::Skipped("idle"));
+        assert_eq!(send(new), Reply::Recorded);
+        assert_eq!(send(new), Reply::Skipped("duplicate"));
+        let report = report(dir.path(), Span::new(START, START + 6001)).unwrap();
+        assert!(report.contains("Unassigned T3 estimate +0h 00m 04.000s"));
+        assert_eq!(
+            s.db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+    #[test]
+    fn consent_pause_remap_and_stale_samples_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path(), dir.path()).unwrap();
+        consent(&s, true).unwrap();
+        let send = |p: &Probe| p.record(&s, Some(recent()), START + 6000).unwrap();
+        let p = open(&s, recent());
+        s.set_meta("paused", Some("yes")).unwrap();
+        assert_eq!(send(&p), Reply::Skipped("disabled"));
+        s.set_meta("paused", None).unwrap();
+        assert_eq!(send(&p), Reply::Skipped("invalid"));
+        let p = open(&s, recent());
+        s.add_project(dir.path()).unwrap();
+        assert_eq!(send(&p), Reply::Skipped("invalid"));
+        let mut p = open(&s, recent());
+        invalidate(&s).unwrap();
+        assert_eq!(send(&p), Reply::Skipped("invalid"));
+        p = open(&s, recent());
+        assert_eq!(
+            p.record(&s, Some(recent()), START + 9000).unwrap(),
+            Reply::Skipped("invalid")
+        );
+        assert_eq!(
+            p.record(&s, None, START + 6000).unwrap(),
+            Reply::Unavailable
+        );
+        p.finish.as_mut().unwrap().active_ms = 7000;
+        assert_eq!(send(&p), Reply::Skipped("invalid"));
+        assert_eq!(send(&open(&s, recent())), Reply::Recorded);
+        hook(&s, START, "unresolved");
+        atomically(&s, || consent(&s, false)).unwrap();
+        assert_eq!(send(&p), Reply::Skipped("disabled"));
+        for table in ["recovery", "recovery_hooks"] {
+            assert_eq!(
+                s.db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+        }
+    }
+    #[test]
+    fn no_free_form_data() {
+        let mut value = json!({"v":1,"type":"recovery","kind":"reply","at":START});
+        assert!(Probe::parse(value.to_string().as_bytes()).is_some());
+        value["text"] = json!("forbidden");
+        assert!(Probe::parse(value.to_string().as_bytes()).is_none());
+    }
+}

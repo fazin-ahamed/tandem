@@ -118,11 +118,11 @@ pub fn private_file(path: &Path) -> std::io::Result<()> {
     options.open(path).map(drop)
 }
 
-/// Brings the schema up to version 9. Each step runs once, under a lock, however many hooks open the journal.
+/// Brings the schema up to version 10. Each step runs once, under a lock, however many hooks open the journal.
 fn migrate(db: &mut Connection) -> Result<()> {
     // Hooks open the journal on every call, so a current schema is read without taking the write lock.
     let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= 9 {
+    if current >= 10 {
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -226,6 +226,17 @@ fn migrate(db: &mut Connection) -> Result<()> {
             ))?;
         }
         tx.pragma_update(None, "user_version", 9)?;
+    }
+    if version < 10 {
+        // Deliberately separate from events and paused_work. No upload or project foreign key.
+        tx.execute_batch(
+            "CREATE TABLE recovery (id TEXT PRIMARY KEY, start_ms INTEGER NOT NULL,
+              end_ms INTEGER NOT NULL, kind TEXT NOT NULL, active_ms INTEGER NOT NULL);
+             CREATE INDEX recovery_end ON recovery(end_ms);
+             CREATE TABLE recovery_hooks (day INTEGER NOT NULL, outcome TEXT NOT NULL,
+              n INTEGER NOT NULL, PRIMARY KEY(day, outcome));",
+        )?;
+        tx.pragma_update(None, "user_version", 10)?;
     }
     tx.commit()?;
     Ok(())
@@ -551,6 +562,14 @@ impl Store {
     /// gap, so the loss is never silent.
     pub fn prune(&self, now: i64) -> Result<()> {
         self.drop_old(now, MAX_BYTES)?;
+        self.db.execute(
+            "DELETE FROM recovery WHERE end_ms <= ?1",
+            [now - RETENTION_MS],
+        )?;
+        self.db.execute(
+            "DELETE FROM recovery_hooks WHERE day < ?1",
+            [(now - RETENTION_MS).div_euclid(DAY_MS)],
+        )?;
         self.db
             .execute("DELETE FROM sessions WHERE seen_ms < ?1", [now - DAY_MS])?;
         self.db.execute(

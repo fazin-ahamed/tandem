@@ -80,7 +80,7 @@ fn sensitive(base: &[CreditSpan], without: &[CreditSpan], scope: &[Span]) -> i64
     ms
 }
 
-fn duration(ms: i64) -> String {
+pub(crate) fn duration(ms: i64) -> String {
     format!(
         "{}h {:02}m {:02}.{:03}s",
         ms / 3_600_000,

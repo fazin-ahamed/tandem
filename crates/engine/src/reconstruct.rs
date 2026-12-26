@@ -265,6 +265,15 @@ fn task_of(event: &Event) -> Option<String> {
 
 /// `events` must already be deduplicated and sorted by time.
 pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstruction {
+    with_review_scope(events, policy, cutoff, false)
+}
+
+pub(crate) fn with_review_scope(
+    events: &[&Event],
+    policy: &Policy,
+    cutoff: i64,
+    private: bool,
+) -> Reconstruction {
     let rules = &policy.evidence;
     let adaptive = rules
         .attention
@@ -616,7 +625,15 @@ pub fn reconstruct(events: &[&Event], policy: &Policy, cutoff: i64) -> Reconstru
     match &rules.attention {
         Some(_) if scoped => {}
         Some(attention) => {
-            reading_before_acts(events, &devices, rules, attention, cutoff, &mut candidates);
+            reading_before_acts(
+                events,
+                &devices,
+                rules,
+                attention,
+                cutoff,
+                &mut candidates,
+                private,
+            );
             if let Some(cap) = attention.reflection_cap_ms {
                 engagement::extend(events, &devices, &busy, cap, &mut candidates);
             }
@@ -1009,6 +1026,7 @@ fn reading_before_acts(
     attention: &Attention,
     cutoff: i64,
     candidates: &mut Vec<Candidate>,
+    private: bool,
 ) {
     // Everything that ends a wait for a reply, in time order.
     let adaptive = attention.followup_words_per_minute.is_some();
@@ -1094,15 +1112,30 @@ fn reading_before_acts(
             .followup_words_per_minute
             .filter(|_| next_task.is_some())
             .unwrap_or(rules.reading_words_per_minute);
+        // In the private trial require a same-device, same-project action on the
+        // reply's task. Direct observations displace inference only at the actual
+        // overlap in credit::resolve. Never infer a missing review from an idle editor.
+        let omit_lines = if private {
+            !same
+        } else {
+            devices.values().any(|d| reporting(&d.editor, at))
+        };
+        let windows = if private {
+            since(&device.windows, |t| *t, to - REPORTING_MS)
+                .first()
+                .is_some_and(|t| *t <= to)
+        } else {
+            reporting(&device.windows, to)
+        };
         let budget = rules.reading_cap_ms.min(
             // Windows that report show you getting to it.
-            if reporting(&device.windows, to) {
+            if windows {
                 0
             } else {
                 rules.reading_base_ms
             } + words * 60_000 / speed
                 // An editor that reports shows a review as it happens.
-                + if devices.values().any(|d| reporting(&d.editor, at)) {
+                + if omit_lines {
                     0
                 } else {
                     changed.saturating_mul(attention.line_read_ms)

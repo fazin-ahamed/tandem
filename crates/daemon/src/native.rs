@@ -64,6 +64,7 @@ pub enum Source {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
+    Recovery(crate::recovery::Probe),
     Status,
     Activity {
         source: Source,
@@ -80,6 +81,7 @@ pub fn parse(bytes: &[u8]) -> Option<Request> {
         return None;
     }
     match object.get("type")?.as_str()? {
+        "recovery" => crate::recovery::Probe::parse(bytes).map(Request::Recovery),
         "status" => exactly(object, &["v", "type"]).then_some(Request::Status),
         "activity" => {
             let ms = object
@@ -132,6 +134,7 @@ fn exactly(object: &Map<String, Value>, keys: &[&str]) -> bool {
 /// What the host answers. `Skipped` names why nothing was recorded.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
+    Binding(String),
     Status {
         paired: bool,
         paused: bool,
@@ -148,6 +151,7 @@ pub enum Reply {
 impl Reply {
     pub fn json(&self) -> Value {
         match self {
+            Reply::Binding(token) => json!({"v":1,"ok":true,"binding":token}),
             Reply::Status { paired, paused } => {
                 json!({ "v": 1, "ok": true, "paired": paired, "paused": paused })
             }
@@ -173,6 +177,7 @@ pub fn respond(
     now: i64,
 ) -> Result<Reply> {
     match request {
+        Request::Recovery(p) => p.record(store, reading, now),
         Request::Status => Ok(Reply::Status {
             paired: store.meta("server")?.is_some(),
             paused: store.paused()?,
@@ -309,7 +314,7 @@ fn answer(bytes: &[u8], state: &Path, home: &Path, cache: &mut Cache) -> Reply {
         Err(_) => return unavailable(&request),
     };
     let reading = match request {
-        Request::Activity { .. } => crate::daemon_reading(&store, false),
+        Request::Activity { .. } | Request::Recovery(_) => crate::daemon_reading(&store, false),
         Request::Status => None,
     };
     let now = now_ms();
@@ -320,7 +325,7 @@ fn answer(bytes: &[u8], state: &Path, home: &Path, cache: &mut Cache) -> Reply {
 fn unavailable(request: &Request) -> Reply {
     match request {
         Request::Status => Reply::StatusUnavailable,
-        Request::Activity { .. } => Reply::Unavailable,
+        Request::Activity { .. } | Request::Recovery(_) => Reply::Unavailable,
     }
 }
 

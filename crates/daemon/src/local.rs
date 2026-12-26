@@ -419,6 +419,7 @@ async fn background(app: Arc<App>, context: setup::Context) -> Result<()> {
             };
             let (from, to) = (at(before), at(wall));
             let _ = journal(&app, move |store| {
+                crate::recovery::invalidate(store)?;
                 crate::presence(store, "suspend", from)?;
                 crate::presence(store, "resume", to)
             })
@@ -511,6 +512,7 @@ pub async fn serve(store: Store, mut context: setup::Context) -> Result<bool> {
     let port = listener.local_addr()?.port();
     context.port = port;
     let state = store.state.clone();
+    crate::recovery::invalidate(&store)?;
     let app = App::new(store, port);
     context.remote = app.idle.is_none();
     // The VS Code extension reads this, so there's no code to copy.

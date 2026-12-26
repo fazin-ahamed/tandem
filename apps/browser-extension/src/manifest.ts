@@ -2,7 +2,7 @@ import type { UserManifest } from 'wxt';
 import { LOCAL_MATCHES } from './lib/probe';
 import { RESEARCH_SITES, originPattern } from './lib/sites';
 
-export const EXTENSION_VERSION = '0.1.0';
+export const EXTENSION_VERSION = '0.2.0';
 export const FIREFOX_ID = 'tandem@fazin.surf';
 
 /**

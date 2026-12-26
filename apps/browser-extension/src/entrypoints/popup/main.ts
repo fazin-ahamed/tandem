@@ -128,6 +128,19 @@ async function loadState(): Promise<PopupState> {
   return (await browser.runtime.sendMessage({ kind: 'popup-state', tabId })) as PopupState;
 }
 
+async function trial(action = 't3-status') {
+  const id = await currentTabId();
+  if (id === undefined) return;
+  const result = await browser.tabs.sendMessage(id, action, {frameId:0}).catch(() => null);
+  $('trial').hidden = !result?.supported && !result?.enabled;
+  if (!result) return;
+  $('trial-state').textContent = result.status;
+  const button = $<HTMLButtonElement>('trial-switch');
+  button.disabled = $<HTMLInputElement>('pause').checked;
+  button.textContent = result.enabled ? 'Stop on this tab' : 'Start on this tab';
+  button.onclick = () => void trial(result.enabled ? 't3-stop' : 't3-start');
+}
+
 async function init() {
   const docs = $('docs-sites');
   const ai = $('ai-sites');
@@ -142,9 +155,11 @@ async function init() {
     const paused = (event.target as HTMLInputElement).checked;
     await browser.storage.local.set({ settings: { paused } });
     render(await loadState());
+    await trial();
   });
 
   render(await loadState());
+  await trial();
 }
 
 void init();
