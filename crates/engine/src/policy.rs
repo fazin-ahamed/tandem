@@ -124,6 +124,17 @@ pub enum PolicyError {
     Range(&'static str),
 }
 
+// Parse each immutable, embedded policy once. The owned clone lets experiments
+// adjust their own settings without changing anyone else's defaults.
+macro_rules! builtin {
+    ($path:literal) => {{
+        static POLICY: std::sync::LazyLock<Policy> = std::sync::LazyLock::new(|| {
+            Policy::from_toml(include_str!($path)).expect("built-in policy is valid")
+        });
+        POLICY.clone()
+    }};
+}
+
 impl Policy {
     pub fn from_toml(text: &str) -> Result<Self, PolicyError> {
         let policy: Policy = toml::from_str(text)?;
@@ -199,8 +210,7 @@ impl Policy {
     }
 
     pub fn strict() -> Self {
-        Self::from_toml(include_str!("../../../policies/strict-v1.toml"))
-            .expect("built-in policy is valid")
+        builtin!("../../../policies/strict-v1.toml")
     }
 
     /// Shared default for the server, recorder and tray. Keep strict() pinned to v1 for replay and models.
@@ -210,48 +220,40 @@ impl Policy {
 
     /// Human time with measured typing and evidence of attention.
     pub fn strict_v2() -> Self {
-        Self::from_toml(include_str!("../../../policies/strict-v2.toml"))
-            .expect("built-in policy is valid")
+        builtin!("../../../policies/strict-v2.toml")
     }
 
     /// Experimental. Never select this through published_strict without validation.
     pub fn strict_v3() -> Self {
-        Self::from_toml(include_str!("../../../policies/strict-v3.toml"))
-            .expect("built-in policy is valid")
+        builtin!("../../../policies/strict-v3.toml")
     }
 
     /// Device-scoped review with explicit project-switch boundaries.
     pub fn strict_v4() -> Self {
-        Self::from_toml(include_str!("../../../policies/strict-v4.toml"))
-            .expect("built-in policy is valid")
+        builtin!("../../../policies/strict-v4.toml")
     }
 
     /// Review and investigation linked to sustained activity on a task.
     pub fn strict_v5() -> Self {
-        Self::from_toml(include_str!("../../../policies/strict-v5.toml"))
-            .expect("built-in policy is valid")
+        builtin!("../../../policies/strict-v5.toml")
     }
 
     /// Strict rules under their own name, for official figures a signed model estimates.
     pub fn model() -> Self {
-        Self::from_toml(include_str!("../../../policies/model-v1.toml"))
-            .expect("built-in policy is valid")
+        builtin!("../../../policies/model-v1.toml")
     }
 
     pub fn attended() -> Self {
-        Self::from_toml(include_str!("../../../policies/attended-v1.toml"))
-            .expect("built-in policy is valid")
+        builtin!("../../../policies/attended-v1.toml")
     }
 
     pub fn delegated() -> Self {
-        Self::from_toml(include_str!("../../../policies/delegated-v1.toml"))
-            .expect("built-in policy is valid")
+        builtin!("../../../policies/delegated-v1.toml")
     }
 
     /// The proposal waiting for approval. Shadow until Hack Club agrees.
     pub fn diminishing() -> Self {
-        Self::from_toml(include_str!("../../../policies/delegated-v2.toml"))
-            .expect("built-in policy is valid")
+        builtin!("../../../policies/delegated-v2.toml")
     }
 
     /// SHA-256 over the canonical JSON form, so formatting changes don't change it.

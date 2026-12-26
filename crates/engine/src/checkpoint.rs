@@ -167,6 +167,26 @@ fn split(events: &[Event], not_after_ms: i64) -> Option<(usize, i64)> {
     best
 }
 
+/// A single completed session can be checkpointed before the next one arrives.
+/// Restrict this shortcut to a short history with no presence state to carry
+/// across the gap. Longer histories use the ordinary internal split above.
+fn settled_cut(events: &[Event], now: i64) -> Option<(i64, i64)> {
+    let first = events.first()?.envelope.occurred_at_ms;
+    let mut end = first;
+    for event in events {
+        if matches!(event.payload, Payload::Presence(_)) {
+            return None;
+        }
+        let env = &event.envelope;
+        end = end.max(
+            env.occurred_at_ms
+                .checked_add(i64::try_from(env.duration_ms.unwrap_or(0)).ok()?)?,
+        );
+    }
+    let cut = end.checked_add(QUIET_MS)?;
+    (end.saturating_sub(first) < QUIET_MS && cut <= now).then_some((end, cut))
+}
+
 /// What two counts must agree on for one to stand for the other.
 fn counted(ledger: &Ledger) -> impl PartialEq + '_ {
     (
@@ -184,9 +204,14 @@ pub fn checkpoint(events: &[Event], policy: &Policy, not_after_ms: i64) -> Optio
     if !separable(policy) {
         return None;
     }
-    let (index, floor_ms) = split(events, not_after_ms)?;
+    let (index, floor_ms, cut_ms) = match split(events, not_after_ms) {
+        Some((index, floor)) => (index, floor, events[index].envelope.occurred_at_ms),
+        None => {
+            let (floor, cut) = settled_cut(events, not_after_ms)?;
+            (events.len(), floor, cut)
+        }
+    };
     let (earlier, later) = events.split_at(index);
-    let cut_ms = later[0].envelope.occurred_at_ms;
     let prefix = compute(earlier, policy, cut_ms);
     // Something still open at the cut would grow as time passes, so the earlier side would not stay counted.
     let much_later = compute(earlier, policy, cut_ms.saturating_add(366 * crate::DAY_MS));

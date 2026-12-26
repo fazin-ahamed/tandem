@@ -367,3 +367,47 @@ fn a_checkpoint_refuses_what_reaches_back() {
     // A delegation allowance looks back further than any cut, so it is never split.
     assert!(checkpoint::checkpoint(&events, &Policy::diminishing(), i64::MAX).is_none());
 }
+
+#[test]
+fn a_short_session_settles_only_after_quiet_and_resumes_exactly() {
+    let mut history = History {
+        rng: Rng(42),
+        now: BASE,
+        sequence: 0,
+        events: Vec::new(),
+    };
+    let cut = BASE + 10 * S + QUIET_MS;
+    for at in [BASE, cut, cut + 24 * 60 * M] {
+        let event = history.push(
+            1,
+            at,
+            "human.activity.span",
+            "human",
+            json!({"surface": "editor", "activity": "edit"}),
+        );
+        event["duration_ms"] = json!(10 * S);
+        event.as_object_mut().unwrap().remove("monotonic_ms");
+    }
+    let events: Vec<_> = history
+        .events
+        .into_iter()
+        .map(|value| Event::check(serde_json::from_value(value).unwrap()).unwrap())
+        .collect();
+    let policy = Policy::strict_v5();
+    let earlier = &events[..1];
+    assert!(checkpoint::checkpoint(earlier, &policy, cut - 1).is_none());
+    assert!(checkpoint::checkpoint(earlier, &Policy::diminishing(), cut).is_none());
+    let point = checkpoint::checkpoint(earlier, &policy, cut).unwrap();
+    assert_eq!(point.cut_ms, cut);
+    assert!(!point.accepts(earlier));
+    for end in 1..=events.len() {
+        let later = &events[1..end];
+        assert!(point.accepts(later));
+        let cutoff = cut + 48 * 60 * M;
+        let inputs: Vec<_> = events[..end].iter().map(Event::digest).collect();
+        assert_eq!(
+            point.resume(later, &policy, cutoff, &inputs),
+            compute(&events[..end], &policy, cutoff)
+        );
+    }
+}

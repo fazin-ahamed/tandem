@@ -381,7 +381,20 @@ pub(crate) fn is_health(path: &str) -> bool {
 
 async fn health(State(state): State<AppState>) -> Response {
     match sqlx::query("SELECT 1").execute(&state.db).await {
-        Ok(_) => "ok".into_response(),
+        Ok(_) => {
+            let mut response = "ok".into_response();
+            // Verify that the running API, independently of cached dashboard assets,
+            // has actually picked up the published bundle.
+            if let Some(sha) = option_env!("GITHUB_SHA")
+                && sha.len() == 40
+                && sha.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                response
+                    .headers_mut()
+                    .insert("x-tandem-revision", HeaderValue::from_static(sha));
+            }
+            response
+        }
         Err(_) => axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }

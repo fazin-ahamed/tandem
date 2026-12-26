@@ -62,7 +62,7 @@ pub async fn resume(
     let policy = state.config.policy.clone();
     let reading = std::time::Instant::now();
     let Some(row) = sqlx::query(
-        "SELECT prefix_hash, checkpoint, prefix_digests FROM reconcile_checkpoints
+        "SELECT prefix_hash, checkpoint, prefix_digests, stale FROM reconcile_checkpoints
          WHERE user_id = $1 AND engine_version = $2 AND policy_digest = $3
              AND prefix_digests IS NOT NULL
              AND full_at > now() - $4 * interval '1 millisecond'",
@@ -140,7 +140,7 @@ pub async fn resume(
     tracing::debug!(target: "tandem_checkpoint_profile", prefix_count, suffix_rows, resumed=found.is_some(),
         fetch_us=(processing-reading).as_micros() as u64, process_us=processing.elapsed().as_micros() as u64,
         "checkpoint");
-    if found.is_some() {
+    if found.is_some() && !row.get::<bool, _>("stale") {
         sqlx::query("UPDATE reconcile_checkpoints SET stale = true WHERE user_id = $1")
             .bind(user)
             .execute(&mut **tx)

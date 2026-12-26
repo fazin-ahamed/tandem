@@ -125,9 +125,15 @@ async fn retry_failed(
 
 /// Takes one due user, if any, and recomputes them. Safe to run from several workers at once.
 pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
+    run_next(state, false).await
+}
+
+// Only the continuous worker has a running outbox pump. One-shot callers
+// and catch-up on reads still notify synchronously.
+async fn run_next(state: &AppState, defer_wake: bool) -> anyhow::Result<bool> {
     let mut tx = state.db.begin().await?;
     if let Some((user, seq, generation)) = claim_due(&mut tx).await? {
-        if let Err(error) = finish(state, tx, user, seq).await {
+        if let Err(error) = finish(state, tx, user, seq, generation, defer_wake).await {
             retry_failed(&state.db, user, seq, generation).await?;
             return Err(error);
         }
@@ -156,8 +162,8 @@ pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
 /// holds the claim, and then this read shows the figures as they were.
 pub async fn catch_up(state: &AppState, user: Uuid) -> anyhow::Result<()> {
     let mut tx = state.db.begin().await?;
-    if let Some(seq) = claim(&mut tx, user).await? {
-        finish(state, tx, user, seq).await?;
+    if let Some((seq, generation)) = claim_version(&mut tx, user).await? {
+        finish(state, tx, user, seq, generation, false).await?;
     }
     Ok(())
 }
@@ -165,6 +171,13 @@ pub async fn catch_up(state: &AppState, user: Uuid) -> anyhow::Result<()> {
 /// Claims a member's waiting work until `tx` ends, and returns its sequence. The claim is the lock `recompute`
 /// takes, never a lock on the queue row: every upload updates that row and must not wait for a recompute.
 pub async fn claim(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Result<Option<i64>> {
+    Ok(claim_version(tx, user).await?.map(|(seq, _)| seq))
+}
+
+async fn claim_version(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+) -> sqlx::Result<Option<(i64, i64)>> {
     let free: bool =
         sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
             .bind(user.to_string())
@@ -173,7 +186,7 @@ pub async fn claim(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Resu
     if !free {
         return Ok(None);
     }
-    sqlx::query_scalar("SELECT seq FROM dirty_users WHERE user_id = $1")
+    sqlx::query_as("SELECT seq, generation FROM dirty_users WHERE user_id = $1")
         .bind(user)
         .fetch_optional(&mut **tx)
         .await
@@ -185,15 +198,22 @@ async fn finish(
     mut tx: Transaction<'_, Postgres>,
     user: Uuid,
     seq: i64,
+    generation: i64,
+    defer_wake: bool,
 ) -> anyhow::Result<()> {
-    recompute(state, &mut tx, user).await?;
+    recompute_locked(state, &mut tx, user).await?;
     // Input that arrived meanwhile bumped seq, so its work stays queued.
-    sqlx::query("DELETE FROM dirty_users WHERE user_id = $1 AND seq = $2")
-        .bind(user)
-        .bind(seq)
-        .execute(&mut *tx)
-        .await?;
-    notify_revision(&mut tx, user).await?;
+    if defer_wake {
+        crate::stream::queue_wake(&mut tx, user, seq, generation).await?;
+    } else {
+        sqlx::query("DELETE FROM dirty_users WHERE user_id = $1 AND seq = $2 AND generation = $3")
+            .bind(user)
+            .bind(seq)
+            .bind(generation)
+            .execute(&mut *tx)
+            .await?;
+        notify_revision(&mut tx, user).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -233,6 +253,14 @@ pub async fn recompute(
         .bind(user.to_string())
         .execute(&mut **tx)
         .await?;
+    recompute_locked(state, tx, user).await
+}
+
+async fn recompute_locked(
+    state: &AppState,
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+) -> anyhow::Result<()> {
     let cutoff = chrono::Utc::now().timestamp_millis();
     let boundary = retention::boundary(tx, user).await?;
     let resumed = match state.config.policy.id == Policy::model().id {
@@ -464,22 +492,28 @@ async fn publish(
     } else {
         ledger.policy_id.clone()
     };
+    // The pointer references the exact row inserted here. Chunks, scoped
+    // notifications and pruning are still in the same transaction.
     let revision: i64 = sqlx::query_scalar(
-        "SELECT coalesce(max(revision), 0) + 1 FROM ledgers WHERE user_id = $1 AND (policy_id IN ($2, $3) OR ($2='strict-v4' AND policy_id='strict-v2')
-            OR ($2='strict-v5' AND policy_id IN ('strict-v1','strict-v2','strict-v4')))",
+        "WITH next AS (
+             SELECT coalesce(max(revision), 0) + 1 AS rev FROM ledgers
+             WHERE user_id = $1 AND (policy_id IN ($2, $3) OR ($2='strict-v4' AND policy_id='strict-v2')
+                OR ($2='strict-v5' AND policy_id IN ('strict-v1','strict-v2','strict-v4')))
+         ), saved AS (
+             INSERT INTO ledgers (user_id, policy_id, revision, policy_digest, engine_version,
+                content_digest, ledger_digest, cutoff_ms, detail, input_digest)
+             SELECT $1, $2, rev, $4, $5, $6, $7, $8, $9, $10 FROM next
+             RETURNING user_id, policy_id, revision, input_digest, cutoff_ms
+         )
+         INSERT INTO current_ledgers (user_id, policy_id, revision, input_digest, input_cutoff_ms)
+         SELECT user_id, policy_id, revision, input_digest, cutoff_ms FROM saved
+         ON CONFLICT (user_id, policy_id) DO UPDATE SET revision = excluded.revision, as_of = now(),
+         input_digest = excluded.input_digest, input_cutoff_ms = excluded.input_cutoff_ms
+         RETURNING revision",
     )
     .bind(user)
     .bind(&ledger.policy_id)
     .bind(&previous)
-    .fetch_one(&mut **tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO ledgers (user_id, policy_id, revision, policy_digest, engine_version, content_digest, ledger_digest, cutoff_ms, detail, input_digest)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-    )
-    .bind(user)
-    .bind(&ledger.policy_id)
-    .bind(revision)
     .bind(&ledger.policy_digest)
     .bind(&ledger.engine_version)
     .bind(content)
@@ -487,21 +521,9 @@ async fn publish(
     .bind(ledger.cutoff_ms)
     .bind(detail)
     .bind(inputs)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
     write_chunks(tx, user, &ledger.policy_id, revision, &spans).await?;
-    sqlx::query(
-        "INSERT INTO current_ledgers (user_id, policy_id, revision, input_digest, input_cutoff_ms) VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (user_id, policy_id) DO UPDATE SET revision = excluded.revision, as_of = now(),
-         input_digest = excluded.input_digest, input_cutoff_ms = excluded.input_cutoff_ms",
-    )
-    .bind(user)
-    .bind(&ledger.policy_id)
-    .bind(revision)
-    .bind(inputs)
-    .bind(ledger.cutoff_ms)
-    .execute(&mut **tx)
-    .await?;
     if announce {
         webhooks::time_updated(tx, user, &previous, &ledger.policy_id, revision).await?;
         webhooks::measurements_superseded(tx, user, &ledger.policy_id, revision).await?;
@@ -602,8 +624,10 @@ async fn write_chunks(
 
     let fresh: Vec<(i64, Vec<u8>)> = days
         .iter()
-        .filter(|(day, rows)| live.get(day).is_none_or(|kept| *kept != chunk_digest(rows)))
-        .map(|(day, rows)| (*day, chunk_digest(rows)))
+        .filter_map(|(day, rows)| {
+            let digest = chunk_digest(rows);
+            (live.get(day) != Some(&digest)).then_some((*day, digest))
+        })
         .collect();
     let closing: Vec<i64> = fresh
         .iter()
@@ -713,7 +737,7 @@ pub async fn work_with(state: AppState, workers: u32) {
 }
 
 async fn step(state: &AppState) {
-    match run_one(state).await {
+    match run_next(state, true).await {
         Ok(true) => {}
         Ok(false) => tokio::time::sleep(Duration::from_millis(500)).await,
         Err(error) => {
@@ -724,6 +748,10 @@ async fn step(state: &AppState) {
 }
 
 pub async fn work(state: AppState) {
+    tokio::join!(crate::stream::send_wakes(state.db.clone()), maintain(state));
+}
+
+async fn maintain(state: AppState) {
     let mut expired_at: Option<std::time::Instant> = None;
     loop {
         if expired_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3600)) {
@@ -809,6 +837,11 @@ mod tests {
             .await
             .unwrap();
         sqlx::query(enqueue).bind(user).execute(&db).await.unwrap();
+        let mut old = db.begin().await.unwrap();
+        crate::stream::queue_wake(&mut old, user, seq, generation)
+            .await
+            .unwrap();
+        old.commit().await.unwrap();
         super::retry_failed(&db, user, seq, generation)
             .await
             .unwrap();

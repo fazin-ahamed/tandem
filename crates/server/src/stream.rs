@@ -18,6 +18,62 @@ use tokio_stream::wrappers::WatchStream;
 use tokio_stream::{Stream, StreamExt};
 use uuid::Uuid;
 
+// PostgreSQL serializes transactions containing NOTIFY through commit.
+// Persist a coalescible wake alongside each ledger, then take that global
+// lock once per group instead of serializing independent recount workers.
+pub(crate) async fn queue_wake(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user: Uuid,
+    seq: i64,
+    generation: i64,
+) -> sqlx::Result<()> {
+    // Lock an existing wake until we commit without rewriting it. Otherwise
+    // a pump could consume that wake and a client reread the old revision
+    // between our conflict check and the new ledger becoming visible.
+    sqlx::query(
+        "WITH cleared AS (DELETE FROM dirty_users WHERE user_id=$1 AND seq=$2 AND generation=$3)
+         INSERT INTO revision_wakes (user_id) VALUES ($1) ON CONFLICT (user_id) DO UPDATE SET user_id=excluded.user_id WHERE FALSE",
+    )
+    .bind(user)
+    .bind(seq)
+    .bind(generation)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+const WAKE_BATCH: u64 = 256;
+
+// The DELETE and the notifications either both commit or both roll back.
+// A concurrent writer sees the existing wake or queues one after our commit.
+async fn flush_wakes(db: impl sqlx::PgExecutor<'_>) -> sqlx::Result<u64> {
+    let result = sqlx::query(
+        "WITH next AS MATERIALIZED (
+             SELECT user_id FROM revision_wakes ORDER BY ticket LIMIT $1 FOR UPDATE SKIP LOCKED
+         ), sent AS (
+             DELETE FROM revision_wakes w USING next n WHERE w.user_id=n.user_id RETURNING w.user_id
+         )
+         SELECT pg_notify('tandem_revision', user_id::text) FROM sent",
+    )
+    .bind(WAKE_BATCH as i64)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+pub(crate) async fn send_wakes(db: PgPool) {
+    loop {
+        match flush_wakes(&db).await {
+            Ok(WAKE_BATCH) => continue,
+            Ok(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(error) => {
+                tracing::error!(%error, "could not publish dashboard refreshes");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}
+
 struct MemberStream {
     tx: watch::Sender<()>,
     subscribers: usize,
@@ -169,6 +225,68 @@ mod tests {
         .unwrap();
         listener.abort();
         let _ = listener.await;
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn wakes_survive_a_rollback_and_only_publish_after_commit(db: PgPool) {
+        let alice = Uuid::from_u128(1);
+        sqlx::query("INSERT INTO users (id, handle) VALUES ($1, 'alice')")
+            .bind(alice)
+            .execute(&db)
+            .await
+            .unwrap();
+        let mut listener = PgListener::connect_with(&db).await.unwrap();
+        listener.listen("tandem_revision").await.unwrap();
+
+        let mut writer = db.begin().await.unwrap();
+        queue_wake(&mut writer, alice, 1, 1).await.unwrap();
+        assert_eq!(flush_wakes(&db).await.unwrap(), 0);
+        writer.rollback().await.unwrap();
+        assert_eq!(flush_wakes(&db).await.unwrap(), 0);
+
+        let mut writer = db.begin().await.unwrap();
+        queue_wake(&mut writer, alice, 1, 1).await.unwrap();
+        queue_wake(&mut writer, alice, 1, 1).await.unwrap();
+        writer.commit().await.unwrap();
+        let mut writer = db.begin().await.unwrap();
+        queue_wake(&mut writer, alice, 1, 1).await.unwrap();
+        assert_eq!(
+            flush_wakes(&db).await.unwrap(),
+            0,
+            "wait for coalesced update"
+        );
+        writer.commit().await.unwrap();
+        let mut first = db.begin().await.unwrap();
+        assert_eq!(flush_wakes(&mut *first).await.unwrap(), 1);
+        assert_eq!(flush_wakes(&db).await.unwrap(), 0, "skip an in-flight wake");
+        first.rollback().await.unwrap();
+        assert_eq!(flush_wakes(&db).await.unwrap(), 1);
+        let message = tokio::time::timeout(Duration::from_secs(3), listener.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(message.payload(), alice.to_string());
+        assert_eq!(flush_wakes(&db).await.unwrap(), 0);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn wakes_are_bounded_and_erased_with_an_account(db: PgPool) {
+        sqlx::query(
+            "WITH added AS (
+            INSERT INTO users (id,handle) SELECT gen_random_uuid(), 'user' || n
+            FROM generate_series(1, $1) n RETURNING id
+        ) INSERT INTO revision_wakes(user_id) SELECT id FROM added",
+        )
+        .bind(WAKE_BATCH as i32 + 2)
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM users WHERE handle='user1'")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(flush_wakes(&db).await.unwrap(), WAKE_BATCH);
+        assert_eq!(flush_wakes(&db).await.unwrap(), 1);
     }
 
     #[test]

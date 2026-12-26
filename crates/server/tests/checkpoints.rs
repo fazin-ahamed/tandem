@@ -404,3 +404,37 @@ async fn checkpoint_guard_survives_restart_and_refuses_uncertain_history(db: PgP
     tx.commit().await.unwrap();
     assert!(resume().await.is_none());
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_single_old_session_resumes_until_late_input_changes_the_prefix(db: PgPool) {
+    let h = harness(db.clone(), Duration::from_secs(3600));
+    let member = h.sign_in("ada").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Orchard").await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    send(
+        &h,
+        &device,
+        session(&mut events, project, now - 30 * HOUR, "first"),
+    )
+    .await;
+    h.drain().await;
+    assert_eq!(state_of(&db).await.1, Some(false));
+
+    for hour in [8, 4] {
+        let suffix = vec![events.typing(now - hour * HOUR, 5 * M, project)];
+        send(&h, &device, suffix).await;
+        h.drain().await;
+        assert_eq!(state_of(&db).await.1, Some(true));
+        assert!(full_replay_agrees(&db).await);
+    }
+    let late = vec![events.typing(now - 29 * HOUR, 5 * M, project)];
+    send(&h, &device, late).await;
+    h.drain().await;
+    assert_eq!(state_of(&db).await.1, Some(false));
+    assert!(full_replay_agrees(&db).await);
+}
