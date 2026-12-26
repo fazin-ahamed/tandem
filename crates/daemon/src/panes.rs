@@ -245,6 +245,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("work");
         std::fs::create_dir_all(root.join(".git")).unwrap();
+        let root = root.canonicalize().unwrap();
         let store = Store::open(&dir.path().join("journal"), dir.path()).unwrap();
         let target = Target {
             thread: Uuid::new_v4(),

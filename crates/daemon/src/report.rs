@@ -309,6 +309,7 @@ mod borrowed_row_tests {
         let (dir, store) = journal();
         let root = dir.0.join("p");
         std::fs::create_dir_all(root.join(".git")).unwrap();
+        let root = root.canonicalize().unwrap();
         let p = store.add_project(&root).unwrap();
         let path = root.join("a.json");
         std::fs::write(&path, b"{}").unwrap();

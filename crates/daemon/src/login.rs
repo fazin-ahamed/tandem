@@ -31,11 +31,13 @@ enum Answer {
 pub async fn login(
     store: &Mutex<Store>,
     server: &str,
+    history: Option<upload::History>,
     wait: Duration,
     open_browser: bool,
     show: impl Fn(&str),
 ) -> Result<String> {
     let url = upload::origin(server)?;
+    upload::preview(&upload::lock(store), &url, history)?;
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .context("could not listen on this computer")?;
@@ -71,7 +73,7 @@ pub async fn login(
         Answer::Denied => Err(anyhow!(
             "You chose not to pair this computer in the browser. Nothing was changed."
         )),
-        Answer::Code(code) => upload::enroll(store, &url, &code, Some(&verifier)).await,
+        Answer::Code(code) => upload::enroll(store, &url, &code, Some(&verifier), history).await,
     };
     let text = if outcome.is_ok() {
         "Paired. You can close this tab."
@@ -323,7 +325,7 @@ mod tests {
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(login(&store, &server, wait, false, move |address| {
+                .block_on(login(&store, &server, None, wait, false, move |address| {
                     let _ = tx.send(address.to_owned());
                 }))
         });

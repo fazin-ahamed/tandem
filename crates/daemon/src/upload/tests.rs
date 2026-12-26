@@ -1109,3 +1109,25 @@ fn claude_status_keeps_only_unexpired_usage_counters() {
         vec![json!({"minutes":300,"used_percent":19,"resets_at":120})]
     );
 }
+
+#[test]
+fn enrolling_another_account_cannot_adopt_queued_or_held_work_silently() {
+    let dir = Folder::new("accounts");
+    let journal = dir.open();
+    let store = lock(&journal);
+    let url = "https://example.org";
+    preview(&store, url, None).unwrap();
+    quiet(&store, 1000);
+    assert!(preview(&store, url, None).is_err());
+    preview(&store, url, Some(History::Send)).unwrap();
+    partition(&store, Some(History::Send)).unwrap();
+    assert_eq!(unsent(&store).unwrap().len(), 1);
+    partition(&store, Some(History::KeepLocal)).unwrap();
+    quiet(&store, 2000);
+    partition(&store, Some(History::Send)).unwrap();
+    assert_eq!(unsent(&store).unwrap().len(), 1);
+    assert_eq!(unsent(&store).unwrap()[0].seq, 2);
+    crate::pause::pause(&store, 3000, None).unwrap();
+    quiet(&store, 4000);
+    assert!(preview(&store, url, Some(History::Send)).is_err());
+}

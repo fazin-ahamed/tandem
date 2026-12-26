@@ -169,10 +169,17 @@ pub fn describe(store: &Store) -> String {
 fn drop_from_journal(store: &Store) -> Result<()> {
     if store.meta("token")?.is_some() {
         store.set_meta("token", None)?;
-        store
-            .db
-            .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+        // Enrollment compacts after its credential and account transaction commits.
+        if store.db.is_autocommit() {
+            compact(store)?;
+        }
     }
+    Ok(())
+}
+pub fn compact(store: &Store) -> Result<()> {
+    store
+        .db
+        .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
     Ok(())
 }
 

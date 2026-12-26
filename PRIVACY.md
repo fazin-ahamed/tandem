@@ -213,7 +213,9 @@ Inside the journal:
 
 Tandem does not encrypt the journal itself. Anything that runs as your user can read it, and so can anyone with your unlocked computer. Deleted rows are overwritten, because `secure_delete` is on.
 
-Local retention: events are kept 30 days, and the queue is capped at 100 MB (sent events are removed first when space runs short). Folder paths are kept until you ignore the folder. Prompt repeat hashes last one day. File identity hashes last two days. Run state lasts one day after it was last seen.
+Before pairing with queued events, choose `--history keep-local` to exclude them permanently from upload or `--history send` to share the pending queue with the account you select. This applies to both `tandem login` and `tandem pair`. Decide whether to add or discard paused work before pairing. Already acknowledged events stay out of the queue.
+
+The recorder prunes regular and paused event bodies separately at 30 days or 100 MiB per queue. Acknowledged and local-only events go before pending events under size pressure. Local status reports the number of held events removed. Database indexes, quarantine and transaction logs use additional space. Folder paths are kept until you ignore the folder. Prompt repeat hashes last one day. File identity hashes last two days. Run state lasts one day after it was last seen.
 
 ## How long things are kept
 

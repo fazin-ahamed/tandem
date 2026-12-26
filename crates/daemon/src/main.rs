@@ -135,6 +135,9 @@ enum Do {
     Doctor,
     /// Pair this computer through your browser. Remembers the server once paired.
     Login {
+        /// Decide what to do with earlier queued events before pairing this account.
+        #[arg(long, value_enum)]
+        history: Option<upload::History>,
         /// The server to pair with. Left out, the server this computer was last paired with is used, or Tandem's
         /// hosted service.
         #[arg(long, value_name = "URL")]
@@ -143,6 +146,9 @@ enum Do {
     /// Pair this computer with a one-time code from your dashboard's settings. For a computer with no browser, such
     /// as one you reach over SSH. Otherwise use `tandem login`.
     Pair {
+        /// Decide what to do with earlier queued events before pairing this account.
+        #[arg(long, value_enum)]
+        history: Option<upload::History>,
         /// The one-time code from your dashboard's settings.
         code: String,
         /// The server to pair with. Left out, the server this computer was last paired with is used, or Tandem's
@@ -472,6 +478,15 @@ pub fn print_status(store: &Store) -> Result<()> {
             .collect();
         println!("  rejected   {total} by the server: {}", listed.join(", "));
     }
+    let held_age = store.meta("held.age")?;
+    let held_size = store.meta("held.size")?;
+    if held_age.is_some() || held_size.is_some() {
+        println!(
+            "  paused work removed locally · {} expired · {} exceeded the size limit",
+            held_age.as_deref().unwrap_or("0"),
+            held_size.as_deref().unwrap_or("0")
+        );
+    }
     let (aged, sized) = store.dropped()?;
     if aged + sized > 0 {
         println!(
@@ -762,26 +777,35 @@ fn run(cli: Cli) -> Result<bool> {
             return runtime()?.block_on(setup::uninstall(&mut context(), yes, purge_data));
         }
         Do::Doctor => return runtime()?.block_on(setup::doctor(&context())),
-        Do::Login { server } => {
+        Do::Login { server, history } => {
             let store = Mutex::new(open()?);
             let server = upload::pair_with(&upload::lock(&store), server.as_deref())?;
             let kept = runtime()?.block_on(login::login(
                 &store,
                 &server,
+                history,
                 login::WAIT,
                 login::browser_wanted(),
                 login::show,
             ))?;
             println!("Paired. The device key is kept in {kept}.");
-            println!("Activity from the last 30 days on this computer will be sent too.");
+            if history == Some(upload::History::Send) {
+                println!("Earlier queued activity will be sent too.");
+            }
             println!("Run `tandem sync` to send it now.");
         }
-        Do::Pair { code, server } => {
+        Do::Pair {
+            code,
+            server,
+            history,
+        } => {
             let store = Mutex::new(open()?);
             let target = upload::pair_with(&upload::lock(&store), server.as_deref())?;
-            let kept = runtime()?.block_on(upload::pair(&store, &target, &code))?;
+            let kept = runtime()?.block_on(upload::pair(&store, &target, &code, history))?;
             println!("Paired. The device key is kept in {kept}.");
-            println!("Activity from the last 30 days on this computer will be sent too.");
+            if history == Some(upload::History::Send) {
+                println!("Earlier queued activity will be sent too.");
+            }
             println!("Run `tandem sync` to send it now.");
         }
         Do::Unpair => {

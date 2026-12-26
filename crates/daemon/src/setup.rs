@@ -1906,6 +1906,7 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
             match login::login(
                 &journal,
                 &server,
+                None,
                 login::WAIT,
                 login::browser_wanted(),
                 login::show,
@@ -1914,7 +1915,6 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
             {
                 Ok(kept) => {
                     println!("\nPaired. The device key is kept in {kept}.");
-                    println!("Activity from the last 30 days on this computer will be sent too.");
                 }
                 Err(error) => {
                     println!("\n  {error:#}");

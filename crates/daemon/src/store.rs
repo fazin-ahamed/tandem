@@ -118,11 +118,11 @@ pub fn private_file(path: &Path) -> std::io::Result<()> {
     options.open(path).map(drop)
 }
 
-/// Brings the schema up to version 11. Each step runs once, under a lock, however many hooks open the journal.
+/// Brings the schema up to version 12. Each step runs once, under a lock, however many hooks open the journal.
 fn migrate(db: &mut Connection) -> Result<()> {
     // Hooks open the journal on every call, so a current schema is read without taking the write lock.
     let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= 11 {
+    if current >= 12 {
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -273,6 +273,24 @@ fn migrate(db: &mut Connection) -> Result<()> {
             ))?;
         }
         tx.pragma_update(None, "user_version", 11)?;
+    }
+    if version < 12 {
+        // Count UTF-8 body bytes once at migration. Triggers cover old writers,
+        // rollback, ignore, and moving held rows into the regular journal.
+        tx.execute_batch(
+            "CREATE TABLE journal_bytes(queue TEXT PRIMARY KEY, n INTEGER NOT NULL);
+            CREATE INDEX held_age ON paused_work(occurred_at_ms);",
+        )?;
+        for table in ["events", "paused_work"] {
+            tx.execute_batch(&format!("INSERT INTO journal_bytes SELECT '{table}', coalesce(sum(length(CAST(body AS BLOB))),0) FROM {table};
+            CREATE TRIGGER count_{table}_insert AFTER INSERT ON {table} BEGIN
+              UPDATE journal_bytes SET n=n+length(CAST(NEW.body AS BLOB)) WHERE queue='{table}'; END;
+            CREATE TRIGGER count_{table}_delete AFTER DELETE ON {table} BEGIN
+              UPDATE journal_bytes SET n=n-length(CAST(OLD.body AS BLOB)) WHERE queue='{table}'; END;
+            CREATE TRIGGER count_{table}_update AFTER UPDATE OF body ON {table} BEGIN
+              UPDATE journal_bytes SET n=n+length(CAST(NEW.body AS BLOB))-length(CAST(OLD.body AS BLOB)) WHERE queue='{table}'; END;"))?;
+        }
+        tx.pragma_update(None, "user_version", 12)?;
     }
     tx.commit()?;
     Ok(())
@@ -610,6 +628,7 @@ impl Store {
     /// gap, so the loss is never silent.
     pub fn prune(&self, now: i64) -> Result<()> {
         self.drop_old(now, MAX_BYTES)?;
+        self.trim_held(now, MAX_BYTES)?;
         self.db.execute(
             "DELETE FROM physical_touches WHERE changed_ms<?1",
             [now - 2 * DAY_MS],
@@ -643,6 +662,46 @@ impl Store {
         Ok(())
     }
 
+    // A long pause must not displace the regular queue. Loss counters for
+    // paused work stay local, including when that work is later discarded.
+    fn trim_held(&self, now: i64, limit: i64) -> Result<()> {
+        self.db.execute_batch("SAVEPOINT held_limit")?;
+        let result = (|| -> rusqlite::Result<()> {
+            let remove = |predicate: &str, value: i64| -> rusqlite::Result<usize> {
+                self.db.execute(&format!("DELETE FROM sessions WHERE run IN (
+                    SELECT json_extract(body,'$.run_id') FROM paused_work WHERE {predicate} AND event_type='agent.run.start')"),[value])?;
+                self.db.execute(
+                    &format!("DELETE FROM paused_work WHERE {predicate}"),
+                    [value],
+                )
+            };
+            let aged = remove("occurred_at_ms < ?1", now - RETENTION_MS)?;
+            let total: i64 = self.db.query_row(
+                "SELECT n FROM journal_bytes WHERE queue='paused_work'",
+                [],
+                |r| r.get(0),
+            )?;
+            let mut excess = total - limit;
+            let mut sized = 0;
+            if excess > 0
+                && let Some(seq) = Self::cut(&self.db, "paused_work", "1", &mut excess)?
+            {
+                sized = remove("seq <= ?1", seq)?;
+            }
+            for (reason, n) in [("held.age", aged), ("held.size", sized)] {
+                if n > 0 {
+                    self.db.execute("INSERT INTO meta VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+excluded.value",params![reason,n.to_string()])?;
+                }
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            self.db.execute_batch("ROLLBACK TO held_limit")?;
+        }
+        self.db.execute_batch("RELEASE held_limit")?;
+        Ok(result?)
+    }
+
     fn drop_old(&self, now: i64, limit: i64) -> Result<()> {
         let cutoff = now - RETENTION_MS;
         self.lose_unsent(
@@ -661,7 +720,7 @@ impl Store {
     /// Deletes the oldest sent events, then, only if that isn't enough, the oldest unsent ones.
     fn shrink(&self, now: i64, limit: i64) -> Result<()> {
         let total: i64 = self.db.query_row(
-            "SELECT coalesce(sum(length(body)), 0) FROM events",
+            "SELECT n FROM journal_bytes WHERE queue='events'",
             [],
             |r| r.get(0),
         )?;
@@ -669,15 +728,17 @@ impl Store {
         if excess <= 0 {
             return Ok(());
         }
-        let sent_upto = Self::cut(&self.db, "sent = 1", &mut excess)?;
+        let sent_upto = Self::cut(&self.db, "events", "sent IN (1,2)", &mut excess)?;
         let unsent_upto = if excess > 0 {
-            Self::cut(&self.db, "sent = 0", &mut excess)?
+            Self::cut(&self.db, "events", "sent = 0", &mut excess)?
         } else {
             None
         };
         if let Some(seq) = sent_upto {
-            self.db
-                .execute("DELETE FROM events WHERE sent = 1 AND seq <= ?1", [seq])?;
+            self.db.execute(
+                "DELETE FROM events WHERE sent IN (1,2) AND seq <= ?1",
+                [seq],
+            )?;
         }
         if let Some(seq) = unsent_upto {
             self.lose_unsent(now, "size", "sent < 1 AND seq <= ?1", [seq], |tx| {
@@ -690,9 +751,14 @@ impl Store {
 
     /// Walks the oldest rows matching `filter` until `excess` bytes are covered. Returns the last sequence number
     /// needed, or `None` when those rows can't cover it.
-    fn cut(db: &Connection, filter: &str, excess: &mut i64) -> rusqlite::Result<Option<i64>> {
+    fn cut(
+        db: &Connection,
+        table: &str,
+        filter: &str,
+        excess: &mut i64,
+    ) -> rusqlite::Result<Option<i64>> {
         let mut statement = db.prepare(&format!(
-            "SELECT seq, length(body) FROM events WHERE {filter} ORDER BY seq"
+            "SELECT seq, length(CAST(body AS BLOB)) FROM {table} WHERE {filter} ORDER BY seq"
         ))?;
         let mut rows = statement.query([])?;
         let mut upto = None;
@@ -957,6 +1023,36 @@ mod tests {
         store.prune(NOW).unwrap();
         tx.commit().unwrap();
         assert_eq!(store.dropped().unwrap(), (1, 0));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn held_bytes_survive_rollback_and_expire_without_upload() {
+        let (root, store) = journal();
+        for at in [NOW - RETENTION_MS - 1, NOW - 2, NOW - 1] {
+            store.db.execute("INSERT INTO paused_work(occurred_at_ms, source,event_type,body) VALUES(?1,'pi','test','éé')",[at]).unwrap();
+        }
+        let size = || {
+            store
+                .db
+                .query_row(
+                    "SELECT n FROM journal_bytes WHERE queue='paused_work'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(size(), 12);
+        let tx = store.db.unchecked_transaction().unwrap();
+        store.trim_held(NOW, 4).unwrap();
+        assert_eq!(size(), 4);
+        tx.rollback().unwrap();
+        assert_eq!(size(), 12);
+        store.trim_held(NOW, 4).unwrap();
+        assert_eq!(store.meta("held.age").unwrap().as_deref(), Some("1"));
+        assert_eq!(store.meta("held.size").unwrap().as_deref(), Some("1"));
+        assert_eq!(count(&store, "1"), 0);
+        drop(store);
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -232,9 +232,58 @@ fn trouble(store: &Mutex<Store>, why: impl Into<String>) -> anyhow::Error {
     anyhow!(why)
 }
 
+/// Existing pending events may belong to a different account, even at the same URL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum History {
+    KeepLocal,
+    Send,
+}
+
+pub fn preview(store: &Store, url: &str, history: Option<History>) -> Result<()> {
+    let held: i64 = store
+        .db
+        .query_row("SELECT count(*) FROM paused_work", [], |r| r.get(0))?;
+    if held > 0 || store.paused()? {
+        bail!("Resume and decide about {held} held events before pairing. They remain local.");
+    }
+    if history.is_none() {
+        let waiting: i64 =
+            store
+                .db
+                .query_row("SELECT count(*) FROM events WHERE sent=0", [], |r| r.get(0))?;
+        if waiting > 0 {
+            bail!(
+                "{waiting} queued events may belong to another account. To pair with {url}, choose --history keep-local to keep them on this computer, or --history send to share them with the account you select."
+            );
+        }
+    }
+    Ok(())
+}
+
+fn partition(store: &Store, history: Option<History>) -> Result<()> {
+    if history != Some(History::Send) {
+        // Value 2 means local-only, distinct from acknowledged (1) and queued (0).
+        // Older recorders also send only 0. Never revive these on a later re-pair.
+        store
+            .db
+            .execute("UPDATE events SET sent=2 WHERE sent=0", [])?;
+        store.db.execute_batch(
+            "DELETE FROM sessions; DELETE FROM prompts; DELETE FROM touched;
+            DELETE FROM physical_touches; DELETE FROM run_usage;",
+        )?;
+    }
+    crate::recovery::invalidate(store)?;
+    Ok(())
+}
+
 /// Exchanges a one-time pairing code, typed in by hand, for this computer's device key. Returns where the key was kept.
-pub async fn pair(store: &Mutex<Store>, server: &str, code: &str) -> Result<String> {
-    enroll(store, server, code, None).await
+pub async fn pair(
+    store: &Mutex<Store>,
+    server: &str,
+    code: &str,
+    history: Option<History>,
+) -> Result<String> {
+    enroll(store, server, code, None, history).await
 }
 
 /// Exchanges a code for this computer's device key. `verifier` is the PKCE verifier of a code made in the browser.
@@ -244,8 +293,10 @@ pub async fn enroll(
     server: &str,
     code: &str,
     verifier: Option<&str>,
+    history: Option<History>,
 ) -> Result<String> {
     let url = origin(server)?;
+    preview(&lock(store), &url, history)?;
     #[derive(Deserialize)]
     struct Registered {
         device_id: Uuid,
@@ -263,11 +314,16 @@ pub async fn enroll(
     }
     let registered: Registered = serde_json::from_slice(&response.bytes().await?)?;
     let device = registered.device_id.to_string();
+    let path = lock(store).state.join("upload.lock");
+    let _held = tokio::task::spawn_blocking(move || upload_lock(&path)).await??;
     let store = lock(store);
+    let tx =
+        rusqlite::Transaction::new_unchecked(&store.db, rusqlite::TransactionBehavior::Immediate)?;
+    preview(&store, &url, history)?;
     let previous = store.meta("device")?;
-    // The key is safe before the journal says this computer is paired with it.
+    let had_key = store.meta("token")?.is_some();
+    partition(&store, history)?;
     let kept = secrets::save(&store, &device, &registered.token)?;
-    let tx = store.db.unchecked_transaction()?;
     store.set_meta("server", Some(&url))?;
     store.set_meta("device", Some(&device))?;
     store.set_meta("problem", None)?;
@@ -278,6 +334,9 @@ pub async fn enroll(
         [],
     )?;
     tx.commit()?;
+    if had_key && store.meta("token")?.is_none() {
+        secrets::compact(&store)?;
+    }
     if let Some(old) = previous.filter(|old| *old != device) {
         secrets::remove_from_system(&store, &old)?;
     }
@@ -285,6 +344,7 @@ pub async fn enroll(
 }
 
 pub fn unpair(store: &Store) -> Result<()> {
+    let _held = upload_lock(&store.state.join("upload.lock"))?;
     let device = store.meta("device")?;
     for key in ["server", "device", "problem", "problem_ms"] {
         store.set_meta(key, None)?;
