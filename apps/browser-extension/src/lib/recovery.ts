@@ -5,7 +5,8 @@ export type Request = {
   type: 'recovery';
   kind: Surface;
   at: number;
-  finish?: { token: string; elapsed_ms: number; active_ms: number };
+  target?: { thread: string; subject: string };
+  finish?: { token: string; elapsed_ms: number; active_ms: number; submitted_ms?: number };
 };
 
 // Estimate only the short gaps between distinct interactions on the same subject.
@@ -47,4 +48,10 @@ export function deliberate(event: Event): boolean {
   }
   if (event.type === 'wheel') return !(event as WheelEvent).ctrlKey;
   return event.type === 'pointerup' && (event as PointerEvent).button === 0;
+}
+
+// The production desktop router uses /$environmentId/$threadId.
+// No matching route means an unassigned observation.
+export function selectedThread(path: string): string | undefined {
+  return /^\/[a-zA-Z0-9_-]+\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\/?$/i.exec(path)?.[1];
 }

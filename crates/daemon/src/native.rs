@@ -70,13 +70,15 @@ pub enum Request {
         source: Source,
         ms: u32,
         age_ms: u64,
+        end_ms: Option<i64>,
     },
 }
 
 /// A request in the contract's shape, or nothing. Unknown fields, other versions and out-of-range values are refused.
 pub fn parse(bytes: &[u8]) -> Option<Request> {
     let value: Value = serde_json::from_slice(bytes).ok()?;
-    let object = value.as_object()?;
+    let mut value = value;
+    let object = value.as_object_mut()?;
     if object.get("v")?.as_u64()? != 1 {
         return None;
     }
@@ -84,6 +86,12 @@ pub fn parse(bytes: &[u8]) -> Option<Request> {
         "recovery" => crate::recovery::Probe::parse(bytes).map(Request::Recovery),
         "status" => exactly(object, &["v", "type"]).then_some(Request::Status),
         "activity" => {
+            // Old companions supply no endpoint. Never silently shift a
+            // timestamped slice to arrival time when the host is delayed.
+            let end_ms = match object.remove("end_ms") {
+                Some(v) => Some(v.as_i64().filter(|n| *n >= 15_000)?),
+                None => None,
+            };
             let ms = object
                 .get("ms")?
                 .as_u64()
@@ -121,7 +129,12 @@ pub fn parse(bytes: &[u8]) -> Option<Request> {
                 }
                 _ => return None,
             };
-            Some(Request::Activity { source, ms, age_ms })
+            Some(Request::Activity {
+                source,
+                ms,
+                age_ms,
+                end_ms,
+            })
         }
         _ => None,
     }
@@ -182,8 +195,21 @@ pub fn respond(
             paired: store.meta("server")?.is_some(),
             paused: store.paused()?,
         }),
-        Request::Activity { source, ms, age_ms } => {
-            activity(store, cache, *source, *ms, *age_ms, reading, now)
+        Request::Activity {
+            source,
+            ms,
+            age_ms,
+            end_ms,
+        } => {
+            let end = end_ms.unwrap_or(now);
+            if end > now || now - end > GRACE_MS {
+                return Ok(Reply::Skipped("idle"));
+            }
+            let reading = reading.and_then(|mut r| {
+                r.idle_ms = r.idle_ms.checked_sub(now - end)?;
+                (r.idle_ms >= 0).then_some(r)
+            });
+            activity(store, cache, *source, *ms, *age_ms, reading, end)
         }
     }
 }
@@ -385,6 +411,19 @@ mod tests {
     }
 
     #[test]
+    fn delayed_browser_slice_cannot_move_to_a_later_project() {
+        let j = Journal::new();
+        let req = parse(&request_bytes(
+            "research",
+            json!({"category":"docs","end_ms":100_000}),
+        ))
+        .unwrap();
+        assert_eq!(
+            respond(&j.store, &mut Cache::default(), &req, None, 110_000).unwrap(),
+            Reply::Skipped("idle")
+        );
+    }
+    #[test]
     fn the_contract_is_accepted_exactly() {
         assert_eq!(parse(br#"{"v":1,"type":"status"}"#), Some(Request::Status));
         assert_eq!(
@@ -392,6 +431,7 @@ mod tests {
             Some(Request::Activity {
                 source: Source::Preview(5173),
                 ms: 15000,
+                end_ms: None,
                 age_ms: 4200
             })
         );
@@ -400,6 +440,7 @@ mod tests {
             Some(Request::Activity {
                 source: Source::Docs,
                 ms: 15000,
+                end_ms: None,
                 age_ms: 4200
             })
         );
@@ -408,6 +449,7 @@ mod tests {
             Some(Request::Activity {
                 source: Source::AiChat,
                 ms: 15000,
+                end_ms: None,
                 age_ms: 4200
             })
         );
@@ -604,6 +646,7 @@ mod tests {
                 source,
                 ms,
                 age_ms: age,
+                end_ms: None,
             },
             reading,
             at,

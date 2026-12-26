@@ -16,7 +16,7 @@ describe('focus accounting', () => {
     const record = fresh(records, 1, T);
     resetForPage(record, 'page-a', T);
     const slice = settleSlice(record, T + 15_000, T + 14_000, preview);
-    expect(slice).toEqual({ v: 1, type: 'activity', kind: 'preview', port: 5173, ms: 15_000, interaction_age_ms: 1_000 });
+    expect(slice).toEqual({ v: 1, type: 'activity', kind: 'preview', port: 5173, ms: 15_000, interaction_age_ms: 1_000, end_ms: T + 15_000 });
   });
 
   it('never sends for a tab that is not the focused tab (left open in the background)', () => {

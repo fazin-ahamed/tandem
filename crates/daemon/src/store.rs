@@ -118,11 +118,11 @@ pub fn private_file(path: &Path) -> std::io::Result<()> {
     options.open(path).map(drop)
 }
 
-/// Brings the schema up to version 10. Each step runs once, under a lock, however many hooks open the journal.
+/// Brings the schema up to version 11. Each step runs once, under a lock, however many hooks open the journal.
 fn migrate(db: &mut Connection) -> Result<()> {
     // Hooks open the journal on every call, so a current schema is read without taking the write lock.
     let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= 10 {
+    if current >= 11 {
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -237,6 +237,42 @@ fn migrate(db: &mut Connection) -> Result<()> {
               n INTEGER NOT NULL, PRIMARY KEY(day, outcome));",
         )?;
         tx.pragma_update(None, "user_version", 10)?;
+    }
+    if version < 11 {
+        // Do not infer why an old project disappeared, or relink by name.
+        // Keep unknown rows outside both the uploader and the resume path.
+        tx.execute_batch(
+            "CREATE TABLE quarantine (origin TEXT NOT NULL, seq INTEGER NOT NULL,
+               occurred_at_ms INTEGER NOT NULL, project TEXT NOT NULL, body TEXT NOT NULL,
+               PRIMARY KEY(origin,seq));
+             CREATE TABLE physical_touches (checkout TEXT NOT NULL, resource TEXT NOT NULL, task TEXT NOT NULL,
+               changed_ms INTEGER NOT NULL, revision TEXT, PRIMARY KEY(checkout,resource,task));
+             CREATE INDEX checked_task ON physical_touches(checkout, task, changed_ms);
+             CREATE TABLE checked_inputs (attempt TEXT PRIMARY KEY, change_seq INTEGER NOT NULL, config TEXT NOT NULL,
+               revision TEXT NOT NULL, passed INTEGER NOT NULL, at_ms INTEGER NOT NULL);
+             CREATE INDEX checked_by_change ON checked_inputs(change_seq,at_ms);
+             CREATE TRIGGER forget_checked AFTER DELETE ON events BEGIN DELETE FROM checked_inputs WHERE change_seq=OLD.seq; END;
+             CREATE TABLE receipts (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, at_ms INTEGER NOT NULL);
+             CREATE TABLE pane_scope (id TEXT PRIMARY KEY REFERENCES recovery(id) ON DELETE CASCADE,
+               project TEXT NOT NULL, checkout TEXT NOT NULL, task TEXT NOT NULL, epoch TEXT NOT NULL, subject TEXT NOT NULL,submitted_ms INTEGER);
+             CREATE TABLE input_scope (id TEXT PRIMARY KEY, epoch TEXT NOT NULL);
+             CREATE TRIGGER drop_input AFTER DELETE ON recovery BEGIN DELETE FROM input_scope WHERE id=OLD.id; END;
+             CREATE TRIGGER drop_pane AFTER DELETE ON recovery BEGIN DELETE FROM pane_scope WHERE id=OLD.id; END;
+             CREATE TRIGGER drop_scope BEFORE DELETE ON projects BEGIN
+               DELETE FROM recovery WHERE id IN (SELECT id FROM pane_scope WHERE project=OLD.id);
+             END;"
+        )?;
+        for table in ["events", "paused_work"] {
+            tx.execute_batch(&format!(
+                "INSERT INTO quarantine SELECT '{table}',seq,occurred_at_ms,project,body FROM {table}
+                   WHERE project IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects WHERE id={table}.project);
+                 DELETE FROM {table} WHERE seq IN (SELECT seq FROM quarantine WHERE origin='{table}');
+                 CREATE TRIGGER live_{table} BEFORE INSERT ON {table}
+                   WHEN NEW.project IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects WHERE id=NEW.project)
+                   BEGIN SELECT RAISE(ABORT,'project no longer tracked'); END;"
+            ))?;
+        }
+        tx.pragma_update(None, "user_version", 11)?;
     }
     tx.commit()?;
     Ok(())
@@ -444,9 +480,13 @@ impl Store {
     }
 
     /// Forgets a folder and what was recorded there, and never adds it again. Returns the project's name.
-    pub fn ignore(&mut self, root: &Path) -> rusqlite::Result<Option<String>> {
+    pub fn ignore(&mut self, root: &Path) -> Result<Option<String>> {
+        // Serialize with the whole send/ack cycle, before acquiring SQLite.
+        let _upload = crate::upload::upload_lock(&self.state.join("upload.lock"))?;
         let text = root.to_string_lossy().into_owned();
-        let tx = self.db.transaction()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("INSERT OR IGNORE INTO ignored VALUES (?1)", [&text])?;
         let found: Option<(String, String)> = tx
             .query_row(
@@ -457,12 +497,20 @@ impl Store {
             .optional()?;
         if let Some((id, _)) = &found {
             for sql in [
+                "CREATE TEMP TABLE retired AS SELECT task FROM sessions WHERE project=?1
+                   UNION SELECT json_extract(body,'$.root_task_id') FROM events WHERE project=?1
+                   UNION SELECT json_extract(body,'$.root_task_id') FROM paused_work WHERE project=?1",
+                "DELETE FROM paused_work WHERE project = ?1",
                 "DELETE FROM events WHERE project = ?1",
                 "DELETE FROM sessions WHERE project = ?1",
                 "DELETE FROM projects WHERE id = ?1",
             ] {
                 tx.execute(sql, [id])?;
             }
+            tx.execute_batch("DELETE FROM touched WHERE task IN retired; DELETE FROM physical_touches WHERE task IN retired;
+              DELETE FROM prompts WHERE task IN retired;
+              DELETE FROM run_usage WHERE task IN retired;
+              DROP TABLE retired;")?;
         }
         tx.commit()?;
         Ok(found.map(|(_, name)| name))
@@ -562,6 +610,16 @@ impl Store {
     /// gap, so the loss is never silent.
     pub fn prune(&self, now: i64) -> Result<()> {
         self.drop_old(now, MAX_BYTES)?;
+        self.db.execute(
+            "DELETE FROM physical_touches WHERE changed_ms<?1",
+            [now - 2 * DAY_MS],
+        )?;
+        self.db.execute(
+            "DELETE FROM quarantine WHERE occurred_at_ms<=?1",
+            [now - RETENTION_MS],
+        )?;
+        self.db
+            .execute("DELETE FROM receipts WHERE at_ms<=?1", [now - RETENTION_MS])?;
         self.db.execute(
             "DELETE FROM recovery WHERE end_ms <= ?1",
             [now - RETENTION_MS],
@@ -737,6 +795,44 @@ mod tests {
     }
 
     #[test]
+    fn receipt_rolls_back_with_failed_write_and_rejects_conflicts() {
+        let (root, store) = journal();
+        let mut data = json!({"tandem_receipt":Uuid::new_v4().to_string(),"event":"start"});
+        let attempt = || crate::observe::accept(&store, "amp", &data, NOW);
+        assert!(
+            crate::atomically(&store, || -> Result<()> {
+                assert!(attempt()?);
+                anyhow::bail!("simulate failure")
+            })
+            .is_err()
+        );
+        assert!(attempt().unwrap());
+        assert!(!attempt().unwrap());
+        data["event"] = json!("stop");
+        assert!(crate::observe::accept(&store, "amp", &data, NOW).is_err());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ignoring_a_paused_project_cannot_repopulate_the_queue() {
+        let (root, mut store) = journal();
+        let a = store.add_project(&root.join("a")).unwrap();
+        let b = store.add_project(&root.join("b")).unwrap();
+        crate::pause::pause(&store, NOW, None).unwrap();
+        for id in std::iter::repeat_n(&a.id, 210).chain([&b.id, &b.id]) {
+            store.db.execute("INSERT INTO paused_work(occurred_at_ms,source,event_type,project,body) VALUES(1,'a','test',?1,'{}')",[id]).unwrap();
+        }
+        assert!(store.ignore(&a.root).unwrap().is_some());
+        assert!(store.ignore(&a.root).unwrap().is_none());
+        crate::pause::resume(&store, NOW + 20, Some(crate::pause::Choice::Add)).unwrap();
+        assert_eq!(count(&store, "project IS NOT NULL"), 2);
+        assert!(store.db.execute("INSERT INTO events(occurred_at_ms,source,event_type,project,body) VALUES(1,'a','test',?1,'{}')",[a.id]).is_err());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn tracked_worktrees_share_a_project_but_not_a_handoff() {
         let (root, store) = journal();
         let main = root.join("home/main");
@@ -799,12 +895,22 @@ mod tests {
             source TEXT, event_type TEXT, project TEXT, body TEXT);
             INSERT INTO events VALUES (12, 1000, 'omp', 'human.prompt.submit', NULL, '{}', 0);
             INSERT INTO paused_work VALUES (1, 2000, 'pi', 'human.prompt.submit', NULL, '{}');
+            INSERT INTO events VALUES (13,1000,'pi','agent.run.end','missing','{}',0);
+            INSERT INTO paused_work VALUES (2,2000,'pi','agent.run.end','missing','{}');
             PRAGMA user_version = 7;",
         )
         .unwrap();
         migrate(&mut db).unwrap();
         migrate(&mut db).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM quarantine", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
         for query in [
+            "SELECT count(*) FROM events",
+            "SELECT count(*) FROM paused_work",
             "SELECT count(*) FROM events WHERE seq=12 AND sent=0 AND prompt_limit IS NULL",
             "SELECT count(*) FROM paused_work WHERE seq=1 AND prompt_limit IS NULL",
         ] {

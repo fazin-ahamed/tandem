@@ -21,6 +21,7 @@ pub fn consent(store: &Store, on: bool) -> Result<()> {
     store.set_meta("recovery", on.then_some("v1"))?;
     if !on {
         store.set_meta("t3_desktop", None)?;
+        store.set_meta("t3_scope", None)?;
         store
             .db
             .execute_batch("DELETE FROM recovery; DELETE FROM recovery_hooks;")?;
@@ -55,6 +56,7 @@ pub struct Probe {
     at: i64,
     #[serde(default)]
     finish: Option<Finish>,
+    target: Option<crate::panes::Target>,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -63,6 +65,7 @@ struct Finish {
     token: String,
     elapsed_ms: i64,
     active_ms: i64,
+    submitted_ms: Option<i64>,
 }
 
 impl Probe {
@@ -111,7 +114,15 @@ impl Probe {
             ),
             None => (epoch, self.kind.clone()),
         };
-        let token = store.key("recovery-v1", &format!("{epoch}:{kind}:{}", self.at));
+        if self.target.is_some() && focus.is_none() {
+            return Ok(Reply::Skipped("unsupported"));
+        }
+        let scope = self.target.as_ref().and_then(|target| target.bind(store));
+        let identity = scope.as_ref().map(|s| s.identity()).unwrap_or_default();
+        let token = store.key(
+            "recovery-v1",
+            &format!("{epoch}:{kind}:{}:{identity}", self.at),
+        );
         let Some(finish) = &self.finish else {
             if self.at > now || now - self.at > 1500 {
                 return Ok(Reply::Skipped("stale"));
@@ -124,6 +135,9 @@ impl Probe {
             || self.at > now
             || now - self.at < finish.elapsed_ms
             || now - self.at - finish.elapsed_ms > 2000
+            || finish.submitted_ms.is_some_and(|t| {
+                kind != "desktop-compose" || t < self.at + finish.elapsed_ms || t > now
+            })
         {
             return Ok(Reply::Skipped("invalid"));
         }
@@ -138,6 +152,11 @@ impl Probe {
                 finish.active_ms
             ],
         )?;
+        if added == 1
+            && let Some(binding) = scope
+        {
+            binding.save(store, &token, &epoch, finish.submitted_ms)?;
+        }
         Ok(if added == 1 {
             Reply::Recorded
         } else {
@@ -232,6 +251,11 @@ pub fn report(state: &Path, window: Span) -> Result<String> {
             detail.push_str(" · none observed");
         }
     }
+    let replay = if enabled {
+        crate::panes::replay(&tx, window)?
+    } else {
+        Default::default()
+    };
     tx.commit()?;
     let baseline = compute(&events, &Policy::published_strict(), window.end);
     let v5 = baseline.totals(None, window).credit_ms;
@@ -241,9 +265,18 @@ pub fn report(state: &Path, window: Span) -> Result<String> {
     let additional =
         minimum_extra(&occupied, &[], &claims).context("inconsistent local activity bounds")?;
     let duration = crate::continuity::duration;
+    // Full bridge intervals replace intersecting weak claims, never stack.
+    let combined = if replay.bridges.is_empty() {
+        additional
+    } else {
+        claims.extend(replay.bridges.iter().map(|s| (*s, s.len())));
+        minimum_extra(&occupied, &[], &claims).context("invalid bridge spans")?
+    };
+
+    detail.push_str(&format!("\nScoped T3 · {} bound segments, {} observed submits\nPrivate contextual bridges · {} intervals, +{} after overlap\nPrivate estimate with bridges {}",replay.bound,replay.sends,replay.bridges.len(),duration(combined-additional),duration(estimate+combined)));
     let status = if enabled { "enabled" } else { "disabled" };
     Ok(format!(
-        "Private V6 trial · capture {status} · this device only\nStrict-v5 {}\nV6 scoped review replay {}\nUnassigned T3 estimate +{}\nV6 private estimate {}\n{detail}\nForeground input alone cannot identify a pane or project. No official hours change.\nThe extra amount assumes the observed gesture sequences indicate work and maximizes overlap with existing time. It cannot establish attention. Server history and other devices are excluded.",
+        "Private V6 trial · capture {status} · this device only\nStrict-v5 {}\nV6 scoped review replay {}\nT3 interaction estimate +{}\nV6 private estimate {}\n{detail}\nForeground input alone cannot identify a pane or project. No official hours change.\nThe extra amount assumes the observed gesture sequences indicate work and maximizes overlap with existing time. It cannot establish attention. Server history and other devices are excluded.",
         duration(v5),
         duration(estimate),
         duration(additional),
@@ -268,6 +301,7 @@ mod tests {
             token,
             elapsed_ms: 6000,
             active_ms: 4000,
+            submitted_ms: None,
         });
         p
     }
@@ -308,7 +342,7 @@ mod tests {
         assert_eq!(send(new), Reply::Recorded);
         assert_eq!(send(new), Reply::Skipped("duplicate"));
         let report = report(dir.path(), Span::new(START, START + 6001)).unwrap();
-        assert!(report.contains("Unassigned T3 estimate +0h 00m 04.000s"));
+        assert!(report.contains("T3 interaction estimate +0h 00m 04.000s"));
         assert_eq!(
             s.db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
                 .unwrap(),

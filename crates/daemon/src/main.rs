@@ -20,6 +20,7 @@ mod lock;
 mod login;
 mod native;
 mod observe;
+mod panes;
 mod pause;
 mod projects;
 mod recovery;
@@ -168,6 +169,9 @@ enum Do {
         /// Also allow private T3 Desktop input estimates on this Wayland computer.
         #[arg(long, conflicts_with = "disable")]
         desktop: bool,
+        /// Allow the private desktop companion to match thread IDs to local T3 project metadata.
+        #[arg(long, requires = "desktop")]
+        scope: bool,
         /// Withdraw consent and erase all private recovery data.
         #[arg(long)]
         disable: bool,
@@ -185,6 +189,9 @@ enum Do {
         /// Revisit an exact retained file revision even after newer changes.
         #[arg(long, requires = "task")]
         revision: Option<String>,
+        /// Validate one JSON file in memory and attach the result to its exact retained task change.
+        #[arg(long, requires = "task", conflicts_with = "revision")]
+        check_json: Option<PathBuf>,
     },
     /// Today's time on this computer, and what's waiting to be sent.
     Status,
@@ -501,7 +508,8 @@ fn hook(state: Option<PathBuf>, source: &str) {
     std::panic::set_hook(Box::new(|_| {}));
     let mut cursor_prompt = false;
     let mut ended = false;
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+    let mut marker = None;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
         let mut raw = Vec::new();
         std::io::stdin()
             .take(MAX_HOOK_INPUT + 1)
@@ -520,8 +528,9 @@ fn hook(state: Option<PathBuf>, source: &str) {
         ended = payload["hookEventName"] == "Stop";
         let home = user_home()?;
         let state = state.unwrap_or_else(|| data_folder(&home).join("state"));
-        let store = Store::open(&state, &home)?;
+        marker = Some(state.join("hook-loss"));
         let now = now_ms();
+        let store = Store::open(&state, &home)?;
         if matches!(source, "claude-status" | "claude-status-pipe") {
             if !store.paused()? && std::env::var_os("TANDEM_NO_LIMITS").is_none() {
                 let windows = upload::claude_windows(&payload, now / 1000);
@@ -549,9 +558,24 @@ fn hook(state: Option<PathBuf>, source: &str) {
             .then(|| daemon_reading(&store, prompt))
             .flatten();
         atomically(&store, || {
-            observe::hook(&store, source, &payload, idle, now)
+            if !observe::accept(&store, source, &payload, now)? {
+                return Ok(());
+            }
+            let before = store.db.total_changes();
+            observe::hook(&store, source, &payload, idle, now)?;
+            if store.db.total_changes() > before {
+                store.set_meta("hook_commit_ms", Some(&now.to_string()))?;
+            }
+            Ok(())
         })
     }));
+    // Do not depend on the journal writer for reporting a journal failure.
+    // No raw input is spooled. The bounded marker survives a daemon restart.
+    if !matches!(result, Ok(Ok(())))
+        && let Some(path) = marker
+    {
+        let _ = store::private_file(&path);
+    }
     // Cursor, Gemini and Antigravity read a JSON answer. Everyone else must get no output at all.
     match source {
         "cursor" if cursor_prompt => println!("{{\"continue\": true}}"),
@@ -766,6 +790,7 @@ fn run(cli: Cli) -> Result<bool> {
         }
         Do::Recovery {
             desktop,
+            scope,
             enable,
             disable,
             days,
@@ -791,6 +816,9 @@ fn run(cli: Cli) -> Result<bool> {
                     recovery::consent(&store, !disable)?;
                     if desktop {
                         desktop::allow(&store)?;
+                        if scope {
+                            store.set_meta("t3_scope", Some("on"))?;
+                        }
                     } else if disable {
                         // The transaction revokes the key even if the file is absent or read-only.
                         let _ = std::fs::remove_file(store.state.join("t3.code"));
@@ -825,12 +853,28 @@ fn run(cli: Cli) -> Result<bool> {
                 continuity::replay(&state, tandem_engine::Span::new(start, end))?
             );
         }
-        Do::Handoff { task, revision } => {
+        Do::Handoff {
+            task,
+            revision,
+            check_json,
+        } => {
             let store = open()?;
             let cwd = std::env::current_dir()?.canonicalize()?;
             let (project, checkout) = store
                 .checkout(cwd.to_str().context("Unsupported folder name.")?)?
                 .context("Run tandem handoff in a tracked project folder.")?;
+            let tested = if let Some(file) = check_json {
+                let (revision, passed) = report::validate_json(
+                    &store,
+                    &project.id,
+                    &checkout,
+                    task.as_deref().unwrap(),
+                    &file,
+                )?;
+                Some((revision, passed))
+            } else {
+                None
+            };
             println!(
                 "{}",
                 report::handoff(
@@ -838,9 +882,15 @@ fn run(cli: Cli) -> Result<bool> {
                     &project.id,
                     &checkout,
                     task.as_deref(),
-                    revision.as_deref()
+                    tested
+                        .as_ref()
+                        .map(|v| v.0.as_str())
+                        .or(revision.as_deref())
                 )?
             );
+            if tested.is_some_and(|(_, ok)| !ok) {
+                bail!("JSON validation failed for the checked input.");
+            }
         }
         Do::Status => print_status(&open()?)?,
         Do::Sync => {

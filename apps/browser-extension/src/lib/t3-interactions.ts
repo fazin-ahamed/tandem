@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { Burst, deliberate, type Request, type Surface } from './recovery.js';
+import { Burst, deliberate, selectedThread, type Request, type Surface } from './recovery.js';
 
 type Answer = { binding?: string; reason?: string; recorded?: boolean };
 const column = '[data-chat-column]:not([inert])';
@@ -8,7 +8,7 @@ const editor = '[data-chat-composer-form] [data-testid="composer-editor"][conten
 export function trackT3(exchange: (request: Request) => Promise<Answer | null>, desktop = false) {
   let enabled = desktop;
   let status = 'Off';
-  let current: { node: Element; burst: Burst; token: Promise<string | null> } | undefined;
+  let current: { node: Element; target: Request["target"]; burst: Burst; token: Promise<string | null> } | undefined;
   let timer: number | undefined;
   let repeated = false;
   let generation = 0;
@@ -17,6 +17,9 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
     generation++;
     window.clearTimeout(timer);
   };
+  let selected: {node:Element; thread:string; subject:string} | undefined;
+  const barrier = () => { reset(); selected = undefined; };
+  const thread = () => desktop ? selectedThread(location.hash.startsWith('#/') ? location.hash.slice(1).split('?')[0]! : location.pathname) : undefined;
   const stop = () => { reset(); enabled = false; repeated = false; status = 'Off'; };
   const supported = () => document.querySelectorAll(column).length === 1 &&
     document.querySelectorAll(column + ' ' + editor).length === 1;
@@ -33,7 +36,7 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
       answer?.reason === 'idle' ? 'No independent desktop input' : 'Unavailable or expired';
     return null;
   }
-  const finish = async () => {
+  const finish = async (submit?: number) => {
     const sample = current;
     current = undefined;
     const epoch = generation;
@@ -41,28 +44,37 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
     const token = await sample.token;
     if (!token || epoch !== generation || !sample.node.isConnected || !focused()) return;
     const request = sample.burst.finish(token);
-    if (request) await send(request, epoch);
+    if (sample.target && thread() !== sample.target.thread) return barrier();
+    if (request) {
+      if (sample.target) request.target = sample.target;
+      if (submit && request.finish && sample.target) request.finish.submitted_ms = submit;
+      await send(request, epoch);
+    }
   };
   const observe = (event: Event) => {
     if (!enabled || !event.isTrusted || !(event.target instanceof Element)) return;
     const target = event.target;
-    if (!focused() || !deliberate(event) || repeated || target.closest('[inert]')) return reset();
+    if (!focused() || !deliberate(event) || repeated || target.closest('[inert]')) return barrier();
     const composer = target.closest(editor);
     const reply = target.closest('[data-message-role="assistant"][data-message-id]');
     const diff = target.closest('[data-diff], [data-diffs-code-view-header]');
     const node = diff ?? reply ?? composer;
-    if (composer && (reply || diff)) return reset();
+    if (composer && (reply || diff)) return barrier();
     if (!node || (!diff && !node.closest(column)) ||
         (composer ? event.type !== 'input' || !composer.contains(document.activeElement) : event.type === 'input'))
-      return reset();
+      return barrier();
     const kind: Surface = diff ? 'diff' : reply ? 'reply' : 'compose';
     const now = Math.floor(performance.now());
     const at = Date.now();
+    const route = thread();
+    if (selected && (selected.node !== node || selected.thread !== route)) barrier();
+    if (route && !selected) selected = {node, thread:route, subject:crypto.randomUUID()};
+    const targetScope = selected ? {thread:selected.thread, subject:selected.subject} : undefined;
     const step = current?.node === node ? current.burst.next(now, at) : 'restart';
     if (step === 'ignore') return;
     if (step === 'restart') {
       reset();
-      current = { node, burst: new Burst(kind, now, at), token: send({v:1,type:'recovery',kind,at},generation) };
+      current = { node, target:targetScope, burst: new Burst(kind, now, at), token: send({v:1,type:'recovery',kind,at,...(targetScope ? {target:targetScope} : {})},generation) };
     }
     window.clearTimeout(timer);
     if (step === 'close') void finish();
@@ -73,16 +85,22 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
   window.addEventListener('keydown', e => {
     if (!enabled || !e.isTrusted || !(e.target instanceof Element)) return;
     repeated = e.repeat;
-    if (repeated || !current?.node.contains(e.target) || current.burst.kind !== 'compose') reset();
+    if (repeated || !e.target.closest(editor)) barrier();
   }, true);
   window.addEventListener('keyup', () => { repeated = false; }, true);
-  for (const event of ['blur','popstate','hashchange']) window.addEventListener(event, reset);
+  for (const event of ['blur','popstate','hashchange']) window.addEventListener(event, barrier);
   window.addEventListener('pagehide', stop);
-  document.addEventListener('visibilitychange', reset);
-  document.addEventListener('focusout', reset);
-  document.addEventListener('submit', reset, true);
-  window.navigation?.addEventListener('navigate', reset);
-  new MutationObserver(() => { if (current) reset(); }).observe(document, {
+  document.addEventListener('visibilitychange', barrier);
+  document.addEventListener('focusout', barrier);
+  document.addEventListener('submit', e => {
+    if (desktop && e.isTrusted && current?.burst.kind === 'compose' &&
+        e.target === current.node.closest('[data-chat-composer-form]')) {
+      void finish(Date.now());
+      selected = undefined;
+    } else barrier();
+  }, true);
+  window.navigation?.addEventListener('navigate', barrier);
+  new MutationObserver(() => { if (current || selected) barrier(); }).observe(document, {
     subtree: true, attributes: true, attributeFilter: ['data-message-id', 'data-chat-column-maximized-away','inert'],
   });
   return (message: string) => {

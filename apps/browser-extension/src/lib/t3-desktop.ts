@@ -10,7 +10,12 @@ export function connect(port: number, capability: string) {
   });
   trackT3(async request => {
     // Check the grant for each burst. A stale frontend cannot send new samples after opt-out.
-    if (!request.finish && (await post()).status !== 204) return null;
+    const grant = await post();
+    if (grant.status !== 204) return null;
+    if (grant.headers.get('x-tandem-scope') !== '1') {
+      delete request.target;
+      if (request.finish) delete request.finish.submitted_ms;
+    }
     const response = await post(JSON.stringify(request));
     return response.ok ? response.json() : null;
   }, true);

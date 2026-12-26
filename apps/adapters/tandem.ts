@@ -8,7 +8,7 @@ const COMMAND = __TANDEM_COMMAND__;
 export default function tandem(pi) {
   // Settles once the report is handed to the recorder process. Headless runs exit right after the agent finishes,
   // so the handlers return this and the harness waits for it, never longer than half a second.
-  const report = (event, ctx) => new Promise(done => {
+  const report = (event, ctx, word_count) => new Promise(done => {
     try {
       // oh-my-pi also loads extensions into subagent sessions. Only your own session counts.
       const session = ctx?.agent?.kind === "sub" ? undefined : ctx?.sessionManager?.getSessionId?.();
@@ -18,18 +18,18 @@ export default function tandem(pi) {
       const child = spawn(COMMAND[0], COMMAND.slice(1), { detached: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
       child.on("error", finish);
       child.stdin.on("error", finish);
-      child.stdin.end(JSON.stringify({ event, session_id: String(session), cwd: String(ctx.cwd) }), finish);
+      child.stdin.end(JSON.stringify({ event, word_count, tandem_receipt: globalThis.crypto?.randomUUID?.(), session_id: String(session), cwd: String(ctx.cwd) }), finish);
       child.unref();
     } catch {
       done(); // Tracking must never break the agent.
     }
   });
   // Every handler resolves to nothing, so your input and the agent run pass through untouched.
-  let running = false;
+  const active = new Set();
+  const sessionOf = ctx => ctx?.agent?.kind === "sub" ? undefined : ctx?.sessionManager?.getSessionId?.();
   let stopping = Promise.resolve();
   const stop = (_event, ctx) => {
-    if (!running || ctx?.agent?.kind === "sub") return stopping;
-    running = false;
+    if (!active.delete(sessionOf(ctx))) return stopping;
     stopping = report("stop", ctx);
     return stopping;
   };
@@ -38,11 +38,13 @@ export default function tandem(pi) {
   pi.on("input", (message, ctx) => {
     if (message?.source !== "interactive" || ctx?.hasUI !== true ||
         (ctx.mode !== undefined && ctx.mode !== "tui")) return;
-    return report("prompt", ctx);
+    const words = typeof message.text === "string" ? Math.min(10000, message.text.match(/\S+/gu)?.length ?? 0) : undefined;
+    return report("prompt", ctx, words);
   });
   pi.on("agent_start", (_event, ctx) => {
-    if (running || ctx?.agent?.kind === "sub") return;
-    running = true;
+    const session = sessionOf(ctx);
+    if (!session || active.has(session)) return;
+    active.add(session);
     return report("start", ctx);
   });
   pi.on("agent_end", stop);

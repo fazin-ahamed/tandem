@@ -6,33 +6,43 @@ import { spawn } from "node:child_process";
 const COMMAND = __TANDEM_COMMAND__;
 
 export default function tandem(amp) {
-  const report = (event, thread) => {
+  const report = (event, thread) => new Promise(done => {
     try {
       const root = String(amp.system?.workspaceRoot ?? "").replace(/^file:\/\//, "");
-      if (!thread || !root) return;
+      if (!thread || !root) return done();
       const child = spawn(COMMAND[0], COMMAND.slice(1), { detached: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
-      child.on("error", () => {});
+      const timer = setTimeout(done, 2000);
+      const finish = () => { clearTimeout(timer); done(); };
+      child.on("error", finish);
+      child.on("exit", finish);
       child.stdin.on("error", () => {});
-      child.stdin.end(JSON.stringify({ event, session_id: String(thread), cwd: decodeURIComponent(root) }));
+      child.stdin.end(JSON.stringify({ tandem_receipt: globalThis.crypto?.randomUUID?.(), event, session_id: String(thread), cwd: decodeURIComponent(root) }));
       child.unref();
     } catch {
+      done();
       // Tracking must never break the agent.
     }
-  };
+  });
   // A thread start has no reliable human origin. Keep top-level machine
   // runs, and pair stops only with starts we actually reported.
-  const running = new Set();
-  amp.on("agent.start", async (event, ctx) => {
+  const threads = new Map();
+  amp.on("agent.start", (event, ctx) => {
     const id = event?.thread?.id;
-    if (!id || typeof ctx?.thread?.parentThreadID !== "function") return;
-    try {
-      if (await ctx.thread.parentThreadID() != null || running.has(id)) return;
-      running.add(id);
-      report("start", id);
-    } catch {}
+    if (!id || threads.has(id) || typeof ctx?.thread?.parentThreadID !== "function") return;
+    // Reserve before awaiting the parent. An overlapping end must wait for this start.
+    const pending = Promise.resolve().then(async () => {
+      if (await ctx.thread.parentThreadID() != null) return false;
+      await report("start", id);
+      return true;
+    }).catch(() => false);
+    threads.set(id, pending);
+    return pending.then(ok => { if (!ok && threads.get(id) === pending) threads.delete(id); });
   });
   amp.on("agent.end", async event => {
     const id = event?.thread?.id;
-    if (running.delete(id)) report("stop", id);
+    const pending = threads.get(id);
+    if (!pending) return;
+    threads.delete(id);
+    if (await pending) await report("stop", id);
   });
 }

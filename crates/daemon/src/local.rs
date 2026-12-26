@@ -204,7 +204,16 @@ async fn desktop(State(app): State<Arc<App>>, body: Bytes) -> Result<Response, S
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .pane_seen = Some(Instant::now());
-            return Ok((StatusCode::NO_CONTENT, headers).into_response());
+            let mut response = (StatusCode::NO_CONTENT, headers).into_response();
+            let headers = response.headers_mut();
+            if store.meta("t3_scope").ok().flatten().is_some() {
+                headers.insert("x-tandem-scope", "1".parse().unwrap());
+                headers.insert(
+                    "access-control-expose-headers",
+                    "x-tandem-scope".parse().unwrap(),
+                );
+            }
+            return Ok(response);
         }
     }
     let probe = crate::recovery::Probe::parse(bytes).ok_or(StatusCode::BAD_REQUEST)?;

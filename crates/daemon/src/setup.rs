@@ -2257,6 +2257,29 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
     );
     let store = Store::open(&ctx.state, &ctx.home)?;
     crate::print_status(&store)?;
+    let quarantined: i64 = store
+        .db
+        .query_row("SELECT count(*) FROM quarantine", [], |r| r.get(0))?;
+    if quarantined > 0 {
+        println!(
+            "  journal    {quarantined} old events without a project mapping isolated locally until expiry"
+        );
+    }
+    match store
+        .meta("hook_commit_ms")?
+        .and_then(|s| s.parse::<i64>().ok())
+    {
+        Some(at) => println!(
+            "  hooks      last journal change {}s ago, server acknowledgement separate",
+            (crate::now_ms() - at).max(0) / 1000
+        ),
+        None => println!("  hooks      no confirmed journal change since upgrade"),
+    }
+    if ctx.state.join("hook-loss").is_file() {
+        println!(
+            "  capture    A hook could not be confirmed. Coverage may be incomplete. See the local hook-loss marker."
+        );
+    }
     println!("  device key {}", crate::secrets::describe(&store));
     println!("  screen lock {}", crate::lock::describe(&store));
     let links = if store.meta("repo_links")?.as_deref() == Some("off") {
@@ -2312,9 +2335,18 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
                 Some(s) => s.3.as_str(),
             }
         };
-        println!(
-            "  T3 Desktop   {status} (private, unassigned). See tandem recovery for recorded segments."
-        );
+        println!("  T3 Desktop   {status} (private). See tandem recovery for recorded segments.");
+        let bound: i64 = store
+            .db
+            .query_row("SELECT count(*) FROM pane_scope", [], |r| r.get(0))?;
+        let state = if store.meta("t3_scope")?.is_none() {
+            "off"
+        } else if bound > 0 {
+            "recorded"
+        } else {
+            "enabled, no bound interaction yet"
+        };
+        println!("  thread scope  {state} · {bound} retained segments");
     } else {
         println!("  T3 Desktop   off. See tandem recovery --help for private estimates.");
     }

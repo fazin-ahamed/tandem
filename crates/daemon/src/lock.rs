@@ -44,6 +44,7 @@ pub fn observe(store: &Store, reading: Result<bool, String>, at: i64) -> Result<
         Ok(locked) => {
             // Written only when it changes: this runs every few seconds, and each write is synced to disk.
             if store.meta(FAILING)?.is_some() {
+                crate::recovery::invalidate(store)?;
                 store.set_meta(FAILING, None)?;
             }
             set(store, locked, at)?;
@@ -54,6 +55,7 @@ pub fn observe(store: &Store, reading: Result<bool, String>, at: i64) -> Result<
             let since = match store.meta(FAILING)?.and_then(|v| v.parse().ok()) {
                 Some(since) => since,
                 None => {
+                    crate::recovery::invalidate(store)?;
                     store.set_meta(FAILING, Some(&at.to_string()))?;
                     at
                 }
@@ -311,23 +313,51 @@ mod os {
 
 #[cfg(target_os = "windows")]
 mod os {
-    //! Windows has no documented API to poll whether the workstation is locked. The documented lock
-    //! signal is a push notification: `WTSRegisterSessionNotification` delivers
-    //! `WM_WTSSESSION_CHANGE` to a window (Microsoft Learn,
-    //! https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsregistersessionnotification),
-    //! which would need a hidden window and a message pump, so it is deliberately not built here.
-    //! `Session::open` failing is the existing "unreadable" path: `observe` records
-    //! `lock-unavailable` with `gap_ms` after the 10-minute grace period.
-
+    use windows_sys::Win32::System::RemoteDesktop::*;
     pub struct Session;
-
     impl Session {
         pub fn open() -> Result<Self, String> {
-            Err("screen lock state cannot be polled on Windows (no documented pollable API)".into())
+            let mut s = Self;
+            s.locked()?;
+            Ok(s)
         }
-
-        pub fn locked(&self) -> Result<bool, String> {
-            Err("screen lock state cannot be polled on Windows (no documented pollable API)".into())
+        pub fn locked(&mut self) -> Result<bool, String> {
+            // Current session only. WTSInfoEx level 1 has defined lock flags on
+            // supported Windows 10/11. A disconnected session is not an unlock.
+            let mut buffer = std::ptr::null_mut();
+            let mut bytes = 0;
+            // SAFETY: WTS owns the result until WTSFreeMemory. Check the size
+            // and level before reading the union, then free on every success.
+            unsafe {
+                if WTSQuerySessionInformationW(
+                    std::ptr::null_mut(),
+                    WTS_CURRENT_SESSION,
+                    WTSSessionInfoEx,
+                    &mut buffer,
+                    &mut bytes,
+                ) == 0
+                    || buffer.is_null()
+                {
+                    return Err("Windows session information unavailable".into());
+                }
+                let result = (|| {
+                    if (bytes as usize) < size_of::<WTSINFOEXW>() {
+                        return None;
+                    }
+                    let info = &*buffer.cast::<WTSINFOEXW>();
+                    if info.Level != 1 {
+                        return None;
+                    }
+                    let current = &info.Data.WTSInfoExLevel1;
+                    match current.SessionFlags as u32 {
+                        WTS_SESSIONSTATE_LOCK => Some(true),
+                        WTS_SESSIONSTATE_UNLOCK if current.SessionState == WTSActive => Some(false),
+                        _ => None,
+                    }
+                })();
+                WTSFreeMemory(buffer.cast());
+                result.ok_or_else(|| "Windows lock state unconfirmed".into())
+            }
         }
     }
 }

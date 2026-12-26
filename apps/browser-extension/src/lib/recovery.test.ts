@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Burst, deliberate } from './recovery';
+import { Burst, deliberate, selectedThread } from './recovery';
 
 describe('T3 private estimates', () => {
   it('does not count a click, streaming scroll, synthetic input, paste, or a burst of inertia', () => {
@@ -21,4 +21,10 @@ describe('T3 private estimates', () => {
     for (const [now, wall] of [[5001,5001],[500,4000],[1000,0]] as const)
       expect(new Burst('diff',0,0).next(now,wall)).toBe('restart');
   });
+});
+
+it('rejects ambiguous routes and never uses the project title', () => {
+  const id='a1234567-0000-4000-8000-000000000000';
+  expect(selectedThread('/local/'+id)).toBe(id);
+  for (const path of ['/local/'+id+'/other','/new','/'+id,'/env/a name']) expect(selectedThread(path)).toBeUndefined();
 });

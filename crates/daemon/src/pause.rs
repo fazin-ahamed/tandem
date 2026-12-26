@@ -107,6 +107,7 @@ pub fn resume(store: &Store, now: i64, choice: Option<Choice>) -> Result<()> {
                  DELETE FROM sessions WHERE task IN (SELECT task FROM dropped);
                  DELETE FROM prompts WHERE task IN (SELECT task FROM dropped);
                  DELETE FROM touched WHERE task IN (SELECT task FROM dropped);
+                 DELETE FROM physical_touches WHERE task IN (SELECT task FROM dropped);
                  DELETE FROM run_usage WHERE task IN (SELECT task FROM dropped);
                  DROP TABLE dropped;
                  DELETE FROM paused_work;",

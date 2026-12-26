@@ -76,7 +76,9 @@ impl Monitor {
                 }
                 let now = SystemTime::now();
                 // Time asleep, or a clock set forward, is time without input.
-                let passed = now.duration_since(last).map_or(1, |d| d.as_secs().max(1));
+                let delta = now.duration_since(last).ok();
+                let broken = delta.is_none_or(|d| !(750..1750).contains(&d.as_millis()));
+                let passed = delta.map_or(1, |d| d.as_secs().max(1));
                 last = now;
                 if Instant::now() >= ask_at {
                     ask_at = Instant::now() + RETRY;
@@ -94,6 +96,14 @@ impl Monitor {
                 let work = front.as_mut().map(Front::works);
                 if let Some(Err(_)) = work {
                     front = None;
+                }
+                if (broken || input.is_none() || !matches!(work, Some(Ok(_))))
+                    && let Some(found) = stay.interrupt()
+                {
+                    report(found);
+                }
+                if broken {
+                    monitor.note(None, 1);
                 }
                 monitor.note(
                     input.map(|input| input && !matches!(work, Some(Ok(false)))),

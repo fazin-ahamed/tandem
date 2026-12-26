@@ -36,9 +36,9 @@ export const TandemPlugin = async ({ directory, client }) => {
   };
 
   // Reports leave in order and never make opencode wait.
-  const report = (event, id) => {
+  const report = (event, id, word_count) => {
     queue = queue.then(async () => {
-      if (await isRoot(id)) send({ event, session_id: id, cwd: directory });
+      if (await isRoot(id)) send({ event, word_count, tandem_receipt: globalThis.crypto?.randomUUID?.(), session_id: id, cwd: directory });
     }).catch(() => {});
   };
 
@@ -46,8 +46,12 @@ export const TandemPlugin = async ({ directory, client }) => {
     "chat.message": async (input, output) => {
       const parts = output?.parts ?? [];
       // Compaction and other automatic follow-ups send only synthetic parts.
-      if (input?.sessionID && Array.isArray(parts) && parts.some(part =>
-        part?.type === "text" && !part.synthetic && !part.ignored)) report("prompt", input.sessionID);
+      if (!input?.sessionID || !Array.isArray(parts)) return;
+      const visible = parts.filter(part => part?.type === "text" && !part.synthetic && !part.ignored);
+      if (!visible.length) return;
+      const words = visible.every(p => typeof p.text === "string")
+        ? Math.min(10000, visible.reduce((n, p) => n + (p.text.match(/\S+/gu)?.length ?? 0), 0)) : undefined;
+      report("prompt", input.sessionID, words);
     },
     event: async ({ event }) => {
       if (event?.type !== "session.status") return;

@@ -306,7 +306,7 @@ fn links_on(store: &Store) -> Result<bool> {
 fn unsent(store: &Store) -> Result<Vec<Waiting>> {
     let mut statement = store.db.prepare(
         "SELECT seq, project, body FROM events WHERE sent = 0 AND (held_ms IS NULL OR held_ms <= ?2)
-         ORDER BY seq LIMIT ?1",
+         AND (project IS NULL OR EXISTS(SELECT 1 FROM projects WHERE id=events.project)) ORDER BY seq LIMIT ?1",
     )?;
     let rows = statement.query_map(params![BATCH, crate::now_ms() - HOLD_RETRY_MS], |r| {
         Ok(Waiting {
@@ -579,21 +579,22 @@ async fn link_repos(
     Ok(())
 }
 
+pub(crate) fn upload_lock(path: &std::path::Path) -> Result<std::fs::File> {
+    crate::store::private_file(path)?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// Sends until the server has nothing more to take now. Returns how many events it settled, and any pause it asked
 /// for. Rounds go back to back while they make progress. A project looked up again gets up to three extra rounds.
 /// A file lock holds the whole drain, so the daemon and a `tandem sync` run never map the same project twice.
 pub async fn drain(store: &Mutex<Store>, client: &Client) -> Result<(usize, Option<Duration>)> {
     let path = lock(store).state.join("upload.lock");
-    let _held = tokio::task::spawn_blocking(move || -> Result<std::fs::File> {
-        crate::store::private_file(&path)?;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)?;
-        file.lock()?;
-        Ok(file)
-    })
-    .await??;
+    let _held = tokio::task::spawn_blocking(move || upload_lock(&path)).await??;
     let mut total = 0;
     let mut remaps = 0;
     loop {

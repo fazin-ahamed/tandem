@@ -12,7 +12,7 @@ function host(file) {
   const plugin = runInNewContext(source, {
     __TANDEM_COMMAND__: ["tandem"], setTimeout, clearTimeout, AbortSignal,
     spawn: () => ({
-      on() {}, unref() {},
+      on(event, f) { if (event === "exit") Promise.resolve().then(f); }, unref() {},
       stdin: { on() {}, end(value, done) { sent.push(JSON.parse(value)); done?.(); } },
     }),
   });
@@ -32,7 +32,7 @@ test("headless, RPC and extension input never become human prompts, runs survive
     await h.handlers[event]({}, { ...ctx, mode: "print" });
   }
   await h.handlers.input({ source: "interactive", text: "secret" }, { ...ctx, mode: "tui" });
-  assert.deepEqual(h.sent, ["start", "stop", "prompt"].map(event => ({ event, session_id: "one", cwd: "/p" })));
+  assert.deepEqual(h.sent, ["start", "stop", "prompt"].map(event => ({ event, session_id: "one", cwd: "/p", ...(event === "prompt" ? {word_count:1} : {}) })));
 });
 
 test("OpenCode retries uncertain parents and suppresses child and synthetic inputs", async () => {
@@ -52,7 +52,7 @@ test("OpenCode retries uncertain parents and suppresses child and synthetic inpu
     await plugin.event({ event: { type: "session.status", properties: { sessionID: "one", status: { type } } } });
   }
   await new Promise(setImmediate);
-  assert.deepEqual(h.sent, ["prompt", "start", "stop"].map(event => ({ event, session_id: "one", cwd: "/p" })));
+  assert.deepEqual(h.sent, ["prompt", "start", "stop"].map(event => ({ event, session_id: "one", cwd: "/p", ...(event === "prompt" ? {word_count:1} : {}) })));
 });
 
 test("Amp starts are never prompts and unknown parentage fails closed", async () => {
@@ -64,4 +64,17 @@ test("Amp starts are never prompts and unknown parentage fails closed", async ()
     await h.handlers["agent.end"](e);
   }
   assert.deepEqual(h.sent.map(x => x.event), ["start", "stop"]);
+});
+
+test("Amp end racing parent lookup follows the accepted start exactly once", async () => {
+  const h = host("amp.ts");
+  h.plugin(h);
+  const e = { thread: {id: "race"} };
+  let resolve;
+  const slow = new Promise(r => { resolve = r; });
+  const start=h.handlers["agent.start"](e,{thread:{parentThreadID:()=>slow}});
+  const stop=h.handlers["agent.end"](e);
+  resolve(null);
+  await Promise.all([start,stop]);
+  assert.deepEqual(h.sent.map(x=>x.event),["start","stop"]);
 });

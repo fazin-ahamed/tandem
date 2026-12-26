@@ -38,6 +38,7 @@ pub struct Tracker {
     front: Option<Front>,
     burst: Burst,
     pub pane_seen: Option<std::time::Instant>,
+    had_input_source: bool,
 }
 
 impl Tracker {
@@ -67,6 +68,14 @@ impl Tracker {
             *self = Self::default();
             return Ok(());
         };
+        if self.had_input_source
+            && (input.is_none()
+                || (self.burst.last > 0 && !(750..1750).contains(&(now - self.burst.last))))
+        {
+            crate::recovery::invalidate(store)?;
+            self.burst = Burst::default();
+        }
+        self.had_input_source = input.is_some();
         if self.front.is_none() {
             self.front = Front::open().ok();
         }
@@ -92,6 +101,7 @@ struct Sample {
     from: i64,
     to: i64,
     active: i64,
+    focus: Uuid,
 }
 
 impl Sample {
@@ -99,10 +109,16 @@ impl Sample {
         // Recheck after obtaining the write lock. Never recreate data after revocation.
         if epoch(store)?.as_deref() == Some(expected) {
             let id = store.key("t3-input-v1", &self.from.to_string());
-            store.db.execute(
+            let inserted=store.db.execute(
                 "INSERT INTO recovery VALUES (?1,?2,?3,'desktop-input',?4) ON CONFLICT(id) DO NOTHING",
                 params![id,self.from,self.to,self.active],
             )?;
+            if inserted == 1 && store.meta("t3_scope")?.is_some() {
+                store.db.execute(
+                    "INSERT INTO input_scope VALUES(?1,?2)",
+                    params![id, format!("{expected}:desktop:{}", self.focus)],
+                )?;
+            }
         }
         Ok(())
     }
@@ -168,6 +184,7 @@ impl Burst {
             from: first - 950,
             to: last,
             active: count * 500,
+            focus,
         })
     }
 }
@@ -247,7 +264,7 @@ mod tests {
         .unwrap();
         let report = recovery::report(dir.path(), Span::new(0, 22000)).unwrap();
         assert!(report.contains("1 foreground input, 0 draft, 1 reply"));
-        assert!(report.contains("Unassigned T3 estimate +0h 00m 04.000s"));
+        assert!(report.contains("T3 interaction estimate +0h 00m 04.000s"));
         assert_eq!(
             s.db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
                 .unwrap(),

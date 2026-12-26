@@ -413,7 +413,7 @@ fn file_category(inside: &Path) -> &'static str {
 }
 
 /// The same file in the same project has the same ID, in any worktree.
-fn resource(store: &Store, project: &Project, inside: &Path) -> String {
+pub(crate) fn resource(store: &Store, project: &Project, inside: &Path) -> String {
     store.hash(
         "resource",
         &format!("{}\0{}", project.id, inside.to_string_lossy()),
@@ -453,7 +453,7 @@ fn check(
                 .filter(|(p, _)| p.id == project)
                 .map(|(_, key)| key);
         }
-        let (revisions, omitted) = revisions_of(store, task);
+        let (revisions, omitted) = revisions_of(store, task, draft.checkout.as_deref());
         if !revisions.is_empty() {
             draft.payload["revisions"] = json!(revisions);
         }
@@ -603,6 +603,10 @@ fn record_change(
         change["lines_added"] = json!(added);
         change["lines_removed"] = json!(removed);
     }
+    let checkout = store
+        .checkout(path)?
+        .filter(|(p, _)| p.id == run.project)
+        .map(|(_, key)| key);
     let revision = revision_of(store, &id, path);
     if let Some(revision) = &revision {
         change["revision"] = json!(revision);
@@ -611,8 +615,8 @@ fn record_change(
         let parent: Option<String> = store
             .db
             .query_row(
-                "SELECT revision FROM touched WHERE resource = ?1 ORDER BY changed_ms DESC LIMIT 1",
-                [&id],
+                "SELECT revision FROM physical_touches WHERE resource=?1 AND checkout=?2 AND task=?3",
+                params![id,checkout,task],
                 |r| r.get(0),
             )
             .optional()?
@@ -622,14 +626,14 @@ fn record_change(
         }
     }
     let mut draft = agent(source, "artifact.change", task, run, at, change);
-    draft.checkout = store
-        .checkout(path)?
-        .filter(|(p, _)| p.id == run.project)
-        .map(|(_, key)| key);
+    draft.checkout = checkout.clone();
     store.append(draft)?;
+    let Some(checkout) = checkout else {
+        return Ok(());
+    };
     store.db.execute(
-        "INSERT OR REPLACE INTO touched (resource, task, changed_ms, revision) VALUES (?1, ?2, ?3, ?4)",
-        params![id, task, at, revision],
+        "INSERT OR REPLACE INTO physical_touches (resource, task, changed_ms, revision,checkout) VALUES (?1, ?2, ?3, ?4,?5)",
+        params![id, task, at, revision,checkout],
     )?;
     Ok(())
 }
@@ -638,33 +642,42 @@ fn record_change(
 /// file's hash is mixed with this device's secret and the resource it belongs to. A file that cannot be read, or is
 /// too large to read cheaply, has no revision, which only means nothing can be linked to it.
 fn revision_of(store: &Store, resource: &str, path: &str) -> Option<String> {
-    use sha2::{Digest, Sha256};
+    let bytes = snapshot(path)?;
+    Some(revision(store, resource, &bytes))
+}
+
+pub fn snapshot(path: &str) -> Option<Vec<u8>> {
     use std::io::Read;
     const LIMIT: u64 = 8 << 20;
     let mut file = std::fs::File::open(path).ok()?;
-    if file.metadata().ok()?.len() > LIMIT {
+    if !file.metadata().ok()?.is_file() || file.metadata().ok()?.len() > LIMIT {
         return None;
     }
     let mut bytes = Vec::new();
-    file.by_ref().take(LIMIT).read_to_end(&mut bytes).ok()?;
+    file.by_ref().take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= LIMIT as usize).then_some(bytes)
+}
+
+pub fn revision(store: &Store, resource: &str, bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
     let digest: String = Sha256::digest(&bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    Some(store.hash("revision", &format!("{resource}\0{digest}")))
+    store.hash("revision", &format!("{resource}\0{digest}"))
 }
 
 /// The revisions of the files this task has changed, newest first, at most eight, and how many more there were. A
 /// check could have evaluated these and nothing older that the task never touched.
-fn revisions_of(store: &Store, task: &str) -> (Vec<String>, u32) {
+fn revisions_of(store: &Store, task: &str, checkout: Option<&str>) -> (Vec<String>, u32) {
     let all: Vec<String> = store
         .db
         .prepare(
-            "SELECT revision FROM touched WHERE task = ?1 AND revision IS NOT NULL ORDER BY changed_ms DESC, resource",
+            "SELECT revision FROM physical_touches WHERE task = ?1 AND checkout=?2 AND revision IS NOT NULL ORDER BY changed_ms DESC, resource",
         )
         .and_then(|mut statement| {
             statement
-                .query_map([task], |r| r.get::<_, String>(0))
+                .query_map(params![task,checkout], |r| r.get::<_, String>(0))
                 .map(|rows| rows.filter_map(Result::ok).collect())
         })
         .unwrap_or_default();
@@ -1169,6 +1182,31 @@ fn author(
     Ok(Some(if typed { Actor::Human } else { Actor::Unknown }))
 }
 
+/// New adapter receipts are idempotent across restart. Only the keyed digest
+/// survives, including for ignored callbacks. A retry cannot cross a remap.
+pub fn accept(store: &Store, source: &str, payload: &Value, now: i64) -> Result<bool> {
+    let Some(id) = payload.get("tandem_receipt") else {
+        return Ok(true);
+    };
+    let id = uuid::Uuid::parse_str(id.as_str().unwrap_or_default())?;
+    let key = store.key("adapter-receipt", &format!("{source}:{id}"));
+    let fingerprint = store.key("adapter-body", &payload.to_string());
+    let fresh = store.db.execute(
+        "INSERT OR IGNORE INTO receipts VALUES(?1,?2,?3)",
+        params![key, fingerprint, now],
+    )?;
+    if fresh == 0 {
+        let prior: String =
+            store
+                .db
+                .query_row("SELECT fingerprint FROM receipts WHERE id=?1", [key], |r| {
+                    r.get(0)
+                })?;
+        anyhow::ensure!(prior == fingerprint, "conflicting receipt");
+    }
+    Ok(fresh == 1)
+}
+
 /// One hook call from an agent harness. Unknown shapes are ignored.
 pub fn hook(
     store: &Store,
@@ -1285,7 +1323,14 @@ pub fn hook(
                     .and_then(|r| r.lately)
                     .filter(|_| actor == Actor::Human)
                 {
-                    let words = text(payload, "prompt").map(|p| p.split_whitespace().count());
+                    let words = text(payload, "prompt")
+                        .map(|p| p.split_whitespace().count())
+                        .or_else(|| {
+                            if !PLUGINS.contains(&source) {
+                                return None;
+                            }
+                            Some(payload.get("word_count")?.as_u64()?.min(10000) as usize)
+                        });
                     let total = lately.typing.saturating_add(lately.engaged);
                     let free = free_typing(store, total, now)?;
                     let observed = free.min(lately.typing);
@@ -1424,12 +1469,17 @@ fn adapter(store: &Store, payload: &Value, now: i64) -> Result<()> {
 
 /// The agent task that changed this file recently, if any. This is the only way editor activity is tied to a
 /// task: by the same file, never by being close in time.
-fn linked_task(store: &Store, resource: &str, now: i64) -> rusqlite::Result<Option<String>> {
+fn linked_task(
+    store: &Store,
+    resource: &str,
+    checkout: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<Option<String>> {
     store
         .db
         .query_row(
-            "SELECT task FROM touched WHERE resource = ?1 AND changed_ms BETWEEN ?2 AND ?3",
-            params![resource, now - LINK_MS, now],
+            "SELECT min(task) FROM physical_touches WHERE resource = ?1 AND changed_ms BETWEEN ?2 AND ?3 AND checkout=?4 HAVING count(*)=1",
+            params![resource, now - LINK_MS, now,checkout],
             |r| r.get(0),
         )
         .optional()
@@ -1452,11 +1502,12 @@ fn interaction(
     store: &Store,
     project: &Project,
     inside: &Path,
+    checkout: Option<&str>,
     activity: &str,
     (typed, ended): (Option<i64>, i64),
     now: i64,
 ) -> Result<()> {
-    let task = linked_task(store, &resource(store, project, inside), now)?;
+    let task = linked_task(store, &resource(store, project, inside), checkout, now)?;
     let mut draft = Draft::new(
         "vscode",
         "human.activity.span",
@@ -1556,6 +1607,12 @@ pub fn editor(
         .filter(|_| body["mouse"] != true)
         .and_then(|r| r.lately);
     let held = keys.filter(|l| l.held).map(|_| 0);
+    let checkout = || -> Result<Option<String>> {
+        Ok(match text(body, "file") {
+            Some(f) => store.checkout(f)?.map(|(_, k)| k),
+            None => None,
+        })
+    };
     match route {
         // A keyboard or mouse selection.
         "editor-activity" => match file_in_project(store, body, "file")? {
@@ -1563,7 +1620,15 @@ pub fn editor(
                 let typing = keys.map_or(0, |l| l.typing.min(LONGEST_TYPING_SECS));
                 let typed = i64::from(free_typing(store, typing, now)?) * 1000;
                 let typed = held.or(Some(typed).filter(|ms| *ms > INTERACTION_MS));
-                interaction(store, &project, &inside, "navigate", (typed, now), now)
+                interaction(
+                    store,
+                    &project,
+                    &inside,
+                    checkout()?.as_deref(),
+                    "navigate",
+                    (typed, now),
+                    now,
+                )
             }
             None => Ok(()),
         },
@@ -1572,7 +1637,7 @@ pub fn editor(
                 return Ok(());
             };
             let id = resource(store, &project, &inside);
-            let task = linked_task(store, &id, now)?;
+            let task = linked_task(store, &id, checkout()?.as_deref(), now)?;
             let mut draft = Draft::new("vscode", "artifact.change", Actor::Human, now);
             draft.payload = json!({ "category": file_category(&inside), "resource": id });
             if task.is_some() {
@@ -1618,7 +1683,15 @@ pub fn editor(
                 return Ok(());
             }
             // Someone was at the computer with this window in front. Nothing says they did anything in the file.
-            interaction(store, &project, &inside, "other", (held, input), now)
+            interaction(
+                store,
+                &project,
+                &inside,
+                checkout()?.as_deref(),
+                "other",
+                (held, input),
+                now,
+            )
         }
         // The visible lines moved. A program can scroll too, so it counts only with input at that moment.
         "viewport" => {
@@ -1626,9 +1699,15 @@ pub fn editor(
                 return Ok(());
             }
             match file_in_project(store, body, "file")? {
-                Some((project, inside)) => {
-                    interaction(store, &project, &inside, "read", (held, now), now)
-                }
+                Some((project, inside)) => interaction(
+                    store,
+                    &project,
+                    &inside,
+                    checkout()?.as_deref(),
+                    "read",
+                    (held, now),
+                    now,
+                ),
                 None => Ok(()),
             }
         }

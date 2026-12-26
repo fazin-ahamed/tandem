@@ -17,6 +17,7 @@ export type PreviewActivity = {
   port: number;
   ms: number;
   interaction_age_ms: number;
+  end_ms?: number;
 };
 
 export type ResearchActivity = {
@@ -26,6 +27,7 @@ export type ResearchActivity = {
   category: ResearchCategory;
   ms: number;
   interaction_age_ms: number;
+  end_ms?: number;
 };
 
 export type ActivityRequest = PreviewActivity | ResearchActivity;

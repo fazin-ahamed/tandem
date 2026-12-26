@@ -34,6 +34,53 @@ pub fn prompt_coverage(store: &Store, now: i64) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// A sealed, single-input check. Parse exactly the buffer we fingerprint.
+/// No process execution, environment-dependent inputs, or list of nearby edits.
+pub fn validate_json(
+    store: &Store,
+    project: &str,
+    checkout: &str,
+    task: &str,
+    file: &std::path::Path,
+) -> Result<(String, bool)> {
+    use anyhow::{Context, ensure};
+    let path = file.canonicalize()?;
+    ensure!(path.is_file(), "Expected a regular file.");
+    let raw = path.to_str().context("Unsupported file name.")?;
+    let bytes = crate::observe::snapshot(raw).context("Unreadable file or larger than 8 MiB.")?;
+    let passed = serde_json::from_slice::<serde_json::Value>(&bytes).is_ok();
+    crate::atomically(store, || {
+        ensure!(!store.paused()?, "Resume before recording a check.");
+        let (p, tree) = store.checkout(raw)?.context("Untracked file.")?;
+        ensure!(p.id == project && checkout == tree, "Different checkout.");
+        let (_, inside) = store.locate(raw)?.context("Unsupported file.")?;
+        let resource = crate::observe::resource(store, &p, &inside);
+        let rev = crate::observe::revision(store, &resource, &bytes);
+        let (seq,latest):(i64,Option<String>)=store.db.query_row(
+            "SELECT seq,json_extract(body,'$.payload.revision') FROM events
+             WHERE project=?1 AND checkout=?2 AND event_type='artifact.change'
+               AND json_extract(body,'$.root_task_id')=?3 AND json_extract(body,'$.payload.resource')=?4
+             ORDER BY seq DESC LIMIT 1",rusqlite::params![project,checkout,task,resource],
+            |r|Ok((r.get(0)?,r.get(1)?))).context("No recorded change for this task and file.")?;
+        ensure!(
+            latest.as_ref() == Some(&rev),
+            "The file has changed since this task's recorded revision."
+        );
+        store.db.execute(
+            "INSERT INTO checked_inputs VALUES(?1,?2,?3,?4,?5,?6)",
+            rusqlite::params![
+                Uuid::new_v4().to_string(),
+                seq,
+                format!("serde-json-value-v1/{}", crate::release_version()),
+                rev,
+                passed,
+                crate::now_ms()
+            ],
+        )?;
+        Ok((rev, passed))
+    })
+}
+
 /// One journal snapshot. A task's changed-file list can establish a reference, never a tested snapshot.
 pub fn handoff(
     store: &Store,
@@ -80,7 +127,7 @@ pub fn handoff(
             JOIN json_each(e.body,'$.payload.revisions') r
             WHERE e.project=?1 AND e.checkout=?2 AND e.event_type IN ('test.result','build.result')
          )
-         SELECT l.revision,
+         SELECT l.revision,l.seq,
             EXISTS(SELECT 1 FROM reports WHERE seq<l.seq AND revision=l.parent AND outcome='fail'),
             EXISTS(SELECT 1 FROM reports WHERE seq>l.seq AND revision=l.revision AND outcome='fail'),
             EXISTS(SELECT 1 FROM reports WHERE seq>l.seq AND revision=l.revision AND outcome='pass')
@@ -91,9 +138,10 @@ pub fn handoff(
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
-                    r.get::<_, bool>(1)?,
+                    r.get::<_, i64>(1)?,
                     r.get::<_, bool>(2)?,
                     r.get::<_, bool>(3)?,
+                    r.get::<_, bool>(4)?,
                 ))
             },
         )
@@ -103,9 +151,14 @@ pub fn handoff(
     } else {
         "Latest"
     };
-    let Some((revision, earlier_failed, failed, passed)) = row else {
+    let Some((revision, seq, earlier_failed, failed, passed)) = row else {
         return Ok("No task-linked revision for this selection.".into());
     };
+    let verified=tx.query_row("SELECT attempt,config,passed FROM checked_inputs WHERE change_seq=?1 AND revision=?2 ORDER BY at_ms DESC,rowid DESC LIMIT 1",
+        rusqlite::params![seq,revision],|r|{
+            let (attempt,config,ok)=(r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?);
+            Ok(format!("\nExact file check · JSON {} · {config} · attempt {attempt}\nOnly the recorded bytes were checked. The current working copy may differ.",if ok{"passed"}else{"failed"}))
+        }).optional()?.unwrap_or_else(||"\nNo verified input for this change.".into());
     let previous = if earlier_failed {
         "A failed check listed the previous revision. "
     } else {
@@ -118,7 +171,7 @@ pub fn handoff(
         (false, false) => "No later pass or fail report lists this revision.",
     };
     Ok(format!(
-        "Task {task} ({source})\n{which} local file revision {revision}\n{previous}{latest}\nThese are retained reports for the same task. They do not verify which files were tested."
+        "Task {task} ({source})\n{which} local file revision {revision}\n{previous}{latest}\nThese are retained reports for the same task. They do not verify which files were tested.{verified}"
     ))
 }
 
@@ -252,8 +305,46 @@ mod borrowed_row_tests {
         Ok(events)
     }
     #[test]
+    fn exact_check_binds_only_bytes_of_the_selected_change() {
+        let (dir, store) = journal();
+        let root = dir.0.join("p");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let p = store.add_project(&root).unwrap();
+        let path = root.join("a.json");
+        std::fs::write(&path, b"{}").unwrap();
+        let (_, checkout) = store.checkout(path.to_str().unwrap()).unwrap().unwrap();
+        let resource = crate::observe::resource(&store, &p, std::path::Path::new("a.json"));
+        let rev = crate::observe::revision(&store, &resource, b"{}");
+        store.db.execute("INSERT INTO events(occurred_at_ms,source,event_type,project,body,checkout) VALUES(1,'pi','artifact.change',?1,?2,?3)",
+            params![p.id,json!({"root_task_id":"a","payload":{"revision":rev,"resource":resource}}).to_string(),checkout]).unwrap();
+        assert!(
+            validate_json(&store, &p.id, &checkout, "a", &path)
+                .unwrap()
+                .1
+        );
+        assert!(validate_json(&store, &p.id, &checkout, "b", &path).is_err());
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(validate_json(&store, &p.id, &checkout, "a", &path).is_err());
+        let card = handoff(&store, &p.id, &checkout, Some("a"), None).unwrap();
+        assert!(card.contains("JSON passed") && card.contains("current working copy may differ"));
+        store.db.execute("DELETE FROM events", []).unwrap();
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT count(*) FROM checked_inputs", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
     fn handoff_uses_explicit_task_references_and_preserves_negative_results() {
         let (_dir, store) = journal();
+        store
+            .db
+            .execute_batch("INSERT INTO projects(id,root,name) VALUES('a','a','a'),('b','b','b')")
+            .unwrap();
         let add = |project: &str, task: &str, kind: &str, payload: serde_json::Value| {
             store
                 .db
@@ -335,6 +426,13 @@ mod borrowed_row_tests {
     fn row_borrows_preserve_every_checked_event_and_sequence_at_the_cutoff() {
         let (_root, store) = journal();
         let p = Uuid::new_v4().to_string();
+        store
+            .db
+            .execute(
+                "INSERT INTO projects(id,root,name) VALUES(?1,'a','a'),('bad-uuid','b','b')",
+                [&p],
+            )
+            .unwrap();
         for (i, delta) in [0, -1, 3, 1, 2, 0, -30, 15].into_iter().enumerate() {
             let mut d = Draft::new("recorder", "presence.change", Actor::Unknown, T + delta);
             // Bad local project text has always become None, not an invented project ID.

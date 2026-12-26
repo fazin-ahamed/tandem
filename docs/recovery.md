@@ -11,7 +11,7 @@ Run `tandem recovery` to compare strict-v5 with a V6 estimate for this computer.
 
 ## Try T3 Desktop on Linux
 
-This feature needs a recorder build with `tandem recovery --desktop`. The published beta.20 supports the web trial only. The desktop flag opts into the private trial, including the daily counts, and enables a separate Wayland foreground check. It leaves the ordinary window and prompt timing settings alone. The compositor must report both verified recent input and the focused application. Check `tandem doctor` after using the keyboard or mouse.
+Use beta.21 or newer and run `tandem recovery --desktop`. Beta.20 supports the web trial only. The desktop flag opts into the private trial, including the daily counts, and enables a separate Wayland foreground check. It leaves the ordinary window and prompt timing settings alone. The compositor must report both verified recent input and the focused application. Check `tandem doctor` after using the keyboard or mouse.
 
 **With the bundled app**, the recorder looks for one focused `com.t3tools.T3Code` window. Switching away, even briefly, discards the pending group. Within 15 seconds it requires three separated bursts with different spacing, four or more input samples and a release. A continuous hold, a single burst, regularly spaced nudges and an idle window add nothing. Each occupied sample contributes an experimental half second. Mouse movement or activity in the sidebar can qualify, so this gives only an unassigned foreground estimate. It cannot distinguish reading, drafting, project or thread.
 
@@ -22,12 +22,22 @@ This feature needs a recorder build with `tandem recovery --desktop`. The publis
 3. Use one visible chat column. Run `tandem doctor` after interacting to check the connection and `tandem recovery` to see counts. Pane, foreground and web estimates are combined on one device timeline with existing time accounted for once. Quiet reading is unobserved.
 4. **View → Restore Bundled Frontend** removes the pane integration. Run `tandem recovery --disable` to revoke the key, stop private collection and erase the trial rows. Rebuild into a new folder after a T3 update or a new grant. A later recorder release can replace a local trial build.
 
+## Optional task matching
+
+Run `tandem recovery --desktop --scope` to allow the custom desktop frontend to send a thread ID, a random selection ID and an observed form submit time to the local recorder. The recorder looks up only active thread and project metadata in the local T3 database. The workspace and worktree must both resolve to the same tracked project. Only keyed identifiers and times survive in the private journal. A submit time describes the form interaction. It cannot identify a later queued run. Remote-only threads, missing metadata and ambiguous views do not qualify. Disable the trial to erase its history and withdraw this permission.
+
+The experimental replay compares consecutive interactions up to 180 seconds apart. Both need two seconds of activity on the same task, checkout, selected pane, surface and continuous focus session. Submission, conflicting work, an intervening run boundary or a presence change can block the pair. Only a separately observed irregular input group fully inside that gap contributes, with up to two seconds of context on either side. The rest stays unknown. This can still include unrelated activity, so the estimate stays private.
+
 ## What changes in the estimate
 
 - Changed lines can contribute to inferred review after a return to the same task on the same device and project. An unrelated editor observation cannot suppress the estimate. Direct activity takes precedence at the actual overlap.
 - The browser and desktop pane trials observe repeated trusted edits, wheel interactions or pointer releases on one target. They exclude synthetic dispatch, key repeats, paste and passive scrolling. Each requires at least three separated interactions spanning two seconds. A single click, an open tab or an agent completion supplies no duration. A reply can be reviewed without asking another question.
 - A gap above five seconds starts over. Each intervening gap contributes at most 1.5 seconds for composing or 2.5 seconds for review. Each observation spans at most 15 seconds. The recorder checks desktop input at both ends and rejects active holds. A previous hold in another draft cannot veto a fresh sequence. Blur, task navigation, clock jumps, pause, detected lock or sleep, daemon restart and project remapping break continuity.
-- A verified connection cannot prove attention or bind a worktree. All new T3 estimates stay unassigned. The calculation takes the smallest additional duration consistent with all the overlapping estimates after accounting for time already credited. This is a conditional estimate. It creates no new official intervals, project assignments or evidence for reviewers.
+- A connection alone cannot prove attention or bind a worktree. Without task matching, T3 estimates stay unassigned. The calculation takes the smallest additional duration consistent with all the overlapping estimates after accounting for time already credited. This is a conditional estimate. It creates no new official intervals, project assignments or evidence for reviewers.
 - Daily hook counts cover whole UTC dates that intersect the requested window. Unresolved means the hook lacked an eligible project. Filtered includes idle and automated prompts. Unknown means uncertain authorship. Timed includes zero. These are diagnostics and carry no penalty.
 
 The browser and recorder still trust programs running as you. A macro producing plausible inputs can mislead this estimate. The trial cannot prove thinking, exclude every automation or recover activity that was never observed. Keep the official policy unchanged until independent labels show more correctly assigned work without extra away credit, errors across projects or duplicate time.
+
+## Check a recorded revision
+
+In a tracked checkout, `tandem handoff --task TASK --check-json FILE` validates a recorded JSON file up to 8 MiB. The recorder hashes and parses the same bytes, then keeps a local attempt linked to the matching task and recorded change. A successful result means only that this input parsed as JSON with the stated configuration. It says nothing about another file, a full build or a later edit. Ordinary tool reports remain unverified. No check awards time.

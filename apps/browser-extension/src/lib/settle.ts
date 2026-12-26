@@ -70,7 +70,8 @@ export function settleSlice(
   const span = end - start;
   if (span < SLICE_MIN_MS) return null;
   const ms = Math.min(span, SLICE_MAX_MS);
-  return buildSlice(match, ms, interactionAge(end, lastInteraction));
+  const slice = buildSlice(match, ms, interactionAge(end, lastInteraction));
+  return slice && { ...slice, end_ms: end };
 }
 
 /** Only a window confirmed as a normal (non-private) window may be counted. Unknown counts as private. */

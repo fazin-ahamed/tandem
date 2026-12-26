@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Opt-in local T3 metadata. Never read a message body, provider log or title.
+//! Scope is useful for the private replay only. It grants no upload authority.
+use crate::store::Store;
+use anyhow::Result;
+use rusqlite::{Connection, OpenFlags, params};
+use tandem_engine::Span;
+use uuid::Uuid;
+
+#[derive(Debug, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    thread: Uuid,
+    // Random per continuous selection, never the message ID.
+    subject: Uuid,
+}
+
+pub struct Binding {
+    project: String,
+    checkout: String,
+    task: String,
+    subject: String,
+}
+
+impl Target {
+    pub fn bind(&self, store: &Store) -> Option<Binding> {
+        if store.meta("t3_scope").ok()?? != "on" {
+            return None;
+        }
+        let home = std::env::var_os("T3CODE_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| store.home.join(".t3"));
+        let db = Connection::open_with_flags(
+            home.join("userdata/statev2.sqlite"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .ok()?;
+        db.busy_timeout(std::time::Duration::from_millis(25)).ok()?;
+        self.resolve(store, &db)
+    }
+    fn resolve(&self, store: &Store, db: &Connection) -> Option<Binding> {
+        let (root, tree): (String, Option<String>) = db
+            .query_row(
+                "SELECT p.workspace_root,json_extract(t.payload_json,'$.worktreePath')
+             FROM orchestration_v2_projection_threads t JOIN projection_projects p USING(project_id)
+             WHERE t.thread_id=?1 AND t.deleted_at IS NULL AND t.archived_at IS NULL
+               AND p.deleted_at IS NULL AND p.archived_at IS NULL
+               AND json_type(t.payload_json,'$.worktreePath') IN ('null','text')",
+                [self.thread.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok()?;
+        let (base, _) = store.checkout(&root).ok()??;
+        let path = tree.as_deref().unwrap_or(&root);
+        let (project, checkout) = store.checkout(path).ok()??;
+        if project.id != base.id || !std::path::Path::new(path).is_dir() {
+            return None;
+        }
+        Some(Binding {
+            project: project.id,
+            checkout,
+            task: store.key("t3-thread", &self.thread.to_string()),
+            subject: store.key("t3-pane", &self.subject.to_string()),
+        })
+    }
+}
+impl Binding {
+    pub fn identity(&self) -> String {
+        format!(
+            "{}:{}:{}:{}",
+            self.project, self.checkout, self.task, self.subject
+        )
+    }
+    pub fn save(&self, store: &Store, key: &str, epoch: &str, send: Option<i64>) -> Result<()> {
+        store.db.execute(
+            "INSERT INTO pane_scope VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                key,
+                self.project,
+                self.checkout,
+                self.task,
+                epoch,
+                self.subject,
+                send
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Scope {
+    project: String,
+    checkout: String,
+    task: String,
+    epoch: String,
+    subject: String,
+    kind: String,
+}
+struct Anchor {
+    span: Span,
+    scope: Option<Scope>,
+    active: i64,
+    submitted: bool,
+}
+#[derive(Default)]
+pub struct Replay {
+    pub bound: usize,
+    pub sends: usize,
+    pub bridges: Vec<Span>,
+}
+
+// All rows are local to one recorder. Another device cannot interrupt this one.
+// Each adjacent pair gets a disjoint gap. Weak evidence never makes an anchor.
+pub fn replay(tx: &Connection, window: Span) -> Result<Replay> {
+    let mut out = Replay::default();
+    if !tx.table_exists(None, "pane_scope")? {
+        return Ok(out);
+    }
+    let mut q=tx.prepare("SELECT r.start_ms,r.end_ms,r.active_ms,r.kind,s.project,s.checkout,s.task,s.epoch,s.subject,s.submitted_ms,f.epoch
+        FROM recovery r LEFT JOIN pane_scope s ON r.id=s.id LEFT JOIN input_scope f ON r.id=f.id
+        WHERE r.end_ms>?1 AND r.start_ms<?2 ORDER BY r.start_ms,r.end_ms,r.id")?;
+    let mut rows = q.query([window.start, window.end])?;
+    let mut anchors = Vec::new();
+    let mut support = Vec::new();
+    while let Some(r) = rows.next()? {
+        let span = Span::new(r.get(0)?, r.get(1)?);
+        let kind: String = r.get(3)?;
+        if kind == "desktop-input" {
+            if let Some(epoch) = r.get::<_, Option<String>>(10)? {
+                support.push((span, epoch));
+            }
+            continue;
+        }
+        let scope = if let Some(project) = r.get(4)? {
+            out.bound += 1;
+            Some(Scope {
+                project,
+                checkout: r.get(5)?,
+                task: r.get(6)?,
+                epoch: r.get(7)?,
+                subject: r.get(8)?,
+                kind,
+            })
+        } else {
+            None
+        };
+        let submitted = r.get::<_, Option<i64>>(9)?.is_some();
+        out.sends += usize::from(submitted);
+        anchors.push(Anchor {
+            span,
+            scope,
+            active: r.get(2)?,
+            submitted,
+        });
+    }
+    if anchors.len() < 2 {
+        return Ok(out);
+    }
+    let mut q=tx.prepare("SELECT occurred_at_ms FROM events WHERE occurred_at_ms>=?1 AND occurred_at_ms<?2
+      AND event_type IN ('presence.change','human.prompt.submit','human.activity.span','agent.run.start','agent.run.end')
+      ORDER BY occurred_at_ms")?;
+    let barriers = q
+        .query_map([window.start, window.end], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    out.bridges = bridges(&anchors, &support, &barriers);
+    Ok(out)
+}
+
+fn bridges(anchors: &[Anchor], support: &[(Span, String)], barriers: &[i64]) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut end = 0;
+    for pair in anchors.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        end = end.max(a.span.end);
+        let Some(scope) = a.scope.as_ref() else {
+            continue;
+        };
+        let gap = Span::new(a.span.end, b.span.start);
+        if end > a.span.end
+            || a.submitted
+            || a.scope != b.scope
+            || a.active < 2000
+            || b.active < 2000
+            || gap.end <= gap.start
+            || gap.len() > 180_000
+        {
+            continue;
+        }
+        let index = barriers.partition_point(|t| *t < a.span.start);
+        if barriers.get(index).is_some_and(|t| *t < b.span.end) {
+            continue;
+        }
+        // No fill on elapsed time alone. Extend only through independently
+        // observed irregular input, with two seconds of context at each edge.
+        let i = support.partition_point(|(s, _)| s.start < gap.start);
+        for (s, epoch) in support[i..].iter().take_while(|(s, _)| s.start < gap.end) {
+            if *epoch != scope.epoch || s.start < gap.start || s.end > gap.end {
+                continue;
+            }
+            let start = (s.start - 2000)
+                .max(gap.start)
+                .max(out.last().map_or(0, |s: &Span| s.end));
+            let stop = (s.end + 2000).min(gap.end);
+            if start < stop {
+                out.push(Span::new(start, stop));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn a(start: i64, task: &str) -> Anchor {
+        Anchor {
+            span: Span::new(start, start + 5000),
+            scope: Some(Scope {
+                project: "p".into(),
+                checkout: "x".into(),
+                task: task.into(),
+                epoch: "A".into(),
+                subject: "s".into(),
+                kind: "reply".into(),
+            }),
+            active: 3000,
+            submitted: false,
+        }
+    }
+    #[test]
+    fn final_reply_support_does_not_fill_silent_time() {
+        let rows = [a(0, "t"), a(180000, "t")];
+        let input = [(Span::new(40000, 48000), "A".into())];
+        assert_eq!(bridges(&rows, &input, &[]), [Span::new(38000, 50000)]);
+        assert!(bridges(&rows, &[], &[]).is_empty());
+        assert!(bridges(&rows, &input, &[60000]).is_empty());
+        assert!(bridges(&[a(0, "t"), a(190000, "t")], &input, &[]).is_empty());
+        assert!(bridges(&[a(0, "t"), a(180000, "other")], &input, &[]).is_empty());
+        assert!(bridges(&rows, &[(Span::new(40000, 48000), "B".into())], &[]).is_empty());
+    }
+    #[test]
+    fn native_project_metadata_requires_a_live_tracked_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("work");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let store = Store::open(&dir.path().join("journal"), dir.path()).unwrap();
+        let target = Target {
+            thread: Uuid::new_v4(),
+            subject: Uuid::new_v4(),
+        };
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE projection_projects(project_id,workspace_root,deleted_at,archived_at);
+          CREATE TABLE orchestration_v2_projection_threads(thread_id,project_id,payload_json,archived_at,deleted_at);").unwrap();
+        db.execute(
+            "INSERT INTO projection_projects VALUES(1,?1,NULL,NULL)",
+            [root.to_str()],
+        )
+        .unwrap();
+        db.execute("INSERT INTO orchestration_v2_projection_threads VALUES(?1,1,'{\"worktreePath\":null}',NULL,NULL)",[target.thread.to_string()]).unwrap();
+        assert!(target.resolve(&store, &db).is_none());
+        let project = store.add_project(&root).unwrap();
+        assert_eq!(target.resolve(&store, &db).unwrap().project, project.id);
+        db.execute(
+            "UPDATE orchestration_v2_projection_threads SET archived_at=1",
+            [],
+        )
+        .unwrap();
+        assert!(target.resolve(&store, &db).is_none());
+    }
+}

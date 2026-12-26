@@ -69,9 +69,15 @@ There are two ways to connect a WakaTime plugin, and they behave differently:
 - In Chrome, Chromium, Edge and Brave it never runs in private windows. The Firefox build does not set that rule.
 - **Pause in this browser** stops it sending anything.
 
+### Local delivery records
+
+Ignoring a project clears its pending and paused events. At upgrade, events with a missing project mapping move into local quarantine for up to 30 days. They never upload from quarantine. The recorder keeps keyed delivery receipts for compatible adapters to prevent duplicate effects. A local hook failure marker contains no input text. Run `tandem doctor` to check for delivery issues.
+
 ### Optional T3 Desktop trial
 
 Use `tandem recovery --desktop` to allow the private trial and foreground input estimates on supported Wayland desktops. This checks which application has focus by matching the exact T3 app ID. Screen contents, window titles, key values and pointer coordinates are never used. Short, irregular groups of input produce unassigned local estimates. The optional custom frontend can report the same interaction categories as the web trial on this machine, across the conversations you use there. No browser extension is needed. The browser pause switch applies only to the browser. Pause the recorder to suspend desktop estimates, or use `tandem recovery --disable` to revoke both trials and delete private records. [Setup, limits and removal](docs/recovery.md)
+
+There is a separate opt-in for task matching with `tandem recovery --desktop --scope`. The custom frontend can then send the selected thread ID, a random selection ID and an observed submission time to the local recorder. It looks up the workspace and worktree in local T3 metadata, without reading messages. Only keyed identifiers and times are kept with the private estimate. These rows stay on this computer for up to 30 days and are erased by `tandem recovery --disable`.
 
 ### Idle check
 
@@ -98,7 +104,7 @@ The recorder looks once a second and remembers, in memory only, which of the las
 
 ### Screen lock (Linux only)
 
-On Linux with systemd, the recorder asks the system whether your session is locked and records lock and unlock as presence changes. Windows and macOS do not have lock detection in this version.
+On Linux with systemd, the recorder asks the system whether your session is locked and records lock and unlock as presence changes. On macOS it asks the current graphical session. On Windows 10 and 11 it checks the current session’s lock flags. Run `tandem doctor` to see whether a lock has actually been observed. An unavailable check cannot establish presence.
 
 ### Git repository links (on by default)
 

@@ -202,6 +202,12 @@ const GLANCE_SECS: i64 = 10;
 const PART_SECS: i64 = 300;
 
 impl Stay {
+    /// A broken sensor is neither proven absence nor continuous presence.
+    pub fn interrupt(&mut self) -> Option<Report> {
+        self.away = None;
+        self.open.take().map(|(from, to)| Report::Here { from, to })
+    }
+
     /// `input` says whether the second starting at `now` had input, or None when another window was in front.
     pub fn step(&mut self, now: i64, input: Option<bool>) -> Vec<Report> {
         let mut reports = Vec::new();
@@ -296,6 +302,15 @@ mod tests {
             seconds.lately().map(|l| l.typing as usize),
             Some(REMEMBERED_SECS)
         );
+    }
+
+    #[test]
+    fn lost_coverage_splits_even_a_short_stay() {
+        let mut s = Stay::default();
+        s.step(0, Some(true));
+        assert_eq!(s.interrupt(), Some(Report::Here { from: 0, to: 1 }));
+        s.step(15, Some(true));
+        assert_eq!(s.interrupt(), Some(Report::Here { from: 15, to: 16 }));
     }
 
     #[test]
