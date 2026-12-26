@@ -10,7 +10,7 @@ use uuid::Uuid;
 #[derive(Debug, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
-    thread: Uuid,
+    thread: String,
     // Random per continuous selection, never the message ID.
     subject: Uuid,
 }
@@ -27,7 +27,9 @@ impl Target {
         if store.meta("t3_scope").ok()?? != "on" {
             return None;
         }
-        let home = std::env::var_os("T3CODE_HOME")
+        let home = (!cfg!(test))
+            .then(|| std::env::var_os("T3CODE_HOME"))
+            .flatten()
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| store.home.join(".t3"));
@@ -40,6 +42,16 @@ impl Target {
         self.resolve(store, &db)
     }
     fn resolve(&self, store: &Store, db: &Connection) -> Option<Binding> {
+        let id = &self.thread;
+        if !(uuid::Uuid::try_parse(id).is_ok()
+            || (id.starts_with("thread:")
+                && (24..=240).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b":%-_".contains(&b))))
+        {
+            return None;
+        }
         let (root, tree): (String, Option<String>) = db
             .query_row(
                 "SELECT p.workspace_root,json_extract(t.payload_json,'$.worktreePath')
@@ -47,7 +59,7 @@ impl Target {
              WHERE t.thread_id=?1 AND t.deleted_at IS NULL AND t.archived_at IS NULL
                AND p.deleted_at IS NULL AND p.archived_at IS NULL
                AND json_type(t.payload_json,'$.worktreePath') IN ('null','text')",
-                [self.thread.to_string()],
+                [id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok()?;
@@ -60,7 +72,7 @@ impl Target {
         Some(Binding {
             project: project.id,
             checkout,
-            task: store.key("t3-thread", &self.thread.to_string()),
+            task: store.key("t3-thread", id),
             subject: store.key("t3-pane", &self.subject.to_string()),
         })
     }
@@ -245,10 +257,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("work");
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let root = root.canonicalize().unwrap();
         let store = Store::open(&dir.path().join("journal"), dir.path()).unwrap();
         let target = Target {
-            thread: Uuid::new_v4(),
+            thread: Uuid::new_v4().to_string(),
             subject: Uuid::new_v4(),
         };
         let db = Connection::open_in_memory().unwrap();
@@ -259,15 +270,26 @@ mod tests {
             [root.to_str()],
         )
         .unwrap();
-        db.execute("INSERT INTO orchestration_v2_projection_threads VALUES(?1,1,'{\"worktreePath\":null}',NULL,NULL)",[target.thread.to_string()]).unwrap();
+        db.execute("INSERT INTO orchestration_v2_projection_threads VALUES(?1,1,'{\"worktreePath\":null}',NULL,NULL)",[&target.thread]).unwrap();
         assert!(target.resolve(&store, &db).is_none());
-        let project = store.add_project(&root).unwrap();
+        let project = store.add_project(&root.canonicalize().unwrap()).unwrap();
         assert_eq!(target.resolve(&store, &db).unwrap().project, project.id);
+        let opaque = Target {
+            thread: "thread:workflow:ab123456789abcde".into(),
+            subject: target.subject,
+        };
+        db.execute(
+            "UPDATE orchestration_v2_projection_threads SET thread_id=?1",
+            [&opaque.thread],
+        )
+        .unwrap();
+        assert!(target.resolve(&store, &db).is_none());
+        assert_eq!(opaque.resolve(&store, &db).unwrap().project, project.id);
         db.execute(
             "UPDATE orchestration_v2_projection_threads SET archived_at=1",
             [],
         )
         .unwrap();
-        assert!(target.resolve(&store, &db).is_none());
+        assert!(opaque.resolve(&store, &db).is_none());
     }
 }

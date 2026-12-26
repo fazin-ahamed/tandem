@@ -2353,8 +2353,11 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
         let bound: i64 = store
             .db
             .query_row("SELECT count(*) FROM pane_scope", [], |r| r.get(0))?;
+        let latest = store.meta("t3_match_state")?;
         let state = if store.meta("t3_scope")?.is_none() {
             "off"
+        } else if latest.is_some() {
+            latest.as_deref().unwrap_or_default()
         } else if bound > 0 {
             "recorded"
         } else {

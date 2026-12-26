@@ -50,8 +50,14 @@ export function deliberate(event: Event): boolean {
   return event.type === 'pointerup' && (event as PointerEvent).button === 0;
 }
 
-// The production desktop router uses /$environmentId/$threadId.
-// No matching route means an unassigned observation.
+// Only the selected chat route. Environment identifiers can contain encoded
+// delimiters. Do not fall back to an active sidebar row or a previous thread.
 export function selectedThread(path: string): string | undefined {
-  return /^\/[a-zA-Z0-9_-]+\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\/?$/i.exec(path)?.[1];
+  const route = /^\/([^/?#]+)\/([^/?#]+)\/?$/.exec(path.split(/[?#]/, 1)[0]!);
+  if (!route || route[1] === 'draft' || route[1] === 'new') return;
+  try {
+    const id = decodeURIComponent(route[2]!);
+    if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
+        /^thread:[a-zA-Z0-9:%_-]{17,233}$/.test(id)) return id;
+  } catch { /* Malformed paths carry no identity. */ }
 }

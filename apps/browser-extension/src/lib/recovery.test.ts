@@ -26,5 +26,10 @@ describe('T3 private estimates', () => {
 it('rejects ambiguous routes and never uses the project title', () => {
   const id='a1234567-0000-4000-8000-000000000000';
   expect(selectedThread('/local/'+id)).toBe(id);
+  expect(selectedThread('/env%3Alocal.1/'+id+'?x=1#focus')).toBe(id);
+  expect(selectedThread('/env:1/thread%3Aworkflow%3Aab123456789abcde')).toBe('thread:workflow:ab123456789abcde');
+  for (const bad of ['/draft/'+id, '/new/'+id, '/a/%Z', '/a/thread:abc%2Fdef12345678901234']) {
+    expect(selectedThread(bad)).toBeUndefined();
+  }
   for (const path of ['/local/'+id+'/other','/new','/'+id,'/env/a name']) expect(selectedThread(path)).toBeUndefined();
 });

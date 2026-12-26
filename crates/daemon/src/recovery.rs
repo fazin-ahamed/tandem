@@ -19,6 +19,7 @@ pub fn invalidate(store: &Store) -> Result<()> {
 pub fn consent(store: &Store, on: bool) -> Result<()> {
     invalidate(store)?;
     store.set_meta("recovery", on.then_some("v1"))?;
+    store.set_meta("t3_match_state", None)?;
     if !on {
         store.set_meta("t3_desktop", None)?;
         store.set_meta("t3_scope", None)?;
@@ -152,6 +153,16 @@ impl Probe {
                 finish.active_ms
             ],
         )?;
+        if added == 1 && focus.is_some() && store.meta("t3_scope")?.is_some() {
+            let state = if scope.is_some() {
+                "recorded"
+            } else if self.target.is_none() {
+                "no selected thread reported"
+            } else {
+                "no active tracked checkout matched"
+            };
+            store.set_meta("t3_match_state", Some(state))?;
+        }
         if added == 1
             && let Some(binding) = scope
         {
@@ -312,6 +323,76 @@ mod tests {
             lately: None,
         }
     }
+    #[test]
+    fn selected_pane_binds_across_two_messages_and_revokes_without_upload() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let store = Store::open(&home.join("state"), &home).unwrap();
+        let root = home.join("app");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let p = store.add_project(&root).unwrap();
+        let dir = home.join(".t3/userdata");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Connection::open(dir.join("statev2.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE projection_projects(project_id,workspace_root,deleted_at,archived_at);
+          CREATE TABLE orchestration_v2_projection_threads(thread_id,project_id,payload_json,archived_at,deleted_at);").unwrap();
+        db.execute(
+            "INSERT INTO projection_projects VALUES(1,?1,NULL,NULL)",
+            [root.to_str()],
+        )
+        .unwrap();
+        let id = "thread:workflow:ab123456789abcde";
+        db.execute("INSERT INTO orchestration_v2_projection_threads VALUES(?1,1,'{\"worktreePath\":null}',NULL,NULL)",[id]).unwrap();
+        consent(&store, true).unwrap();
+        crate::desktop::allow(&store).unwrap();
+        store.set_meta("t3_scope", Some("on")).unwrap();
+        let focus = Some(Uuid::new_v4());
+        let mut request = json!({"v":1,"type":"recovery","kind":"compose","at":START,"target":{"thread":id,"subject":Uuid::new_v4()}});
+        let record = |request: &serde_json::Value, now| {
+            atomically(&store, || {
+                Probe::parse(&serde_json::to_vec(request)?)
+                    .unwrap()
+                    .record_at(&store, Some(recent()), now, focus)
+            })
+            .unwrap()
+        };
+        let Reply::Binding(key) = record(&request, START) else {
+            panic!()
+        };
+        request["finish"] =
+            json!({"token":key,"elapsed_ms":4600,"active_ms":3900,"submitted_ms":START+4610});
+        assert_eq!(record(&request, START + 4700), Reply::Recorded);
+        let (project, task, send): (String, String, i64) = store
+            .db
+            .query_row(
+                "SELECT project,task,submitted_ms FROM pane_scope",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(project, p.id);
+        assert_eq!(task, store.key("t3-thread", id));
+        assert_eq!(send, START + 4610);
+        consent(&store, false).unwrap();
+        for table in [
+            "pane_scope",
+            "input_scope",
+            "recovery",
+            "events",
+            "paused_work",
+        ] {
+            assert_eq!(
+                store
+                    .db
+                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                        .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+        }
+        assert!(store.meta("t3_match_state").unwrap().is_none());
+    }
+
     #[test]
     fn independent_draft_survives_old_hold_but_rejects_current_hold_and_replay() {
         let dir = tempfile::tempdir().unwrap();
