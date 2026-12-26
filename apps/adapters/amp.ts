@@ -11,8 +11,8 @@ export default function tandem(amp) {
       const root = String(amp.system?.workspaceRoot ?? "").replace(/^file:\/\//, "");
       if (!thread || !root) return done();
       const child = spawn(COMMAND[0], COMMAND.slice(1), { detached: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
-      const timer = setTimeout(done, 2000);
-      const finish = () => { clearTimeout(timer); done(); };
+      const timer = setTimeout(() => done(false), 2500);
+      const finish = code => { clearTimeout(timer); done(code === 0 || code === 2); };
       child.on("error", finish);
       child.on("exit", finish);
       child.stdin.on("error", () => {});
@@ -31,9 +31,13 @@ export default function tandem(amp) {
     if (!id || threads.has(id) || typeof ctx?.thread?.parentThreadID !== "function") return;
     // Reserve before awaiting the parent. An overlapping end must wait for this start.
     const pending = Promise.resolve().then(async () => {
-      if (await ctx.thread.parentThreadID() != null) return false;
-      await report("start", id);
-      return true;
+      const timeout = AbortSignal.timeout(1000);
+      const parent = await Promise.race([
+        ctx.thread.parentThreadID(),
+        new Promise(resolve => timeout.addEventListener("abort", () => resolve("unknown"), { once: true })),
+      ]);
+      if (parent != null) return false;
+      return report("start", id);
     }).catch(() => false);
     threads.set(id, pending);
     return pending.then(ok => { if (!ok && threads.get(id) === pending) threads.delete(id); });

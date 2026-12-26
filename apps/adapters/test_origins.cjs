@@ -5,14 +5,14 @@ const { readFileSync } = require("node:fs");
 const { runInNewContext } = require("node:vm");
 
 // Execute the installed plugin source. Only the child process and the host API are fake.
-function host(file) {
+function host(file, exit = 0) {
   const sent = [], handlers = {};
   const source = readFileSync(require.resolve("./" + file), "utf8")
     .replace(/^import .*$/m, "").replace(/export (default|const TandemPlugin =)/, "plugin =");
   const plugin = runInNewContext(source, {
     __TANDEM_COMMAND__: ["tandem"], setTimeout, clearTimeout, AbortSignal,
     spawn: () => ({
-      on(event, f) { if (event === "exit") Promise.resolve().then(f); }, unref() {},
+      on(event, f) { if (event === "exit") Promise.resolve().then(() => f(exit)); }, unref() {},
       stdin: { on() {}, end(value, done) { sent.push(JSON.parse(value)); done?.(); } },
     }),
   });
@@ -77,4 +77,13 @@ test("Amp end racing parent lookup follows the accepted start exactly once", asy
   resolve(null);
   await Promise.all([start,stop]);
   assert.deepEqual(h.sent.map(x=>x.event),["start","stop"]);
+});
+
+test("Amp never closes a rejected start", async () => {
+  const h = host("amp.ts", 1);
+  h.plugin(h);
+  const e = {thread:{id:"failed"}};
+  await h.handlers["agent.start"](e,{thread:{parentThreadID:()=>null}});
+  await h.handlers["agent.end"](e);
+  assert.deepEqual(h.sent.map(x=>x.event),["start"]);
 });

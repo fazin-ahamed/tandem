@@ -435,3 +435,24 @@ fn an_ignored_folder_is_never_read() {
         "an ignored folder was read"
     );
 }
+
+#[test]
+fn plugin_exit_reports_only_durable_intake_and_replays_the_same_receipt() {
+    let machine = Machine::new("plugin-delivery");
+    machine.ok(&["add", machine.project.to_str().unwrap()]);
+    let payload = json!({"event":"start","cwd":machine.project,"session_id":"task","tandem_receipt":uuid::Uuid::new_v4()});
+    let db = machine.journal();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let failed = machine.hook("pi", payload.clone());
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(failed.stdout.is_empty() && failed.stderr.is_empty());
+    assert!(machine.state().join("hook-loss").is_file());
+    db.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(machine.hook("pi", payload.clone()).status.code(), Some(0));
+    assert_eq!(machine.hook("pi", payload.clone()).status.code(), Some(2));
+    let mut conflicting = payload;
+    conflicting["event"] = json!("stop");
+    assert_eq!(machine.hook("pi", conflicting).status.code(), Some(1));
+    assert_eq!(machine.count("agent.run.start"), 1);
+    assert_eq!(machine.count("agent.run.end"), 0);
+}

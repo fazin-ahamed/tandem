@@ -519,11 +519,15 @@ pub fn daemon_reading(store: &Store, prompt: bool) -> Option<Reading> {
 }
 
 /// A hook must never slow down, change or block the harness that calls it, whatever goes wrong here.
-fn hook(state: Option<PathBuf>, source: &str) {
+fn hook(state: Option<PathBuf>, source: &str) -> ExitCode {
     std::panic::set_hook(Box::new(|_| {}));
     let mut cursor_prompt = false;
     let mut ended = false;
     let mut marker = None;
+    // Legacy harnesses always require exit zero. Only our own receipt-aware
+    // adapters can use a process exit as a local delivery acknowledgement.
+    let mut receipt = false;
+    let mut outcome = 1u8;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
         let mut raw = Vec::new();
         std::io::stdin()
@@ -539,6 +543,8 @@ fn hook(state: Option<PathBuf>, source: &str) {
             bail!("too large");
         }
         let payload: Value = serde_json::from_slice(&raw)?;
+        receipt = matches!(source, "pi" | "omp" | "opencode" | "kilo" | "amp")
+            && payload.get("tandem_receipt").is_some();
         cursor_prompt = payload["hook_event_name"] == "beforeSubmitPrompt";
         ended = payload["hookEventName"] == "Stop";
         let home = user_home()?;
@@ -572,17 +578,59 @@ fn hook(state: Option<PathBuf>, source: &str) {
         let idle = observe::wants_input(&store, source, &payload)
             .then(|| daemon_reading(&store, prompt))
             .flatten();
-        atomically(&store, || {
-            if !observe::accept(&store, source, &payload, now)? {
-                return Ok(());
+        let generation = store.meta("review_epoch")?;
+        let write = || {
+            atomically(&store, || {
+                if !observe::accept(&store, source, &payload, now)? {
+                    store.set_meta("hook_disposition", Some("duplicate"))?;
+                    return Ok(2);
+                }
+                // Never carry an in-flight observation across a remap or pause.
+                anyhow::ensure!(
+                    store.meta("review_epoch")? == generation,
+                    "capture scope changed"
+                );
+                let sequence = || {
+                    store.db.query_row("SELECT coalesce(sum(seq),0) FROM sqlite_sequence WHERE name IN ('events','paused_work')",[],|r|r.get::<_,i64>(0))
+                };
+                let before = sequence()?;
+                observe::hook(&store, source, &payload, idle, now)?;
+                let added = sequence()? > before;
+                let paused = store.paused()?;
+                if added {
+                    store.set_meta("hook_commit_ms", Some(&now.to_string()))?;
+                }
+                if receipt {
+                    store.set_meta(
+                        "hook_disposition",
+                        Some(if !added {
+                            "no event"
+                        } else if paused {
+                            "held"
+                        } else {
+                            "queued"
+                        }),
+                    )?;
+                }
+                Ok(if added { 0 } else { 3 })
+            })
+        };
+        outcome = match write() {
+            Err(e)
+                if receipt
+                    && e.downcast_ref::<rusqlite::Error>()
+                        .and_then(|e| e.sqlite_error_code())
+                        == Some(rusqlite::ErrorCode::DatabaseBusy) =>
+            {
+                // Only retry the same stable receipt with the original time and inputs.
+                store
+                    .db
+                    .busy_timeout(std::time::Duration::from_millis(750))?;
+                write()?
             }
-            let before = store.db.total_changes();
-            observe::hook(&store, source, &payload, idle, now)?;
-            if store.db.total_changes() > before {
-                store.set_meta("hook_commit_ms", Some(&now.to_string()))?;
-            }
-            Ok(())
-        })
+            result => result?,
+        };
+        Ok(())
     }));
     // Do not depend on the journal writer for reporting a journal failure.
     // No raw input is spooled. The bounded marker survives a daemon restart.
@@ -598,6 +646,11 @@ fn hook(state: Option<PathBuf>, source: &str) {
         "antigravity" if ended => println!("{{\"decision\": \"stop\"}}"),
         "cursor" | "gemini" | "antigravity" => println!("{{}}"),
         _ => {}
+    }
+    if receipt {
+        ExitCode::from(outcome)
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
@@ -1177,7 +1230,9 @@ fn run(cli: Cli) -> Result<bool> {
                 Shell::Fish => include_str!("shell/tandem.fish"),
             }
         ),
-        Do::Hook { source, .. } => hook(Some(state), &source),
+        Do::Hook { source, .. } => {
+            let _ = hook(Some(state), &source);
+        }
         Do::Ran { exit } => ran(Some(state), exit),
     }
     Ok(true)
@@ -1204,8 +1259,7 @@ fn main() -> ExitCode {
     }
     let cli = Cli::parse();
     if let Do::Hook { source, .. } = &cli.command {
-        hook(cli.state.clone(), source);
-        return ExitCode::SUCCESS;
+        return hook(cli.state.clone(), source);
     }
     if let Do::Ran { exit } = &cli.command {
         ran(cli.state.clone(), *exit);

@@ -27,18 +27,21 @@ export const TandemPlugin = async ({ directory, client }) => {
     return parent == null;
   };
 
-  const send = payload => {
+  const send = payload => new Promise(done => {
     const child = spawn(COMMAND[0], COMMAND.slice(1), { detached: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
-    child.on("error", () => {});
+    const timer = setTimeout(done, 2500);
+    const finish = () => { clearTimeout(timer); done(); };
+    child.on("exit", finish);
+    child.on("error", finish);
     child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify(payload));
     child.unref();
-  };
+  });
 
   // Reports leave in order and never make opencode wait.
   const report = (event, id, word_count) => {
     queue = queue.then(async () => {
-      if (await isRoot(id)) send({ event, word_count, tandem_receipt: globalThis.crypto?.randomUUID?.(), session_id: id, cwd: directory });
+      if (await isRoot(id)) await send({ event, word_count, tandem_receipt: globalThis.crypto?.randomUUID?.(), session_id: id, cwd: directory });
     }).catch(() => {});
   };
 

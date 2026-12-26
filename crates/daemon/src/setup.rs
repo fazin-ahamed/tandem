@@ -2035,11 +2035,20 @@ pub fn refresh_connected(ctx: &mut Context, tool: &Tool) -> Result<()> {
         }
         return Ok(());
     }
-    // Exact templates shipped in beta.18, before substitution of the local command.
+    // Exact beta.18 and beta.20 templates before substitution of the local command.
     let prior = match tool.name {
-        "pi" | "omp" => "e87712f1fc506011eae550d8a49137d091d5a47060ecb00dbfcd745522d0275a",
-        "opencode" | "kilo" => "f5259712e197f2ea084551e78b7a66710ea07e16e27f00308219d90dd20b1bc3",
-        "amp" => "a21037002e5329d5de47ae4cbee7725f841b5ae28054c189cc2b03d8ef2b65ce",
+        "pi" | "omp" => [
+            "e87712f1fc506011eae550d8a49137d091d5a47060ecb00dbfcd745522d0275a",
+            "850077b133556f36bb6efd891bdd473608f31530be25fbd73c56b2682a2f1f8f",
+        ],
+        "opencode" | "kilo" => [
+            "f5259712e197f2ea084551e78b7a66710ea07e16e27f00308219d90dd20b1bc3",
+            "39728c8dd336fe21dd2e98330889e2d9ba1a7d056035b453ef00e66739f336ef",
+        ],
+        "amp" => [
+            "a21037002e5329d5de47ae4cbee7725f841b5ae28054c189cc2b03d8ef2b65ce",
+            "f70ce85e5fa816476d13af8cd6925f2197d925ab1e62584d19dec695b2c783c9",
+        ],
         _ => return Ok(()),
     };
     let argv = serde_json::to_string(&ctx.hook_argv(tool.source))?;
@@ -2049,7 +2058,9 @@ pub fn refresh_connected(ctx: &mut Context, tool: &Tool) -> Result<()> {
         }
         let current = std::fs::read_to_string(&file)?;
         let template = current.replacen(&argv, "__TANDEM_COMMAND__", 1);
-        if current != template && format!("{:x}", Sha256::digest(template.as_bytes())) == prior {
+        if current != template
+            && prior.contains(&format!("{:x}", Sha256::digest(template.as_bytes())).as_str())
+        {
             write(ctx, &file, &tool.plugin(ctx))?;
         }
     }
@@ -2270,10 +2281,13 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
         .and_then(|s| s.parse::<i64>().ok())
     {
         Some(at) => println!(
-            "  hooks      last journal change {}s ago, server acknowledgement separate",
+            "  hooks      last queued or held event {}s ago, server acknowledgement separate",
             (crate::now_ms() - at).max(0) / 1000
         ),
         None => println!("  hooks      no confirmed journal change since upgrade"),
+    }
+    if let Some(outcome) = store.meta("hook_disposition")? {
+        println!("  intake     last receipt outcome — {outcome}");
     }
     if ctx.state.join("hook-loss").is_file() {
         println!(

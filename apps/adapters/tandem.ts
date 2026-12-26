@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 const COMMAND = __TANDEM_COMMAND__;
 
 export default function tandem(pi) {
-  // Settles once the report is handed to the recorder process. Headless runs exit right after the agent finishes,
+  // Wait briefly for the local commit. A timeout leaves the result unknown. Headless runs exit right after the agent finishes,
   // so the handlers return this and the harness waits for it, never longer than half a second.
   const report = (event, ctx, word_count) => new Promise(done => {
     try {
@@ -16,9 +16,10 @@ export default function tandem(pi) {
       const timer = setTimeout(done, 500);
       const finish = () => { clearTimeout(timer); done(); };
       const child = spawn(COMMAND[0], COMMAND.slice(1), { detached: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+      child.on("exit", finish);
       child.on("error", finish);
       child.stdin.on("error", finish);
-      child.stdin.end(JSON.stringify({ event, word_count, tandem_receipt: globalThis.crypto?.randomUUID?.(), session_id: String(session), cwd: String(ctx.cwd) }), finish);
+      child.stdin.end(JSON.stringify({ event, word_count, tandem_receipt: globalThis.crypto?.randomUUID?.(), session_id: String(session), cwd: String(ctx.cwd) }));
       child.unref();
     } catch {
       done(); // Tracking must never break the agent.
