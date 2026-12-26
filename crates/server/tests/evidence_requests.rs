@@ -1050,3 +1050,73 @@ async fn scoped_dispute_only_releases_the_approved_two_minutes(db: PgPool) {
     assert_eq!(expired.body["status"], "expired");
     assert!(expired.body.get("details").is_none());
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_fixed_requirement_cannot_disclose_a_timeline_or_be_repeated(db: PgPool) {
+    let h = Harness::new(db.clone());
+    let (owner, token, _, _, pin) = setup(&h).await;
+    let request = json!({"request_key":"one","purpose":"verification","extra":["answer"],"required_direct_ms":1000});
+    for (field, value) in [
+        ("required_direct_ms", json!(0)),
+        ("required_direct_ms", json!(null)),
+        ("required_direct_ms", json!(93600000)),
+        ("extra", json!(["answer", "intervals"])),
+        ("purpose", json!("audit")),
+        ("interval_to_ms", json!(5000)),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = value;
+        assert_eq!(ask(&h, &token, pin, invalid).await.status, 400, "{field}");
+    }
+    let made = ask(&h, &token, pin, request.clone()).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let id = made.body["id"].as_str().unwrap();
+    let url = format!("/api/v1/evidence-requests/{id}");
+    let check = |value: &Value| {
+        for key in ["seed", "coverage", "sample", "details", "evidence"] {
+            assert!(value.get(key).is_none(), "{key} was disclosed");
+        }
+        assert!(value["summary"]["total_seconds"].is_null());
+        assert_eq!(value["required_direct_ms"], 1000);
+    };
+    check(&made.body);
+    let pending = h.get(&url, &bearer(&token)).await;
+    check(&pending.body);
+    assert!(pending.body["answer"].is_null());
+    let list = h.get("/api/v1/evidence-requests", &owner).await;
+    assert_eq!(list.body["requests"][0]["required_direct_ms"], 1000);
+    assert_eq!(ask(&h, &token, pin, request.clone()).await.body["id"], id);
+    let mut probe = request;
+    probe["required_direct_ms"] = json!(999);
+    assert_eq!(ask(&h, &token, pin, probe.clone()).await.status, 409);
+    probe["request_key"] = json!("another");
+    assert_eq!(ask(&h, &token, pin, probe.clone()).await.status, 409);
+    let approved = h
+        .post(
+            &format!("{url}/decision"),
+            &owner,
+            json!({"decision":"approve"}),
+        )
+        .await;
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    // A controlled pin exercises the coverage and provisional gates independently.
+    for (status, provisional, expected) in [
+        ("supported", false, "established"),
+        ("limited", false, "unresolved"),
+        ("supported", true, "unresolved"),
+        ("inconsistent", false, "unresolved"),
+    ] {
+        sqlx::query("UPDATE measurements SET response=response || jsonb_build_object('status',$2::text,'provisional',$3::boolean) WHERE id=$1")
+            .bind(pin).bind(status).bind(provisional).execute(&db).await.unwrap();
+        let reply = h.get(&url, &bearer(&token)).await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        check(&reply.body);
+        assert_eq!(reply.body["answer"], expected, "{}", reply.body);
+    }
+    sqlx::query("UPDATE evidence_requests SET approved_until=now()-interval '1 second' WHERE measurement_id=$1")
+        .bind(pin).execute(&db).await.unwrap();
+    let expired = h.get(&url, &bearer(&token)).await;
+    check(&expired.body);
+    assert!(expired.body["answer"].is_null());
+    assert_eq!(ask(&h, &token, pin, probe).await.status, 409);
+}

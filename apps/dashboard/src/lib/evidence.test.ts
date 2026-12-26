@@ -40,3 +40,12 @@ describe('evidence request wording', () => {
     expect(requestLine(none)).not.toContain('0h');
   });
 });
+
+it('shows the exact fixed question and no promise of a sample', () => {
+  const r = { ...base, purpose: 'verification', extra: ['answer'], required_direct_ms: 60201 };
+  expect(requestLine(r)).toContain('60.201 seconds');
+  expect(requestBadge(r).hint).toContain('unresolved');
+  expect(requestBadge(r).hint).not.toContain('sample');
+  expect(requestBadge({ ...r, status: 'denied' }).label).toBe('Not shared');
+  expect(requestBadge({ ...r, status: 'ready', approved_until: '2000-01-01T00:00:00Z' }).label).toBe('Not shared');
+});

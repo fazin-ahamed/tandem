@@ -13,6 +13,7 @@ export type EvidenceRequest = {
   approved_until?: string | null;
   interval_from_ms?: number | null;
   interval_to_ms?: number | null;
+  required_direct_ms?: number | null;
   summary: { total_seconds?: number | null; status: string; revision: string; from: string };
 };
 
@@ -23,6 +24,14 @@ const EXPIRED: Badge = { label: 'Extra access expired', tone: 'is-quiet', hint: 
 const UNKNOWN: Badge = { label: 'Status unavailable', tone: 'is-quiet', hint: 'Check the access log for recorded reads.' };
 
 export function requestBadge(request: Pick<EvidenceRequest, 'status' | 'extra' | 'approved_until' | 'interval_from_ms' | 'interval_to_ms'>, now = Date.now()): Badge {
+  if (request.extra.length === 1 && request.extra[0] === 'answer') {
+    const closed: Badge = {label: 'Not shared', tone: 'is-quiet', hint: 'No answer is available through this request. Your hours stay unchanged.'};
+    if (request.status === 'awaiting_owner') return { label: 'Your choice', tone: 'is-quiet', hint: 'This shares only “established” or “unresolved”. Declining leaves your hours unchanged.' };
+    if (request.status === 'denied' || request.status === 'expired') return closed;
+    if (request.status !== 'ready' || !request.approved_until || !Number.isFinite(Date.parse(request.approved_until))) return UNKNOWN;
+    if (Date.parse(request.approved_until) <= now) return closed;
+    return {label: 'Answer approved', tone: 'is-good', showsExpiry: true, hint: 'This request shares no intervals, sample, devices or findings.'};
+  }
   const scoped = request.interval_from_ms != null && request.interval_to_ms != null;
   const expired = scoped ? { ...EXPIRED, hint: 'The app can no longer read the requested intervals through this approval.' } : EXPIRED;
   switch (request.status) {
@@ -63,6 +72,9 @@ export function extraLabel(extra: string[]): string {
 
 /** One line saying what is on the table, so approving isn't a blind choice. */
 export function requestLine(request: EvidenceRequest): string {
+  if (request.required_direct_ms != null) {
+    return `Does supported direct time reach ${request.required_direct_ms / 1000} seconds? Inferred time is excluded. Limited coverage leaves the question unresolved.`;
+  }
   const hours = request.summary.total_seconds == null ? 'no usable figure' : duration(request.summary.total_seconds);
   if (request.interval_from_ms != null && request.interval_to_ms != null) {
     return `${hours}, status ${request.summary.status}. It asks for intervals within the disputed window only.`;

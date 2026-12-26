@@ -329,7 +329,7 @@
               {#if request.interval_from_ms != null && request.interval_to_ms != null}
                 <small>Only intervals from {new Date(request.interval_from_ms).toISOString()} until {new Date(request.interval_to_ms).toISOString()} (end excluded). No sample from the rest of the claim. Declining leaves your hours unchanged.</small>
               {/if}
-              {#if request.status === 'awaiting_owner' && request.interval_from_ms == null}<small>Approving opens {extraLabel(request.extra)}.</small>
+              {#if request.status === 'awaiting_owner' && request.interval_from_ms == null && request.required_direct_ms == null}<small>Approving opens {extraLabel(request.extra)}.</small>
               {:else if badge.showsExpiry && request.approved_until}<small>Until {approvalExpiry.format(new Date(request.approved_until))}.</small>{/if}
               <small>{badge.hint}</small>
               <small>{requestProjects.data?.find(p => p.id === request.project_id)?.name ?? request.project_id} · {request.summary.policy_id} · {request.summary.revision}</small>

@@ -304,3 +304,7 @@ Deleting one project from the server is not possible in v3. Deleting your accoun
 - The v3 Caddyfile does not turn on an access log. Your hosting provider may keep its own logs.
 - Hack Club, WakaTime, your editor, and each agent tool have their own privacy terms. Tandem does not control them.
 - This page describes code. It is not a promise about how a hosted service is run, and it is not a legal document.
+
+### Fixed review questions
+
+An app with evidence access can ask whether direct time in one pinned measurement reaches a positive requirement. You see the requirement, project and period before deciding. Approval lets the app read “established” or “unresolved” until expiry. Only direct credit in a supported, final measurement qualifies. This request returns no timeline, samples, device details or findings. An app keeps any access it already had, including the measurement it created. The same grant cannot ask another such question for an overlapping period on the same project while the original measurement remains live. Declining, missing evidence or an unresolved answer has no effect on your hours.

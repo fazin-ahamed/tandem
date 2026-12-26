@@ -72,6 +72,8 @@ pub struct NewEvidenceRequest {
     pub interval_from_ms: Option<i64>,
     /// Exclusive UTC millisecond end. Both bounds are required together.
     pub interval_to_ms: Option<i64>,
+    /// One positive, fixed direct-credit requirement. Use only with verification and extra ["answer"].
+    pub required_direct_ms: Option<i64>,
 }
 
 /// The default answer: one number and its status, exactly as pinned.
@@ -162,6 +164,12 @@ pub struct EvidenceRequest {
     pub interval_from_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_to_ms: Option<i64>,
+    /// The single question shown to the owner before approval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required_direct_ms: Option<i64>,
+    /// For an approved answer request only. Either established or unresolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
     /// `ready`, `awaiting_owner`, `denied` or `expired`.
     pub status: String,
     pub created_at: String,
@@ -381,7 +389,7 @@ async fn locked(
     app_read: bool,
 ) -> Result<sqlx::postgres::PgRow> {
     Ok(sqlx::query(
-        "SELECT r.id, r.user_id, r.measurement_id, r.project_id, r.request_key, r.purpose, r.extra, r.interval_from_ms, r.interval_to_ms, r.seed,
+        "SELECT r.id, r.user_id, r.measurement_id, r.project_id, r.request_key, r.purpose, r.extra, r.required_direct_ms, r.interval_from_ms, r.interval_to_ms, r.seed,
                 r.seed_commitment, r.precise_sampling, r.decision, r.decided_at, r.approved_until, r.created_at,
                 m.response, m.policy_id, m.revision, m.from_ms, m.to_ms,
                 coalesce(a.name, 'an app') AS app_name,
@@ -426,7 +434,14 @@ fn view(row: &sqlx::postgres::PgRow, for_owner: bool) -> Result<EvidenceRequest>
         summary.from = from;
         summary.to = to;
     }
+    let requirement: Option<i64> = row.get("required_direct_ms");
+    if requirement.is_some() && !for_owner {
+        summary.total_seconds = None;
+        summary.status = "unavailable".into();
+    }
     Ok(EvidenceRequest {
+        required_direct_ms: requirement,
+        answer: None,
         status: status_of(decision.as_deref(), until, &extra).to_owned(),
         id: row.get("id"),
         measurement_id: row.get("measurement_id"),
@@ -439,7 +454,9 @@ fn view(row: &sqlx::postgres::PgRow, for_owner: bool) -> Result<EvidenceRequest>
         created_at: iso(row.get::<DateTime<Utc>, _>("created_at")),
         seed_commitment: hex(&commitment),
         summary,
-        note: if row.get::<Option<i64>, _>("interval_from_ms").is_some() {
+        note: if requirement.is_some() {
+            "Only supported, final direct credit counts toward this requirement. Unresolved or declined implies no finding.".to_owned()
+        } else if row.get::<Option<i64>, _>("interval_from_ms").is_some() {
             "Only the approved interval window can be shared through this request. Declining says nothing about the work.".to_owned()
         } else {
             NOTE.to_owned()
@@ -480,7 +497,18 @@ pub async fn create_evidence_request(
             PURPOSES.join(", ")
         )));
     }
-    if request.extra.len() > EXTRA.len()
+    if let Some(ms) = request.required_direct_ms {
+        if ms <= 0
+            || request.purpose != "verification"
+            || request.extra != ["answer"]
+            || request.interval_from_ms.is_some()
+            || request.interval_to_ms.is_some()
+        {
+            return Err(Problem::bad_request(
+                "Ask one positive direct-time requirement with verification and answer alone.",
+            ));
+        }
+    } else if request.extra.len() > EXTRA.len()
         || request.extra.iter().any(|e| !EXTRA.contains(&e.as_str()))
     {
         return Err(Problem::bad_request(format!(
@@ -499,6 +527,13 @@ pub async fn create_evidence_request(
     extra.dedup();
     // Preserve the original idempotency identity for already-pinned requests.
     let identity = match (request.interval_from_ms, request.interval_to_ms) {
+        (None, None) if request.required_direct_ms.is_some() => json!([
+            measurement,
+            request.purpose,
+            extra,
+            user,
+            request.required_direct_ms
+        ]),
         (None, None) => json!([measurement, request.purpose, extra, user]),
         (Some(start), Some(end))
             if start < end && request.purpose == "dispute" && extra == ["intervals"] =>
@@ -538,6 +573,18 @@ pub async fn create_evidence_request(
         return Err(Problem::not_found());
     }
 
+    if let Some(required) = request.required_direct_ms {
+        if required > pin.get::<i64, _>("to_ms") - pin.get::<i64, _>("from_ms") {
+            return Err(Problem::bad_request(
+                "The requirement exceeds the pinned period.",
+            ));
+        }
+        // Serialize competing keys, including across duplicate pins of the same period.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("requirement:{grant}:{project}"))
+            .execute(&mut *tx)
+            .await?;
+    }
     if let (Some(start), Some(end)) = (request.interval_from_ms, request.interval_to_ms) {
         if start < pin.get::<i64, _>("from_ms") || end > pin.get::<i64, _>("to_ms") {
             return Err(Problem::bad_request(
@@ -556,6 +603,26 @@ pub async fn create_evidence_request(
             row.get("id")
         }
         None => {
+            if request.required_direct_ms.is_some() {
+                let used: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                   SELECT 1 FROM evidence_requests r JOIN measurements m ON m.id=r.measurement_id
+                   WHERE r.grant_id=$1 AND r.project_id=$2 AND r.required_direct_ms IS NOT NULL
+                   AND m.expires_at > now() AND m.from_ms < $4 AND m.to_ms > $3)",
+                )
+                .bind(grant)
+                .bind(project)
+                .bind(pin.get::<i64, _>("from_ms"))
+                .bind(pin.get::<i64, _>("to_ms"))
+                .fetch_one(&mut *tx)
+                .await?;
+                if used {
+                    return Err(Problem::conflict(
+                        "requirement_already_requested",
+                        "This grant already asked about an overlapping period for this project.",
+                    ));
+                }
+            }
             let open: Option<i64> = sqlx::query_scalar(
                 "SELECT count(*) FROM evidence_requests
                  WHERE grant_id = $1 AND measurement_id = $2 AND decision IS NULL",
@@ -576,8 +643,8 @@ pub async fn create_evidence_request(
             let commitment = Sha256::digest(seed).to_vec();
             let inserted = sqlx::query(
                 "INSERT INTO evidence_requests (id, user_id, grant_id, measurement_id, project_id, request_key,
-                    request_digest, purpose, extra, seed, seed_commitment, precise_sampling, interval_from_ms, interval_to_ms)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, $12, $13)
+                    request_digest, purpose, extra, seed, seed_commitment, precise_sampling, interval_from_ms, interval_to_ms, required_direct_ms)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, $12, $13, $14)
                  ON CONFLICT (grant_id,measurement_id) WHERE interval_from_ms IS NOT NULL DO NOTHING",
             )
             .bind(id)
@@ -593,6 +660,7 @@ pub async fn create_evidence_request(
             .bind(commitment)
             .bind(request.interval_from_ms)
             .bind(request.interval_to_ms)
+            .bind(request.required_direct_ms)
             .execute(&mut *tx)
             .await?;
             if inserted.rows_affected() == 0 {
@@ -655,7 +723,7 @@ pub async fn list_evidence_requests(
         None => None,
     };
     let mut rows = sqlx::query(
-        "SELECT r.id, r.measurement_id, r.project_id, r.request_key, r.purpose, r.extra, r.interval_from_ms, r.interval_to_ms, r.seed_commitment,
+        "SELECT r.id, r.measurement_id, r.project_id, r.request_key, r.purpose, r.extra, r.required_direct_ms, r.interval_from_ms, r.interval_to_ms, r.seed_commitment,
                 r.decision, r.decided_at, r.approved_until, r.created_at, m.response, m.policy_id, m.from_ms, m.to_ms,
                 a.name AS app_name,
                 coalesce(m.revision < (SELECT revision FROM current_ledgers c
@@ -753,7 +821,33 @@ pub async fn read_evidence_request(
     let seed: Vec<u8> = row.get("seed");
     let decision: Option<String> = row.get("decision");
     let mut reply = view(&row, false)?;
-    if let (Some(start), Some(end)) = (reply.interval_from_ms, reply.interval_to_ms) {
+    if let Some(required) = reply.required_direct_ms {
+        if reply.status == "ready" && decision.as_deref() == Some("approved") {
+            let frozen: Value = row.get("response");
+            let established = if frozen["status"] == "supported"
+                && frozen["provisional"] == false
+                && frozen["total_seconds"].is_i64()
+                && frozen["total_milliseconds"]
+                    .as_i64()
+                    .is_some_and(|n| n >= required)
+            {
+                let ledger = time::read_ledger(&mut *tx, user, &policy_id, Some(revision)).await?;
+                let window = Span::new(row.get("from_ms"), row.get("to_ms"));
+                let credit = time::credit(&mut tx, user, &ledger, Some(&[project]), window).await?;
+                credit.get("direct").is_some_and(|ms| *ms >= required)
+            } else {
+                false
+            };
+            reply.answer = Some(
+                if established {
+                    "established"
+                } else {
+                    "unresolved"
+                }
+                .into(),
+            );
+        }
+    } else if let (Some(start), Some(end)) = (reply.interval_from_ms, reply.interval_to_ms) {
         // No seed, sample, findings or evidence across the rest of the pin.
         if reply.status == "ready" && decision.as_deref() == Some("approved") {
             let ledger = time::read_ledger(&mut *tx, user, &policy_id, Some(revision)).await?;

@@ -1778,6 +1778,8 @@ export interface components {
             decision: string;
         };
         EvidenceRequest: {
+            /** @description For an approved answer request only. Either established or unresolved. */
+            answer?: string | null;
             /** @description The app's name. Only the owner's list and the owner's decision reply carry it. */
             app_name?: string | null;
             /** @description Until when the extra evidence may be read. */
@@ -1806,6 +1808,11 @@ export interface components {
             project_id: string;
             purpose: string;
             request_key: string;
+            /**
+             * Format: int64
+             * @description The single question shown to the owner before approval.
+             */
+            required_direct_ms?: number | null;
             sample?: components["schemas"]["Sampled"][] | null;
             /** @description hex of the seed. Revealed with the result, and it hashes to `seed_commitment`. */
             seed?: string | null;
@@ -2139,6 +2146,11 @@ export interface components {
              *     that was made first instead of making a second one.
              */
             request_key: string;
+            /**
+             * Format: int64
+             * @description One positive, fixed direct-credit requirement. Use only with verification and extra ["answer"].
+             */
+            required_direct_ms?: number | null;
         };
         NewProject: {
             name: string;

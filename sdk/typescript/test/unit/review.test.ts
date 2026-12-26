@@ -102,3 +102,22 @@ test('use exact independent support and limit review to one decisive authorized 
   assert.equal(reviewDecision(review, measurement, 1000, [first, { ...second, pin: { ...pin, projectId: 'parallel' } }]).action, 'abstain');
   assert.equal(reviewDecision({ ...review, state: 'expired' }, measurement, 1000, rows).action, 'abstain');
 });
+
+test('the fixed answer requires the authorized pin, exact requirement and a fresh approval', async () => {
+  const packet = { id: pin.requestId, project_id: pin.projectId, measurement_id: pin.measurementId, summary: row.summary,
+    purpose: 'verification', extra: ['answer'], required_direct_ms: 120001, answer: 'established', status: 'ready',
+    decision: 'approved', approved_until: '9999-01-01T00:00:00Z' };
+  const { t, calls } = client([json(201, packet), json(200, packet), json(200,{...packet, decision: 'denied'}),
+    json(200, {...packet, approved_until:'2000-01-01T00:00:00Z'}), json(200, packet), json(200, {...packet, sample: []})]);
+  const r = t.evidence.requests;
+  const input = { requestKey:'fixed', purpose:'verification' as const, requiredDirectMs:120001 };
+  await assert.rejects(r.create(pin.measurementId, {...input, extra:['devices']}));
+  await assert.rejects(r.create(pin.measurementId, {...input, requiredDirectMs: 1.5}));
+  assert.equal(calls.length,0);
+  await r.create(pin.measurementId,input);
+  assert.equal(await r.answer(pin,120001),'established');
+  assert.equal(await r.answer(pin,120001),'unresolved');
+  assert.equal(await r.answer(pin,120001),'unresolved');
+  await assert.rejects(r.answer(pin,120000));
+  await assert.rejects(r.answer(pin,120001));
+});

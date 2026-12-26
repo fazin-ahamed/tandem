@@ -79,6 +79,8 @@ export interface EvidenceRequestInput {
   extra?: ('intervals' | 'devices' | 'findings')[];
   /** The exact half-open window returned by an inspect decision. A dispute can request intervals alone. */
   intervalWindow?: { startMs: number; endMs: number };
+  /** Ask only whether supported direct credit reaches a fixed threshold. Requires verification and no extra fields. */
+  requiredDirectMs?: number;
 }
 
 /**
@@ -119,6 +121,8 @@ export class Tandem {
       get(id: string, call?: CallOptions): Promise<EvidenceRequest>;
       /** Reads the exact authorized request afresh; exposes a small, non-adjudicating review view. */
       review(pin: ReviewPin, call?: CallOptions): Promise<ReviewSummary>;
+      /** Read one approved fixed answer. An unavailable or declined answer implies no finding. */
+      answer(pin: ReviewPin, requiredDirectMs: number, call?: CallOptions): Promise<'established' | 'unresolved'>;
     };
   };
 
@@ -208,6 +212,14 @@ export class Tandem {
           }
           const body: Record<string, unknown> = { request_key: key, purpose: input.purpose };
           if (input.extra !== undefined) body['extra'] = input.extra;
+          if (input.requiredDirectMs !== undefined) {
+            if (!Number.isSafeInteger(input.requiredDirectMs) || input.requiredDirectMs <= 0 ||
+                input.purpose !== 'verification' || input.intervalWindow !== undefined || input.extra?.length) {
+              throw new TandemError({ code: 'invalid_argument', message: 'A fixed requirement needs positive whole milliseconds and verification alone.' });
+            }
+            body['required_direct_ms'] = input.requiredDirectMs;
+            body['extra'] = ['answer'];
+          }
           if (input.intervalWindow !== undefined) {
             const { startMs, endMs } = input.intervalWindow;
             if (input.purpose !== 'dispute' || input.extra?.length !== 1 || input.extra[0] !== 'intervals' ||
@@ -222,6 +234,20 @@ export class Tandem {
             { method: 'POST', path: `/api/v1/measurements/${assertUuid(measurementId, 'measurement id')}/evidence-requests`, json: body, retryable: true },
             call,
           ) as Promise<EvidenceRequest>;
+        },
+        answer: async (pin, required, call) => {
+          if (!Number.isSafeInteger(required) || required <= 0 || !pin.revision?.trim()) {
+            throw new TandemError({ code: 'invalid_argument', message: 'A positive requirement and pinned revision are required.' });
+          }
+          const reply = await this.evidence.requests.get(pin.requestId, call);
+          const view = makeReviewSummary(reply, pin);
+          if (reply.required_direct_ms !== required || reply.purpose !== 'verification' ||
+              reply.extra?.length !== 1 || reply.extra[0] !== 'answer' || reply.interval_from_ms != null ||
+              reply.interval_to_ms != null || reply.details || reply.sample || reply.coverage || reply.evidence || reply.seed) {
+            throw new TandemError({ code: 'invalid_response', message: 'The reply did not match the fixed question.' });
+          }
+          return view.state === 'ready' && reply.decision === 'approved' && reply.answer === 'established' &&
+             reply.approved_until && Date.parse(reply.approved_until) > Date.now() ? 'established' : 'unresolved';
         },
         review: async (pin, call) => {
           assertUuid(pin.measurementId, 'measurement id'); assertUuid(pin.projectId, 'project id');
