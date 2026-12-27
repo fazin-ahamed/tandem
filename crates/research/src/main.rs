@@ -44,6 +44,9 @@ enum Model {
         focus: Option<tandem_research::synthetic::Family>,
         #[arg(long, default_value_t = 60)]
         focus_percent: u8,
+        /// Also record editor spans for the agent-only cohort, preserving the original cohort names.
+        #[arg(long)]
+        editor_spans: bool,
     },
     /// Make a signing key and the trust file that accepts it. The seed stays with you.
     Keygen { out: PathBuf },
@@ -637,13 +640,20 @@ fn model(command: Model) -> Result<()> {
             days,
             focus,
             focus_percent,
+            editor_spans,
         } => {
             let focus = focus.map(|family| tandem_research::synthetic::Focus {
                 family,
                 percent: focus_percent,
             });
-            let dataset =
-                tandem_research::synthetic::write_focused(&out, seed, builders, days, focus)?;
+            let dataset = tandem_research::synthetic::write_with_coverage(
+                &out,
+                seed,
+                builders,
+                days,
+                focus,
+                editor_spans,
+            )?;
             println!(
                 "{}: {} synthetic sessions in {}",
                 dataset.name,

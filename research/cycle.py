@@ -144,8 +144,12 @@ def invariant_failures(data, bundle, trust, sample):
     failures = []
     for session in sessions[:: max(len(sessions) // sample, 1)][:sample]:
         events = [json.loads(line) for line in (data / session["events"]).read_text().splitlines() if line.strip()]
+        if not events:
+            continue
         base = replay(data / session["events"], bundle, trust, session["cutoff_ms"])
         for name, changed in variants(events).items():
+            if not changed:  # No events means zero credit, and replay requires at least one event.
+                continue
             path = data / "variant.jsonl"
             path.write_text("\n".join(json.dumps(e) for e in changed))
             after = replay(path, bundle, trust, session["cutoff_ms"])

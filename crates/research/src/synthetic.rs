@@ -170,6 +170,7 @@ impl Persona {
 }
 
 struct Day {
+    editor_spans: bool,
     rng: Rng,
     persona: Persona,
     now: i64,
@@ -222,7 +223,7 @@ impl Day {
     }
 
     fn span(&mut self, at: i64, activity: &str, length: i64) {
-        if self.persona.records != Records::AgentOnly {
+        if self.editor_spans || self.persona.records != Records::AgentOnly {
             let payload = json!({"surface": "editor", "activity": activity});
             self.emit(
                 at,
@@ -726,8 +727,15 @@ impl Day {
     }
 }
 
-fn day(seed: u64, builder: u32, index: u32, focus: Option<Focus>) -> (Vec<Value>, Vec<Label>, i64) {
+fn day(
+    seed: u64,
+    builder: u32,
+    index: u32,
+    focus: Option<Focus>,
+    editor_spans: bool,
+) -> (Vec<Value>, Vec<Label>, i64) {
     let mut day = Day {
+        editor_spans,
         rng: Rng(seed ^ (u64::from(builder) << 32) ^ u64::from(index).wrapping_mul(0x2545_f491)),
         persona: Persona::new(seed, builder),
         now: START + i64::from(index) * 24 * HOUR,
@@ -787,6 +795,18 @@ pub fn write_focused(
     days: u32,
     focus: Option<Focus>,
 ) -> Result<Dataset> {
+    write_with_coverage(root, seed, builders, days, focus, false)
+}
+
+/// Optionally include editor spans without changing the agent-only cohort's underlying activities.
+pub fn write_with_coverage(
+    root: &Path,
+    seed: u64,
+    builders: u32,
+    days: u32,
+    focus: Option<Focus>,
+    editor_spans: bool,
+) -> Result<Dataset> {
     ensure!(
         focus.is_none_or(|f| (1..=90).contains(&f.percent)),
         "focus 1 to 90 percent"
@@ -804,7 +824,7 @@ pub fn write_focused(
             _ => Split::Test,
         };
         for index in 0..days {
-            let (events, labels, cutoff_ms) = day(seed, builder, index, focus);
+            let (events, labels, cutoff_ms) = day(seed, builder, index, focus, editor_spans);
             let stem = format!("b{builder:03}-d{index:02}");
             let session = Session {
                 builder: format!(
@@ -822,7 +842,7 @@ pub fn write_focused(
             sessions.push(session);
         }
     }
-    let dataset = Dataset {
+    let mut dataset = Dataset {
         schema: DATASET_SCHEMA.into(),
         name: match focus {
             Some(f) => format!(
@@ -836,10 +856,38 @@ pub fn write_focused(
         consent_reference: None,
         sessions,
     };
+    if editor_spans {
+        dataset.name.push_str("-editor");
+    }
     dataset.validate()?;
     fs::write(
         root.join("dataset.json"),
         serde_json::to_vec_pretty(&dataset)?,
     )?;
     Ok(dataset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_coverage_does_not_change_the_work() {
+        let builder = (0..100)
+            .find(|&b| Persona::new(11, b).records == Records::AgentOnly)
+            .unwrap();
+        let (old, truth, end) = day(11, builder, 0, None, false);
+        let (new, labels, cutoff) = day(11, builder, 0, None, true);
+        assert_eq!(end, cutoff);
+        assert_eq!(json!(truth), json!(labels));
+        assert!(new.len() > old.len());
+        let evidence = |events: Vec<Value>| {
+            events
+                .into_iter()
+                .filter(|e| e["event_type"] != "human.activity.span")
+                .map(|e| json!([e["occurred_at_ms"], e["event_type"], e["actor"]]))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(evidence(old), evidence(new));
+    }
 }

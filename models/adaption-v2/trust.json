@@ -1,0 +1,11 @@
+[
+  {
+    "key_id": "cd3ec83b3e9dc39e7548f22f334e0ae230d5cd2215b0cbb1895edbdbbdc65042",
+    "public_key": "ab9f19d646c2f88229e40f12e648900f4fa919f98d4656a8353b8cc43bfb90c4",
+    "label": "model signing",
+    "valid_from_ms": 0,
+    "valid_until_ms": null,
+    "revoked_at_ms": null,
+    "replaced_by": null
+  }
+]

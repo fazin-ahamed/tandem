@@ -52,6 +52,44 @@ def acts(events):
     )
 
 
+def run_history(events):
+    """Summarize sorted observations. A fast follow-up needs the same directed task and project."""
+    tasks, runs, completed = set(), {}, {}
+    execution = [0., 0.]
+    prompts = repeats = repeated_minutes = 0
+    for e in events:
+        at, kind = e["occurred_at_ms"], e["event_type"]
+        task = e.get("project_id"), e.get("root_task_id")
+        if kind == "human.prompt.submit" and e["actor"] == "human":
+            prompts += 1
+            if all(task):
+                tasks.add(task)
+                if task in completed:
+                    end, minutes = completed.pop(task)
+                    if 0 <= at - end <= 60000:
+                        repeats += 1
+                        repeated_minutes += minutes
+        if e["actor"] == "agent" and e.get("run_id"):
+            run = (*task, e["device_id"], e["run_id"])
+            if kind == "agent.run.start":
+                runs[run] = at, task in tasks
+                completed.pop(task, None)
+            elif kind == "agent.run.end" and run in runs:
+                start, asked = runs.pop(run)
+                minutes = (at - start) / 60000
+                execution[int(asked)] += minutes
+                if asked:
+                    completed[task] = at, minutes
+    return prompts, len(tasks), execution, repeats, repeated_minutes
+
+
+def retry_heavy(events, cutoff):
+    ordered = sorted((e for e in events if e["occurred_at_ms"] < cutoff),
+                     key=lambda e: (e["occurred_at_ms"], e["event_id"]))
+    prompts, _, _, repeats, _ = run_history(ordered)
+    return repeats >= 3 and repeats * 2 > prompts
+
+
 def timeout_spans(spans, minutes):
     """The stretches a timeout rule would count."""
     limit, out = minutes * 60_000, []
@@ -102,11 +140,15 @@ def main():
     parser.add_argument("data", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--trust", type=Path)
+    parser.add_argument("--retry-model", type=Path, help="research bundle and trust directory for rapid follow-ups")
     parser.add_argument("--server", type=Path, default=REPO / "target/release/tandem-server")
     parser.add_argument("--days", type=int, default=0, help="score at most this many days")
     parser.add_argument("--split", default="test", choices=("test", "calibration"),
                         help="which days to score; settle any setting on calibration, then look at test once")
     args = parser.parse_args()
+    if args.retry_model and not (args.bundle and args.trust):
+        parser.error("--retry-model requires a reference --bundle and --trust")
+    routed = 0
     sessions = json.loads((args.data / "dataset.json").read_text())["sessions"]
 
     tuning = []
@@ -134,7 +176,11 @@ def main():
             command = [str(args.server), "replay", str(args.data / session["events"]),
                        "--labels", str(args.data / session["labels"]), "--cutoff-ms", str(session["cutoff_ms"])]
             if args.bundle:
-                command += ["--model-dir", str(args.bundle), "--model-trust", str(args.trust)]
+                bundle, trust = args.bundle, args.trust
+                if args.retry_model and retry_heavy(events, session["cutoff_ms"]):
+                    bundle, trust = args.retry_model / "bundle", args.retry_model / "trust.json"
+                    routed += 1
+                command += ["--model-dir", str(bundle), "--model-trust", str(trust)]
             replay = json.loads(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
             broken = {name: part["broken"] for name, part in replay.items() if isinstance(part, dict) and part.get("broken")}
             if broken:
@@ -155,6 +201,8 @@ def main():
 
     report = {name: {kind: summary(days) for kind, days in kinds.items()} for name, kinds in results.items()}
     report["annotation"] = {"labelled_over_observed_span": round(labelled / observed, 3) if observed else None}
+    if args.retry_model:
+        report["annotation"]["retry_sessions"] = routed
     print(json.dumps(report, indent=1))
 
 

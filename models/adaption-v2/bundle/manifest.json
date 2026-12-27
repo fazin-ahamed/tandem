@@ -1,0 +1,50 @@
+{
+  "domain": "tandem-model-manifest-v1",
+  "key_id": "cd3ec83b3e9dc39e7548f22f334e0ae230d5cd2215b0cbb1895edbdbbdc65042",
+  "signature": "e89e2172aa22e371af990fd553ea32b7fb4f9a3991320bfb4df60d8081e9a26b69337f1f6d1c066353b7cd90d157eff9fe7d4a31aae7cefefb0d6c73ba8dd504",
+  "body": {
+    "artifacts": [
+      {
+        "digest": "a164399851363d147bb8cc2208f90d6241ed14eb7be06f3c29c135c14e087244",
+        "format": "json_v1",
+        "kind": "tree_ensemble",
+        "name": "tree-ensemble",
+        "size_bytes": 248178
+      },
+      {
+        "digest": "9ee13c8fb9e38d2cd3195171e22940bd7982f73476b668c1c87225182ba45010",
+        "format": "json_v1",
+        "kind": "calibration",
+        "name": "calibration",
+        "size_bytes": 20304
+      },
+      {
+        "digest": "3353add193b2ac7e6679df2c15c1fccffee88b72d04a2e1b4c83700f2b6d8b25",
+        "format": "json_v1",
+        "kind": "policy_snapshot",
+        "name": "policy-snapshot",
+        "size_bytes": 130
+      },
+      {
+        "digest": "a9e8a25c538203853d37ebb2f21eb9a084195dc3886983d8b1f8f6f9dc96e73b",
+        "format": "json_v1",
+        "kind": "golden_vectors",
+        "name": "golden-vectors",
+        "size_bytes": 74036
+      }
+    ],
+    "calibration_digest": "9ee13c8fb9e38d2cd3195171e22940bd7982f73476b668c1c87225182ba45010",
+    "created_at_ms": 1797791407643,
+    "engine_digest": "190cd7dd0a2d9820b25ddae58812644f6b80a24e34150f0ac3254c81186e4c5c",
+    "exporter": "research-train-py",
+    "feature_digest": "48015a7c295ed1084ee4a463cde64a0e9102207e23f2346b07bf7c439d1a75ed",
+    "feature_schema_version": 4,
+    "model_digest": "a164399851363d147bb8cc2208f90d6241ed14eb7be06f3c29c135c14e087244",
+    "policy_digest": "3353add193b2ac7e6679df2c15c1fccffee88b72d04a2e1b4c83700f2b6d8b25",
+    "policy_id": "learned-shadow-v1",
+    "release": "adaption-v2",
+    "schema_version": 1,
+    "state": "draft",
+    "trained_on": "synthetic-11-120x3-adaption2"
+  }
+}

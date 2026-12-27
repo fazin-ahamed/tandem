@@ -1,0 +1,162 @@
+{
+  "test": {
+    "all": {
+      "n": 400,
+      "mae": 19.081,
+      "precision": 0.9181,
+      "recall": 0.8435,
+      "false_minutes": 11.739,
+      "bias": -12.668
+    },
+    "agent": {
+      "n": 100,
+      "mae": 60.484,
+      "precision": 0.6767,
+      "recall": 0.437,
+      "false_minutes": 30.148,
+      "bias": -51.16
+    },
+    "full": {
+      "n": 185,
+      "mae": 5.108,
+      "precision": 0.9703,
+      "recall": 0.9675,
+      "false_minutes": 4.925,
+      "bias": -0.48
+    },
+    "unlocked": {
+      "n": 115,
+      "mae": 5.558,
+      "precision": 0.9554,
+      "recall": 0.9631,
+      "false_minutes": 6.694,
+      "bias": 1.198
+    }
+  },
+  "editor": {
+    "all": {
+      "n": 400,
+      "mae": 5.899,
+      "precision": 0.9586,
+      "recall": 0.9608,
+      "false_minutes": 6.479,
+      "bias": 0.364
+    },
+    "agent": {
+      "n": 100,
+      "mae": 7.755,
+      "precision": 0.9373,
+      "recall": 0.9436,
+      "false_minutes": 9.109,
+      "bias": 0.965
+    },
+    "full": {
+      "n": 185,
+      "mae": 5.108,
+      "precision": 0.9703,
+      "recall": 0.9675,
+      "false_minutes": 4.925,
+      "bias": -0.48
+    },
+    "unlocked": {
+      "n": 115,
+      "mae": 5.558,
+      "precision": 0.9554,
+      "recall": 0.9631,
+      "false_minutes": 6.694,
+      "bias": 1.198
+    }
+  },
+  "external": {
+    "all": {
+      "n": 281,
+      "mae": 6.894,
+      "precision": 0.7014,
+      "recall": 0.6255,
+      "false_minutes": 3.892,
+      "bias": -1.583
+    },
+    "test": {
+      "n": 281,
+      "mae": 6.894,
+      "precision": 0.7014,
+      "recall": 0.6255,
+      "false_minutes": 3.892,
+      "bias": -1.583
+    }
+  },
+  "local": {
+    "all": {
+      "n": 1900,
+      "mae": 3.555,
+      "precision": 0.8848,
+      "recall": 0.7459,
+      "false_minutes": 1.233,
+      "bias": -1.994
+    },
+    "debug": {
+      "n": 180,
+      "mae": 4.877,
+      "precision": 0.934,
+      "recall": 0.6499,
+      "false_minutes": 0.688,
+      "bias": -4.559
+    },
+    "delegation": {
+      "n": 180,
+      "mae": 1.812,
+      "precision": 0.8976,
+      "recall": 0.8796,
+      "false_minutes": 0.831,
+      "bias": -0.166
+    },
+    "reading": {
+      "n": 140,
+      "mae": 5.857,
+      "precision": 0.8713,
+      "recall": 0.6566,
+      "false_minutes": 1.517,
+      "bias": -3.854
+    },
+    "retry": {
+      "n": 120,
+      "mae": 2.22,
+      "precision": 0.8993,
+      "recall": 0.8787,
+      "false_minutes": 0.997,
+      "bias": -0.232
+    },
+    "concurrent": {
+      "n": 1000,
+      "mae": 3.498,
+      "precision": 0.8728,
+      "recall": 0.7516,
+      "false_minutes": 1.465,
+      "bias": -1.857
+    },
+    "offline": {
+      "n": 100,
+      "mae": 1.801,
+      "precision": 0.8731,
+      "recall": 0.9382,
+      "false_minutes": 1.244,
+      "bias": 0.681
+    },
+    "away": {
+      "n": 100,
+      "mae": 5.14,
+      "precision": 0.9051,
+      "recall": 0.6772,
+      "false_minutes": 1.05,
+      "bias": -3.724
+    },
+    "ambiguous": {
+      "n": 80,
+      "mae": 3.394,
+      "precision": 0.9236,
+      "recall": 0.6725,
+      "false_minutes": 0.534,
+      "bias": -2.611
+    }
+  }
+}

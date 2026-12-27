@@ -1,0 +1,24 @@
+{
+  "dataset": "synthetic-11-120x3-alternate",
+  "data": "synthetic",
+  "meaning": "Synthetic data: this shows the pipeline works and measures nothing about real work.",
+  "test_builders": 24,
+  "test_rows": 43490,
+  "human": {
+    "true_positive_ms": 428988813.1869999,
+    "false_positive_ms": 81420257.77008349,
+    "false_negative_ms": 66585276.813001566,
+    "precision": 0.8404803864135684,
+    "recall": 0.865640116873339
+  },
+  "delegated": {
+    "true_positive_ms": 277957865.64440584,
+    "false_positive_ms": 40471522.82528017,
+    "false_negative_ms": 37978814.3555934,
+    "precision": 0.8729026770431617,
+    "recall": 0.8797897909302792
+  },
+  "brier_before_calibration": 0.07196132451377239,
+  "brier_after_calibration": 0.07177836672169023,
+  "manifest_digest": "sha256:d9c7f6a8f3e518cc799c7bd761a4c1d37e663a5d3b887d1ddf8658a0bf88ee14"
+}
