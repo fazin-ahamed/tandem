@@ -411,3 +411,42 @@ fn a_short_session_settles_only_after_quiet_and_resumes_exactly() {
         );
     }
 }
+
+#[test]
+fn resumed_many_project_summary_matches_full_replay_including_late_suffix() {
+    let policy = Policy::strict_v5();
+    let mut h = History {
+        rng: Rng(1),
+        now: BASE,
+        sequence: 0,
+        events: Vec::new(),
+    };
+    let cut = BASE + QUIET_MS + M;
+    for (start, projects) in [(BASE, 0..32), (cut, 16..48)] {
+        for (i, p) in projects.enumerate() {
+            let at = start + i as i64 * S;
+            let edit = h.push(
+                1,
+                at,
+                "human.activity.span",
+                "human",
+                json!({"surface":"editor","activity":"edit"}),
+            );
+            edit["project_id"] = json!(Uuid::from_u128(100 + p));
+            edit["duration_ms"] = json!(500);
+        }
+    }
+    let events: Vec<_> = h.events.iter().map(|v| Event::parse(v).unwrap()).collect();
+    let checkpoint = checkpoint::checkpoint(&events[..32], &policy, cut).unwrap();
+    let suffix: Vec<_> = events[32..].iter().rev().cloned().collect();
+    assert!(checkpoint.accepts(&suffix));
+    assert!(!checkpoint.accepts(&events[..1]));
+    let inputs: Vec<_> = events.iter().map(Event::digest).collect();
+    let resumed = checkpoint.resume(&suffix, &policy, cut + M, &inputs);
+    let full = compute(&events, &policy, cut + M);
+    assert_eq!(full.projects.len(), 48);
+    assert_eq!(
+        serde_json::to_vec(&resumed).unwrap(),
+        serde_json::to_vec(&full).unwrap()
+    );
+}

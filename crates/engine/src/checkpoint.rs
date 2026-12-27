@@ -288,15 +288,8 @@ impl Checkpoint {
             .chain(ledger.projects.keys())
             .copied()
             .collect();
-        ledger.projects = projects
-            .into_iter()
-            .map(|project| {
-                (
-                    project,
-                    crate::evidence(project, &ledger.spans, &ledger.findings, &focus),
-                )
-            })
-            .collect();
+        ledger.projects =
+            crate::evidence::by_project(&projects, &ledger.spans, &ledger.findings, &focus);
         ledger.digest = crate::ledger_digest(&ledger, inputs.to_vec());
         ledger
     }

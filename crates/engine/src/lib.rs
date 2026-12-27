@@ -4,6 +4,7 @@
 
 pub mod checkpoint;
 pub mod credit;
+mod evidence;
 pub mod loops;
 pub mod policy;
 pub mod prior;
@@ -457,15 +458,7 @@ fn compute_prepared(
         .iter()
         .filter_map(|e| e.envelope.project_id)
         .collect();
-    let projects = seen
-        .iter()
-        .map(|&project| {
-            (
-                project,
-                evidence(project, &resolution.spans, &findings, &built.focus_seen),
-            )
-        })
-        .collect();
+    let projects = evidence::by_project(&seen, &resolution.spans, &findings, &built.focus_seen);
 
     sort_findings(&mut findings);
 
@@ -516,59 +509,6 @@ fn clock_conflicts(events: &[&Event], tolerance: i64) -> Vec<Finding> {
         }
     }
     findings
-}
-
-fn evidence(
-    project: Uuid,
-    spans: &[CreditSpan],
-    findings: &[Finding],
-    focus_seen: &BTreeSet<Uuid>,
-) -> ProjectEvidence {
-    let has = |reason: Reason| {
-        findings
-            .iter()
-            .any(|f| f.reason == reason && f.project == Some(project))
-    };
-    let inconsistent: Vec<Reason> = [Reason::ConflictingEventPayload, Reason::ClockConflict]
-        .into_iter()
-        .filter(|r| has(*r))
-        .collect();
-    if !inconsistent.is_empty() {
-        return ProjectEvidence {
-            status: Status::Inconsistent,
-            reasons: inconsistent,
-        };
-    }
-    let mine: Vec<&CreditSpan> = spans.iter().filter(|s| s.project == project).collect();
-    let whole = |s: &&CreditSpan| s.credit_ms(s.span);
-    let credit: i64 = mine.iter().map(whole).sum();
-    let legacy: i64 = mine
-        .iter()
-        .filter(|s| s.tier == Some(Tier::Legacy))
-        .map(whole)
-        .sum();
-    let mut reasons = Vec::new();
-    if credit > 0 && legacy * 2 > credit {
-        reasons.push(Reason::LegacyHeartbeat);
-    }
-    if !focus_seen.contains(&project) {
-        reasons.push(Reason::MissingFocus);
-    }
-    if has(Reason::SourceExpired) {
-        reasons.push(Reason::SourceExpired);
-    }
-    if has(Reason::CrossProjectConflict) {
-        reasons.push(Reason::CrossProjectConflict);
-    }
-    reasons.truncate(2);
-    ProjectEvidence {
-        status: if reasons.is_empty() {
-            Status::Supported
-        } else {
-            Status::Limited
-        },
-        reasons,
-    }
 }
 
 /// An integrity reference over the exact inputs, policy, engine and result. Not proof that anyone worked.
