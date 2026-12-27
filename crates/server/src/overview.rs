@@ -398,6 +398,10 @@ pub struct Segment {
     /// Milliseconds of the segment that count: all of it unless only part of an interval does. For agent-alone
     /// segments it is the runtime, none of which counts.
     pub counted_ms: i64,
+    /// Policy credit after weighting. Always zero for machine-only segments.
+    /// Older servers omit this field. Their counted_ms includes machine runtime.
+    #[schema(required = false)]
+    pub credited_ms: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -460,6 +464,7 @@ fn segments_for(wall: Option<AgentWall>, credit: &Credits, window: Span) -> Vec<
                         start_ms: s.start,
                         end_ms: s.end,
                         counted_ms: s.len(),
+                        credited_ms: 0,
                         reason: None,
                         credit_kind: None,
                     });
@@ -469,12 +474,14 @@ fn segments_for(wall: Option<AgentWall>, credit: &Credits, window: Span) -> Vec<
                 // continues. Keep the original weight origin for every cut.
                 for c in overlapping(spans_of, s, |c| c.span) {
                     if let Some(part) = c.span.clip(s) {
+                        let credited_ms = share_ms(c.span, c.weight, part);
                         out.push(Segment {
                             project_id: project,
                             kind,
                             start_ms: part.start,
                             end_ms: part.end,
-                            counted_ms: share_ms(c.span, c.weight, part),
+                            counted_ms: credited_ms,
+                            credited_ms,
                             reason: Some(c.reason.clone()),
                             credit_kind: Some(c.kind.clone()),
                         });
@@ -491,7 +498,10 @@ fn agent_wall(ledger: &Current) -> Option<AgentWall> {
     let mut wall = BTreeMap::<Uuid, Vec<Span>>::deserialize(&ledger.detail["agent_wall"]).ok()?;
     // Computed ledgers already contain sorted unions. Normalize older records once.
     for spans in wall.values_mut() {
-        if spans.iter().any(Span::is_empty) || spans.windows(2).any(|w| w[0].end >= w[1].start) {
+        if spans.iter().any(Span::is_empty) {
+            return None;
+        }
+        if spans.windows(2).any(|w| w[0].end >= w[1].start) {
             *spans = union(std::mem::take(spans));
         }
     }
@@ -799,6 +809,12 @@ mod indexed_overlap_tests {
         assert_eq!(rows.iter().map(|r| r.counted_ms).sum::<i64>(), 5);
         assert_eq!(rows.iter().map(|r| r.with_agent_ms).sum::<i64>(), 3);
         let segments = segments_for(agent_wall(&ledger), &credit, Span::new(0, 24));
+        assert_eq!(segments.iter().map(|s| s.credited_ms).sum::<i64>(), 5);
+        assert!(
+            segments.iter().any(|s| s.kind == SegmentKind::AgentAlone
+                && s.credited_ms == 0
+                && s.counted_ms > 0)
+        );
         assert_eq!(
             segments
                 .iter()
@@ -807,6 +823,17 @@ mod indexed_overlap_tests {
                 .sum::<i64>(),
             5
         );
+        let mut malformed = ledger;
+        for end in [0, -1] {
+            malformed.detail["agent_wall"][a.to_string()] =
+                serde_json::json!([{"start":0,"end":end}]);
+            assert!(agent_wall(&malformed).is_none());
+            assert!(
+                rows_for(agent_wall(&malformed), &credit, &days).1[0]
+                    .partition
+                    .is_none()
+            );
+        }
         assert_eq!(
             activity(vec![Span::new(0, 10)], vec![Span::new(0, 10)]).overlap_ms,
             10

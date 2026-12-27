@@ -40,8 +40,10 @@ pub struct DeviceHealth {
 
 #[derive(Serialize, ToSchema)]
 pub struct ProjectActivity {
-    /// Durable device-key project events remaining after retention, excluding
-    /// conflicting IDs, archived projects, presence and diagnostic reports.
+    /// Retained device-key activity on non-archived projects, excluding conflicting IDs.
+    /// Setup counts only editor.heartbeat, human.activity.span, human.prompt.submit,
+    /// agent.run.start, artifact.change, terminal.run.start, test.result and build.result.
+    /// Endpoints, presence and health reports alone cannot qualify.
     pub retained_events: i64,
     pub first_received_at: Option<String>,
     pub last_received_at: Option<String>,

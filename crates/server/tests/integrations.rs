@@ -67,6 +67,11 @@ async fn each_source_shows_its_coverage_problems_and_its_newest_lock_state(db: P
         .await;
     assert!(sent.status.is_success(), "{}", sent.body);
 
+    // A retry is one retained observation, even if both HTTP requests succeeded.
+    let retry = h
+        .post("/api/v1/events/batch", &laptop, json!({"events": batch}))
+        .await;
+    assert!(retry.status.is_success(), "{}", retry.body);
     let list = h.get("/api/v1/integrations", &member).await;
     assert_eq!(list.status, 200, "{}", list.body);
     let laptop_view = device(&list.body, laptop_id);

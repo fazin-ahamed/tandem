@@ -6391,7 +6391,7 @@
           "retained_events": {
             "type": "integer",
             "format": "int64",
-            "description": "Durable device-key project events remaining after retention, excluding\nconflicting IDs, archived projects, presence and diagnostic reports."
+            "description": "Retained device-key activity on non-archived projects, excluding conflicting IDs.\nSetup counts only editor.heartbeat, human.activity.span, human.prompt.submit,\nagent.run.start, artifact.change, terminal.run.start, test.result and build.result.\nEndpoints, presence and health reports alone cannot qualify."
           }
         }
       },
@@ -7216,6 +7216,11 @@
               "string",
               "null"
             ]
+          },
+          "credited_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Policy credit after weighting. Always zero for machine-only segments.\nOlder servers omit this field. Their counted_ms includes machine runtime."
           },
           "end_ms": {
             "type": "integer",

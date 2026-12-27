@@ -2367,8 +2367,10 @@ export interface components {
             last_received_at?: string | null;
             /**
              * Format: int64
-             * @description Durable device-key project events remaining after retention, excluding
-             *     conflicting IDs, archived projects, presence and diagnostic reports.
+             * @description Retained device-key activity on non-archived projects, excluding conflicting IDs.
+             *     Setup counts only editor.heartbeat, human.activity.span, human.prompt.submit,
+             *     agent.run.start, artifact.change, terminal.run.start, test.result and build.result.
+             *     Endpoints, presence and health reports alone cannot qualify.
              */
             retained_events: number;
         };
@@ -2687,6 +2689,12 @@ export interface components {
              */
             counted_ms: number;
             credit_kind?: string | null;
+            /**
+             * Format: int64
+             * @description Policy credit after weighting. Always zero for machine-only segments.
+             *     Older servers omit this field. Their counted_ms includes machine runtime.
+             */
+            credited_ms?: number;
             /** Format: int64 */
             end_ms: number;
             kind: components["schemas"]["SegmentKind"];
