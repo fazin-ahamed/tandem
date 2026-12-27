@@ -101,10 +101,32 @@ test('a scoped dispute previews the exact interval and allows a refusal without 
   await page.goto('/settings?section=privacy');
   const card = page.locator('#evidence li').filter({ hasText: 'Organizer' });
   await expect(card).toContainText('2026-12-15T12:00:00.000Z until 2026-12-15T12:02:00.000Z');
+  await expect(card).toContainText('May Organizer see the intervals');
   await expect(card).toContainText('No intervals are shared before approval');
   await expect(card).not.toContainText('every stretch');
   await expect(card).not.toContainText('small sample');
   expect(writes).toEqual([]);
   await card.getByRole('button', { name: 'Deny' }).click();
   await expect.poll(() => writes).toEqual([{ path: '/api/v1/evidence-requests/window/decision', body: { decision: 'deny' } }]);
+});
+
+test('pending requests use the grant identity even when apps share a name', async ({ page }) => {
+  const { writes } = await serve(page);
+  await page.route('**/api/v1/grants', route => route.fulfill({ json: ['one','two'].map((id, i) =>
+    ({id, app_name: 'Club', scopes: ['evidence:read'], last_used_at: null, pending_requests: i})) }));
+  await page.route('**/api/v1/evidence-requests?pending_for=two', route => route.fulfill({ json: { next: null, requests: [{
+    id: 'answer', app_name: 'Club', project_id: 'p', purpose: 'verification', status: 'awaiting_owner',
+    extra: ['answer'], required_direct_ms: 60001, created_at: '2026-12-18T00:00:00Z',
+    summary: { from: '2026-12-11T00:00:00Z', to: '2026-12-18T00:00:00Z', status: 'supported', revision: 'r1', policy_id: 'test' },
+  }] } }));
+  await page.goto('/settings?section=apps');
+  const link = page.getByRole('link', {name:'Requests (1)'});
+  await expect(link).toHaveCount(1);
+  await link.click();
+  await expect(page.locator('#evidence li')).toContainText('60.001 seconds');
+  await expect(page.getByRole('button', {name:'Share only the answer'})).toBeVisible();
+  await expect(page.locator('#evidence li')).not.toContainText('sample');
+  await page.getByRole('link', {name:'Show all requests'}).click();
+  await expect(page.locator('#evidence')).toContainText('No app has asked');
+  expect(writes).toEqual([]);
 });

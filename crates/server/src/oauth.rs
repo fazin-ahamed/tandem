@@ -547,6 +547,8 @@ pub async fn revoke(
 #[derive(Serialize, ToSchema)]
 pub struct Grant {
     pub id: Uuid,
+    /// Unanswered requests for extra access on this grant with a live measurement.
+    pub pending_requests: i64,
     pub app_name: String,
     pub scopes: Vec<String>,
     pub project_ids: Option<Vec<Uuid>>,
@@ -558,7 +560,10 @@ pub struct Grant {
 #[utoipa::path(get, path = "/api/v1/grants", tag = "account", responses((status = 200, body = Vec<Grant>)), security(("session" = [])))]
 pub async fn grants(State(state): State<AppState>, caller: Caller) -> Result<Json<Vec<Grant>>> {
     let rows = sqlx::query(
-        "SELECT g.id, a.name, g.scopes, g.project_ids, g.created_at, (SELECT max(at) FROM access_log l WHERE l.grant_id = g.id) AS last_used
+        "SELECT g.id, a.name, g.scopes, g.project_ids, g.created_at, (SELECT max(at) FROM access_log l WHERE l.grant_id = g.id) AS last_used,
+            (SELECT count(*) FROM evidence_requests r JOIN measurements m ON m.id=r.measurement_id
+              WHERE r.grant_id=g.id AND r.user_id=g.user_id AND r.decision IS NULL
+                AND cardinality(r.extra)>0 AND m.expires_at>now()) AS pending_requests
          FROM grants g JOIN oauth_apps a ON a.id = g.app_id WHERE g.user_id = $1 AND g.revoked_at IS NULL ORDER BY g.created_at",
     )
     .bind(caller.member()?)
@@ -573,6 +578,7 @@ pub async fn grants(State(state): State<AppState>, caller: Caller) -> Result<Jso
                 project_ids: r.get("project_ids"),
                 created_at: r.get("created_at"),
                 last_used_at: r.get("last_used"),
+                pending_requests: r.get("pending_requests"),
             })
             .collect(),
     ))

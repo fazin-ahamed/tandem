@@ -211,6 +211,7 @@ async fn routine_intervals_are_random_and_stable_on_one_connection(db: PgPool) {
         assert_eq!(row["project_id"], project.to_string());
     }
     let coverage = &first.body["coverage"];
+    assert_eq!(coverage["sampling_basis"], "rows_v1");
     assert_eq!(coverage["intervals_sampled"], sample.len());
     assert!(coverage["intervals_total"].as_u64().unwrap() as usize >= sample.len());
     assert_eq!(
@@ -300,6 +301,30 @@ async fn extra_evidence_needs_the_owner_and_an_approval_runs_out(db: PgPool) {
         "the seed is the program's"
     );
 
+    let grant = grant_of(&h.state.db, "Orchard").await;
+    let pending = format!("/api/v1/evidence-requests?pending_for={grant}");
+    let grants = h.get("/api/v1/grants", &member).await;
+    let count = |body: &Value| {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == json!(grant))
+            .unwrap()["pending_requests"]
+            .as_i64()
+            .unwrap()
+    };
+    assert_eq!(count(&grants.body), 1);
+    assert_eq!(
+        h.get(&pending, &member).await.body["requests"],
+        list.body["requests"]
+    );
+    let other = format!("/api/v1/evidence-requests?pending_for={}", Uuid::new_v4());
+    assert_eq!(h.get(&other, &member).await.body["requests"], json!([]));
+    assert_eq!(
+        h.get(&format!("{other}&before={id}"), &member).await.status,
+        404
+    );
+
     // Approving opens the listed evidence and says for how long.
     let approved = h
         .post(
@@ -309,6 +334,8 @@ async fn extra_evidence_needs_the_owner_and_an_approval_runs_out(db: PgPool) {
         )
         .await;
     assert_eq!(approved.status, 200, "{}", approved.body);
+    assert_eq!(count(&h.get("/api/v1/grants", &member).await.body), 0);
+    assert_eq!(h.get(&pending, &member).await.body["requests"], json!([]));
     assert_eq!(approved.body["status"], "ready");
     assert!(approved.body["approved_until"].is_string());
 
@@ -1202,5 +1229,32 @@ async fn new_direct_proof_is_local_to_the_claim_and_originating_device(db: PgPoo
                 .unwrap();
         assert_eq!(amount, expected, "{name} {}", pin.body);
         assert!(pin.body.get("supported_direct_ms").is_none());
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn pilot_sampling_is_frozen_on_the_request_across_restarts(db: PgPool) {
+    let h = pilot(db.clone());
+    let (_, token, _, _, measurement) = setup(&h).await;
+    let made = ask(
+        &h,
+        &token,
+        measurement,
+        json!({"request_key":"time-audit","purpose":"audit"}),
+    )
+    .await;
+    assert_eq!(made.status, 201);
+    let url = format!(
+        "/api/v1/evidence-requests/{}",
+        made.body["id"].as_str().unwrap()
+    );
+    let first = h.get(&url, &bearer(&token)).await;
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert_eq!(first.body["coverage"]["sampling_basis"], "credited_ms_v1");
+    assert_eq!(first.body["coverage"]["credited_ms_sampled"], 3_598_500);
+    let reread = Harness::new(db).get(&url, &bearer(&token)).await;
+    assert_eq!(reread.status, 200);
+    for field in ["sample", "coverage", "seed_commitment"] {
+        assert_eq!(first.body[field], reread.body[field]);
     }
 }

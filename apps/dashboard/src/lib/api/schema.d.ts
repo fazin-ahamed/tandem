@@ -1899,6 +1899,11 @@ export interface components {
             id: string;
             /** Format: date-time */
             last_used_at?: string | null;
+            /**
+             * Format: int64
+             * @description Unanswered requests for extra access on this grant with a live measurement.
+             */
+            pending_requests: number;
             project_ids?: string[] | null;
             scopes: string[];
         };
@@ -3574,6 +3579,8 @@ export interface operations {
     list_evidence_requests: {
         parameters: {
             query?: {
+                /** @description Show only requests awaiting your decision on this particular grant. */
+                pending_for?: string;
                 /** @description The `next` of the previous page. Leave out for the newest requests. */
                 before?: string;
                 /** @description 1 to 100. Defaults to 50. */

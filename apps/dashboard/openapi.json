@@ -1182,6 +1182,16 @@
         "operationId": "list_evidence_requests",
         "parameters": [
           {
+            "name": "pending_for",
+            "in": "query",
+            "description": "Show only requests awaiting your decision on this particular grant.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "before",
             "in": "query",
             "description": "The `next` of the previous page. Leave out for the newest requests.",
@@ -5076,6 +5086,7 @@
         "type": "object",
         "required": [
           "id",
+          "pending_requests",
           "app_name",
           "scopes",
           "created_at"
@@ -5098,6 +5109,11 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "pending_requests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unanswered requests for extra access on this grant with a live measurement."
           },
           "project_ids": {
             "type": [

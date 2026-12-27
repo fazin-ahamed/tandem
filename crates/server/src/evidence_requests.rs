@@ -213,6 +213,8 @@ pub struct EvidenceRequestPage {
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct Page {
+    /// Show only requests awaiting your decision on this particular grant.
+    pub pending_for: Option<Uuid>,
     /// The `next` of the previous page. Leave out for the newest requests.
     pub before: Option<Uuid>,
     /// 1 to 100. Defaults to 50.
@@ -785,10 +787,11 @@ pub async fn list_evidence_requests(
     let before: Option<DateTime<Utc>> = match page.before {
         Some(id) => Some(
             sqlx::query_scalar(
-                "SELECT created_at FROM evidence_requests WHERE id = $1 AND user_id = $2",
+                "SELECT created_at FROM evidence_requests WHERE id = $1 AND user_id = $2 AND ($3::uuid IS NULL OR grant_id = $3)",
             )
             .bind(id)
             .bind(user)
+            .bind(page.pending_for)
             .fetch_optional(&state.db)
             .await?
             .ok_or_else(Problem::not_found)?,
@@ -806,12 +809,14 @@ pub async fn list_evidence_requests(
          JOIN measurements m ON m.id = r.measurement_id AND m.expires_at > now()
          JOIN oauth_apps a ON a.id = g.app_id
          WHERE r.user_id = $1 AND ($2::timestamptz IS NULL OR (r.created_at, r.id) < ($2, $3::uuid))
+           AND ($5::uuid IS NULL OR (r.grant_id = $5 AND r.decision IS NULL AND cardinality(r.extra)>0))
          ORDER BY r.created_at DESC, r.id DESC LIMIT $4",
     )
     .bind(user)
     .bind(before)
     .bind(page.before)
     .bind(limit + 1)
+    .bind(page.pending_for)
     .fetch_all(&state.db)
     .await?;
     let more = rows.len() > limit as usize;

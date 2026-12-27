@@ -66,11 +66,12 @@
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
   }));
+  const pendingFor = $derived(page.url.searchParams.get('pending_for') || undefined);
   const requests = createInfiniteQuery(() => ({
-    queryKey: keys.evidenceRequests,
+    queryKey: [...keys.evidenceRequests, pendingFor],
     enabled: section === 'privacy',
     queryFn: ({ pageParam }) =>
-      unwrap(api.GET('/api/v1/evidence-requests', { params: { query: { before: pageParam } } })),
+      unwrap(api.GET('/api/v1/evidence-requests', { params: { query: { before: pageParam, pending_for: pendingFor } } })),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
   }));
@@ -155,8 +156,9 @@
       unwrap(api.POST('/api/v1/evidence-requests/{id}/decision', { params: { path: { id } }, body: { decision } })),
     onSuccess: (_data, { decision }) => {
       client.invalidateQueries({ queryKey: keys.evidenceRequests });
+      client.invalidateQueries({ queryKey: keys.grants });
       client.invalidateQueries({ queryKey: keys.accessLog });
-      toast(decision === 'approve' ? 'Approved for a week. The app can read that evidence until then.' : 'New reads of the breakdown, sample, and extra details are closed. Earlier copies are not erased.');
+      toast(decision === 'approve' ? 'Approved for up to a week. Only the requested access was granted.' : 'Declined. Your hours are unchanged. Earlier copies remain with the app.');
     },
   }));
 
@@ -267,7 +269,11 @@
         {#each grants.data as grant (grant.id)}
           <li>
             <span><b>{grant.app_name}</b><small>{grant.scopes.join(', ')} · {grant.project_ids ? `${grant.project_ids.length} ${grant.project_ids.length === 1 ? 'project' : 'projects'}` : 'all projects'} · last read {when(grant.last_used_at)}</small></span>
-            <span class="actions"><button type="button" class="pill pill--small pill--danger" disabled={revokeGrant.isPending} onclick={() => revokeGrant.mutate(grant.id)}>Revoke</button></span>
+            <span class="actions">
+              {#if grant.pending_requests > 0}
+                <a class="pill pill--small" href={`/settings?section=privacy&pending_for=${grant.id}#pending-requests`}>Requests ({grant.pending_requests})</a>
+              {/if}
+              <button type="button" class="pill pill--small pill--danger" disabled={revokeGrant.isPending} onclick={() => revokeGrant.mutate(grant.id)}>Revoke</button></span>
           </li>
         {:else}
           <li><span>No app can read your data.</span></li>
@@ -316,15 +322,22 @@
 
   <section class="card panel" id="evidence" aria-labelledby="evidence-title">
     <h2 id="evidence-title">Evidence requests</h2>
+    {#if pendingFor}<p id="pending-requests">Awaiting your decision for this connection. <a href="/settings?section=privacy">Show all requests</a></p>{/if}
     <p>An app can request a pinned figure and its status, a breakdown of what counted, and a small sample of time intervals. Extra details need your approval and expire at the time shown. Check your access log below to see when the app accessed evidence.</p>
     <Problem error={requests.error ?? answer.error} retry={() => requests.refetch()} />
     {#if requests.data}
       <ul class="rows">
         {#each requests.data.pages.flatMap((page) => page.requests) as request (request.id)}
           {@const badge = requestBadge(request)}
+          {@const project = requestProjects.data?.find(p => p.id === request.project_id)?.name ?? request.project_id}
           <li>
             <span>
-              <b>{request.app_name ?? 'An app'}</b>
+              {#if request.status === 'awaiting_owner' && request.interval_from_ms != null && request.interval_to_ms != null}
+                <b>May {request.app_name ?? 'this app'} see the intervals for {project} from {approvalExpiry.format(request.interval_from_ms)} to {approvalExpiry.format(request.interval_to_ms)}?</b>
+                <small>Local time · {approvalExpiry.resolvedOptions().timeZone}. Only this window, for up to seven days.</small>
+              {:else}
+                <b>{request.app_name ?? 'An app'} · {project}</b>
+              {/if}
               <small>{purposeLabel(request.purpose)} · {requestLine(request)}</small>
               {#if request.interval_from_ms != null && request.interval_to_ms != null}
                 <small>Only intervals from {new Date(request.interval_from_ms).toISOString()} until {new Date(request.interval_to_ms).toISOString()} (end excluded). No sample from the rest of the claim. Declining leaves your hours unchanged.</small>
@@ -332,7 +345,7 @@
               {#if request.status === 'awaiting_owner' && request.interval_from_ms == null && request.required_direct_ms == null}<small>Approving opens {extraLabel(request.extra)}.</small>
               {:else if badge.showsExpiry && request.approved_until}<small>Until {approvalExpiry.format(new Date(request.approved_until))}.</small>{/if}
               <small>{badge.hint}</small>
-              <small>{requestProjects.data?.find(p => p.id === request.project_id)?.name ?? request.project_id} · {request.summary.policy_id} · {request.summary.revision}</small>
+              <small>{request.summary.policy_id} · {request.summary.revision}</small>
               <small>Pinned period from {request.summary.from} until {request.summary.to} (end excluded)</small>
               <small>Asked {when(request.created_at)}{request.extra.includes('devices') ? ' · Device reports reflect what is still available when the app reads them.' : ''}</small>
             </span>
@@ -340,12 +353,12 @@
               <span class="badge {badge.tone}">{badge.label}</span>
               {#if request.status === 'awaiting_owner'}
                 <button type="button" class="pill pill--small" disabled={answer.isPending} onclick={() => answer.mutate({ id: request.id, decision: 'deny' })}>Deny</button>
-                <button type="button" class="pill pill--small pill--primary" disabled={answer.isPending} onclick={() => answer.mutate({ id: request.id, decision: 'approve' })}>Approve for a week</button>
+                <button type="button" class="pill pill--small pill--primary" disabled={answer.isPending} onclick={() => answer.mutate({ id: request.id, decision: 'approve' })}>{request.required_direct_ms != null ? 'Share only the answer' : 'Approve for a week'}</button>
               {/if}
             </span>
           </li>
         {:else}
-          <li><span>No app has asked you for evidence.</span></li>
+          <li><span>{pendingFor ? 'No requests awaiting your decision for this connection.' : 'No app has asked you for evidence.'}</span></li>
         {/each}
       </ul>
       {#if requests.hasNextPage}
