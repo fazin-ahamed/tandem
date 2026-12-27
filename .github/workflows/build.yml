@@ -21,6 +21,10 @@ jobs:
           node-version: '22'
       - run: node --test apps/vscode-extension/test_extension.cjs apps/adapters/test_origins.cjs
       - run: python3 -m unittest discover -s research/paired-accounting
+      - name: Check recorder manifest and smoke-test versions
+        run: |
+          python3 packaging/release_references.py --check
+          python3 -m unittest discover -s packaging -p test_release_references.py
       - name: Package the extension
         run: |
           mkdir -p build/vscode
