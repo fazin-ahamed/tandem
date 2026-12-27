@@ -10,12 +10,16 @@ const {execFileSync,spawnSync} = require('node:child_process');
 const {DatabaseSync} = require('node:sqlite');
 const assert = require('node:assert/strict');
 
-const [recorder,pi,openCode]=process.argv.slice(2).map(x=>resolve(x));
+const [recorder,pi,openCode]=process.argv.slice(2,5).map(x=>resolve(x));
+const baseline=process.argv[5]==='--beta24';
+const pin='55f9b910909f9185badccf0db168e5301c2b13ce';
 if(!openCode) throw Error('Supply three paths: tandem, pi, opencode2');
 function prepare(source, template, path, {env,work}) {
   execFileSync('git',['init','-q'],{env,cwd:work});
-  execFileSync(recorder,['recovery','--enable','--machine'],{env,cwd:work});
-  const body=readFileSync(join(__dirname,'../../apps/adapters/',template),'utf8');
+  if(baseline) assert.match(execFileSync(recorder,['--version'],{env,cwd:work,encoding:'utf8'}),/v3\.0\.0-beta\.24/);
+  execFileSync(recorder,baseline?['recovery','--enable']:['recovery','--enable','--machine'],{env,cwd:work});
+  const body=baseline?execFileSync('git',['show',pin+':apps/adapters/'+template],{cwd:__dirname,env,encoding:'utf8'}):
+    readFileSync(join(__dirname,'../../apps/adapters/',template),'utf8');
   mkdirSync(dirname(path),{recursive:true});
   writeFileSync(path,body.replace('__TANDEM_COMMAND__',JSON.stringify([recorder,'hook',source,'--managed'])),{mode:0o600});
   return path;
@@ -25,6 +29,12 @@ function inspect(source,{env,work},expect) {
   try {
     const events=db.prepare('SELECT source,event_type,body FROM events ORDER BY seq').all();
     const counts=Object.fromEntries(db.prepare('SELECT outcome,n FROM recovery_hooks').all().map(x=>[x.outcome,x.n]));
+    if(baseline) {
+      assert.deepEqual(events.map(x=>x.event_type),source==='pi'?['agent.run.start','agent.run.end']:[]);
+      assert.equal(counts[expect],undefined);
+      console.log(JSON.stringify({version:'beta.24',source,events:events.length,counts}));
+      return;
+    }
     const report=JSON.parse(execFileSync(recorder,['doctor','--sources-json'],{env,cwd:work}));
     assert.equal(report.ledger_visibility,'unknown');
     assert.equal(report.project_activity.find(x=>x.source===source)?.queued,1);
@@ -55,7 +65,8 @@ async function main(){
     const env={HOME:home,TMPDIR:home,PATH:process.env.PATH,OPENCODE_DISABLE_AUTOUPDATE:'1',
       OPENCODE_DISABLE_MODELS_FETCH:'1',HTTPS_PROXY:'http://127.0.0.1:9',HTTP_PROXY:'http://127.0.0.1:9',
       NO_PROXY:'localhost,127.0.0.1'};
-    prepare('opencode','opencode-v2.js',join(home,'.config/opencode/plugins/tandem-recorder/server.js'),{work,env});
+    const plugin=baseline?'tandem.js':'tandem-recorder/server.js';
+    prepare('opencode',baseline?'opencode.js':'opencode-v2.js',join(home,'.config/opencode/plugins',plugin),{work,env});
     const result=spawnSync(openCode,['run','--standalone','--format','json','--model','tandem-fixture/local-only','synthetic'],{env,cwd:work,timeout:20000,encoding:'utf8'});
     assert.match(result.stdout,/provider.no-route/);
     inspect('opencode',{work,env},'opencode run failed');
