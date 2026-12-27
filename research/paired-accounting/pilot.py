@@ -248,3 +248,71 @@ def threefold_gate(start, end, truths, *, baseline, candidate, kairos, hindsight
         elif any(bounds[key][1] < thresholds[key] for key in reasons):
             status = "missed_on_window"
     return dict(status=status, reasons=reasons, coverage=coverage, bounds_ms=bounds)
+
+
+def constrained_bounds(start, end, truths, baseline, candidate, *, max_switches):
+    """Conditional min/max gain across independent, constant-label slots.
+
+    The switch limit is independently established for this entire contiguous
+    session. Never infer it from a recorder, UI focus or a prevailing project.
+    Missing pairs, gaps and infeasible constraints yield no bound.
+    """
+    if type(max_switches) is not int or max_switches < 0:
+        raise ValueError("invalid switch limit")
+    truths = list(truths)
+    # We must not allow a change of label at a scorer's own span boundary.
+    boundaries = {min(b, end) for a, b, _ in truths if a < end and start < b}
+    at, costs, states = start, {}, None
+    budget = 2_000_000
+    for width, choices, (old, new) in _cells(start, end, truths, baseline, candidate):
+        if not choices or old is None or new is None:
+            return None
+        for label in choices:
+            costs[label] = costs.get(label, 0) + _loss(width, old, label) - _loss(width, new, label)
+        at += width
+        if at not in boundaries:
+            continue
+        if states is None:
+            states = {(g, 0): (cost, cost) for g, cost in costs.items()}
+        else:
+            budget -= len(states) * len(costs)
+            if budget < 0:
+                return None
+            updated = {}
+            for (last, k), (lo, hi) in states.items():
+                for g, cost in costs.items():
+                    used = k + (last != g)
+                    if used <= max_switches:
+                        key = g, used
+                        low, high = updated.get(key, (lo + cost, hi + cost))
+                        updated[key] = min(low, lo + cost), max(high, hi + cost)
+            if not updated:
+                return None
+            states = updated
+        costs = {}
+    if not states:
+        return None
+    return min(lo for lo, _ in states.values()), max(hi for _, hi in states.values())
+
+
+def design_weighted(key, population, labels, baseline, candidate):
+    """Expansion estimates for sample() with a fixed equal-probability design per bin.
+
+    Counts are exact fractions of milliseconds. Unknown and unpaired coverage
+    remain separate. No dropping rows after label return or estimation of their
+    missing outcomes. Never use on convenience samples or as a credit ledger.
+    """
+    from fractions import Fraction
+    if set(population) != set(BINS) or any(type(n) is not int or n < 0 for n in population.values()):
+        raise ValueError("expected original frame sizes")
+    sizes = Counter(key.values())
+    if any(sizes[g] > population[g] or (population[g] and not sizes[g]) for g in BINS):
+        raise ValueError("missing or inconsistent stratum")
+    report = evaluate(key, labels, baseline, candidate)
+    estimates = {method: Counter() for method in ("baseline", "candidate")}
+    for group, metrics in report.items():
+        expansion = Fraction(population[group], sizes[group])
+        for method, totals in metrics.items():
+            for field, value in totals.items():
+                estimates[method][field] += expansion * value
+    return estimates
