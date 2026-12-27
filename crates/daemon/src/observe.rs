@@ -449,10 +449,15 @@ fn check(
     });
     if let Some(task) = task {
         if let Some(cwd) = cwd {
-            draft.checkout = store
-                .checkout(cwd)?
-                .filter(|(p, _)| p.id == project)
-                .map(|(_, key)| key);
+            // A tool can run in another repository in the same chat. Never
+            // attach that outcome to the prompt's project or its revisions.
+            let Some((actual, key)) = store.checkout(cwd)? else {
+                return Ok(());
+            };
+            if actual.id != project {
+                return Ok(());
+            }
+            draft.checkout = Some(key);
         }
         let (revisions, omitted) = revisions_of(store, task, draft.checkout.as_deref());
         if !revisions.is_empty() {
@@ -871,13 +876,19 @@ fn result_of(source: &str, phase: Phase, payload: &Value) -> &'static str {
 
 /// Prefer the shell's exit status. A generic tool success flag says
 /// nothing about the command. Never treat stdout as a shell status.
-fn shell_outcome(source: &str, payload: &Value, phase: Phase) -> Option<checks::Check> {
+fn shell_outcome(
+    source: &str,
+    payload: &Value,
+    phase: Phase,
+) -> Option<(checks::Check, Option<&'static str>)> {
     let input = payload.get("tool_input")?;
     let command = text(input, "command")?;
     let response = &payload["tool_response"];
     if input["run_in_background"] == true
         || payload["is_interrupt"] == true
         || response["interrupted"] == true
+        || response["timed_out"] == true
+        || response["timedOut"] == true
         || response["backgroundTaskId"].is_string()
     {
         return None;
@@ -908,11 +919,13 @@ fn shell_outcome(source: &str, payload: &Value, phase: Phase) -> Option<checks::
                 .ok()
                 .filter(|n| *n != 0)
         }),
-        Phase::ToolOk if source == "codex" || source == "cursor" => structured,
-        Phase::ToolOk => structured.or(Some(0)),
+        // The harness completed a tool call. The command itself may have
+        // failed, including when only a string of output is available.
+        Phase::ToolOk => structured,
         _ => return None,
     };
     let mut found = checks::observed(command, code)?;
+    let from_report = found.outcome == checks::Outcome::Ran;
     if found.outcome == checks::Outcome::Ran && found.category == Category::Test {
         let stdout = text(response, "stdout")
             .or_else(|| text(response, "output"))
@@ -931,7 +944,27 @@ fn shell_outcome(source: &str, payload: &Value, phase: Phase) -> Option<checks::
             );
         }
     }
-    Some(found)
+    if found.outcome == checks::Outcome::Pass
+        && (phase == Phase::ToolFailed
+            || response["success"] == false
+            || response["is_error"] == true)
+    {
+        found.outcome = checks::Outcome::Ran;
+    }
+    // A text-only Playwright report is an experimental local observation.
+    // Do not let it certify a changed revision or affect a later prompt.
+    let local = if from_report && found.tool == "playwright test" {
+        let label = match found.outcome {
+            checks::Outcome::Pass => "Playwright summary passed",
+            checks::Outcome::Fail => "Playwright summary failed",
+            checks::Outcome::Ran => "Playwright summary unresolved",
+        };
+        found.outcome = checks::Outcome::Ran;
+        Some(label)
+    } else {
+        None
+    };
+    Some((found, local))
 }
 
 fn tool(
@@ -1049,12 +1082,15 @@ fn tool(
         }
     }
     if category == "shell" {
-        if let Some(found) = shell_outcome(source, payload, phase) {
+        if let Some((found, local)) = shell_outcome(source, payload, phase) {
+            if let Some(label) = local {
+                crate::recovery::hook(store, at, label);
+            }
             check(
                 store,
                 source,
                 found,
-                text(payload, "cwd"),
+                text(&payload["tool_input"], "workdir").or_else(|| text(payload, "cwd")),
                 &run.project,
                 Some(task),
                 Some(&run.id),
@@ -1274,7 +1310,8 @@ pub fn hook(
         }
     }
     // Input sampled on delivery cannot describe an earlier prompt.
-    let idle = idle.filter(|_| now - at <= 250);
+    let delayed = now - at > 250;
+    let idle = idle.filter(|_| !delayed);
     let now = at;
     let mut run = open_run(store, &task)?;
     if let (Some(open), Some(generation)) = (&run, &turn)
@@ -1328,18 +1365,42 @@ pub fn hook(
                     run = None;
                 }
             }
-            let project = match (&run, source) {
-                (Some(run), _) => Some(run.project.clone()),
-                (None, "cursor") => single_workspace(store, payload)?,
-                (None, _) => text(payload, "cwd")
+            // A session can continue after a directory change. An explicit
+            // folder on the next prompt takes precedence over the old run,
+            // including when the new folder is ignored or ambiguous.
+            let project = match source {
+                "cursor" if payload.get("workspace_roots").is_some() => {
+                    single_workspace(store, payload)?
+                }
+                _ if source != "cursor" && payload.get("cwd").is_some() => text(payload, "cwd")
                     .map(|cwd| store.locate(cwd))
                     .transpose()?
                     .flatten()
                     .map(|(p, _)| p.id),
+                _ => run.as_ref().map(|r| r.project.clone()),
             };
+            if let Some(open) = &mut run
+                && Some(&open.project) != project.as_ref()
+            {
+                // A late callback cannot reassign a live generation. Nor
+                // can we restart a receipt-aware turn with its previous ID.
+                if now < open.seen || turn.is_some() {
+                    return Ok(());
+                }
+                let last = open.seen;
+                end_run(store, source, &task, open, "unknown", None, last)?;
+                run = None;
+            }
             let Some(project) = project else {
                 if found == Phase::Prompt {
-                    crate::recovery::hook(store, now, "unresolved");
+                    // One aggregate reason per callback. Never retain the path,
+                    // project, tool or prompt in a private diagnostic.
+                    let reason = match source {
+                        "cursor" => "unresolved workspace",
+                        _ if text(payload, "cwd").is_none() => "missing folder",
+                        _ => "unmatched folder",
+                    };
+                    crate::recovery::hook(store, now, reason);
                 }
                 return Ok(());
             };
@@ -1400,12 +1461,19 @@ pub fn hook(
                     now,
                     match (actor, timed) {
                         (Actor::Human, true) => "timed",
-                        (Actor::Human, false) => "untimed",
+                        (Actor::Human, false) if delayed => "delayed callback",
+                        (Actor::Human, false) if idle.is_none() => "input unavailable",
+                        (Actor::Human, false) => "input history unavailable",
                         _ => "unknown",
                     },
                 );
             } else if found == Phase::Prompt {
-                crate::recovery::hook(store, now, "filtered");
+                let reason = if idle.is_some_and(|r| r.idle_ms > PROMPT_IDLE_MS) {
+                    "idle"
+                } else {
+                    "automated"
+                };
+                crate::recovery::hook(store, now, reason);
             }
             // A plugin reports the start itself, right after the prompt.
             let starts_here = found == Phase::Start || !PLUGINS.contains(&source);
@@ -1996,7 +2064,7 @@ mod tests {
                 &json!({"tool_input":{"command":cmd},"tool_response":response}),
                 Phase::ToolOk,
             )
-            .map(|c| c.outcome)
+            .map(|(c, _)| c.outcome)
         };
         assert_eq!(result("cargo test", json!({"exit_code":101})), Some(Fail));
         assert_eq!(
@@ -2059,7 +2127,204 @@ mod tests {
             result("python -m unittest", json!({"stderr":"OK"})),
             Some(Ran)
         );
-        assert_eq!(shell_outcome("claude",&json!({"tool_input":{"command":"vitest run | tail"},"tool_response":{"stdout":"Test Files 1 failed (1)"}}),Phase::ToolOk).unwrap().outcome,Fail);
+        assert_eq!(shell_outcome("claude",&json!({"tool_input":{"command":"vitest run | tail"},"tool_response":{"stdout":"Test Files 1 failed (1)"}}),Phase::ToolOk).unwrap().0.outcome,Fail);
+        assert_eq!(
+            shell_outcome(
+                "claude",
+                &json!({"tool_input":{"command":"cargo test"},"tool_response":{}}),
+                Phase::ToolOk
+            )
+            .unwrap()
+            .0
+            .outcome,
+            Ran
+        );
+        assert_eq!(
+            result("pytest", json!({"exit_code":2,"stdout":"FAILED"})),
+            Some(Ran)
+        );
+        assert_eq!(result("pytest", json!({"exit_code":1})), Some(Fail));
+        assert_eq!(
+            result("timeout 5 cargo test", json!({"exit_code":124})),
+            Some(Ran)
+        );
+        assert_eq!(
+            result("cargo test", json!({"timed_out":true,"exit_code":0})),
+            None
+        );
+        assert_eq!(
+            result(
+                "vitest",
+                json!({"success":false,"stdout":"Test Files 1 passed (1)"})
+            ),
+            Some(Ran)
+        );
+    }
+
+    #[test]
+    fn reported_playwright_results_are_private_and_require_the_entire_suite() {
+        let header = "Running 2 tests using 1 worker";
+        let summary = |command: &str, output: &str| {
+            let (check, diagnostic) = shell_outcome(
+                "codex",
+                &json!({
+                    "tool_input":{"command":command},"tool_response":output
+                }),
+                Phase::ToolOk,
+            )
+            .unwrap();
+            assert_eq!(check.outcome, checks::Outcome::Ran);
+            diagnostic.unwrap()
+        };
+        let cmd = "pnpm exec playwright test";
+        let all = format!(
+            "{header}\n  ✓ 1 file › one\n  ✓ 2 file › two\n  \x1b[32m2 passed\x1b[0m (498ms)"
+        );
+        assert_eq!(summary(cmd, &all), "Playwright summary passed");
+        assert_eq!(
+            summary(
+                cmd,
+                &format!("{header}\n  1 failed\n    file:3:1 › second\n  1 passed (2.1s)")
+            ),
+            "Playwright summary failed"
+        );
+        for partial in [
+            "2 passed (498ms)".to_owned(),
+            format!("{header}\n1 passed (2.1s)"),
+            format!("{header}\n1 failed\n1 passed (2.1s)"),
+            format!("{header}\n1 skipped\n1 passed (1s)"),
+            format!("{header}\n2 failed"),
+            format!("{header}\n1 interrupted\n2 passed (1s)"),
+            format!("{all}\n1 error was not a part of any test"),
+            format!("{all}\n{all}"),
+            format!("{header}\n2 passed (oops)"),
+            format!("{header}\ntruncated output\n2 passed (1s)"),
+        ] {
+            assert_eq!(summary(cmd, &partial), "Playwright summary unresolved");
+        }
+        assert_eq!(
+            summary("echo hi && playwright test", &all),
+            "Playwright summary unresolved"
+        );
+        assert_eq!(
+            summary("playwright test | tail file", &all),
+            "Playwright summary unresolved"
+        );
+        let (verified, local) = shell_outcome(
+            "codex",
+            &json!({"tool_input":{"command":cmd},
+            "tool_response":{"exit_code":1, "stdout":all}}),
+            Phase::ToolOk,
+        )
+        .unwrap();
+        assert_eq!(verified.outcome, checks::Outcome::Fail);
+        assert_eq!(local, None);
+    }
+
+    #[test]
+    fn an_open_chat_cannot_assign_new_prompts_to_a_previous_project() {
+        let session = Session::new();
+        let send = |at, folder: &str| {
+            hook(
+                &session.store,
+                "claude",
+                &json!({
+                    "session_id":"session","hook_event_name":"UserPromptSubmit",
+                    "cwd":session.folder.join("home").join(folder), "prompt":"continue"
+                }),
+                None,
+                START + at,
+            )
+            .unwrap();
+        };
+        std::fs::create_dir_all(session.folder.join("home/other/.git")).unwrap();
+        send(1, "app");
+        send(2, "app/src");
+        send(3, "other");
+        send(4, "untracked");
+        let projects = |kind: &str| {
+            session
+                .store
+                .db
+                .prepare("SELECT project FROM events WHERE event_type=?1 ORDER BY seq")
+                .unwrap()
+                .query_map([kind], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        let prompts = projects("human.prompt.submit");
+        assert_eq!(prompts.len(), 3);
+        assert_eq!(prompts[0], prompts[1]);
+        assert_ne!(prompts[0], prompts[2]);
+        assert_eq!(
+            projects("agent.run.start"),
+            [prompts[0].clone(), prompts[2].clone()]
+        );
+        assert_eq!(projects("agent.run.end"), projects("agent.run.start"));
+    }
+
+    #[test]
+    fn a_tool_workdir_cannot_link_another_projects_check_to_the_open_task() {
+        let session = Session::new();
+        session.claude(0, "UserPromptSubmit", json!({"prompt":"go"}));
+        let other = session.folder.join("home/other");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        session
+            .store
+            .locate(other.to_str().unwrap())
+            .unwrap()
+            .unwrap();
+        for (i, folder) in [other, session.folder.join("home/app")]
+            .into_iter()
+            .enumerate()
+        {
+            let tool = json!({"tool_name":"Bash","tool_use_id":format!("u{i}"),
+                "tool_input":{"workdir":folder,"command":"cargo test"},"tool_response":{"exit_code":i}});
+            session.claude(3 * i as i64 + 1, "PreToolUse", tool.clone());
+            session.claude(3 * i as i64 + 2, "PostToolUse", tool);
+        }
+        let results = bodies(&session, "test.result");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["payload"]["outcome"], "fail");
+    }
+
+    #[test]
+    fn a_printed_summary_is_a_revocable_daily_count_only() {
+        let session = Session::new();
+        session.claude(0, "UserPromptSubmit", json!({"prompt":"go"}));
+        let run = |i| {
+            let tool = json!({"tool_name":"Bash","tool_use_id":format!("u{i}"),
+                "tool_input":{"command":"pnpm exec playwright test private-case"},
+                "tool_response":"Running 1 test using 1 worker\nprivate-output\n1 passed (5ms)"});
+            session.claude(i, "PreToolUse", tool.clone());
+            session.claude(i + 1, "PostToolUse", tool);
+        };
+        let count = || {
+            session.store.db.query_row(
+            "SELECT coalesce(sum(n),0) FROM recovery_hooks WHERE outcome='Playwright summary passed'",
+            [],|row| row.get::<_, i64>(0)).unwrap()
+        };
+        run(1);
+        assert_eq!(count(), 0);
+        crate::recovery::consent(&session.store, true).unwrap();
+        run(3);
+        assert_eq!(count(), 1);
+        let report =
+            crate::recovery::report(&session.folder.join("state"), Span::new(START, START + 4))
+                .unwrap();
+        assert!(
+            report.contains("0 passed, 0 failed, 1 without a result"),
+            "{report}"
+        );
+        let checks = bodies(&session, "test.result");
+        assert_eq!(checks.len(), 2);
+        for row in checks {
+            assert_eq!(row["payload"]["outcome"], "ran");
+            assert!(!row.to_string().contains("private-"));
+        }
+        crate::recovery::consent(&session.store, false).unwrap();
+        assert_eq!(count(), 0);
     }
 
     struct Session {
@@ -3545,6 +3810,48 @@ mod tests {
                 .all(|p| p["payload"]["composition_ms"].is_null()),
             "a policy that never asked for it must not count it"
         );
+    }
+
+    #[test]
+    fn opt_in_diagnostics_partition_missing_signals_without_recording_contents() {
+        let s = Session::new();
+        let mut payload = json!({"hook_event_name":"UserPromptSubmit","session_id":"separate","prompt":"private words"});
+        let attempt = |p: &Value| hook(&s.store, "claude", p, None, START).unwrap();
+        attempt(&payload);
+        crate::recovery::consent(&s.store, true).unwrap();
+        attempt(&payload);
+        payload["cwd"] = json!(s.folder.join("home/private-folder"));
+        attempt(&payload);
+        s.claude(10, "UserPromptSubmit", json!({"tandem_automated":true}));
+        s.claude(20, "UserPromptSubmit", json!({"prompt":"private words"}));
+        let mut idle = after(10, 40).unwrap();
+        idle.idle_ms = PROMPT_IDLE_MS + 1;
+        s.claude_idle(30, "UserPromptSubmit", json!({}), Some(idle));
+        crate::pause::pause(&s.store, START + 35, None).unwrap();
+        attempt(&payload);
+        let rows = || {
+            s.store
+                .db
+                .prepare("SELECT outcome,n FROM recovery_hooks ORDER BY outcome")
+                .unwrap()
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(
+            rows(),
+            [
+                "automated",
+                "idle",
+                "input unavailable",
+                "missing folder",
+                "unmatched folder"
+            ]
+            .map(|name| (name.to_owned(), 1))
+        );
+        crate::recovery::consent(&s.store, false).unwrap();
+        assert!(rows().is_empty());
     }
 
     #[test]

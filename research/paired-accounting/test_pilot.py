@@ -99,3 +99,69 @@ class PairedBounds(unittest.TestCase):
             gains = [sum((a != t) - (b != t) for a, b, t in zip(old, new, possible))
                      for possible in product(*truth)]
             self.assertEqual((r["lower_ms"], r["upper_ms"]), (min(gains), max(gains)))
+
+
+class ThreefoldGate(unittest.TestCase):
+    @staticmethod
+    def ledger(credited):
+        return [(0, credited, "A", 1_000_000), (credited, 12_000, None, 0)]
+
+    def gate(self, **changes):
+        from pilot import threefold_gate
+        zero = [(0, 12_000, None, 0)]
+        case = dict(truths=[(0, 8000, {"A"}), (8000, 12_000, {None})],
+                    baseline=zero, candidate=self.ledger(6000), kairos=self.ledger(2000),
+                    hindsight=zero, min_work_ms=5000, min_away_ms=2000,
+                    min_reference_error_ms=1000, excluded_ms=0)
+        return threefold_gate(0, 12_000, **{**case, **changes})
+
+    def test_exact_threshold_against_each_peer_and_shipped(self):
+        self.assertEqual(self.gate()["status"], "met_on_window")
+        self.assertEqual(self.gate()["bounds_ms"]["kairos_margin"], [0, 0])
+        self.assertEqual(self.gate(candidate=self.ledger(5999))["status"], "missed_on_window")
+        for peer in ("kairos", "hindsight"):
+            result = self.gate(**{peer: self.ledger(2001)})
+            self.assertEqual(result["reasons"], [peer + "_margin"])
+        self.assertEqual(self.gate(baseline=self.ledger(6000))["reasons"], ["gain"])
+
+    def test_better_total_cannot_excuse_individual_regressions(self):
+        self.assertEqual(self.gate(candidate=self.ledger(9000))["reasons"], ["away_gain"])
+        wrong = [(0, 7000, "A", 1_000_000), (7000, 8000, "B", 1_000_000),
+                 (8000, 12_000, None, 0)]
+        self.assertEqual(self.gate(candidate=wrong)["reasons"], ["wrong_project_gain"])
+        less_work = self.gate(baseline=self.ledger(11_000), candidate=self.ledger(7000))
+        self.assertEqual(less_work["reasons"], ["work_gain"])
+
+    def test_ambiguity_bounds_use_shared_labels(self):
+        labels = [(0, 7000, {"A"}), (7000, 8000, {"A", "B"}), (8000, 12_000, {None})]
+        candidate = [(0, 5000, "A", 1_000_000), (5000, 7000, None, 0),
+                     (7000, 8000, "A", 1_000_000), (8000, 12_000, None, 0)]
+        result = self.gate(truths=labels, candidate=candidate)
+        self.assertEqual(result["status"], "inconclusive")
+        self.assertEqual(result["bounds_ms"]["kairos_margin"], [-3000, 0])
+        # Identical methods cannot gain even when their losses are uncertain.
+        tied = self.gate(truths=labels, candidate=candidate, baseline=candidate)
+        self.assertEqual(tied["bounds_ms"]["gain"], [0, 0])
+        self.assertEqual(self.gate(truths=labels)["status"], "met_on_window")
+
+    def test_missing_or_excluded_measurements_cannot_shrink_the_clock(self):
+        for method in ("baseline", "candidate", "kairos", "hindsight"):
+            result = self.gate(**{method: [(1, 12_000, None, 0)]})
+            self.assertEqual(result["coverage"]["unpaired_ms"], 1)
+            self.assertEqual(result["status"], "inconclusive")
+            with self.assertRaises(ValueError):
+                self.gate(**{method: self.ledger(1000) + [(0, 1, None, 0)]})
+        for change in (dict(excluded_ms=1), dict(truths=[]), dict(kairos=[]),
+                       dict(min_work_ms=8001), dict(min_away_ms=4001)):
+            self.assertEqual(self.gate(**change)["status"], "inconclusive")
+        for name in ("baseline", "kairos", "hindsight"):
+            for credited in (8000, 7999):
+                self.assertEqual(self.gate(**{name: self.ledger(credited)})["status"], "inconclusive")
+        for change in (dict(excluded_ms=-1), dict(min_away_ms=True), dict(min_reference_error_ms=0)):
+            with self.assertRaises(ValueError):
+                self.gate(**change)
+
+    def test_foreign_cuts_preserve_weight_origin(self):
+        weighted = [(-1, 8000, "A", 750_000), (8000, 12_000, None, 0)]
+        split = [(i, i+1, None, 0) for i in range(12_000)]
+        self.assertEqual(self.gate(candidate=weighted, hindsight=split), self.gate())

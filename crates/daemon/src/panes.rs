@@ -121,36 +121,54 @@ struct Anchor {
     active: i64,
     submitted: bool,
 }
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Replay {
     pub bound: usize,
-    pub sends: usize,
-    pub bridges: Vec<Span>,
+    pub sends: i64,
+    pub returns_with_input: usize,
+    pub review_to_draft: usize,
+    pub with_submit: usize,
 }
 
-// All rows are local to one recorder. Another device cannot interrupt this one.
-// Each adjacent pair gets a disjoint gap. Weak evidence never makes an anchor.
+// A contact is an observation, never another time claim. The duration solver
+// already sees every occupied foreground sample, even outside a bound task.
 pub fn replay(tx: &Connection, window: Span) -> Result<Replay> {
     let mut out = Replay::default();
     if !tx.table_exists(None, "pane_scope")? {
         return Ok(out);
     }
-    let mut q=tx.prepare("SELECT r.start_ms,r.end_ms,r.active_ms,r.kind,s.project,s.checkout,s.task,s.epoch,s.subject,s.submitted_ms,f.epoch
-        FROM recovery r LEFT JOIN pane_scope s ON r.id=s.id LEFT JOIN input_scope f ON r.id=f.id
-        WHERE r.end_ms>?1 AND r.start_ms<?2 ORDER BY r.start_ms,r.end_ms,r.id")?;
+    // A late submit is an event in its own right. A draft can start before
+    // this window or a link can arrive after its cutoff.
+    out.sends = tx.query_row(
+        "SELECT count(*) FROM pane_scope WHERE submitted_ms>=?1 AND submitted_ms<?2",
+        [window.start, window.end],
+        |row| row.get(0),
+    )?;
+    let mut q = tx.prepare(
+        "SELECT r.start_ms,r.end_ms,r.active_ms,r.kind,s.project,s.checkout,s.task,s.epoch,s.subject,s.submitted_ms,f.epoch
+         FROM recovery r LEFT JOIN pane_scope s ON r.id=s.id LEFT JOIN input_scope f ON r.id=f.id
+         WHERE r.end_ms>?1 AND r.start_ms<?2 ORDER BY r.start_ms,r.end_ms,r.id",
+    )?;
     let mut rows = q.query([window.start, window.end])?;
     let mut anchors = Vec::new();
     let mut support = Vec::new();
     while let Some(r) = rows.next()? {
         let span = Span::new(r.get(0)?, r.get(1)?);
+        let active = r.get(2)?;
         let kind: String = r.get(3)?;
+        let complete = span.start >= window.start && span.end <= window.end;
         if kind == "desktop-input" {
-            if let Some(epoch) = r.get::<_, Option<String>>(10)? {
+            if complete
+                && active >= 2000
+                && let Some(epoch) = r.get::<_, Option<String>>(10)?
+            {
                 support.push((span, epoch));
             }
             continue;
         }
-        let scope = if let Some(project) = r.get(4)? {
+        // Partial and unbound rows must interrupt a pair. Their active
+        // duration cannot be located inside the requested part of the row.
+        let scope = if complete && let Some(project) = r.get(4)? {
             out.bound += 1;
             Some(Scope {
                 project,
@@ -163,69 +181,80 @@ pub fn replay(tx: &Connection, window: Span) -> Result<Replay> {
         } else {
             None
         };
-        let submitted = r.get::<_, Option<i64>>(9)?.is_some();
-        out.sends += usize::from(submitted);
         anchors.push(Anchor {
             span,
             scope,
-            active: r.get(2)?,
-            submitted,
+            active,
+            submitted: r
+                .get::<_, Option<i64>>(9)?
+                .is_some_and(|at| window.contains(at)),
         });
     }
-    if anchors.len() < 2 {
+    if out.bound < 2 {
         return Ok(out);
     }
-    let mut q=tx.prepare("SELECT occurred_at_ms FROM events WHERE occurred_at_ms>=?1 AND occurred_at_ms<?2
-      AND event_type IN ('presence.change','human.prompt.submit','human.activity.span','agent.run.start','agent.run.end')
-      ORDER BY occurred_at_ms")?;
+    let mut q = tx.prepare(
+        "SELECT occurred_at_ms FROM events WHERE occurred_at_ms>=?1 AND occurred_at_ms<?2
+         AND event_type IN ('presence.change','human.prompt.submit','human.activity.span','agent.run.start','agent.run.end')
+         ORDER BY occurred_at_ms",
+    )?;
     let barriers = q
         .query_map([window.start, window.end], |r| r.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    out.bridges = bridges(&anchors, &support, &barriers);
+    out.observe_pairs(&anchors, &support, &barriers);
     Ok(out)
 }
 
-fn bridges(anchors: &[Anchor], support: &[(Span, String)], barriers: &[i64]) -> Vec<Span> {
-    let mut out = Vec::new();
-    let mut end = 0;
-    for pair in anchors.windows(2) {
-        let (a, b) = (&pair[0], &pair[1]);
-        end = end.max(a.span.end);
-        let Some(scope) = a.scope.as_ref() else {
-            continue;
-        };
-        let gap = Span::new(a.span.end, b.span.start);
-        if end > a.span.end
-            || a.submitted
-            || a.scope != b.scope
-            || a.active < 2000
-            || b.active < 2000
-            || gap.end <= gap.start
-            || gap.len() > 180_000
-        {
-            continue;
-        }
-        let index = barriers.partition_point(|t| *t < a.span.start);
-        if barriers.get(index).is_some_and(|t| *t < b.span.end) {
-            continue;
-        }
-        // No fill on elapsed time alone. Extend only through independently
-        // observed irregular input, with two seconds of context at each edge.
-        let i = support.partition_point(|(s, _)| s.start < gap.start);
-        for (s, epoch) in support[i..].iter().take_while(|(s, _)| s.start < gap.end) {
-            if *epoch != scope.epoch || s.start < gap.start || s.end > gap.end {
+impl Replay {
+    // Compare only adjacent, unambiguous interactions on one device.
+    // Task identity survives a change of pane, selection identity does not.
+    fn observe_pairs(&mut self, anchors: &[Anchor], support: &[(Span, String)], barriers: &[i64]) {
+        let mut prior_end = i64::MIN;
+        for (i, pair) in anchors.windows(2).enumerate() {
+            let (a, b) = (&pair[0], &pair[1]);
+            let overlaps = prior_end > a.span.start
+                || a.span.end > b.span.start
+                || anchors
+                    .get(i + 2)
+                    .is_some_and(|c| c.span.start < b.span.end);
+            prior_end = prior_end.max(a.span.end);
+            let (Some(left), Some(right)) = (&a.scope, &b.scope) else {
+                continue;
+            };
+            let gap = Span::new(a.span.end, b.span.start);
+            if overlaps
+                || a.submitted
+                || a.active < 2000
+                || b.active < 2000
+                || gap.len() > 180_000
+                || left.epoch != right.epoch
+                || left.task != right.task
+                || left.project != right.project
+                || left.checkout != right.checkout
+            {
                 continue;
             }
-            let start = (s.start - 2000)
-                .max(gap.start)
-                .max(out.last().map_or(0, |s: &Span| s.end));
-            let stop = (s.end + 2000).min(gap.end);
-            if start < stop {
-                out.push(Span::new(start, stop));
+            let index = barriers.partition_point(|t| *t < a.span.start);
+            if barriers.get(index).is_some_and(|t| *t < b.span.end) {
+                continue;
+            }
+            if matches!(left.kind.as_str(), "desktop-reply" | "desktop-diff")
+                && right.kind == "desktop-compose"
+            {
+                self.review_to_draft += 1;
+                self.with_submit += usize::from(b.submitted);
+            } else if left == right && gap.start < gap.end {
+                let index = support.partition_point(|(s, _)| s.start < gap.start);
+                if support[index..]
+                    .iter()
+                    .take_while(|(s, _)| s.start < gap.end)
+                    .any(|(s, epoch)| s.end <= gap.end && *epoch == left.epoch)
+                {
+                    self.returns_with_input += 1;
+                }
             }
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -240,22 +269,74 @@ mod tests {
                 task: task.into(),
                 epoch: "A".into(),
                 subject: "s".into(),
-                kind: "reply".into(),
+                kind: "desktop-reply".into(),
             }),
             active: 3000,
             submitted: false,
         }
     }
     #[test]
-    fn final_reply_support_does_not_fill_silent_time() {
-        let rows = [a(0, "t"), a(180000, "t")];
+    fn returns_require_an_uninterrupted_task_and_never_create_duration() {
         let input = [(Span::new(40000, 48000), "A".into())];
-        assert_eq!(bridges(&rows, &input, &[]), [Span::new(38000, 50000)]);
-        assert!(bridges(&rows, &[], &[]).is_empty());
-        assert!(bridges(&rows, &input, &[60000]).is_empty());
-        assert!(bridges(&[a(0, "t"), a(190000, "t")], &input, &[]).is_empty());
-        assert!(bridges(&[a(0, "t"), a(180000, "other")], &input, &[]).is_empty());
-        assert!(bridges(&rows, &[(Span::new(40000, 48000), "B".into())], &[]).is_empty());
+        let count = |rows: &[Anchor], barriers: &[i64]| {
+            let mut replay = Replay::default();
+            replay.observe_pairs(rows, &input, barriers);
+            replay.returns_with_input
+        };
+        let rows = [a(0, "t"), a(180000, "t")];
+        assert_eq!(count(&rows, &[]), 1);
+        assert_eq!(count(&rows, &[60000]), 0);
+        assert_eq!(count(&[a(0, "t"), a(190000, "t")], &[]), 0);
+        assert_eq!(count(&[a(0, "t"), a(180000, "other")], &[]), 0);
+        assert_eq!(
+            count(&[a(0, "t"), a(180000, "t"), a(181000, "other")], &[]),
+            0
+        );
+        assert_eq!(
+            count(&[a(0, "t"), a(60000, "other"), a(180000, "t")], &[]),
+            0
+        );
+        let mut replay = Replay::default();
+        replay.observe_pairs(&rows, &[(Span::new(40000, 48000), "B".into())], &[]);
+        assert_eq!(replay, Replay::default());
+    }
+    #[test]
+    fn only_complete_same_checkout_pairs_and_in_window_submissions_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path(), dir.path()).unwrap();
+        s.db.execute_batch(
+            "
+            INSERT INTO recovery VALUES('review', 2000,6000,'desktop-diff',3500),
+                                      ('draft', 7000,12000,'desktop-compose',4000);
+            INSERT INTO pane_scope VALUES('review','p','c','t','e','diff',NULL),
+                                        ('draft','p','c','t','e','editor',15000);",
+        )
+        .unwrap();
+        let read = |a, b| replay(&s.db, Span::new(a, b)).unwrap();
+        assert_eq!(read(0, 7001).review_to_draft, 0);
+        assert_eq!(read(2001, 16000).review_to_draft, 0);
+        let complete = read(0, 12000);
+        assert_eq!(
+            (
+                complete.bound,
+                complete.review_to_draft,
+                complete.with_submit,
+                complete.sends
+            ),
+            (2, 1, 0, 0)
+        );
+        assert_eq!(read(0, 15000).sends, 0);
+        assert_eq!(read(15000, 16000).sends, 1);
+        assert_eq!(read(0, 16000).with_submit, 1);
+        for column in ["checkout", "project", "task", "epoch"] {
+            s.db.execute_batch(&format!(
+                "SAVEPOINT change_scope; UPDATE pane_scope SET {column}='other' WHERE id='draft'"
+            ))
+            .unwrap();
+            assert_eq!(read(0, 16000).review_to_draft, 0);
+            s.db.execute_batch("ROLLBACK TO change_scope; RELEASE change_scope")
+                .unwrap();
+        }
     }
     #[test]
     fn native_project_metadata_requires_a_live_tracked_checkout() {

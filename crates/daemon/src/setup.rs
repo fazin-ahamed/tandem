@@ -2353,20 +2353,7 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
             }
         };
         println!("  T3 Desktop   {status} (private). See tandem recovery for recorded segments.");
-        let bound: i64 = store
-            .db
-            .query_row("SELECT count(*) FROM pane_scope", [], |r| r.get(0))?;
-        let latest = store.meta("t3_match_state")?;
-        let state = if store.meta("t3_scope")?.is_none() {
-            "off"
-        } else if latest.is_some() {
-            latest.as_deref().unwrap_or_default()
-        } else if bound > 0 {
-            "recorded"
-        } else {
-            "enabled, no bound interaction yet"
-        };
-        println!("  thread scope  {state} · {bound} retained segments");
+        println!("  thread scope  {}", crate::desktop::health(&store, now)?);
     } else {
         println!("  T3 Desktop   off. See tandem recovery --help for private estimates.");
     }

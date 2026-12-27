@@ -72,9 +72,9 @@ A problem loop adds no time and changes no credit rate. It is context for time T
 
 Tandem recognises common tools by name, such as pytest, Jest, Vitest, `go test`, `cargo test`, `npm test`, `npm run build`, TypeScript, ESLint, Ruff, Gradle, Maven and Make. [The full list](../crates/daemon/src/checks.rs) is short on purpose. A command that only mentions a tool, such as a commit message, doesn't count.
 
-An agent hook can provide an explicit exit code. When the status is ambiguous, the recorder can also recognize single-run Vitest, Bun test and Python unittest summaries, and a failing Rust test summary. It cannot infer that a whole Rust workspace passed from a single passing suite. Old records without results stay unknown.
+An agent hook can provide an explicit exit code. A tool call finishing alone cannot establish success. A contradictory working directory prevents the recorder from attaching the result to the chat’s project. When the status is ambiguous, the recorder can also recognize single-run Vitest, Bun test and Python unittest summaries, and a failing Rust test summary. It cannot infer that a whole Rust workspace passed from a single passing suite. Old records without results stay unknown. The [private trial](recovery.md) can separately count complete Playwright reports. It requires the number of scheduled tests to match the final tally, including identified failures. This diagnostic cannot close a loop or change credit.
 
-An exit status only shows a result when it belongs to the check. In `npm test | tail` the status is from `tail`, so Tandem records that the check ran, with no result. With `set -o pipefail`, it believes the result. A shell that couldn't start the command, or one you interrupted, also gives no result.
+An exit status only shows a result when it belongs to the check. In `npm test | tail` the status is from `tail`, so Tandem records that the check ran, with no result. With `set -o pipefail`, it believes the result. A timeout or interruption gives no result. For pytest, only exit code 1 indicates failed tests. Codes 2 through 6 stay unresolved under the [pytest exit code definitions](https://docs.pytest.org/en/stable/reference/exit-codes.html).
 
 ## Where results come from
 

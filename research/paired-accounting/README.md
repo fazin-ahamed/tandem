@@ -39,3 +39,20 @@ Use `pilot.py` locally with consenting participants and prespecify the dates, qu
 Label quiet work, away, dictation, typing, multiple devices and switches with an independent opaque project token. Mark mixed or ambiguous seconds uncertain. Pass `evaluate` exact credited milliseconds for each second from the original weight origin and project tokens for both methods. A known zero is `(0, None)`. Missing entries remain unknown. Only seconds with both observations enter the paired error totals. A known observation without its counterpart contributes to unpaired coverage. Report each stratum separately, including unknown coverage. Raw totals from balanced samples do not estimate a whole week. Do not upload participant traces, use a competitor as ground truth, or backfill old gaps.
 
 Use `pilot.by_context` to report the same evaluation for overlapping project switches, multiple devices, IME and assistive input. These are context tags only. Keep work, away and uncertain labels independent. Never sum the context groups. The offline return test in `crates/engine/examples/context_shadow/returns.rs` hides the middle of a measured interval and swaps one parent field at a time. It checks linkage and interruption behavior only. Neither this test nor a scratchpad edit identifies time spent thinking.
+
+### Testing a threefold reduction in error
+
+Use a complete, prespecified window on one account. Supply independent labels as `(start_ms, end_ms, possible_projects)`, where `{"A", "B"}` allows either project and `{None}` means away. All four methods need disjoint `(start_ms, end_ms, project, weight_ppm)` rows on that same clock. Use `(start_ms, end_ms, None, 0)` only for observed zero credit. Leave unavailable time uncovered. An account total or unassigned input burst cannot supply a project timeline.
+
+```python
+from pilot import threefold_gate
+
+result = threefold_gate(start, end, labels, baseline=shipped, candidate=trial,
+                        kairos=kairos, hindsight=hindsight, excluded_ms=omitted,
+                        min_work_ms=work_floor, min_away_ms=away_floor,
+                        min_reference_error_ms=error_floor)
+```
+
+Fix positive floors before collection. Report any excluded duration, even if removed before input. Missing labels, incomplete coverage, exclusions, too little unambiguous work or away time, or too little error from any reference make the result inconclusive.
+
+Error is credited away time plus work missed on the correct project. Wrong-project credit incurs one error. `met_on_window` requires each peer's error to reach at least three times the candidate's error under every allowed label. The candidate must also improve on shipped Tandem without increasing missed correct work, wrong-project credit or credited away time. `bounds_ms` gives conservative ranges for losses and differences at the original integer weight precision. A result that depends on disputed labels is inconclusive. This test describes one window. Synthetic cases cannot establish real-world performance or statistical significance.

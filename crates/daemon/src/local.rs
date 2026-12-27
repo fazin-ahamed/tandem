@@ -116,6 +116,8 @@ fn allowed(app: &App, path: &str, headers: &HeaderMap) -> bool {
 
 const DESKTOP_ROUTE: &str = "/t3/recovery";
 const DESKTOP_ORIGIN: &str = "t3code://app";
+// A scoped finish with a 240-byte thread ID and delayed submission exceeds 512 bytes.
+const MAX_DESKTOP_BODY: usize = 1024;
 
 // T3's production main window strips Origin and Sec-Fetch-* from requests
 // to loopback. Recognize only the simple, referrer-free POST our client sends.
@@ -237,6 +239,10 @@ async fn desktop(State(app): State<Arc<App>>, body: Bytes) -> Result<Response, S
     })
     .await?
     .ok_or(StatusCode::UNAUTHORIZED)?;
+    app.desktop
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .note(&result);
     Ok((headers, axum::Json(result.json())).into_response())
 }
 
@@ -453,7 +459,7 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route(
             DESKTOP_ROUTE,
-            post(desktop).layer(DefaultBodyLimit::max(512)),
+            post(desktop).layer(DefaultBodyLimit::max(MAX_DESKTOP_BODY)),
         )
         .route("/v1/review-binding", post(review_binding))
         .route("/v1/{route}", get(editor).post(editor))
@@ -813,6 +819,24 @@ async fn desktop_accepts_t3_production_headers_and_requires_its_own_grant() {
         DESKTOP_ORIGIN
     );
     assert!(r.text().await.unwrap().contains("foreground"));
+    // A scoped receipt carries the capability, a full-length thread ID and a
+    // binding. With no foreground fixture it should reach the same guard.
+    let receipt = json!({
+        "v":1, "type":"recovery", "kind":"compose", "at":1_800_000_000_000_i64,
+        "target":{"thread":format!("thread:{}", "a".repeat(233)),
+            "subject":uuid::Uuid::new_v4(), "environment":uuid::Uuid::new_v4()},
+        "finish":{"token":"a".repeat(64), "elapsed_ms":15000, "active_ms":10000,
+            "submitted_ms":1_800_000_020_000_i64, "link_only":true}
+    });
+    let mut body = format!("{key}{receipt}").into_bytes();
+    let r = production().body(body.clone()).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(r.text().await.unwrap().contains("foreground"));
+    body.resize(MAX_DESKTOP_BODY + 1, b' ');
+    assert_eq!(
+        production().body(body).send().await.unwrap().status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
     assert_eq!(
         client
             .post(format!("http://127.0.0.1:{port}/admin/stop"))

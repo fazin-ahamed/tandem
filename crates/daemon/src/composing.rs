@@ -12,7 +12,7 @@ const PAUSE_SECS: usize = 20;
 const FILLED: (usize, usize) = (2, 5);
 /// Typing has to fill the last stretch this long too, so a busy hand on the mouse before it isn't added.
 const STRETCH_SECS: usize = 20;
-/// Input in every single second for this long is a key held down, not a person. Nothing remembered with it is typing.
+/// Continuous input this long suppresses typing for as long as the hold is remembered.
 const UNBROKEN_SECS: usize = 2 * 60;
 /// You left when this long went by without input.
 const LEFT_SECS: usize = 60;
@@ -122,7 +122,7 @@ pub fn present(newest_first: impl Iterator<Item = bool>) -> usize {
     for (back, input) in newest_first.enumerate() {
         if input {
             since = back + 1;
-        } else if back - since >= LEFT_SECS {
+        } else if back + 1 - since >= LEFT_SECS {
             break;
         }
     }
@@ -288,8 +288,24 @@ mod tests {
     fn being_there_ends_at_a_minute_without_input() {
         let at = |pattern: &str| present(pattern.chars().rev().map(|c| c == 'x'));
         assert_eq!(at(&format!("x{}x", ".".repeat(59))), 61);
+        assert_eq!(at(&format!("x{}x", ".".repeat(60))), 1);
         assert_eq!(at(&format!("x{}x...", ".".repeat(61))), 4);
         assert_eq!(at(&".".repeat(90)), 0);
+    }
+
+    #[test]
+    fn a_pause_ends_presence_but_cannot_rearm_a_repeated_hold() {
+        let down = "x".repeat(UNBROKEN_SECS);
+        let away = ".".repeat(LEFT_SECS);
+        let restart = format!("{down}{away}xxxxxx");
+        assert_eq!(present(restart.chars().rev().map(|c| c == 'x')), 6);
+        assert_eq!(typing(&restart), 0);
+        assert_eq!(typing(&format!("{down}{away}{down}")), 0);
+        let mut history = Seconds::default();
+        for input in format!("{down}{}xxxxxx", ".".repeat(REMEMBERED_SECS)).chars() {
+            history.push(input == 'x');
+        }
+        assert_eq!(history.observed().typing, 6);
     }
 
     #[test]

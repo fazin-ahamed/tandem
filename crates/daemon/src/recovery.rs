@@ -152,7 +152,7 @@ impl Probe {
                 return Ok(Reply::Skipped("invalid"));
             };
             // A link can only annotate the exact earlier receipt. No insert,
-            // duration update, extension of retention, or new bridge.
+            // duration update or extension of retention.
             let changed = store.db.execute(
                 "UPDATE pane_scope SET submitted_ms=?2 WHERE id=?1 AND submitted_ms IS NULL
                  AND EXISTS (SELECT 1 FROM recovery WHERE id=?1 AND kind='desktop-compose'
@@ -182,16 +182,6 @@ impl Probe {
                 finish.active_ms
             ],
         )?;
-        if added == 1 && focus.is_some() && store.meta("t3_scope")?.is_some() {
-            let state = if scope.is_some() {
-                "recorded"
-            } else if self.target.is_none() {
-                "no selected thread reported"
-            } else {
-                "no active tracked checkout matched"
-            };
-            store.set_meta("t3_match_state", Some(state))?;
-        }
         if added == 1
             && let Some(binding) = scope
         {
@@ -227,6 +217,19 @@ pub fn report(state: &Path, window: Span) -> Result<String> {
     let mut claims = Vec::new();
     let mut detail = String::new();
     if enabled {
+        use tandem_events::{Payload, payload::Outcome};
+        let (mut passed, mut failed, mut unknown) = (0usize, 0usize, 0usize);
+        for event in &events {
+            if event.envelope.occurred_at_ms >= window.start
+                && let Payload::Test(check) | Payload::Build(check) = &event.payload
+            {
+                match check.outcome {
+                    Outcome::Pass => passed += 1,
+                    Outcome::Fail => failed += 1,
+                    Outcome::Ran => unknown += 1,
+                }
+            }
+        }
         let mut stmt = tx.prepare(
             "SELECT start_ms,end_ms,active_ms,kind FROM recovery WHERE end_ms>?1 AND start_ms<?2",
         )?;
@@ -256,7 +259,7 @@ pub fn report(state: &Path, window: Span) -> Result<String> {
             }
         }
         detail = format!(
-            "T3 web sessions observed in this window · {} draft, {} reply, {} diff segments",
+            "Check reports in this window · {passed} passed, {failed} failed, {unknown} without a result\nT3 web sessions observed in this window · {} draft, {} reply, {} diff segments",
             counts[0], counts[1], counts[2]
         );
         let desktop = if tx.query_row(
@@ -305,15 +308,12 @@ pub fn report(state: &Path, window: Span) -> Result<String> {
     let additional =
         minimum_extra(&occupied, &[], &claims).context("inconsistent local activity bounds")?;
     let duration = crate::continuity::duration;
-    // Full bridge intervals replace intersecting weak claims, never stack.
-    let combined = if replay.bridges.is_empty() {
-        additional
-    } else {
-        claims.extend(replay.bridges.iter().map(|s| (*s, s.len())));
-        minimum_extra(&occupied, &[], &claims).context("invalid bridge spans")?
-    };
-
-    detail.push_str(&format!("\nScoped T3 · {} bound segments, {} observed submits\nPrivate contextual bridges · {} intervals, +{} after overlap\nPrivate estimate with bridges {}",replay.bound,replay.sends,replay.bridges.len(),duration(combined-additional),duration(estimate+combined)));
+    if enabled {
+        detail.push_str(&format!(
+            "\nScoped T3 · {} complete bound segments, {} observed submits\nSame-task review-to-draft transitions · {} total, {} with an observed form submit\nSame-pane returns with separate foreground input · {} (already included, no gap added)",
+            replay.bound, replay.sends, replay.review_to_draft, replay.with_submit, replay.returns_with_input
+        ));
+    }
     let status = if enabled { "enabled" } else { "disabled" };
     Ok(format!(
         "Private V6 trial · capture {status} · this device only\nStrict-v5 {}\nV6 scoped review replay {}\nT3 interaction estimate +{}\nV6 private estimate {}\n{detail}\nForeground input alone cannot identify a pane or project. No official hours change.\nThe extra amount assumes the observed gesture sequences indicate work and maximizes overlap with existing time. It cannot establish attention. Server history and other devices are excluded.",
@@ -352,6 +352,32 @@ mod tests {
             proves_input: true,
             lately: None,
         }
+    }
+    #[test]
+    fn foreground_silence_is_not_work_even_between_matched_panes() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path(), dir.path()).unwrap();
+        consent(&s, true).unwrap();
+        // The recorder's ..xx.x...xx. example has 2.5 seconds of
+        // estimated input spread across 8.95 seconds. Neither the pauses
+        // nor a context allowance can be added a second time.
+        s.db.execute_batch("
+            INSERT INTO recovery VALUES ('a',2000,7000,'desktop-reply',3000),
+              ('b',25000,30000,'desktop-reply',3000),
+              ('input',12050,21000,'desktop-input',2500);
+            INSERT INTO input_scope VALUES ('input','e');
+            INSERT INTO pane_scope VALUES ('a','p','c','t','e','s',NULL), ('b','p','c','t','e','s',NULL);
+        ").unwrap();
+        let read = |end| report(dir.path(), Span::new(0, end)).unwrap();
+        let complete = read(30000);
+        assert!(complete.contains("Same-pane returns with separate foreground input · 1"));
+        assert!(complete.contains("V6 private estimate 0h 00m 08.500s"));
+        assert!(read(25001).contains("Same-pane returns with separate foreground input · 0"));
+        s.db.execute("UPDATE input_scope SET epoch='other'", [])
+            .unwrap();
+        let interrupted = read(30000);
+        assert!(interrupted.contains("Same-pane returns with separate foreground input · 0"));
+        assert!(interrupted.contains("V6 private estimate 0h 00m 08.500s"));
     }
     #[test]
     fn selected_pane_binds_across_two_messages_and_revokes_without_upload() {
@@ -419,6 +445,12 @@ mod tests {
         assert_eq!(project, p.id);
         assert_eq!(task, store.key("t3-thread", &format!("{environment}:{id}")));
         assert_eq!(send, START + 22500);
+        let health = |now| crate::desktop::health(&store, now).unwrap();
+        assert!(health(START + 22500).contains("1 matched"));
+        assert!(!health(START + 905000).contains("1 matched"));
+        // Historical activity can be visible after a remap, never a current match.
+        invalidate(&store).unwrap();
+        assert!(health(START + 22500).contains("1 draft, 0 reply, 0 diff · no current match"));
         consent(&store, false).unwrap();
         for table in [
             "pane_scope",

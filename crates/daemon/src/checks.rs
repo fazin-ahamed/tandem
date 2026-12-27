@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Recognises test, build and lint commands, and whether their exit status shows that the check passed or failed.
-//! A port of the old Python recorder's `checks.py`, held to the same answers by `tests/checks-parity.json`.
+//! A port of the Python recorder's `checks.py`. See `tests/checks-parity.json` for the legacy cases.
 //!
 //! The command text stays with the caller. What comes out is a tool name from a fixed list, a hash that tells one
 //! target from another, and pass, fail or ran.
@@ -113,8 +113,11 @@ const WRAPPERS: [&[&str]; 13] = [
 ];
 /// Commands whose failure would not be mistaken for the check failing.
 const QUIET: [&str; 8] = ["cd", "export", "set", "echo", "source", ".", "pwd", "true"];
-/// Shells report these when the check never ran or was stopped, which says nothing about the code.
-const NOT_A_RESULT: [i64; 5] = [126, 127, 130, 137, 143];
+/// A timeout, shell error or signal does not describe a check result.
+/// pytest reserves 2–6 for interruption, tool errors, empty runs and warning limits.
+fn inconclusive(tool: &str, code: i64) -> bool {
+    !(0..124).contains(&code) || (tool == "pytest" && code > 1)
+}
 
 struct Found {
     tool: String,
@@ -397,15 +400,7 @@ pub fn observed(command: &str, exit_code: Option<i64>) -> Option<Check> {
 
     let outcome = match exit_code {
         Some(0) if pass_shows => Outcome::Pass,
-        Some(code)
-            if code != 0
-                && fail_shows
-                && !NOT_A_RESULT.contains(&code)
-                // pytest exits 5 when it found no tests.
-                && !(code == 5 && check.tool == "pytest") =>
-        {
-            Outcome::Fail
-        }
+        Some(code) if code != 0 && fail_shows && !inconclusive(&check.tool, code) => Outcome::Fail,
         _ => Outcome::Ran,
     };
     let broad = targets.is_empty();
@@ -434,7 +429,9 @@ pub fn report(check: &mut Check, command: &str, output: &str, code: Option<i64>)
     if check.outcome != Outcome::Ran
         || check.category != Test
         || output.len() > 1 << 20
-        || code.is_some_and(|n| NOT_A_RESULT.contains(&n))
+        || code.is_some_and(|n| inconclusive(&check.tool, n))
+        || output.contains("output truncated")
+        || output.contains("truncated output")
     {
         return;
     }
@@ -466,6 +463,7 @@ pub fn report(check: &mut Check, command: &str, output: &str, code: Option<i64>)
     let mut verdict = None;
     let mut ran = false;
     let mut bun_pass = false;
+    let mut playwright = Playwright::default();
     for raw in output.lines() {
         // Strip only ANSI colour codes. Ignore other terminal control sequences.
         let line;
@@ -493,6 +491,12 @@ pub fn report(check: &mut Check, command: &str, output: &str, code: Option<i64>)
         let s = raw.trim();
         let positive = |n: &str| n.parse::<usize>().is_ok_and(|n| n > 0);
         let outcome = match check.tool.as_str() {
+            "playwright test" => {
+                if playwright.line(s).is_none() {
+                    return;
+                }
+                continue;
+            }
             "vitest" => {
                 let mut words = s.split_whitespace();
                 if words.next() != Some("Test") || words.next() != Some("Files") {
@@ -554,10 +558,92 @@ pub fn report(check: &mut Check, command: &str, output: &str, code: Option<i64>)
             return;
         }
     }
+    if check.tool == "playwright test" {
+        verdict = playwright.outcome();
+    }
     if let Some(outcome) = verdict
         && (outcome == Outcome::Fail || code.unwrap_or_default() == 0)
     {
         check.outcome = outcome;
+    }
+}
+
+/// Playwright prints the passed subset last, even on failure. Require one
+/// complete run, accounting for every advertised test. Keep counts only.
+#[derive(Default)]
+struct Playwright {
+    total: Option<u32>,
+    failed: u32,
+    listed: u32,
+    passed: u32,
+}
+
+impl Playwright {
+    fn line(&mut self, s: &str) -> Option<()> {
+        if s.is_empty() {
+            return Some(());
+        }
+        // Reject trailing diagnostics (including global teardown errors),
+        // partial results and merged runs rather than guessing which won.
+        if self.passed != 0 || s.contains('\r') || s.contains("Timed out waiting") {
+            return None;
+        }
+        let positive = |n: &str| n.parse::<u32>().ok().filter(|&n| n > 0);
+        if let Some(header) = s.strip_prefix("Running ") {
+            let mut words = header.split_whitespace();
+            let total = positive(words.next()?)?;
+            if self.total.replace(total).is_some()
+                || !matches!(words.next()?, "test" | "tests")
+                || words.next()? != "using"
+                || positive(words.next()?).is_none()
+                || !matches!(words.next()?, "worker" | "workers")
+                || words.next().is_some()
+            {
+                return None;
+            }
+        } else if let Some(count) = s.strip_suffix(" failed") {
+            self.total?;
+            if self.failed != 0 {
+                return None;
+            }
+            self.failed = positive(count)?;
+        } else if let Some((count, time)) = s.split_once(" passed (") {
+            self.total?;
+            let time = time.strip_suffix(')')?;
+            let number = ["ms", "s", "m", "h"]
+                .into_iter()
+                .find_map(|unit| time.strip_suffix(unit))?;
+            if !number
+                .parse::<f64>()
+                .is_ok_and(|v| v.is_finite() && v >= 0.0)
+            {
+                return None;
+            }
+            self.passed = positive(count)?;
+        } else if self.failed != 0 {
+            // Each failed test in the summary has a separate location/title.
+            if !s.contains(" › ") || self.listed >= self.failed {
+                return None;
+            }
+            self.listed += 1;
+        } else if s.split_once(' ').is_some_and(|(n, rest)| {
+            positive(n).is_some()
+                && matches!(rest, "flaky" | "interrupted" | "skipped" | "did not run")
+        }) {
+            return None;
+        }
+        Some(())
+    }
+
+    fn outcome(&self) -> Option<Outcome> {
+        if self.listed != self.failed || self.failed.checked_add(self.passed)? != self.total? {
+            return None;
+        }
+        Some(if self.failed > 0 {
+            Outcome::Fail
+        } else {
+            Outcome::Pass
+        })
     }
 }
 
@@ -574,7 +660,11 @@ mod tests {
             Option<(String, String, String, bool, String)>,
         )> = serde_json::from_str(include_str!("../tests/checks-parity.json")).unwrap();
         assert!(cases.len() > 1000);
-        for (command, code, expected) in cases {
+        for (command, code, mut expected) in cases {
+            // One legacy fixture classified an interrupted pytest as a failure.
+            if command == "timeout 60 pytest . 2>/dev/null" && code == Some(2) {
+                expected.as_mut().unwrap().4 = "ran".into();
+            }
             let got = observed(&command, code).map(|c| {
                 let category = format!("{:?}", c.category).to_lowercase();
                 let outcome = format!("{:?}", c.outcome).to_lowercase();

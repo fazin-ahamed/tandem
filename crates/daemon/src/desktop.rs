@@ -33,17 +33,63 @@ pub(crate) fn epoch(store: &Store) -> Result<Option<String>> {
         .optional()?)
 }
 
+/// A connection may be just a capability probe. Count completed receipts
+/// separately and never advertise a match from an earlier permission epoch.
+pub fn health(store: &Store, now: i64) -> Result<String> {
+    let current = epoch(store)?;
+    let scoped = store.meta("t3_scope")?.as_deref() == Some("on");
+    let (draft,reply,diff,bound): (i64,i64,i64,i64) = store.db.query_row(
+        "SELECT count(*) FILTER (WHERE kind='desktop-compose'),
+                count(*) FILTER (WHERE kind='desktop-reply'),
+                count(*) FILTER (WHERE kind='desktop-diff'),
+                count(*) FILTER (WHERE instr(s.epoch,?3 || ':desktop:')=1)
+         FROM recovery r LEFT JOIN pane_scope s ON s.id=r.id
+         WHERE r.end_ms > ?1 AND r.end_ms <= ?2 AND r.kind IN ('desktop-compose','desktop-reply','desktop-diff')",
+        params![now - 900_000,now,current],
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+    )?;
+    let state = if !scoped {
+        "task matching off".into()
+    } else if current.is_none() {
+        "task matching suspended".into()
+    } else if bound > 0 {
+        format!("{bound} matched since the last reset")
+    } else if draft + reply + diff > 0 {
+        "no current match · check the selected thread and tracked checkout".into()
+    } else {
+        "waiting for a complete interaction".into()
+    };
+    Ok(format!(
+        "last 15 min · {draft} draft, {reply} reply, {diff} diff · {state}"
+    ))
+}
+
 #[derive(Default)]
 pub struct Tracker {
     front: Option<Front>,
     burst: Burst,
     pub pane_seen: Option<std::time::Instant>,
+    last_result: Option<(std::time::Instant, &'static str)>,
     had_input_source: bool,
 }
 
 impl Tracker {
     pub fn focus(&self) -> Option<Uuid> {
         self.front.as_ref()?.t3_focus().ok()?
+    }
+
+    // Only the latest outcome in memory. A binding alone has no duration.
+    pub fn note(&mut self, reply: &crate::native::Reply) {
+        use crate::native::Reply;
+        let message = match reply {
+            Reply::Recorded => "interaction recorded",
+            Reply::Skipped("foreground") => "foreground unconfirmed",
+            Reply::Skipped("idle") => "no recent independent input or sustained hold",
+            Reply::Skipped("stale" | "invalid") => "expired or changed interaction",
+            Reply::Unavailable => "input source unavailable",
+            _ => return,
+        };
+        self.last_result = Some((std::time::Instant::now(), message));
     }
 
     pub fn status(&self) -> String {
@@ -60,6 +106,11 @@ impl Tracker {
         } else {
             "no recent pane connection"
         };
+        if let Some((when, message)) = self.last_result
+            && when.elapsed().as_secs() < 900
+        {
+            return format!("{foreground}, {pane}, last result within 15 min · {message}");
+        }
         format!("{foreground}, {pane}")
     }
 
@@ -194,6 +245,22 @@ mod tests {
     use super::*;
     use crate::recovery;
     use tandem_engine::Span;
+
+    #[test]
+    fn a_handshake_does_not_imply_a_recorded_interval() {
+        let mut t = Tracker {
+            pane_seen: Some(std::time::Instant::now()),
+            ..Default::default()
+        };
+        t.note(&crate::native::Reply::Binding("unused".into()));
+        assert!(!t.status().contains("recorded"));
+        t.note(&crate::native::Reply::Skipped("foreground"));
+        assert!(t.status().contains("foreground unconfirmed"));
+        t.note(&crate::native::Reply::Recorded);
+        assert!(t.status().contains("interaction recorded"));
+        t.last_result.as_mut().unwrap().0 -= std::time::Duration::from_secs(901);
+        assert!(!t.status().contains("interaction recorded"));
+    }
 
     fn play(pattern: &str, change: &str) -> Vec<Sample> {
         let mut b = Burst::default();

@@ -98,20 +98,13 @@ def by_context(key, labels, baseline, candidate):
     return result
 
 
-def interval_bounds(start, end, truths, baseline, candidate):
-    """Local paired improvement bounds on an exact [start, end) clock.
-
-    Independent labels are (a, b, possible_projects), with None meaning away.
-    Either ledger is a set of disjoint (a, b, project, weight_ppm) rows.
-    A known uncredited row is (a, b, None, 0). Omitted coverage stays unknown.
-    Weights share the existing ledger's original integer prefix, even across cuts.
-    A misattributed millisecond costs one missed millisecond at most.
-    """
+def _cells(start, end, truths, *ledgers):
+    """Split all methods together and keep the original weight origin at every cut."""
     if type(start) is not int or type(end) is not int or start >= end:
         raise ValueError("invalid pilot window")
     ticks = {start, end}
     lanes = []
-    for index, rows in enumerate((truths, baseline, candidate)):
+    for index, rows in enumerate((truths, *ledgers)):
         lane = []
         for row in rows:
             if len(row) != (3 if index == 0 else 4):
@@ -137,33 +130,121 @@ def interval_bounds(start, end, truths, baseline, candidate):
             raise ValueError("overlap on one account clock")
         lanes.append(list(reversed(lane)))
 
-    totals = dict(lower_ms=0, upper_ms=0, evaluated_ms=0, ambiguous_ms=0,
-                  unlabelled_ms=0, unpaired_ms=0)
     boundaries = sorted(ticks)
     for left, right in zip(boundaries, boundaries[1:]):
         for lane in lanes:
             while lane and lane[-1][1] <= left:
                 lane.pop()
-        label, old, new = [lane[-1] if lane and lane[-1][0] <= left else None for lane in lanes]
-        width = right - left
-        if label is None:
+        label, *rows = [lane[-1] if lane and lane[-1][0] <= left else None for lane in lanes]
+        yield right - left, set(label[2]) if label else set(), [
+            _allocation(row, left, right) if row else None for row in rows
+        ]
+
+
+def _allocation(row, left, right):
+    origin, _, project, ppm = row
+    return project, (right-origin)*ppm//1_000_000 - (left-origin)*ppm//1_000_000
+
+
+def _loss(width, allocation, truth):
+    project, amount = allocation
+    if truth is None:
+        return amount
+    return width - (amount if truth == project else 0)
+
+
+def interval_bounds(start, end, truths, baseline, candidate):
+    """Local paired improvement bounds on an exact [start, end) clock.
+
+    Independent labels are (a, b, possible_projects), with None meaning away.
+    Either ledger is a set of disjoint (a, b, project, weight_ppm) rows.
+    A known uncredited row is (a, b, None, 0). Omitted coverage stays unknown.
+    Weights share the existing ledger's original integer prefix, even across cuts.
+    A misattributed millisecond costs one missed millisecond at most.
+    """
+    totals = dict(lower_ms=0, upper_ms=0, evaluated_ms=0, ambiguous_ms=0,
+                  unlabelled_ms=0, unpaired_ms=0)
+    for width, choices, (old, new) in _cells(start, end, truths, baseline, candidate):
+        if not choices:
             totals["unlabelled_ms"] += width
             continue
         if old is None or new is None:
             totals["unpaired_ms"] += width
             continue
 
-        def loss(row, truth):
-            origin, _, project, ppm = row
-            amount = (right-origin)*ppm//1_000_000 - (left-origin)*ppm//1_000_000
-            if truth is None:
-                return amount
-            return width - (amount if truth == project else 0)
-
-        gains = [loss(old, g) - loss(new, g) for g in set(label[2])]
+        gains = [_loss(width, old, g) - _loss(width, new, g) for g in choices]
         totals["lower_ms"] += min(gains)
         totals["upper_ms"] += max(gains)
         totals["evaluated_ms"] += width
         if len(gains) > 1:
             totals["ambiguous_ms"] += width
     return totals
+
+
+def threefold_gate(start, end, truths, *, baseline, candidate, kairos, hindsight,
+                   min_work_ms, min_away_ms, min_reference_error_ms, excluded_ms):
+    """Descriptive test on one complete, independently labelled clock. See interval_bounds.
+
+    Fix minimum durations before collecting data. A nonzero exclusion, unmeasured
+    interval or insufficient reference error prevents a claim about this window.
+    """
+    for n in (min_work_ms, min_away_ms, min_reference_error_ms):
+        if type(n) is not int or n < 1:
+            raise ValueError("prespecify positive minimum durations in milliseconds")
+    if type(excluded_ms) is not int or excluded_ms < 0:
+        raise ValueError("invalid excluded duration")
+
+    coverage = dict(evaluated_ms=0, work_ms=0, away_ms=0, ambiguous_ms=0,
+                    unlabelled_ms=0, unpaired_ms=0, excluded_ms=excluded_ms)
+    methods = ("baseline", "candidate", "kairos", "hindsight")
+    margins = ("kairos_margin", "hindsight_margin", "work_gain", "away_gain", "wrong_project_gain")
+    bounds = {name: [0, 0] for name in (*methods, "gain", *margins)}
+    for width, choices, rows in _cells(start, end, truths, baseline, candidate, kairos, hindsight):
+        if not choices:
+            coverage["unlabelled_ms"] += width
+            continue
+        if None in rows:
+            coverage["unpaired_ms"] += width
+            continue
+        coverage["evaluated_ms"] += width
+        if len(choices) > 1:
+            coverage["ambiguous_ms"] += width
+        else:
+            coverage["away_ms" if None in choices else "work_ms"] += width
+
+        # Compare all methods against the SAME alternative before bounding.
+        # Combining separate best/worst losses would allow contradictory labels.
+        alternatives = []
+        for truth in choices:
+            old, new, k, h = (_loss(width, row, truth) for row in rows)
+            gain = old - new
+            wrong = [ms if truth is not None and p != truth else 0 for p, ms in rows[:2]]
+            alternatives.append(dict(
+                baseline=old, candidate=new, kairos=k, hindsight=h, gain=gain,
+                kairos_margin=k - 3 * new, hindsight_margin=h - 3 * new,
+                work_gain=gain if truth is not None else 0,
+                away_gain=gain if truth is None else 0,
+                wrong_project_gain=wrong[0] - wrong[1]))
+        for key, interval in bounds.items():
+            values = [alt[key] for alt in alternatives]
+            interval[0] += min(values)
+            interval[1] += max(values)
+
+    reasons = [key for key in ("excluded_ms", "unlabelled_ms", "unpaired_ms") if coverage[key]]
+    if coverage["work_ms"] < min_work_ms:
+        reasons.append("insufficient_work")
+    if coverage["away_ms"] < min_away_ms:
+        reasons.append("insufficient_away")
+    for name in ("baseline", "kairos", "hindsight"):
+        if bounds[name][0] < min_reference_error_ms:
+            reasons.append("insufficient_" + name + "_error")
+    status = "inconclusive"
+    if not reasons:
+        # Positive improvement over shipped. Peer margins and safety margins may tie.
+        thresholds = {"gain": 1, **dict.fromkeys(margins, 0)}
+        reasons = [key for key, limit in thresholds.items() if bounds[key][0] < limit]
+        if not reasons:
+            status = "met_on_window"
+        elif any(bounds[key][1] < thresholds[key] for key in reasons):
+            status = "missed_on_window"
+    return dict(status=status, reasons=reasons, coverage=coverage, bounds_ms=bounds)
