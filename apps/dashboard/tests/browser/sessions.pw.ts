@@ -130,3 +130,59 @@ test('resizing Sessions swaps the mounted chart at the phone breakpoint without 
   await expect(desktop).toHaveCount(0);
   expect(reads).toBe(initialReads);
 });
+
+for (const width of [320,390,768,1280]) {
+  test('exact sitting rows and keyboard filters at '+width+'px', async ({page}) => {
+    await serve(page);
+    await page.route('**/api/v1/timeline?**', route => {
+      const [from,to] = new URL(route.request().url()).searchParams.get('edges')!.split(',').map(Number);
+      const at = (i:number) => from + (840+i)*MIN;
+      function segment(start:number,end:number,kind:string,reason?:string) {
+        return {start_ms:at(start),end_ms:at(end),project_id:'p1',kind,reason,counted_ms:(end-start)*MIN,
+          credit_kind:reason ? reason==='BOUNDED_READ' ? 'inferred':'direct':undefined};
+      }
+      // A four-minute unknown period between reports. No invented coverage after the last observation.
+      const segments = from<=Date.now() && Date.now()<to ? [
+        segment(0,19,'you','HUMAN_EDIT'), segment(19,27,'you','BOUNDED_READ'),
+        segment(27,48,'with_agent','HUMAN_TEST'), segment(52,80,'agent_alone'),
+      ] : [];
+      return route.fulfill({json:{policy_id:'strict-v5',revision:'rev_17',provisional:false,cutoff_ms:at(80),segments}});
+    });
+    await page.setViewportSize({width,height:900});
+    await page.goto('/sessions');
+    const receipt = page.getByRole('region',{name:'Session details'});
+    await expect(receipt.locator('.totals strong')).toHaveText(['48m','49m']);
+    await expect(receipt).toContainText('40m direct · 8m estimated');
+    await expect(receipt).toContainText('21m overlapped');
+    await expect(receipt).toContainText('28m added no human time');
+    await expect(receipt).toContainText('1h 16m covered');
+    await expect(receipt.locator('summary')).toHaveCount(5);
+    if (process.env.TANDEM_TEST_SHOTS) await receipt.screenshot({path:process.env.TANDEM_TEST_SHOTS+'/receipt-'+width+'.png'});
+    for (const [label,n] of [['Counted',3],['Not counted',2],['All',5]] as const) {
+      const button = receipt.getByRole('button',{name:label,exact:true});
+      await button.focus();
+      await page.keyboard.press('Enter');
+      await expect(button).toHaveAttribute('aria-pressed','true');
+      await expect(receipt.locator('summary')).toHaveCount(n);
+      await expect(receipt.locator('.totals strong')).toHaveText(['48m','49m']);
+    }
+    const missing = receipt.locator('summary').filter({hasText:'No project evidence'});
+    await missing.focus();
+    await page.keyboard.press('Space');
+    await expect(receipt.getByRole('link',{name:'Check capture and sync'})).toBeVisible();
+    expect(await receipt.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  });
+}
+
+test('project recovery retries the failing dependency', async ({page})=>{
+  await serve(page);
+  let calls=0;
+  await page.route('**/api/v1/projects', route => ++calls===1 ?
+    route.fulfill({status:400,json:{code:'unavailable',detail:'Projects are unavailable'}}):route.fallback());
+  await page.goto('/dashboard');
+  const notice = page.getByRole('alert').filter({hasText:'Projects are unavailable'});
+  await notice.getByRole('button',{name:'Try again'}).click();
+  await expect(notice).toHaveCount(0);
+  expect(calls).toBe(2);
+});

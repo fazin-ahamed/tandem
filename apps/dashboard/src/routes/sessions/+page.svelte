@@ -11,6 +11,7 @@
   import DaySquares from '#lib/components/DaySquares.svelte';
   import DayTimeline from '#lib/components/DayTimeline.svelte';
   import ProblemLoops from '#lib/components/ProblemLoops.svelte';
+  import SessionReceipt from '#lib/components/SessionReceipt.svelte';
   import RecentWeeks from '#lib/components/RecentWeeks.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
   import { clockTime, dayLong, duration } from '#lib/format.ts';
@@ -68,6 +69,9 @@
     const i = data.dates.findIndex((d, n) => n < data.dates.length-1 && selected.start >= d.getTime() && selected.start < data.dates[n + 1].getTime());
     return i < 0 ? data.timelineDay : i;
   });
+
+  // Use the exact response that supplied the selected sitting, including its revision.
+  const selectedTimeline = $derived(timelines[shownDays.indexOf(selectedDay)]?.data);
 
   // A resize swaps the chart, not its observer, polling interval, error state or cached data.
   const chart = createQuery(() => ({ ...dayQuery(selectedDay), refetchInterval: 60_000 }));
@@ -136,6 +140,7 @@
       </dl>
       <p class="rule">Agent figures cover every project in this time.</p>
     {/if}
+    <a class="pill" href="#receipt">Explain this sitting</a>
     <a class="pill pill--primary inline-open" href="/projects/{session.project}">Open {name(session)}</a>
   </div>
 {/snippet}
@@ -213,6 +218,7 @@
           <p class="rule">Selected sitting</p>
           <h2 id="detail-title"><a href="/projects/{selected.project}">{name(selected)}</a></h2>
           <p class="rule">{dayName(new Date(selected.start))}, {range(selected)}</p>
+          <a class="pill" href="#receipt">Explain this sitting</a>
           <div class="detail-total">
             <span>{kind(selected) === 'alone' ? 'Agent alone, not counted' : 'Counted'}</span>
             <strong>{duration(selected.counted || selected.alone)}</strong>
@@ -246,6 +252,12 @@
       {/if}
     </div>
   </div>
+
+  {#if selected && selectedTimeline}
+    {#key keyOf(selected) + selectedTimeline.revision}
+      <SessionReceipt session={selected} timeline={selectedTimeline} project={name(selected)} />
+    {/key}
+  {/if}
 
   {#if problems.data}
     <ProblemLoops {loops} seconds={chosen.day < 0 ? problems.data.your_seconds : null} names={data.names} />

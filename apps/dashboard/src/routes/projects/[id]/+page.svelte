@@ -136,7 +136,7 @@
       <a href={key === 'overview' ? `/projects/${id}` : `/projects/${id}?tab=${key}`} aria-current={tab === key ? 'page' : undefined} data-sveltekit-reset="false">{name}</a>
     {/each}
   </nav>
-  <Problem error={project.error ?? time.error} retry={() => time.refetch()} />
+  <Problem error={project.error ?? time.error} retry={() => project.error ? project.refetch() : time.refetch()} />
 
   {#if tab === 'overview'}
     <section class="card panel" aria-label="Counted time">

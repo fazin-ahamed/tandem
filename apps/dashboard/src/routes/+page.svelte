@@ -75,7 +75,7 @@
     if (!before) return null;
     return Math.round(((shown.counted - before) / before) * 100);
   });
-  const range = $derived(data.period?.label ?? (chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : chosen.week === 0 ? 'this week' : 'that week'));
+  const range = $derived(chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : data.period?.label ?? (chosen.week === 0 ? 'this week' : 'that week'));
 
   // The day open on the wheel, from the read the recent list makes too.
   const dialDay = $derived<[Date, Date] | null>(data.period ? null : [data.dates[data.timelineDay], data.dates[data.timelineDay + 1]]);
@@ -128,7 +128,7 @@
 <main class="view overview-page" id="main" tabindex="-1">
   {#if never}
     {@render head()}
-    <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
+    <Problem error={overview.error ?? projects.error} retry={() => overview.error ? overview.refetch() : projects.refetch()} />
     <section class="card on-green welcome" aria-labelledby="welcome-title">
       <div>
         <h2 id="welcome-title">Your agent’s already on the back seat.</h2>
@@ -143,11 +143,11 @@
   {:else}
     <section class="hero" aria-label="Totals">
       {@render head()}
-      <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
+      <Problem error={overview.error ?? projects.error} retry={() => overview.error ? overview.refetch() : projects.refetch()} />
       <div class="hero-sum stat">
         <p class="hero-big" data-size={total.length > 7 ? 'long' : total.length < 6 ? 'short' : undefined}>{total}</p>
         <p class="hero-line">
-          {range}
+          Counted human time · {range}
           {#if change != null}<span class="stat-change" class:is-down={change < 0}>{change > 0 ? '+' : ''}{change}%</span> vs last week{/if}
         </p>
         <div class="hero-notes">

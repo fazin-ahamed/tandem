@@ -32,7 +32,7 @@
 
 <main class="view" id="main" tabindex="-1">
   <WeekHead title="Projects" dates={data.dates} />
-  <Problem error={overview.error ?? projects.error} retry={() => overview.refetch()} />
+  <Problem error={overview.error ?? projects.error} retry={() => overview.error ? overview.refetch() : projects.refetch()} />
 
   <div class="finder">
     <label class="field">Find a project<input class="input" type="search" bind:value={find} placeholder="Name or repository" /></label>

@@ -48,7 +48,7 @@ export function summarise(rows: Schemas['ProjectDay'][], projects: Schemas['Proj
   return { days, projects: week };
 }
 
-const reasonNames = new Map([
+export const reasonNames = new Map([
   ['HUMAN_PROMPT_COMPOSE', 'Writing prompts'],
   ['BOUNDED_READ', 'Estimated reply review'],
   ['TASK_REFLECTION', 'Task reflection'],
