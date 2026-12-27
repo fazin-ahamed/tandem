@@ -1,0 +1,7 @@
+{"version":"beta.24","source":"pi","events":2,"counts":{}}
+{"version":"beta.24","source":"pi","events":2,"counts":{}}
+{"version":"beta.24","source":"opencode","events":0,"counts":{}}
+{"source":"pi","events":2,"counts":{"pi run completed":1,"pi input_tokens":12,"pi output_tokens":4,"pi read tool completed":1}}
+{"source":"pi","events":2,"counts":{"pi run completed":1,"pi input_tokens":12,"pi output_tokens":4,"pi read tool failed":1}}
+{"source":"opencode","events":2,"counts":{"opencode run failed":1}}
+{"initial": 0, "active": 5000, "reuse": 0, "other_server": null, "inactive_pane": null, "new_pane": 0, "synchronized": null}

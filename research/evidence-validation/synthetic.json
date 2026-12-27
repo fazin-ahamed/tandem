@@ -1,0 +1,197 @@
+{
+  "archive_sha256": "d59e55330777e4fdb82727ce8acb18e026ce45b41ffc5c09bf26b18413bd38c2",
+  "work": {
+    "Hindsight 0.2.0 effort": {
+      "totals_ms": {
+        "truth_work_ms": 639206000,
+        "missed_ms": 210886439,
+        "missed_correct_ms": 228923442,
+        "wrong_project_ms": 18037003,
+        "unassigned_ms": 0,
+        "false_ms": 3434000,
+        "truth_watch_ms": 55338000,
+        "watch_credited_ms": 43975000,
+        "stacked_ms": 0
+      },
+      "family_means_below_base": 0,
+      "delta_error_ms_per_history": 1063972.16,
+      "resampled_family_range_ms": [
+        637368.06,
+        1700236.34
+      ]
+    },
+    "Kairos v18": {
+      "totals_ms": {
+        "truth_work_ms": 639206000,
+        "missed_ms": 141499827,
+        "missed_correct_ms": 141499827,
+        "wrong_project_ms": 0,
+        "unassigned_ms": 0,
+        "false_ms": 28332469,
+        "truth_watch_ms": 55338000,
+        "watch_credited_ms": 17865287,
+        "stacked_ms": 0
+      },
+      "family_means_below_base": 6,
+      "delta_error_ms_per_history": 144484.72,
+      "resampled_family_range_ms": [
+        -49020.09,
+        329987.79
+      ]
+    },
+    "base": {
+      "totals_ms": {
+        "truth_work_ms": 639206000,
+        "missed_ms": 151278058,
+        "missed_correct_ms": 151406392,
+        "wrong_project_ms": 128334,
+        "unassigned_ms": 0,
+        "false_ms": 8600943,
+        "truth_watch_ms": 55338000,
+        "watch_credited_ms": 28144000,
+        "stacked_ms": 0
+      },
+      "family_means_below_base": 0,
+      "delta_error_ms_per_history": 0,
+      "resampled_family_range_ms": [
+        0.0,
+        0.0
+      ]
+    },
+    "bridge": {
+      "totals_ms": {
+        "truth_work_ms": 639206000,
+        "missed_ms": 147798391,
+        "missed_correct_ms": 147926725,
+        "wrong_project_ms": 128334,
+        "unassigned_ms": 0,
+        "false_ms": 9683166,
+        "truth_watch_ms": 55338000,
+        "watch_credited_ms": 28144000,
+        "stacked_ms": 0
+      },
+      "family_means_below_base": 9,
+      "delta_error_ms_per_history": -35256.53,
+      "resampled_family_range_ms": [
+        -56810.46,
+        -15588.24
+      ]
+    },
+    "run_bridge": {
+      "totals_ms": {
+        "truth_work_ms": 639206000,
+        "missed_ms": 150694058,
+        "missed_correct_ms": 150822392,
+        "wrong_project_ms": 128334,
+        "unassigned_ms": 0,
+        "false_ms": 10522943,
+        "truth_watch_ms": 55338000,
+        "watch_credited_ms": 36596000,
+        "stacked_ms": 0
+      },
+      "family_means_below_base": 1,
+      "delta_error_ms_per_history": 19676.47,
+      "resampled_family_range_ms": [
+        6735.29,
+        31941.18
+      ]
+    }
+  },
+  "no_work": {
+    "Hindsight 0.2.0 effort": {
+      "totals_ms": {
+        "truth_work_ms": 0,
+        "missed_ms": 0,
+        "missed_correct_ms": 0,
+        "wrong_project_ms": 0,
+        "unassigned_ms": 0,
+        "false_ms": 396795622,
+        "truth_watch_ms": 0,
+        "watch_credited_ms": 0,
+        "stacked_ms": 0
+      },
+      "family_means_below_base": 12,
+      "delta_error_ms_per_history": 924200.29,
+      "resampled_family_range_ms": [
+        -855161.71,
+        3297917.93
+      ]
+    },
+    "Kairos v18": {
+      "totals_ms": {
+        "truth_work_ms": 0,
+        "missed_ms": 0,
+        "missed_correct_ms": 0,
+        "wrong_project_ms": 0,
+        "unassigned_ms": 0,
+        "false_ms": 523892084,
+        "truth_watch_ms": 0,
+        "watch_credited_ms": 0,
+        "stacked_ms": 0
+      },
+      "family_means_below_base": 5,
+      "delta_error_ms_per_history": 2793265.91,
+      "resampled_family_range_ms": [
+        968636.35,
+        5068465.28
+      ]
+    },
+    "base": {
+      "totals_ms": {
+        "truth_work_ms": 0,
+        "missed_ms": 0,
+        "missed_correct_ms": 0,
+        "wrong_project_ms": 0,
+        "unassigned_ms": 0,
+        "false_ms": 333950002,
+        "truth_watch_ms": 0,
+        "watch_credited_ms": 0,
+        "stacked_ms": 0
+      },
+      "family_means_below_base": 0,
+      "delta_error_ms_per_history": 0,
+      "resampled_family_range_ms": [
+        0.0,
+        0.0
+      ]
+    },
+    "bridge": {
+      "totals_ms": {
+        "truth_work_ms": 0,
+        "missed_ms": 0,
+        "missed_correct_ms": 0,
+        "wrong_project_ms": 0,
+        "unassigned_ms": 0,
+        "false_ms": 334075002,
+        "truth_watch_ms": 0,
+        "watch_credited_ms": 0,
+        "stacked_ms": 0
+      },
+      "family_means_below_base": 0,
+      "delta_error_ms_per_history": 1838.24,
+      "resampled_family_range_ms": [
+        0.0,
+        5514.71
+      ]
+    },
+    "run_bridge": {
+      "totals_ms": {
+        "truth_work_ms": 0,
+        "missed_ms": 0,
+        "missed_correct_ms": 0,
+        "wrong_project_ms": 0,
+        "unassigned_ms": 0,
+        "false_ms": 344947002,
+        "truth_watch_ms": 0,
+        "watch_credited_ms": 0,
+        "stacked_ms": 0
+      },
+      "family_means_below_base": 0,
+      "delta_error_ms_per_history": 161720.59,
+      "resampled_family_range_ms": [
+        30367.65,
+        358264.71
+      ]
+    }
+  }
+}
