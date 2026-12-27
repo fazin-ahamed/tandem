@@ -14,6 +14,7 @@ export function connect(port: number, capability: string) {
     if (grant.status !== 204) return null;
     if (grant.headers.get('x-tandem-scope') !== '1') {
       delete request.target;
+      if (request.finish?.link_only) return null;
       if (request.finish) delete request.finish.submitted_ms;
     }
     const response = await post(JSON.stringify(request));

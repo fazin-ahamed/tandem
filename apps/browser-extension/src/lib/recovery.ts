@@ -1,4 +1,5 @@
-// Local T3 Web only. No URL, thread identifier, text, actual keys or DOM values leave the page.
+// Web sends timing only. With separate local task consent, Desktop also sends
+// opaque route IDs to the recorder on loopback. No text or key values are sent.
 export type Surface = 'compose' | 'reply' | 'diff';
 export type Request = {
   v: 1;

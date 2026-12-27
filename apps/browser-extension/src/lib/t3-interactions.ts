@@ -14,10 +14,12 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
   let pending: {sample: NonNullable<typeof current>; closed: Promise<void>} | undefined;
   let timer: number | undefined;
   let repeated = false;
+  let submitUntil = -1;
   let generation = 0;
   const reset = () => {
     current = undefined;
     pending = undefined;
+    submitUntil = -1;
     generation++;
     window.clearTimeout(timer);
   };
@@ -79,6 +81,16 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
     request.finish.link_only = true;
     await send(request,epoch);
   };
+  // A click moves focus from the editor to its submit button before the
+  // submit event. Preserve only that transition, on the very same form.
+  const submitControl = (element: EventTarget | null) => {
+    const sample = current ?? pending?.sample;
+    if (!desktop || sample?.burst.kind !== 'compose' || !(element instanceof Element)) return false;
+    const control = element.closest('button,input');
+    return (control instanceof HTMLButtonElement || control instanceof HTMLInputElement) &&
+      control.type === 'submit' && !!control.form && !control.disabled &&
+      control.form === sample.node.closest('[data-chat-composer-form]');
+  };
   const observe = (event: Event) => {
     if (!enabled || !(event.target instanceof Element)) return;
     if (!event.isTrusted) {
@@ -86,6 +98,11 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
       return;
     }
     const target = event.target;
+    if (event.type === 'pointerup' && (event as PointerEvent).button === 0 && submitControl(target)) {
+      submitUntil = performance.now() + 1000;
+      return;
+    }
+    submitUntil = -1;
     if (!focused() || !deliberate(event) || repeated || target.closest('[inert]')) return barrier();
     const composer = target.closest(editor);
     const reply = target.closest('[data-message-role="assistant"][data-message-id]');
@@ -118,6 +135,13 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
     if (!enabled || !e.isTrusted || !(e.target instanceof Element)) return;
     repeated = e.repeat;
     if (repeated) return barrier();
+    submitUntil = -1;
+    if (desktop && !e.isComposing && !e.shiftKey && !e.altKey &&
+        ((e.key === 'Enter' && e.target.closest(editor)) ||
+         ((e.key === 'Enter' || e.key === ' ') && submitControl(e.target)))) {
+      submitUntil = performance.now() + 1000;
+      return;
+    }
     if (!e.target.closest(editor)) {
       if (deliberate(e) && e.target === document.activeElement &&
           !e.target.closest('button, a, input, textarea, [contenteditable=true]')) observe(e);
@@ -128,8 +152,12 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
   for (const event of ['blur','popstate','hashchange']) window.addEventListener(event, barrier);
   window.addEventListener('pagehide', stop);
   document.addEventListener('visibilitychange', barrier);
-  document.addEventListener('focusout', barrier);
+  document.addEventListener('focusout', e => {
+    if (!(e.target instanceof Element && e.target.closest(editor) && submitControl(e.relatedTarget))) barrier();
+  });
   document.addEventListener('submit', e => {
+    if (performance.now() > submitUntil) return barrier();
+    submitUntil = -1;
     if (desktop && e.isTrusted && current?.burst.kind === 'compose' &&
         e.target === current.node.closest('[data-chat-composer-form]')) {
       void finish(Date.now());
