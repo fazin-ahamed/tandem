@@ -1454,6 +1454,58 @@ export interface components {
             dismissed?: boolean | null;
             participating?: boolean | null;
         };
+        /**
+         * @description Identity of the account ledger behind both views. This binds the exact
+         *     bucket edges, not the timezone inferred from a display date. Sources and
+         *     private delegation estimates are live diagnostics outside this identity.
+         */
+        ClockBasis: {
+            edges_ms: number[];
+            estimator_version: string;
+            /** Format: int64 */
+            input_cutoff_ms?: number | null;
+            metric_definition?: string | null;
+            policy_digest: string;
+            scope: string;
+            /**
+             * @description Opaque equality key for this member, immutable ledger and partition.
+             *     Absent for pending or incomplete identities. Does not attest coverage.
+             */
+            snapshot_id?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
+        /**
+         * @description Disjoint wall components on one account clock. The first four fields
+         *     describe weighted policy credit and are never added to the wall components.
+         */
+        ClockPartition: {
+            /** Format: int64 */
+            agent_only_ms: number;
+            /** Format: int64 */
+            credited_ms: number;
+            /**
+             * Format: int64
+             * @description Simultaneous machine activity exclusively on other projects.
+             */
+            cross_project_only_ms: number;
+            /** Format: int64 */
+            direct_ms: number;
+            /** Format: int64 */
+            human_only_ms: number;
+            /** Format: int64 */
+            inferred_ms: number;
+            /**
+             * Format: int64
+             * @description Policy allowances, if any. They carry no assertion of human presence.
+             */
+            other_credit_ms: number;
+            /**
+             * Format: int64
+             * @description Any simultaneous machine activity on the human interval's project.
+             */
+            same_project_overlap_ms: number;
+        };
         Consent: {
             app_name: string;
             redirect_host: string;
@@ -1553,6 +1605,7 @@ export interface components {
              * @description Simultaneous human and agent activity, even on different projects.
              */
             overlap_ms: number;
+            partition?: null | components["schemas"]["ClockPartition"];
         };
         Days: {
             /** @description When the revision these days were read from was computed. */
@@ -2184,6 +2237,7 @@ export interface components {
             /** @description One account-wide clock per requested day, including empty days, in order. */
             activity?: components["schemas"]["DayActivity"][];
             as_of: string;
+            basis?: components["schemas"]["ClockBasis"];
             days: components["schemas"]["ProjectDay"][];
             first_activity_at?: string | null;
             /** @description The newest activity ever received, if any. */
@@ -2308,12 +2362,29 @@ export interface components {
             public: boolean;
             repo_url: string;
         };
+        ProjectActivity: {
+            first_received_at?: string | null;
+            last_received_at?: string | null;
+            /**
+             * Format: int64
+             * @description Durable device-key project events remaining after retention, excluding
+             *     conflicting IDs, archived projects, presence and diagnostic reports.
+             */
+            retained_events: number;
+        };
         ProjectDay: {
+            /**
+             * Format: int64
+             * @description Relative to this project only. Never add across projects.
+             */
+            agent_alone_ms?: number | null;
             /**
              * Format: int64
              * @description Agent runtime outside credited intervals on this project. Can overlap other projects.
              */
             agent_alone_seconds: number;
+            /** Format: int64 */
+            agent_wall_ms?: number | null;
             /**
              * Format: int64
              * @description Counted time before rounding each project and day to seconds.
@@ -2326,6 +2397,8 @@ export interface components {
              * @description Private estimate for delegated work, separate from every published total.
              */
             delegated_ms?: number | null;
+            /** Format: int64 */
+            direct_ms?: number;
             /**
              * Format: int64
              * @description Counted from your own input.
@@ -2684,6 +2757,8 @@ export interface components {
             last_reported_at: string;
             /** @description Coverage problems still kept, newest first. */
             problems: components["schemas"]["Gap"][];
+            /** @description Receipt evidence only. Does not imply continuous coverage or a credit. */
+            project_activity?: components["schemas"]["ProjectActivity"];
             provenance: components["schemas"]["SourceProvenance"];
             screen_lock?: null | components["schemas"]["ScreenLock"];
             source_id: string;
@@ -2773,6 +2848,7 @@ export interface components {
             total_seconds?: number | null;
         };
         Timeline: {
+            basis?: components["schemas"]["ClockBasis"];
             /** Format: int64 */
             cutoff_ms?: number;
             policy_id?: string;

@@ -1843,6 +1843,21 @@ async fn the_overview_separates_work_with_your_agent_from_agent_alone(db: PgPool
     assert_eq!(clock["agent_wall_ms"], 1_200_000);
     assert_eq!(clock["overlap_ms"], 300_000);
     assert_eq!(clock["combined_activity_ms"], 1_500_000);
+    assert_eq!(clock["partition"]["agent_only_ms"], 900_000);
+    assert_eq!(clock["partition"]["human_only_ms"], 300_000);
+    assert_eq!(clock["partition"]["same_project_overlap_ms"], 300_000);
+    assert_eq!(clock["partition"]["cross_project_only_ms"], 0);
+    assert_eq!(clock["partition"]["credited_ms"], 600_000);
+    assert_eq!(overview.body["basis"]["scope"], "account");
+    assert_eq!(
+        overview.body["basis"]["edges_ms"][1],
+        edges.split(',').nth(1).unwrap().parse::<i64>().unwrap()
+    );
+    assert_eq!(
+        overview.body["basis"]["metric_definition"],
+        "human_productive_time_estimate"
+    );
+    assert!(overview.body["basis"]["snapshot_id"].is_string());
     assert_eq!(overview.body["sources"][0]["source_id"], "vscode");
     assert!(overview.body["last_activity_at"].is_string());
 

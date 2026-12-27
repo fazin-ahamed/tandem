@@ -39,7 +39,19 @@ pub struct DeviceHealth {
 }
 
 #[derive(Serialize, ToSchema)]
+pub struct ProjectActivity {
+    /// Durable device-key project events remaining after retention, excluding
+    /// conflicting IDs, archived projects, presence and diagnostic reports.
+    pub retained_events: i64,
+    pub first_received_at: Option<String>,
+    pub last_received_at: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
 pub struct SourceHealth {
+    /// Receipt evidence only. Does not imply continuous coverage or a credit.
+    #[schema(required = false)]
+    pub project_activity: ProjectActivity,
     pub source_id: String,
     /// When the server last received something from this source on this device.
     pub last_reported_at: String,
@@ -143,32 +155,46 @@ pub async fn integrations(
     caller: Caller,
 ) -> Result<Json<Vec<DeviceHealth>>> {
     let user = caller.member()?;
+    // Device revocation, conflicting receipts and the capability report must
+    // all be evaluated at the same point. No projection is requested here.
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     let devices = sqlx::query(
         "SELECT id, label, platform FROM devices WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at, id",
     )
     .bind(user)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
+    // Keep the existence checks below the aggregate so min/max/count
+    // share one decision per row, without materializing the event bodies.
     let reported = sqlx::query(
         "SELECT device_id, source_id, max(received_at) AS last,
-                max(received_at) FILTER (WHERE project_id IS NOT NULL AND ingest_channel='device_key'
-                    AND EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.user_id=e.user_id AND p.archived_at IS NULL)
-                    AND event_type IN ('editor.heartbeat','human.activity.span','human.prompt.submit','agent.run.start',
-                         'artifact.change','terminal.run.start','test.result','build.result')
-                    AND NOT EXISTS (SELECT 1 FROM events bad WHERE bad.device_id=e.device_id
-                         AND bad.event_id=e.event_id AND bad.digest<>e.digest)) AS last_activity,
+                min(activity) AS first_activity, max(activity) AS last_activity,
+                count(activity) AS retained_events,
                 bool_or(ingest_channel IS NOT NULL) AS authenticated,
                 bool_or(ingest_channel IS NULL) AS unverified,
-                max(occurred_at_ms) FILTER (WHERE event_type = 'source.health' AND EXISTS (
-                    SELECT 1 FROM events conflict WHERE conflict.device_id = e.device_id
-                        AND conflict.event_id = e.event_id AND conflict.digest <> e.digest
-                )) AS conflict_at,
+                max(conflict) AS conflict_at,
                 coalesce(array_agg(DISTINCT ingest_channel ORDER BY ingest_channel)
                     FILTER (WHERE ingest_channel IS NOT NULL), ARRAY[]::text[]) AS transports
-         FROM events e WHERE user_id = $1 GROUP BY device_id, source_id",
+         FROM (
+             SELECT device_id, source_id, received_at, ingest_channel,
+                CASE WHEN project_id IS NOT NULL AND ingest_channel='device_key'
+                    AND event_type IN ('editor.heartbeat','human.activity.span','human.prompt.submit','agent.run.start',
+                         'artifact.change','terminal.run.start','test.result','build.result')
+                    AND EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.user_id=e.user_id AND p.archived_at IS NULL)
+                    AND NOT EXISTS (SELECT 1 FROM events bad WHERE bad.device_id=e.device_id
+                         AND bad.event_id=e.event_id AND bad.digest<>e.digest) THEN received_at END AS activity,
+                CASE WHEN event_type='source.health' AND EXISTS (
+                    SELECT 1 FROM events bad WHERE bad.device_id=e.device_id
+                         AND bad.event_id=e.event_id AND bad.digest<>e.digest
+                ) THEN occurred_at_ms END AS conflict
+             FROM events e WHERE user_id=$1 OFFSET 0
+         ) observations GROUP BY device_id, source_id",
     )
     .bind(user)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
     let health = sqlx::query(
         "WITH reports AS (
@@ -191,15 +217,17 @@ pub async fn integrations(
     )
     .bind(user)
     .bind(MAX_GAPS as i64)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     let now = Utc::now().timestamp_millis();
 
     let mut sources: HashMap<(Uuid, String), SourceHealth> = HashMap::new();
     let mut conflicts: HashMap<(Uuid, String), i64> = HashMap::new();
     let mut activity = HashMap::<Uuid, DateTime<Utc>>::new();
     for row in &reported {
-        if let Some(at) = row.get::<Option<DateTime<Utc>>, _>("last_activity") {
+        let last_activity: Option<DateTime<Utc>> = row.get("last_activity");
+        if let Some(at) = last_activity {
             activity
                 .entry(row.get("device_id"))
                 .and_modify(|last| *last = (*last).max(at))
@@ -214,6 +242,14 @@ pub async fn integrations(
             (row.get("device_id"), row.get("source_id")),
             SourceHealth {
                 source_id: row.get("source_id"),
+                project_activity: ProjectActivity {
+                    retained_events: row.get("retained_events"),
+                    first_received_at: row
+                        .get::<Option<DateTime<Utc>>, _>("first_activity")
+                        .map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true)),
+                    last_received_at: last_activity
+                        .map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true)),
+                },
                 last_reported_at: iso(last),
                 status: String::new(),
                 coverage_reported: false,

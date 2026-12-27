@@ -3750,6 +3750,111 @@
         },
         "additionalProperties": false
       },
+      "ClockBasis": {
+        "type": "object",
+        "description": "Identity of the account ledger behind both views. This binds the exact\nbucket edges, not the timezone inferred from a display date. Sources and\nprivate delegation estimates are live diagnostics outside this identity.",
+        "required": [
+          "version",
+          "scope",
+          "edges_ms",
+          "policy_digest",
+          "estimator_version"
+        ],
+        "properties": {
+          "edges_ms": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "estimator_version": {
+            "type": "string"
+          },
+          "input_cutoff_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "metric_definition": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "policy_digest": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "snapshot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque equality key for this member, immutable ledger and partition.\nAbsent for pending or incomplete identities. Does not attest coverage."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ClockPartition": {
+        "type": "object",
+        "description": "Disjoint wall components on one account clock. The first four fields\ndescribe weighted policy credit and are never added to the wall components.",
+        "required": [
+          "credited_ms",
+          "direct_ms",
+          "inferred_ms",
+          "other_credit_ms",
+          "human_only_ms",
+          "agent_only_ms",
+          "same_project_overlap_ms",
+          "cross_project_only_ms"
+        ],
+        "properties": {
+          "agent_only_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "credited_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cross_project_only_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Simultaneous machine activity exclusively on other projects."
+          },
+          "direct_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "human_only_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "inferred_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "other_credit_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Policy allowances, if any. They carry no assertion of human presence."
+          },
+          "same_project_overlap_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Any simultaneous machine activity on the human interval's project."
+          }
+        }
+      },
       "Consent": {
         "type": "object",
         "required": [
@@ -4021,6 +4126,17 @@
             "type": "integer",
             "format": "int64",
             "description": "Simultaneous human and agent activity, even on different projects."
+          },
+          "partition": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ClockPartition",
+                "description": "Unavailable if this historical ledger did not preserve machine spans."
+              }
+            ]
           }
         }
       },
@@ -5896,6 +6012,9 @@
           "as_of": {
             "type": "string"
           },
+          "basis": {
+            "$ref": "#/components/schemas/ClockBasis"
+          },
           "days": {
             "type": "array",
             "items": {
@@ -6251,6 +6370,31 @@
           }
         }
       },
+      "ProjectActivity": {
+        "type": "object",
+        "required": [
+          "retained_events"
+        ],
+        "properties": {
+          "first_received_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_received_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retained_events": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Durable device-key project events remaining after retention, excluding\nconflicting IDs, archived projects, presence and diagnostic reports."
+          }
+        }
+      },
       "ProjectDay": {
         "type": "object",
         "required": [
@@ -6263,10 +6407,25 @@
           "agent_alone_seconds"
         ],
         "properties": {
+          "agent_alone_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Relative to this project only. Never add across projects."
+          },
           "agent_alone_seconds": {
             "type": "integer",
             "format": "int64",
             "description": "Agent runtime outside credited intervals on this project. Can overlap other projects."
+          },
+          "agent_wall_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "counted_ms": {
             "type": "integer",
@@ -6285,6 +6444,10 @@
             ],
             "format": "int64",
             "description": "Private estimate for delegated work, separate from every published total."
+          },
+          "direct_ms": {
+            "type": "integer",
+            "format": "int64"
           },
           "direct_seconds": {
             "type": "integer",
@@ -7221,6 +7384,10 @@
             },
             "description": "Coverage problems still kept, newest first."
           },
+          "project_activity": {
+            "$ref": "#/components/schemas/ProjectActivity",
+            "description": "Receipt evidence only. Does not imply continuous coverage or a credit."
+          },
           "provenance": {
             "$ref": "#/components/schemas/SourceProvenance"
           },
@@ -7480,6 +7647,9 @@
           "segments"
         ],
         "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ClockBasis"
+          },
           "cutoff_ms": {
             "type": "integer",
             "format": "int64"

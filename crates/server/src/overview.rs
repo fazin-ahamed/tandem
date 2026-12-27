@@ -10,6 +10,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sqlx::Row;
 use std::collections::BTreeMap;
 use tandem_engine::span::{measure, subtract};
@@ -44,9 +45,9 @@ pub(crate) fn buckets(edges: &str) -> Result<Vec<Span>> {
     times
         .windows(2)
         .map(|w| {
-            let span = Span::new(w[0], w[1]);
-            (!span.is_empty() && span.len() <= 26 * 3_600_000)
-                .then_some(span)
+            w[1].checked_sub(w[0])
+                .filter(|d| (1..=26 * 3_600_000).contains(d))
+                .map(|_| Span::new(w[0], w[1]))
                 .ok_or_else(invalid)
         })
         .collect()
@@ -64,6 +65,8 @@ pub struct ProjectDay {
     pub seconds: i64,
     /// Counted from your own input.
     pub direct_seconds: i64,
+    #[schema(required = false)]
+    pub direct_ms: i64,
     /// Counted from short, bounded estimates.
     pub inferred_seconds: i64,
     /// Counted time while your agent was also running on this project. Part of `seconds`.
@@ -75,6 +78,9 @@ pub struct ProjectDay {
     pub inferred_ms: i64,
     /// Agent runtime outside credited intervals on this project. Can overlap other projects.
     pub agent_alone_seconds: i64,
+    /// Relative to this project only. Never add across projects.
+    pub agent_alone_ms: Option<i64>,
+    pub agent_wall_ms: Option<i64>,
     /// Private estimate for delegated work, separate from every published total.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delegated_ms: Option<i64>,
@@ -88,6 +94,8 @@ pub struct Source {
 
 #[derive(Serialize, ToSchema)]
 pub struct Overview {
+    #[schema(required = false)]
+    pub basis: ClockBasis,
     pub policy_id: String,
     pub revision: String,
     pub as_of: String,
@@ -103,6 +111,92 @@ pub struct Overview {
     pub last_activity_at: Option<String>,
 }
 
+/// Identity of the account ledger behind both views. This binds the exact
+/// bucket edges, not the timezone inferred from a display date. Sources and
+/// private delegation estimates are live diagnostics outside this identity.
+#[derive(Serialize, ToSchema)]
+pub struct ClockBasis {
+    pub version: u8,
+    pub scope: String,
+    pub edges_ms: Vec<i64>,
+    pub policy_digest: String,
+    pub estimator_version: String,
+    pub metric_definition: Option<String>,
+    pub input_cutoff_ms: Option<i64>,
+    /// Opaque equality key for this member, immutable ledger and partition.
+    /// Absent for pending or incomplete identities. Does not attest coverage.
+    pub snapshot_id: Option<String>,
+}
+
+fn basis(
+    user: Uuid,
+    ledger: &Current,
+    days: &[Span],
+    provisional: bool,
+    has_wall: bool,
+) -> ClockBasis {
+    let mut edges_ms: Vec<_> = days.iter().map(|day| day.start).collect();
+    if let Some(last) = days.last() {
+        edges_ms.push(last.end);
+    }
+    let metric = ledger.detail["metric_definition"]
+        .as_str()
+        .filter(|m| !m.is_empty());
+    let input = ledger.input_digest.as_deref().filter(|id| !id.is_empty());
+    let snapshot_id = input.zip(metric).and_then(|(input, metric)| {
+        if provisional
+            || ledger.policy_id.is_empty()
+            || ledger.policy_digest.is_empty()
+            || ledger.estimator_version.is_empty()
+            || !has_wall
+        {
+            return None;
+        }
+        // Domain-separated, ordered fields with unambiguous boundaries.
+        let bytes = serde_json::to_vec(&(
+            "tandem.account-clock.v1",
+            user,
+            &edges_ms,
+            metric,
+            &ledger.policy_id,
+            &ledger.policy_digest,
+            &ledger.estimator_version,
+            ledger.revision,
+            ledger.input_cutoff_ms,
+            input,
+        ))
+        .ok()?;
+        Some(format!("{:x}", Sha256::digest(bytes)))
+    });
+    ClockBasis {
+        version: 1,
+        scope: "account".into(),
+        edges_ms,
+        policy_digest: ledger.policy_digest.clone(),
+        estimator_version: ledger.estimator_version.clone(),
+        metric_definition: metric.map(str::to_owned),
+        input_cutoff_ms: input.map(|_| ledger.input_cutoff_ms),
+        snapshot_id,
+    }
+}
+
+/// Disjoint wall components on one account clock. The first four fields
+/// describe weighted policy credit and are never added to the wall components.
+#[derive(Serialize, ToSchema, Default, Debug, PartialEq)]
+pub struct ClockPartition {
+    pub credited_ms: i64,
+    pub direct_ms: i64,
+    pub inferred_ms: i64,
+    /// Policy allowances, if any. They carry no assertion of human presence.
+    pub other_credit_ms: i64,
+    pub human_only_ms: i64,
+    pub agent_only_ms: i64,
+    /// Any simultaneous machine activity on the human interval's project.
+    pub same_project_overlap_ms: i64,
+    /// Simultaneous machine activity exclusively on other projects.
+    pub cross_project_only_ms: i64,
+}
+
 /// Observed intervals and a separate breakdown of policy credit.
 #[derive(Serialize, ToSchema, Default, Debug, PartialEq)]
 pub struct DayActivity {
@@ -115,6 +209,8 @@ pub struct DayActivity {
     /// Credited milliseconds by ledger reason. Adds up to counted time.
     #[schema(required = false)]
     pub credit_by_reason_ms: BTreeMap<String, i64>,
+    /// Unavailable if this historical ledger did not preserve machine spans.
+    pub partition: Option<ClockPartition>,
 }
 
 fn activity(human: Vec<Span>, agent: Vec<Span>) -> DayActivity {
@@ -129,6 +225,7 @@ fn activity(human: Vec<Span>, agent: Vec<Span>) -> DayActivity {
         overlap_ms,
         combined_activity_ms: human_supported_ms + agent_wall_ms - overlap_ms,
         credit_by_reason_ms: BTreeMap::new(),
+        partition: None,
     }
 }
 
@@ -167,12 +264,15 @@ fn overlapping<T>(ordered: &[T], query: Span, span: impl Fn(&T) -> Span) -> &[T]
     &rest[..rest.partition_point(|s| span(s).start < query.end)]
 }
 
+type AgentWall = BTreeMap<Uuid, Vec<Span>>;
+
 fn rows_for(
-    ledger: &Current,
+    wall: Option<AgentWall>,
     credit: &Credits,
     days: &[Span],
 ) -> (Vec<ProjectDay>, Vec<DayActivity>) {
-    let wall = agent_wall(ledger);
+    let has_wall = wall.is_some();
+    let wall = wall.unwrap_or_default();
     let projects: std::collections::BTreeSet<Uuid> =
         credit.keys().chain(wall.keys()).copied().collect();
     let mut clocks = Vec::with_capacity(days.len());
@@ -181,6 +281,7 @@ fn rows_for(
         let mut human_day = Vec::new();
         let mut agent_day = Vec::new();
         let mut reasons: BTreeMap<&str, i64> = BTreeMap::new();
+        let mut partition = ClockPartition::default();
         for project in &projects {
             let counted = overlapping(
                 credit.get(project).map_or(&[][..], Vec::as_slice),
@@ -207,7 +308,10 @@ fn rows_for(
                 let Some(part) = c.span.clip(*window) else {
                     continue;
                 };
-                human_day.push(part);
+                let is_human = matches!(c.kind.as_str(), "direct" | "inferred");
+                if is_human {
+                    human_day.push(part);
+                }
                 // Use the original span as the rounding origin even across midnight.
                 let ms = share_ms(c.span, c.weight, part);
                 total += ms;
@@ -220,11 +324,22 @@ fn rows_for(
                 for a in overlapping(&agent, part, |s| *s) {
                     if let Some(shared) = part.clip(*a) {
                         shared_extent += shared.len();
+                        // Credit spans are exclusive account-wide. Each
+                        // project wall is already a union, so this counts
+                        // the instant once even with concurrent agents.
+                        if is_human {
+                            partition.same_project_overlap_ms += shared.len();
+                        }
                         with_agent += share_ms(c.span, c.weight, shared);
                     }
                 }
             }
-            let alone = measure(&agent) - shared_extent;
+            partition.credited_ms += total;
+            partition.direct_ms += direct_ms;
+            partition.inferred_ms += inferred_ms;
+            partition.other_credit_ms += total - direct_ms - inferred_ms;
+            let agent_ms = measure(&agent);
+            let alone = agent_ms - shared_extent;
             agent_day.extend(agent);
             out.push(ProjectDay {
                 day,
@@ -232,15 +347,22 @@ fn rows_for(
                 counted_ms: total,
                 seconds: total / 1000,
                 direct_seconds: direct_ms / 1000,
+                direct_ms,
                 inferred_seconds: inferred_ms / 1000,
                 inferred_ms,
                 with_agent_ms: with_agent,
                 with_agent_seconds: with_agent / 1000,
                 agent_alone_seconds: alone / 1000,
+                agent_alone_ms: has_wall.then_some(alone),
+                agent_wall_ms: has_wall.then_some(agent_ms),
                 delegated_ms: None,
             });
         }
         let mut clock = activity(human_day, agent_day);
+        partition.human_only_ms = clock.human_supported_ms - clock.overlap_ms;
+        partition.agent_only_ms = clock.agent_wall_ms - clock.overlap_ms;
+        partition.cross_project_only_ms = clock.overlap_ms - partition.same_project_overlap_ms;
+        clock.partition = has_wall.then_some(partition);
         clock.credit_by_reason_ms = reasons
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
@@ -281,6 +403,8 @@ pub struct Segment {
 #[derive(Serialize, ToSchema)]
 pub struct Timeline {
     #[schema(required = false)]
+    pub basis: ClockBasis,
+    #[schema(required = false)]
     pub policy_id: String,
     #[schema(required = false)]
     pub cutoff_ms: i64,
@@ -308,8 +432,8 @@ fn split(counted: &[Span], agent: &[Span]) -> [(SegmentKind, Vec<Span>); 3] {
     ]
 }
 
-fn segments_for(ledger: &Current, credit: &Credits, window: Span) -> Vec<Segment> {
-    let wall = agent_wall(ledger);
+fn segments_for(wall: Option<AgentWall>, credit: &Credits, window: Span) -> Vec<Segment> {
+    let wall = wall.unwrap_or_default();
     let projects: std::collections::BTreeSet<Uuid> =
         credit.keys().chain(wall.keys()).copied().collect();
     let mut out = Vec::new();
@@ -363,16 +487,15 @@ fn segments_for(ledger: &Current, credit: &Credits, window: Span) -> Vec<Segment
     out
 }
 
-fn agent_wall(ledger: &Current) -> BTreeMap<Uuid, Vec<Span>> {
-    let mut wall =
-        BTreeMap::<Uuid, Vec<Span>>::deserialize(&ledger.detail["agent_wall"]).unwrap_or_default();
+fn agent_wall(ledger: &Current) -> Option<AgentWall> {
+    let mut wall = BTreeMap::<Uuid, Vec<Span>>::deserialize(&ledger.detail["agent_wall"]).ok()?;
     // Computed ledgers already contain sorted unions. Normalize older records once.
     for spans in wall.values_mut() {
         if spans.iter().any(Span::is_empty) || spans.windows(2).any(|w| w[0].end >= w[1].start) {
             *spans = union(std::mem::take(spans));
         }
     }
-    wall
+    Some(wall)
 }
 
 async fn credit_in(
@@ -431,15 +554,18 @@ pub async fn timeline(
         ));
     };
     let (mut tx, ledger) = snapshot(&state, user).await?;
+    crate::time::check_boundary(&mut *tx, &ledger.policy_id, window).await?;
     let credit = credit_in(&mut tx, user, &ledger, window).await?;
     let provisional = is_provisional(&mut tx, user).await?;
     tx.commit().await?;
+    let wall = agent_wall(&ledger);
     Ok(Json(Timeline {
+        basis: basis(user, &ledger, &days, provisional, wall.is_some()),
         policy_id: ledger.policy_id.clone(),
         cutoff_ms: ledger.input_cutoff_ms,
         revision: format!("rev_{}", ledger.revision),
         provisional,
-        segments: segments_for(&ledger, &credit, window),
+        segments: segments_for(wall, &credit, window),
     }))
 }
 
@@ -468,6 +594,7 @@ pub async fn overview(
     let days = buckets(&query.edges)?;
     let window = Span::new(days[0].start, days[days.len() - 1].end);
     let (mut tx, ledger) = snapshot(&state, user).await?;
+    crate::time::check_boundary(&mut *tx, &ledger.policy_id, window).await?;
     let credit = credit_in(&mut tx, user, &ledger, window).await?;
     let provisional = is_provisional(&mut tx, user).await?;
     let sources = sqlx::query(
@@ -510,7 +637,9 @@ pub async fn overview(
         None
     };
     tx.commit().await?;
-    let (mut rows, activity) = rows_for(&ledger, &credit, &days);
+    let wall = agent_wall(&ledger);
+    let basis = basis(user, &ledger, &days, provisional, wall.is_some());
+    let (mut rows, activity) = rows_for(wall, &credit, &days);
     if let Some(inputs) = inputs
         && !rows.is_empty()
     {
@@ -520,6 +649,7 @@ pub async fn overview(
         }
     }
     Ok(Json(Overview {
+        basis,
         policy_id: ledger.policy_id.clone(),
         revision: format!("rev_{}", ledger.revision),
         as_of: iso(ledger.as_of),
@@ -587,7 +717,10 @@ mod indexed_overlap_tests {
         let day = Span::new(0, 2000);
         let old = credit_in(&mut tx, user, &pin, day).await.unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(rows_for(&pin, &old, &[day]).0[0].counted_ms, 500);
+        assert_eq!(
+            rows_for(agent_wall(&pin), &old, &[day]).0[0].counted_ms,
+            500
+        );
         let (mut tx, new) = snapshot(&state, user).await.unwrap();
         assert_eq!(new.revision, 2);
         assert!(
@@ -625,7 +758,7 @@ mod indexed_overlap_tests {
             }],
         )]);
         let days = [Span::new(-1, 7), Span::new(7, 24), Span::new(24, 30)];
-        let (rows, clock) = rows_for(&ledger, &credit, &days);
+        let (rows, clock) = rows_for(agent_wall(&ledger), &credit, &days);
         assert_eq!(
             clock,
             [
@@ -634,6 +767,13 @@ mod indexed_overlap_tests {
                     agent_wall_ms: 3,
                     overlap_ms: 3,
                     combined_activity_ms: 7,
+                    partition: Some(ClockPartition {
+                        credited_ms: 3,
+                        inferred_ms: 3,
+                        human_only_ms: 4,
+                        same_project_overlap_ms: 3,
+                        ..Default::default()
+                    }),
                     credit_by_reason_ms: BTreeMap::from([("BOUNDED_READ".into(), 3)])
                 },
                 DayActivity {
@@ -641,14 +781,24 @@ mod indexed_overlap_tests {
                     agent_wall_ms: 15,
                     overlap_ms: 3,
                     combined_activity_ms: 15,
+                    partition: Some(ClockPartition {
+                        credited_ms: 2,
+                        inferred_ms: 2,
+                        agent_only_ms: 12,
+                        same_project_overlap_ms: 3,
+                        ..Default::default()
+                    }),
                     credit_by_reason_ms: BTreeMap::from([("BOUNDED_READ".into(), 2)])
                 },
-                DayActivity::default()
+                DayActivity {
+                    partition: Some(ClockPartition::default()),
+                    ..Default::default()
+                }
             ]
         );
         assert_eq!(rows.iter().map(|r| r.counted_ms).sum::<i64>(), 5);
         assert_eq!(rows.iter().map(|r| r.with_agent_ms).sum::<i64>(), 3);
-        let segments = segments_for(&ledger, &credit, Span::new(0, 24));
+        let segments = segments_for(agent_wall(&ledger), &credit, Span::new(0, 24));
         assert_eq!(
             segments
                 .iter()
@@ -688,6 +838,109 @@ mod indexed_overlap_tests {
             }
             assert_eq!(activity(h, a), expected);
         }
+    }
+
+    #[test]
+    fn simultaneous_agent_on_both_projects_has_priority_over_cross_project_only() {
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+        let at = |start, end, kind: &str| Credit {
+            span: Span::new(start, end),
+            weight: 500_000,
+            kind: kind.into(),
+            reason: "fixture".into(),
+        };
+        let credit = Credits::from([(
+            a,
+            vec![at(0, 10, "direct"), at(10, 18, "waiting_allowance")],
+        )]);
+        let wall = BTreeMap::from([(a, vec![Span::new(3, 6)]), (b, vec![Span::new(2, 18)])]);
+        let (projects, clock) = rows_for(Some(wall), &credit, &[Span::new(0, 20)]);
+        let c = &clock[0];
+        let q = c.partition.as_ref().unwrap();
+        assert_eq!(
+            (
+                c.agent_wall_ms,
+                c.overlap_ms,
+                c.human_supported_ms,
+                c.combined_activity_ms
+            ),
+            (16, 8, 10, 18)
+        );
+        assert_eq!((q.credited_ms, q.direct_ms, q.other_credit_ms), (9, 5, 4));
+        assert_eq!(
+            (
+                q.human_only_ms,
+                q.agent_only_ms,
+                q.same_project_overlap_ms,
+                q.cross_project_only_ms
+            ),
+            (2, 8, 3, 5)
+        );
+        assert_eq!(
+            projects
+                .iter()
+                .map(|p| p.agent_wall_ms.unwrap())
+                .sum::<i64>(),
+            19
+        );
+        let (projects, clock) = rows_for(None, &credit, &[Span::new(0, 20)]);
+        assert!(clock[0].partition.is_none() && projects[0].agent_alone_ms.is_none());
+        assert!(buckets("-9223372036854775808,9223372036854775807").is_err());
+    }
+
+    #[test]
+    fn snapshot_identity_binds_the_member_exact_edges_and_immutable_inputs() {
+        let mut ledger = Current {
+            policy_id: "strict-v5".into(),
+            policy_digest: "policy".into(),
+            revision: 8,
+            estimator_version: "worker".into(),
+            input_digest: Some("fixture".into()),
+            input_cutoff_ms: 148,
+            as_of: Utc::now(),
+            detail: serde_json::json!({"metric_definition":"human_productive_time_estimate"}),
+        };
+        let member = Uuid::from_u128(1);
+        let days = [Span::new(1, 99)];
+        let id = basis(member, &ledger, &days, false, true)
+            .snapshot_id
+            .unwrap();
+        assert_ne!(
+            basis(Uuid::from_u128(2), &ledger, &days, false, true)
+                .snapshot_id
+                .unwrap(),
+            id
+        );
+        assert_ne!(
+            basis(member, &ledger, &[Span::new(1, 98)], false, true)
+                .snapshot_id
+                .unwrap(),
+            id
+        );
+        assert!(
+            basis(member, &ledger, &days, true, true)
+                .snapshot_id
+                .is_none()
+        );
+        assert!(
+            basis(member, &ledger, &days, false, false)
+                .snapshot_id
+                .is_none()
+        );
+        ledger.input_cutoff_ms += 1;
+        assert_ne!(
+            basis(member, &ledger, &days, false, true)
+                .snapshot_id
+                .unwrap(),
+            id
+        );
+        ledger.input_digest = None;
+        assert!(
+            basis(member, &ledger, &days, false, true)
+                .snapshot_id
+                .is_none()
+        );
     }
 
     #[test]

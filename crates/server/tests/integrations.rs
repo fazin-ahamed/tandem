@@ -76,6 +76,8 @@ async fn each_source_shows_its_coverage_problems_and_its_newest_lock_state(db: P
     assert!(laptop_view["last_reported_at"].is_string(), "{laptop_view}");
 
     let recorder = source(laptop_view, "recorder");
+    assert_eq!(recorder["project_activity"]["retained_events"], 0);
+    assert!(recorder["project_activity"]["first_received_at"].is_null());
     assert_eq!(recorder["coverage_reported"], true);
     assert_eq!(recorder["status"], "problem", "{recorder}");
     // The lock was last reported unconfirmed, so locked time may still count. The working report is older.
@@ -89,6 +91,15 @@ async fn each_source_shows_its_coverage_problems_and_its_newest_lock_state(db: P
 
     // The editor reported no coverage at all, so it's unknown, not healthy.
     let editor = source(laptop_view, "vscode");
+    assert_eq!(editor["project_activity"]["retained_events"], 1);
+    assert_eq!(
+        editor["project_activity"]["first_received_at"],
+        laptop_view["last_activity_at"]
+    );
+    assert_eq!(
+        editor["project_activity"]["last_received_at"],
+        laptop_view["last_activity_at"]
+    );
     assert_eq!(editor["coverage_reported"], false, "{editor}");
     assert_eq!(editor["status"], "unknown", "{editor}");
     assert!(editor["screen_lock"].is_null());
