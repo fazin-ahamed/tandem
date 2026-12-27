@@ -69,6 +69,8 @@ pub struct Config {
     pub client_address: limits::ClientAddress,
     /// Lets webhooks reach this computer over plain http. For tests only; the command line never sets it.
     pub webhooks_allow_local: bool,
+    /// Only disposable pilot servers opt in. A pin freezes its rule, even if the server later changes.
+    pub scoped_review_pilot: bool,
     /// For a server without its own worker, such as one that sleeps between requests: a read recalculates what the
     /// member has waiting, and new uploads tell open dashboards to read again.
     pub recompute_on_read: bool,
@@ -129,6 +131,7 @@ impl Config {
             limits: limits::Limits::default(),
             client_address: limits::ClientAddress::Peer,
             webhooks_allow_local: false,
+            scoped_review_pilot: false,
             recompute_on_read: false,
             dashboard: None,
             hackclub: None,

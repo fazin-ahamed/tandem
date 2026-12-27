@@ -941,6 +941,126 @@ pub async fn list_measurements(
     Ok(Json(MeasurementHistory { measurements, next }))
 }
 
+/// Freeze a conservative lower bound for the one approved direct-time
+/// question. The published project health badge remains separate. No
+/// raw activity, covered duration, or reason is returned by this question.
+async fn direct_support(
+    db: &mut PgConnection,
+    user: Uuid,
+    project: Uuid,
+    window: Span,
+    ledger: &Current,
+) -> Result<i64> {
+    use tandem_engine::{Finding, share_ms, span::subtract, union};
+    let Ok(findings) = Vec::<Finding>::deserialize(&ledger.detail["findings"]) else {
+        return Ok(0);
+    };
+    let mut excluded = Vec::new();
+    for f in findings {
+        if f.project.is_some_and(|p| p != project) {
+            continue;
+        }
+        if matches!(
+            f.reason,
+            Reason::ClockConflict
+                | Reason::ConflictingEventPayload
+                | Reason::SourceExpired
+                | Reason::CrossProjectConflict
+        ) {
+            let Some(span) = f.span else { return Ok(0) };
+            excluded.push(span);
+        }
+    }
+    let excluded = union(excluded);
+    // Resolve positive foreground evidence on the originating device.
+    // An older focus outside the claim cannot qualify it. A loss of
+    // coverage, change of boot/focus or activity elsewhere cuts support.
+    let observed=sqlx::query(
+        "SELECT device_id,project_id,occurred_at_ms AS at,event_type,
+            envelope->>'boot_id' AS boot, envelope->>'actor' AS actor,
+            envelope->>'actor_basis' AS basis, envelope#>>'{payload,focused}' AS focused,
+            (envelope->>'duration_ms')::bigint AS duration
+         FROM events WHERE user_id=$1 AND occurred_at_ms >= $2 AND occurred_at_ms < $3
+           AND received_at <= $4 AND occurred_at_ms <= $5
+           AND event_type IN ('focus.sample','human.activity.span','presence.change','human.prompt.submit','source.health')
+         ORDER BY device_id,occurred_at_ms,(envelope->>'sequence')::numeric,event_id")
+        .bind(user).bind(window.start).bind(window.end).bind(ledger.as_of).bind(ledger.input_cutoff_ms)
+        .fetch_all(&mut *db).await?;
+    let mut focus = None;
+    let mut supported = Vec::new();
+    // Finalize spans only up to the first subsequent barrier.
+    let mut pending = Vec::<Span>::new();
+    let mut close = |pending: &mut Vec<Span>, at: i64| {
+        supported.extend(
+            pending
+                .drain(..)
+                .filter_map(|s| s.clip(Span::new(window.start, at))),
+        );
+    };
+    let mut device = None;
+    for row in observed {
+        let id: Uuid = row.get("device_id");
+        let at: i64 = row.get("at");
+        let boot: Option<String> = row.get("boot");
+        if device != Some(id) {
+            close(&mut pending, window.end);
+            focus = None;
+            device = Some(id);
+        }
+        let same = row.get::<Option<Uuid>, _>("project_id") == Some(project);
+        let kind: &str = row.get("event_type");
+        let positive = kind == "focus.sample"
+            && same
+            && row.get::<Option<&str>, _>("focused") == Some("true")
+            && boot.is_some();
+        if !same
+            || matches!(kind, "presence.change" | "source.health")
+            || (kind == "focus.sample" && !positive)
+            || focus.as_ref().is_some_and(|(_, b)| b != &boot)
+        {
+            close(&mut pending, at);
+            focus = None;
+        }
+        if positive {
+            focus = Some((at, boot));
+        } else if same
+            && kind == "human.activity.span"
+            && row.get::<Option<&str>, _>("actor") == Some("human")
+            && row.get::<Option<&str>, _>("basis") == Some("observed_interaction")
+            && let Some((since, _)) = focus.as_ref()
+            && let Some(duration) = row.get::<Option<i64>, _>("duration")
+        {
+            let end = at
+                .saturating_add(duration)
+                .min(since.saturating_add(60_000));
+            if end > at {
+                pending.push(Span::new(at, end));
+            }
+        }
+    }
+    close(&mut pending, window.end);
+    let allowed = union(supported)
+        .into_iter()
+        .flat_map(|s| subtract(s, &excluded))
+        .collect::<Vec<_>>();
+    if allowed.is_empty() {
+        return Ok(0);
+    }
+    let credits:Vec<(i64,i64,i32)>=sqlx::query_as(
+        "SELECT lower(span),upper(span),weight_ppm FROM credit_spans WHERE user_id=$1
+         AND policy_id=$2 AND revision=$3 AND project_id=$4 AND kind='direct' AND span && int8range($5,$6)")
+        .bind(user).bind(&ledger.policy_id).bind(ledger.revision).bind(project)
+        .bind(window.start).bind(window.end).fetch_all(db).await?;
+    let mut total = 0;
+    for (a, b, weight) in credits {
+        let i = allowed.partition_point(|s| s.end <= a);
+        for s in allowed[i..].iter().take_while(|s| s.start < b) {
+            total += share_ms(Span::new(a, b), weight as u32, *s);
+        }
+    }
+    Ok(total)
+}
+
 #[utoipa::path(post, path = "/api/v1/measurements", tag = "measurements", request_body = MeasurementRequest,
     responses((status = 201, body = Measurement)), security(("session" = []), ("oauth" = ["measurements:create"])))]
 pub async fn create_measurement(
@@ -1006,7 +1126,16 @@ pub async fn create_measurement(
             ));
         }
     }
-    let (mut tx, ledger) = snapshot(&state, user).await?;
+    // The pin and proof must commit in the same snapshot as the credit,
+    // before a publisher can prune the previously current revision.
+    prepare(&state, user, None).await?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *tx)
+        .await?;
+    let ledger = read_ledger(&mut *tx, user, &state.config.policy.id, None).await?;
+    sqlx::query("SELECT revision FROM ledgers WHERE user_id=$1 AND policy_id=$2 AND revision=$3 FOR KEY SHARE")
+        .bind(user).bind(&ledger.policy_id).bind(ledger.revision).fetch_one(&mut *tx).await?;
     let revision = format!("rev_{}", ledger.revision);
     if request
         .expected_revision
@@ -1027,11 +1156,20 @@ pub async fn create_measurement(
         &ledger,
     )
     .await?;
-    tx.commit().await?;
+    let support = if !state.config.scoped_review_pilot {
+        None
+    } else if result.provisional
+        || !matches!(result.status.as_str(), "supported" | "limited")
+        || result.total_milliseconds == 0
+    {
+        Some(0)
+    } else {
+        Some(direct_support(&mut tx, user, request.project_id, window, &ledger).await?)
+    };
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO measurements (id, user_id, grant_id, project_id, from_ms, to_ms, policy_id, revision, response, idempotency_key, request_digest, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + $12 * interval '1 day')",
+        "INSERT INTO measurements (id, user_id, grant_id, project_id, from_ms, to_ms, policy_id, revision, response, idempotency_key, request_digest, expires_at, supported_direct_ms)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + $12 * interval '1 day', $13)",
     )
     .bind(id)
     .bind(user)
@@ -1045,8 +1183,10 @@ pub async fn create_measurement(
     .bind(key)
     .bind(request_digest)
     .bind(MEASUREMENT_DAYS)
-    .execute(&state.db)
+    .bind(support)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     log_access(
         &state,
         &caller,

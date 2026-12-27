@@ -106,6 +106,8 @@ pub struct Sampled {
 #[derive(Serialize, ToSchema, Clone)]
 pub struct Coverage {
     pub intervals_total: usize,
+    /// How the seeded portion was selected. Older requests retain their original rule.
+    pub sampling_basis: String,
     /// The intervals handed over, of both kinds.
     pub intervals_sampled: usize,
     pub random: usize,
@@ -296,6 +298,32 @@ fn random_sample(seed: &[u8], len: usize) -> BTreeSet<usize> {
     order.into_iter().map(|(_, i)| i).collect()
 }
 
+// Systematic sampling on cumulative integer credit, without floating
+// point or a bias toward producers that split work into many reports.
+// A row hit more than once is disclosed only once.
+fn sample_time(seed: &[u8], intervals: &[Interval]) -> BTreeSet<usize> {
+    let total: u64 = intervals.iter().map(|r| r.credited_ms.max(0) as u64).sum();
+    if total == 0 {
+        return BTreeSet::new();
+    }
+    let n = total.min(SAMPLE as u64);
+    let offset = (0..)
+        .map(|i| rank(seed, i))
+        .find(|&x| x >= total.wrapping_neg() % total)
+        .unwrap()
+        % total;
+    let mut selected = BTreeSet::new();
+    let (mut end, mut hit) = (0u64, 0u64);
+    for (i, row) in intervals.iter().enumerate() {
+        end += row.credited_ms.max(0) as u64;
+        while hit < n && (offset + hit * total) / n < end {
+            selected.insert(i);
+            hit += 1;
+        }
+    }
+    selected
+}
+
 fn overlaps(finding: &FindingView, interval: &Interval) -> bool {
     let (Some(start), Some(end)) = (finding.start.as_ref(), finding.end.as_ref()) else {
         return false;
@@ -316,16 +344,60 @@ fn overlaps(finding: &FindingView, interval: &Interval) -> bool {
 /// Only select intervals with a matching reason or finding. The seeded sample
 /// already covers routine review when the pin has no such intervals.
 fn risk_sample(intervals: &[Interval], findings: &[FindingView]) -> BTreeSet<usize> {
-    let questioned = |i: &Interval| {
-        RISK_REASONS.contains(&i.reason.as_str()) || findings.iter().any(|f| overlaps(f, i))
+    // Keep the cheap early exit for three immediate matches. Index once
+    // after a bounded number of comparisons instead of reparsing both
+    // timestamps in every pair of a large disjoint product.
+    let mut comparisons = 0;
+    let mut index: Option<Vec<Span>> = None;
+    let mut out = BTreeSet::new();
+    let parse = |s: &str| {
+        s.parse::<DateTime<Utc>>()
+            .ok()
+            .map(|v| v.timestamp_millis())
     };
-    intervals
-        .iter()
-        .enumerate()
-        .filter(|(_, i)| questioned(i))
-        .take(RISK)
-        .map(|(i, _)| i)
-        .collect()
+    for (i, row) in intervals.iter().enumerate() {
+        let hit = if RISK_REASONS.contains(&row.reason.as_str()) {
+            true
+        } else if comparisons < 64 {
+            findings.iter().any(|f| {
+                comparisons += 1;
+                overlaps(f, row)
+            })
+        } else {
+            let spans = index.get_or_insert_with(|| {
+                // Prefix maxima answer the original strict inequalities exactly,
+                // including findings which round to a single millisecond point.
+                let mut entries: Vec<_> = findings
+                    .iter()
+                    .filter_map(|f| {
+                        Some(Span::new(
+                            parse(f.start.as_ref()?)?,
+                            parse(f.end.as_ref()?)?,
+                        ))
+                    })
+                    .collect();
+                entries.sort_unstable_by_key(|s| s.start);
+                let mut max_end = i64::MIN;
+                for item in &mut entries {
+                    max_end = max_end.max(item.end);
+                    item.end = max_end;
+                }
+                entries
+            });
+            let (Some(a), Some(b)) = (parse(&row.start), parse(&row.end)) else {
+                continue;
+            };
+            let j = spans.partition_point(|s| s.start < b);
+            j > 0 && spans[j - 1].end > a
+        };
+        if hit {
+            out.insert(i);
+        }
+        if out.len() == RISK {
+            break;
+        }
+    }
+    out
 }
 
 /// Keep the historical sample membership and tie break, including when
@@ -390,7 +462,7 @@ async fn locked(
 ) -> Result<sqlx::postgres::PgRow> {
     Ok(sqlx::query(
         "SELECT r.id, r.user_id, r.measurement_id, r.project_id, r.request_key, r.purpose, r.extra, r.required_direct_ms, r.interval_from_ms, r.interval_to_ms, r.seed,
-                r.seed_commitment, r.precise_sampling, r.decision, r.decided_at, r.approved_until, r.created_at,
+                r.seed_commitment, r.precise_sampling, r.time_sampling, m.supported_direct_ms, r.decision, r.decided_at, r.approved_until, r.created_at,
                 m.response, m.policy_id, m.revision, m.from_ms, m.to_ms,
                 coalesce(a.name, 'an app') AS app_name,
                 coalesce(m.revision < (SELECT revision FROM current_ledgers c
@@ -643,8 +715,8 @@ pub async fn create_evidence_request(
             let commitment = Sha256::digest(seed).to_vec();
             let inserted = sqlx::query(
                 "INSERT INTO evidence_requests (id, user_id, grant_id, measurement_id, project_id, request_key,
-                    request_digest, purpose, extra, seed, seed_commitment, precise_sampling, interval_from_ms, interval_to_ms, required_direct_ms)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, $12, $13, $14)
+                    request_digest, purpose, extra, seed, seed_commitment, precise_sampling, time_sampling, interval_from_ms, interval_to_ms, required_direct_ms)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, $15, $12, $13, $14)
                  ON CONFLICT (grant_id,measurement_id) WHERE interval_from_ms IS NOT NULL DO NOTHING",
             )
             .bind(id)
@@ -661,6 +733,7 @@ pub async fn create_evidence_request(
             .bind(request.interval_from_ms)
             .bind(request.interval_to_ms)
             .bind(request.required_direct_ms)
+            .bind(state.config.scoped_review_pilot)
             .execute(&mut *tx)
             .await?;
             if inserted.rows_affected() == 0 {
@@ -824,7 +897,18 @@ pub async fn read_evidence_request(
     if let Some(required) = reply.required_direct_ms {
         if reply.status == "ready" && decision.as_deref() == Some("approved") {
             let frozen: Value = row.get("response");
-            let established = if frozen["status"] == "supported"
+            let established = if let Some(supported) =
+                row.get::<Option<i64>, _>("supported_direct_ms")
+            {
+                // The proof is computed only once, atomically with this pin.
+                // A later incident or deletion cannot change its scope.
+                frozen["provisional"] == false
+                    && matches!(frozen["status"].as_str(), Some("supported" | "limited"))
+                    && frozen["total_milliseconds"]
+                        .as_i64()
+                        .is_some_and(|n| n >= supported)
+                    && supported >= required
+            } else if frozen["status"] == "supported"
                 && frozen["provisional"] == false
                 && frozen["total_seconds"].is_i64()
                 && frozen["total_milliseconds"]
@@ -873,7 +957,12 @@ pub async fn read_evidence_request(
         let intervals =
             time::intervals(&mut *tx, user, &ledger, Some(project), window, precise).await?;
         let found = findings(&ledger, project, window, precise);
-        let random = random_sample(&seed, intervals.len());
+        let by_time: bool = row.get("time_sampling");
+        let random = if by_time {
+            sample_time(&seed, &intervals)
+        } else {
+            random_sample(&seed, intervals.len())
+        };
         let risk = risk_sample(&intervals, &found);
         let longest = routine_longest(&intervals, &random, &risk, precise);
         let sampled: Vec<Sampled> = intervals
@@ -896,6 +985,7 @@ pub async fn read_evidence_request(
         let credited_ms_sampled: i64 = sampled.iter().map(|s| s.interval.credited_ms).sum();
         reply.coverage = Some(Coverage {
             intervals_total: intervals.len(),
+            sampling_basis: if by_time { "credited_ms_v1" } else { "rows_v1" }.into(),
             intervals_sampled: sampled.len(),
             random: sampled.iter().filter(|s| s.selection == "random").count(),
             risk: sampled.iter().filter(|s| s.selection == "risk").count(),
@@ -998,6 +1088,47 @@ mod review_sampling_tests {
         }
     }
 
+    #[test]
+    fn indexed_selection_keeps_point_findings_and_disclosure_order() {
+        let rows = vec![interval(1, false); 80];
+        let mut findings = vec![
+            FindingView {
+                reason: "test".into(),
+                explanation: String::new(),
+                start: None,
+                end: None,
+                count: 1
+            };
+            64
+        ];
+        let point = Some("2026-10-01T00:00:15Z".to_string());
+        findings.push(FindingView {
+            start: point.clone(),
+            end: point,
+            ..findings[0].clone()
+        });
+        let expected = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| findings.iter().any(|f| overlaps(f, r)))
+            .take(RISK)
+            .map(|(i, _)| i)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(risk_sample(&rows, &findings), expected);
+        assert_eq!(expected.len(), RISK);
+    }
+
+    #[test]
+    fn equal_mass_is_not_biased_by_row_count() {
+        let mut rows = vec![interval(1, false); 61];
+        rows[0].credited_ms = 60_000;
+        for n in 0..100u8 {
+            let picked = sample_time(&[n; 32], &rows);
+            assert!(picked.contains(&0));
+            assert_eq!(picked.len(), 7);
+        }
+        assert!(sample_time(&[1; 32], &[interval(0, false)]).is_empty());
+    }
     #[test]
     fn routine_fallback_keeps_membership_but_never_supplies_a_risk_label() {
         let rows: Vec<_> = (0..16).map(|i| interval(i, false)).collect();

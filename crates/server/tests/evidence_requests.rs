@@ -1051,9 +1051,19 @@ async fn scoped_dispute_only_releases_the_approved_two_minutes(db: PgPool) {
     assert!(expired.body.get("details").is_none());
 }
 
+fn pilot(db: PgPool) -> Harness {
+    let mut config = tandem_server::Config::new(ORIGIN, tandem_engine::Policy::strict()).unwrap();
+    config.scoped_review_pilot = true;
+    let state = tandem_server::AppState::new(db, config);
+    Harness {
+        app: tandem_server::app(state.clone()),
+        state,
+    }
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn a_fixed_requirement_cannot_disclose_a_timeline_or_be_repeated(db: PgPool) {
-    let h = Harness::new(db.clone());
+    let h = pilot(db.clone());
     let (owner, token, _, _, pin) = setup(&h).await;
     let request = json!({"request_key":"one","purpose":"verification","extra":["answer"],"required_direct_ms":1000});
     for (field, value) in [
@@ -1099,7 +1109,16 @@ async fn a_fixed_requirement_cannot_disclose_a_timeline_or_be_repeated(db: PgPoo
         )
         .await;
     assert_eq!(approved.status, 200, "{}", approved.body);
-    // A controlled pin exercises the coverage and provisional gates independently.
+    // The fixture has no local focus evidence. Its new lower bound is
+    // empty even though it contains directly credited time.
+    let scoped = h.get(&url, &bearer(&token)).await;
+    assert_eq!(scoped.body["answer"], "unresolved");
+    // A controlled legacy pin exercises the historical gates independently.
+    sqlx::query("UPDATE measurements SET supported_direct_ms=NULL WHERE id=$1")
+        .bind(pin)
+        .execute(&db)
+        .await
+        .unwrap();
     for (status, provisional, expected) in [
         ("supported", false, "established"),
         ("limited", false, "unresolved"),
@@ -1119,4 +1138,69 @@ async fn a_fixed_requirement_cannot_disclose_a_timeline_or_be_repeated(db: PgPoo
     check(&expired.body);
     assert!(expired.body["answer"].is_null());
     assert_eq!(ask(&h, &token, pin, probe).await.status, 409);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn new_direct_proof_is_local_to_the_claim_and_originating_device(db: PgPool) {
+    let h = pilot(db.clone());
+    let member = h.sign_in("range-builder").await;
+    let (credentials, device) = h.pair(&member).await;
+    let mut events = Events {
+        device,
+        sequence: 0,
+    };
+    let mut now = recent(20);
+    for (name, offset, expected) in [
+        ("local", -5000, 10000),
+        ("old", -36 * 3600000, 0),
+        ("lost", -5000, 4000),
+    ] {
+        now += 120_000;
+        let project = h.project(&credentials, name).await;
+        let mut batch = vec![
+            events.event(
+                now + offset,
+                "focus.sample",
+                "human",
+                Some(project),
+                json!({"surface":"editor","focused":true}),
+            ),
+            events.typing(now, 10_000, project),
+        ];
+        if name == "lost" {
+            batch.push(events.event(
+                now + 4000,
+                "focus.sample",
+                "human",
+                Some(project),
+                json!({"surface":"editor","focused":false}),
+            ));
+        }
+        let sent = h
+            .post(
+                "/api/v1/events/batch",
+                &credentials,
+                json!({"events":batch}),
+            )
+            .await;
+        assert_eq!(sent.status, 202, "{}", sent.body);
+        h.drain().await;
+        let pin = h
+            .post(
+                "/api/v1/measurements",
+                &member,
+                json!({"project_id":project,"from":iso(now-10000),"to":iso(now+20000)}),
+            )
+            .await;
+        assert_eq!(pin.status, 201, "{}", pin.body);
+        let id: Uuid = pin.body["id"].as_str().unwrap().parse().unwrap();
+        let amount: i64 =
+            sqlx::query_scalar("SELECT supported_direct_ms FROM measurements WHERE id=$1")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(amount, expected, "{name} {}", pin.body);
+        assert!(pin.body.get("supported_direct_ms").is_none());
+    }
 }
