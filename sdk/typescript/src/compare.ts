@@ -48,9 +48,46 @@ export function compareAuthorizedMeasurements(
   if (!sameId(a.project_id, afterPin.projectId) || a.from_ms !== b.from_ms || a.to_ms !== b.to_ms ||
       a.policy_id !== b.policy_id || a.policy_digest !== b.policy_digest || a.estimator_version !== b.estimator_version ||
       a.metric_definition !== b.metric_definition) return none('scope_mismatch');
-  if (a.status !== b.status || Math.floor(a.total_milliseconds / 1000) !== a.total_seconds ||
+  if (a.total_milliseconds > a.to_ms-a.from_ms || b.total_milliseconds > b.to_ms-b.from_ms ||
+      a.status !== b.status || Math.floor(a.total_milliseconds / 1000) !== a.total_seconds ||
       Math.floor(b.total_milliseconds / 1000) !== b.total_seconds ||
       (a.revision === b.revision && a.total_milliseconds !== b.total_milliseconds)) return none('inconsistent');
   return {state: 'comparable', coverage: a.status, changeMilliseconds: b.total_milliseconds - a.total_milliseconds,
     displayedChangeSeconds: b.total_seconds - a.total_seconds};
+}
+
+export type CreditOverlap =
+  | {state:'unresolved'}
+  | {state:'bounded'; sharedMinMs:number; sharedMaxMs:number; additionalMinMs:number; additionalMaxMs:number};
+
+/** The program's own allocations from these pins, in whole milliseconds. */
+export type Allocations = {beforeMs: number; afterMs: number};
+
+/** Bounds for two allocations of one exclusive human-time measure.
+ * Never sum pairwise answers to infer a bound on a third allocation. */
+export function overlapAuthorizedMeasurements(
+  before:MeasurementPin, a:Measurement, after:MeasurementPin, b:Measurement, allocated?:Allocations
+): CreditOverlap {
+  checkPin(a,before);
+  checkPin(b,after);
+  const now=Date.now();
+  const valid=(m:Measurement)=>hasScope(m) && m.from_ms>=0 && m.provisional===false &&
+    m.status==='supported' && m.metric_definition==='human_productive_time_estimate' && Date.parse(m.expires_at)>now && count(m.total_milliseconds) &&
+    m.total_milliseconds<=m.to_ms-m.from_ms && Math.floor(m.total_milliseconds/1000)===m.total_seconds;
+  if (!valid(a)||!valid(b)||!sameId(a.project_id,after.projectId)||a.revision!==b.revision||
+      a.policy_id!==b.policy_id||a.policy_digest!==b.policy_digest||a.estimator_version!==b.estimator_version||
+      a.metric_definition!==b.metric_definition||!nonempty(a.input_digest)||a.input_digest!==b.input_digest||
+      !count(a.input_cutoff_ms)||a.input_cutoff_ms!==b.input_cutoff_ms ||
+      (sameId(a.id,b.id) && (a.from_ms!==b.from_ms || a.to_ms!==b.to_ms || a.total_milliseconds!==b.total_milliseconds)))
+    return {state:'unresolved'};
+  const common=Math.max(0,Math.min(a.to_ms,b.to_ms)-Math.max(a.from_ms,b.from_ms));
+  const lo=Math.max(0,a.total_milliseconds-(a.to_ms-a.from_ms-common),b.total_milliseconds-(b.to_ms-b.from_ms-common));
+  const hi=Math.min(a.total_milliseconds,b.total_milliseconds,common);
+  if (lo > hi) return {state:'unresolved'};
+  const ka = allocated === undefined ? a.total_milliseconds : allocated?.beforeMs;
+  const kb = allocated === undefined ? b.total_milliseconds : allocated?.afterMs;
+  if (!count(ka) || !count(kb) || ka > a.total_milliseconds || kb > b.total_milliseconds) return {state:'unresolved'};
+  const sharedMinMs = Math.max(0, lo - (a.total_milliseconds - ka) - (b.total_milliseconds - kb));
+  const sharedMaxMs = Math.min(ka, kb, hi);
+  return {state:'bounded', sharedMinMs, sharedMaxMs, additionalMinMs:kb-sharedMaxMs, additionalMaxMs:kb-sharedMinMs};
 }

@@ -15,6 +15,9 @@ if (!projectId || !from || !to || !submissionId) {
 }
 const baseUrl = process.env.TANDEM_BASE_URL;
 const accessToken = process.env.TANDEM_ACCESS_TOKEN;
+// Set from your own authenticated server session. Never copy this from a submission or the Tandem response.
+const expectedSubject = process.env.ORGANIZER_HACKCLUB_SUBJECT;
+if (!expectedSubject?.trim()) throw new Error('Sign the submitter in with Hack Club first.');
 if (!baseUrl || !accessToken) throw new Error('TANDEM_BASE_URL and TANDEM_ACCESS_TOKEN are required');
 
 // Policies your program accepts. A figure under any other policy is refused, never converted.
@@ -28,6 +31,7 @@ try {
   // you signed in with Hack Club. A handle is not an identity: members can change theirs.
   const hackClubId = me.hackclub?.subject ?? null;
   if (!hackClubId) throw new Error('This member has not linked Hack Club, or has not allowed identity:read.');
+  if (hackClubId !== expectedSubject) throw new Error('The signed-in accounts do not match.');
   if (me.hackclub.ysws_eligible === false) throw new Error('Hack Club says this account is not eligible.');
 
   // The figure is read first and pinned with its revision, so a record cannot be made from a number the member has not seen.
@@ -44,6 +48,8 @@ try {
     idempotencyKey: `submission-${submissionId}`,
   });
   if (pinned.project_id?.toLowerCase() !== projectId.toLowerCase() || pinned.revision !== live.revision ||
+      pinned.from_ms !== Date.parse(from) || pinned.to_ms !== Date.parse(to) ||
+      pinned.total_milliseconds !== live.total_milliseconds || pinned.policy_digest !== live.policy_digest ||
       pinned.policy_id !== live.policy_id || pinned.provisional || pinned.total_seconds === null ||
       !Number.isSafeInteger(pinned.total_milliseconds) || pinned.total_milliseconds < 0 ||
       Math.floor(pinned.total_milliseconds / 1000) !== pinned.total_seconds) {

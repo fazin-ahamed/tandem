@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { TandemError } from './errors.js';
-import { compareAuthorizedMeasurements, type MeasurementPin, type MeasurementComparison } from './compare.js';
+import { compareAuthorizedMeasurements, overlapAuthorizedMeasurements, type Allocations, type CreditOverlap, type MeasurementPin, type MeasurementComparison } from './compare.js';
 import { makeReviewSummary, type ReviewPin, type ReviewSummary } from './review.js';
 import { OAuth } from './oauth.js';
 import { type FetchLike, type TransportOptions, Transport } from './transport.js';
@@ -104,6 +104,7 @@ export class Tandem {
     create(input: MeasurementInput, call?: CallOptions): Promise<Measurement>;
     get(id: string, call?: CallOptions): Promise<Measurement>;
     /** Two independent, freshly authorized pin reads; no evidence extras, raw rows or credit decisions. */
+    overlap(before: MeasurementPin, after: MeasurementPin, call?: CallOptions & {allocated?: Allocations}): Promise<CreditOverlap>;
     compare(before: MeasurementPin, after: MeasurementPin, call?: CallOptions): Promise<MeasurementComparison>;
   };
   readonly evidence: {
@@ -150,26 +151,7 @@ export class Tandem {
     };
     this.time = { get: async (window, call) => get<TimeResult>('/api/v1/time', windowQuery(window), call) };
     this.days = { get: async (window, call) => get<Days>('/api/v1/days', windowQuery(window), call) };
-    this.measurements = {
-      create: async (input, call) => {
-        const body: Record<string, unknown> = {
-          project_id: assertUuid(input.projectId, 'projectId'),
-          from: rfc3339(input.from, 'from'),
-          to: rfc3339(input.to, 'to'),
-        };
-        if (input.expectedRevision !== undefined) body['expected_revision'] = input.expectedRevision;
-        const key = input.idempotencyKey ?? globalThis.crypto.randomUUID();
-        if (key.length < 1 || key.length > 200) {
-          throw new TandemError({ code: 'invalid_argument', message: 'idempotencyKey is 1 to 200 characters.' });
-        }
-        // Retried only because the key makes a replay return the same measurement instead of a second one.
-        return this.#transport.send(
-          { method: 'POST', path: '/api/v1/measurements', json: body, idempotencyKey: key, retryable: true },
-          call,
-        ) as Promise<Measurement>;
-      },
-      get: async (id, call) => get<Measurement>(`/api/v1/measurements/${assertUuid(id, 'measurement id')}`, undefined, call),
-      compare: async (before, after, call) => {
+    const authorizedPair = async (before: MeasurementPin, after: MeasurementPin, call?: CallOptions) => {
         const copyPin = (p: MeasurementPin): MeasurementPin => {
           const {measurementId, projectId, revision} = p ?? {};
           if (typeof measurementId !== 'string' || typeof projectId !== 'string' ||
@@ -190,7 +172,32 @@ export class Tandem {
         }, call) as Promise<Measurement>;
         const [a, b] = await Promise.all([read(left), read(right)]);
         assertSameGrant();
-        return compareAuthorizedMeasurements(left, a, right, b);
+        return [left, a, right, b] as const;
+    };
+    this.measurements = {
+      create: async (input, call) => {
+        const body: Record<string, unknown> = {
+          project_id: assertUuid(input.projectId, 'projectId'),
+          from: rfc3339(input.from, 'from'),
+          to: rfc3339(input.to, 'to'),
+        };
+        if (input.expectedRevision !== undefined) body['expected_revision'] = input.expectedRevision;
+        const key = input.idempotencyKey ?? globalThis.crypto.randomUUID();
+        if (key.length < 1 || key.length > 200) {
+          throw new TandemError({ code: 'invalid_argument', message: 'idempotencyKey is 1 to 200 characters.' });
+        }
+        // Retried only because the key makes a replay return the same measurement instead of a second one.
+        return this.#transport.send(
+          { method: 'POST', path: '/api/v1/measurements', json: body, idempotencyKey: key, retryable: true },
+          call,
+        ) as Promise<Measurement>;
+      },
+      get: async (id, call) => get<Measurement>(`/api/v1/measurements/${assertUuid(id, 'measurement id')}`, undefined, call),
+      compare: async (before, after, call) => compareAuthorizedMeasurements(...await authorizedPair(before, after, call)),
+      overlap: async (before, after, call) => {
+        const allocation = call?.allocated;
+        const frozen = allocation === undefined ? undefined : {beforeMs: allocation?.beforeMs, afterMs: allocation?.afterMs};
+        return overlapAuthorizedMeasurements(...await authorizedPair(before, after, call), frozen);
       },
     };
     this.evidence = {

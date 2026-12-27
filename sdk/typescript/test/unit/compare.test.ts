@@ -129,3 +129,29 @@ test('comparison bypasses fetch caching and omits browser cookies on both reads'
   assert.equal(inits.length,2);
   assert.ok(inits.every(x=>x.cache==='no-store'&&x.credentials==='omit'));
 });
+
+test('two authorized same-revision pins bound common mass without fetching a timeline',async()=>{
+  const later={...after,revision:before.revision};
+  const a={...row(before,50000),metric_definition:"human_productive_time_estimate",input_cutoff_ms:start+90000,from_ms:start,to_ms:start+60000};
+  const b={...row(later,45000),metric_definition:"human_productive_time_estimate",input_cutoff_ms:start+90000,from_ms:start+30000,to_ms:start+90000};
+  const {t,calls}=setup([ok(a),ok(b)]);
+  assert.deepEqual(await t.measurements.overlap(before,later),{state:'bounded',sharedMinMs:20000,sharedMaxMs:30000,additionalMinMs:15000,additionalMaxMs:25000});
+  assert.equal(calls.length,2);
+  for(const patch of [{status:'limited'},{input_cutoff_ms:start},{policy_digest:'other'},{input_digest:null},{provisional:true}]) {
+    const {t}=setup([ok(a),ok({...b,...patch})]);
+    assert.deepEqual(await t.measurements.overlap(before,later),{state:'unresolved'});
+  }
+});
+
+test('the same credited minute can supply two disjoint half-minute allocations',async()=>{
+  const a={...row(before,60000),metric_definition:'human_productive_time_estimate',input_cutoff_ms:start+60000,from_ms:start};
+  for (const ms of [30000,40000,60001,-1,4.5]) {
+    const {t}=setup([ok(a),ok(a)]);
+    const result=await t.measurements.overlap(before,before,{allocated:{beforeMs:30000,afterMs:ms}});
+    if(ms===30000 || ms===40000) assert.deepEqual(result,{state:'bounded', sharedMinMs:ms-30000,
+      sharedMaxMs:30000,additionalMinMs:ms-30000,additionalMaxMs:30000});
+    else assert.deepEqual(result,{state:'unresolved'});
+  }
+  const b={...a,metric_definition:'human_directed_development_time'};
+  assert.deepEqual(await setup([ok(b),ok(b)]).t.measurements.overlap(before,before),{state:'unresolved'});
+});

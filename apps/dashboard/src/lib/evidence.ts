@@ -73,7 +73,9 @@ export function extraLabel(extra: string[]): string {
 /** One line saying what is on the table, so approving isn't a blind choice. */
 export function requestLine(request: EvidenceRequest): string {
   if (request.required_direct_ms != null) {
-    return `Does supported direct time reach ${request.required_direct_ms / 1000} seconds? Inferred time is excluded. Limited coverage leaves the question unresolved.`;
+    const ms = request.required_direct_ms;
+    const amount = ms % 60_000 === 0 ? duration(ms / 1000) : `${ms / 1000} seconds`;
+    return `Does supported direct time reach ${amount}? Estimates are excluded. Only the answer is shared here. Declining leaves your hours and existing permissions unchanged.`;
   }
   const hours = request.summary.total_seconds == null ? 'no usable figure' : duration(request.summary.total_seconds);
   if (request.interval_from_ms != null && request.interval_to_ms != null) {

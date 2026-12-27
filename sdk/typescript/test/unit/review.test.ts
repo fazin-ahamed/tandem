@@ -89,8 +89,8 @@ test('use exact independent support and limit review to one decisive authorized 
   const disputed: DecisionInterval = { ...first, startMs: 2000, endMs: 3000, basis: 'independent_contradiction' };
   const longer = { ...disputed, startMs: 3000, endMs: 6000 };
   const rows = [second, longer, first, disputed];
-  assert.deepEqual(reviewDecision(review, measurement, 1000, rows), { action: 'satisfied', supportedMs: 1000 });
-  assert.deepEqual(reviewDecision(review, measurement, 1501, rows), { action: 'inspect', supportedMs: 1000, startMs: 2000, endMs: 3000 });
+  assert.deepEqual(reviewDecision(review, measurement, 1000, rows), { action: 'satisfied', source:'program_evidence', supportedMs: 1000 });
+  assert.deepEqual(reviewDecision(review, measurement, 1501, rows), { action: 'inspect', source:'program_evidence', supportedMs: 1000, startMs: 2000, endMs: 3000 });
   assert.equal(reviewDecision(review, measurement, 1502, rows).action, 'abstain');
   for (const basis of ['routine_sample', 'limited'] as const) {
     assert.equal(reviewDecision(review, measurement, 1001, [first, second, { ...disputed, basis }]).action, 'abstain');

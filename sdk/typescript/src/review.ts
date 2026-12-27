@@ -80,8 +80,8 @@ export interface DecisionInterval {
 
 export type ReviewDecision =
   | { action: 'abstain' }
-  | { action: 'satisfied'; supportedMs: number }
-  | { action: 'inspect'; supportedMs: number; startMs: number; endMs: number };
+  | { action: 'satisfied'; source: 'program_evidence'; supportedMs: number }
+  | { action: 'inspect'; source: 'program_evidence'; supportedMs: number; startMs: number; endMs: number };
 
 /** A local decision aid. Never fetches evidence or substitutes a newer sample. */
 export function reviewDecision(review: ReviewSummary,
@@ -89,7 +89,7 @@ export function reviewDecision(review: ReviewSummary,
   requiredMs: number, intervals: readonly DecisionInterval[]): ReviewDecision {
   const abstain = { action: 'abstain' } as const;
   const { pin } = review;
-  if (review.state !== 'ready' || !count(requiredMs) || review.pinnedSeconds === null ||
+  if (review.state !== 'ready' || !['supported','limited','inconsistent'].includes(review.evidenceStatus) || !count(requiredMs) || requiredMs===0 || review.pinnedSeconds === null ||
       !sameId(measurement.id, pin.measurementId) || !sameId(measurement.project_id, pin.projectId) ||
       measurement.revision !== pin.revision || measurement.provisional !== false || !(Date.parse(measurement.expires_at) > Date.now()) ||
       !count(measurement.from_ms) || !count(measurement.to_ms) || measurement.from_ms >= measurement.to_ms ||
@@ -109,8 +109,8 @@ export function reviewDecision(review: ReviewSummary,
     if (row.basis === 'supported') supportedMs += row.weightedMs;
     if (row.basis === 'independent_contradiction') candidates.push(row);
   }
-  if (supportedMs >= requiredMs) return { action: 'satisfied', supportedMs };
+  if (supportedMs >= requiredMs) return { action: 'satisfied', source:'program_evidence', supportedMs };
   const sufficient = candidates.filter(row => row.weightedMs >= requiredMs - supportedMs);
   const smallest = sufficient.sort((a,b) => (a.endMs - a.startMs) - (b.endMs - b.startMs))[0];
-  return smallest ? { action: 'inspect', supportedMs, startMs: smallest.startMs, endMs: smallest.endMs } : abstain;
+  return smallest ? { action: 'inspect', source:'program_evidence', supportedMs, startMs: smallest.startMs, endMs: smallest.endMs } : abstain;
 }
