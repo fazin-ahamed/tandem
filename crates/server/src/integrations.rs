@@ -177,7 +177,6 @@ pub async fn integrations(
                 count(activity) AS retained_events,
                 bool_or(ingest_channel IS NOT NULL) AS authenticated,
                 bool_or(ingest_channel IS NULL) AS unverified,
-                max(conflict) AS conflict_at,
                 coalesce(array_agg(DISTINCT ingest_channel ORDER BY ingest_channel)
                     FILTER (WHERE ingest_channel IS NOT NULL), ARRAY[]::text[]) AS transports
          FROM (
@@ -187,34 +186,37 @@ pub async fn integrations(
                          'artifact.change','terminal.run.start','test.result','build.result')
                     AND EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.user_id=e.user_id AND p.archived_at IS NULL)
                     AND NOT EXISTS (SELECT 1 FROM events bad WHERE bad.device_id=e.device_id
-                         AND bad.event_id=e.event_id AND bad.digest<>e.digest) THEN received_at END AS activity,
-                CASE WHEN event_type='source.health' AND EXISTS (
-                    SELECT 1 FROM events bad WHERE bad.device_id=e.device_id
-                         AND bad.event_id=e.event_id AND bad.digest<>e.digest
-                ) THEN occurred_at_ms END AS conflict
+                         AND bad.event_id=e.event_id AND bad.digest<>e.digest) THEN received_at END AS activity
              FROM events e WHERE user_id=$1 OFFSET 0
          ) observations GROUP BY device_id, source_id",
     )
     .bind(user)
     .fetch_all(&mut *tx)
     .await?;
+    // Keep the newest conflict per kind as a barrier only. A lock conflict
+    // needs a strictly newer lock observation, even after other reports arrive.
     let health = sqlx::query(
         "WITH reports AS (
             SELECT e.*, CASE
                 WHEN envelope->'payload'->'capabilities' ? 'screen_lock'
                     OR envelope->'payload'->>'code' IN ('lock-unconfirmed', 'lock-unavailable') THEN 'lock'
                 WHEN envelope->'payload'->>'code' IS NOT NULL THEN 'gap'
-                ELSE 'capability' END AS kind
-            FROM events e WHERE user_id = $1 AND event_type = 'source.health'
-                AND NOT EXISTS (SELECT 1 FROM events conflict
+                ELSE 'capability' END AS kind,
+                EXISTS (SELECT 1 FROM events conflict
                     WHERE conflict.device_id = e.device_id AND conflict.event_id = e.event_id
-                        AND conflict.digest <> e.digest)
+                        AND conflict.digest <> e.digest) AS conflicted
+            FROM events e WHERE user_id = $1 AND event_type = 'source.health'
          ), ranked AS (
-            SELECT *, row_number() OVER (PARTITION BY device_id, source_id, kind
+            SELECT *, row_number() OVER (PARTITION BY device_id, source_id, kind, conflicted
                 ORDER BY occurred_at_ms DESC, event_id, digest) AS position FROM reports
-         ) SELECT device_id, source_id, occurred_at_ms, received_at,
-                  envelope->>'source_version' AS source_version, envelope->'payload' AS payload
-           FROM ranked WHERE position <= CASE WHEN kind = 'gap' THEN $2 ELSE 1 END
+         ) SELECT device_id, source_id, occurred_at_ms, received_at, conflicted,
+                  coalesce(max(occurred_at_ms) FILTER (WHERE conflicted) OVER src = max(occurred_at_ms) OVER src
+                    OR max(occurred_at_ms) FILTER (WHERE conflicted AND kind='lock') OVER src =
+                       max(occurred_at_ms) FILTER (WHERE kind='lock') OVER src, false) AS unresolved,
+                  CASE WHEN NOT conflicted THEN envelope->>'source_version' END AS source_version,
+                  CASE WHEN NOT conflicted THEN envelope->'payload' END AS payload
+           FROM ranked WHERE position <= CASE WHEN kind = 'gap' AND NOT conflicted THEN $2 ELSE 1 END
+           WINDOW src AS (PARTITION BY device_id, source_id)
            ORDER BY occurred_at_ms DESC, event_id, digest",
     )
     .bind(user)
@@ -225,7 +227,6 @@ pub async fn integrations(
     let now = Utc::now().timestamp_millis();
 
     let mut sources: HashMap<(Uuid, String), SourceHealth> = HashMap::new();
-    let mut conflicts: HashMap<(Uuid, String), i64> = HashMap::new();
     let mut activity = HashMap::<Uuid, DateTime<Utc>>::new();
     for row in &reported {
         let last_activity: Option<DateTime<Utc>> = row.get("last_activity");
@@ -236,10 +237,6 @@ pub async fn integrations(
                 .or_insert(at);
         }
         let last: DateTime<Utc> = row.get("last");
-        let conflict_at: Option<i64> = row.get("conflict_at");
-        if let Some(at) = conflict_at {
-            conflicts.insert((row.get("device_id"), row.get("source_id")), at);
-        }
         sources.insert(
             (row.get("device_id"), row.get("source_id")),
             SourceHealth {
@@ -255,7 +252,7 @@ pub async fn integrations(
                 last_reported_at: iso(last),
                 status: String::new(),
                 coverage_reported: false,
-                coverage_conflicted: conflict_at.is_some(),
+                coverage_conflicted: false,
                 capability_report: None,
                 provenance: SourceProvenance {
                     observer_root: row
@@ -275,6 +272,10 @@ pub async fn integrations(
         let Some(source) = sources.get_mut(&(row.get("device_id"), row.get("source_id"))) else {
             continue;
         };
+        source.coverage_conflicted = row.get("unresolved");
+        if row.get("conflicted") {
+            continue;
+        }
         let occurred_at: i64 = row.get("occurred_at_ms");
         let received_at: DateTime<Utc> = row.get("received_at");
         let at = DateTime::from_timestamp_millis(occurred_at)
@@ -284,11 +285,6 @@ pub async fn integrations(
         let fresh = occurred_at >= now - HEALTH_MAX_AGE_MS
             && received_at.timestamp_millis() >= now - HEALTH_MAX_AGE_MS;
         source.coverage_reported = true;
-        if source.capability_report.is_none() {
-            source.coverage_conflicted = conflicts
-                .get(&(row.get("device_id"), row.get("source_id")))
-                .is_some_and(|conflict_at| *conflict_at >= occurred_at);
-        }
         source
             .capability_report
             .get_or_insert_with(|| CapabilityReport {

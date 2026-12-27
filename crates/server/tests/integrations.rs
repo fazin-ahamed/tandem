@@ -112,6 +112,45 @@ async fn each_source_shows_its_coverage_problems_and_its_newest_lock_state(db: P
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn conflicting_activity_is_removed_from_both_sources_and_setup(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("conflicted-activity").await;
+    let (key, id) = h.pair(&member).await;
+    let project = h.project(&key, "Setup").await;
+    let mut events = Events {
+        device: id,
+        sequence: 0,
+    };
+    let original = events.heartbeat(recent(2), project, "vscode", None);
+    let mut conflict = original.clone();
+    conflict["source_id"] = json!("vim");
+    conflict["payload"]["editor"] = json!("vim");
+    let upload = "/api/v1/events/batch";
+    assert_eq!(
+        statuses(&h.post(upload, &key, json!({"events":[original]})).await),
+        ["accepted"]
+    );
+    let list = h.get("/api/v1/integrations", &member).await;
+    assert!(device(&list.body, id)["last_activity_at"].is_string());
+    assert_eq!(
+        statuses(
+            &h.post(upload, &key, json!({"events":[conflict, original]}))
+                .await
+        ),
+        ["conflict", "duplicate"]
+    );
+    let list = h.get("/api/v1/integrations", &member).await;
+    let view = device(&list.body, id);
+    assert!(view["last_activity_at"].is_null());
+    for name in ["vim", "vscode"] {
+        let activity = &source(view, name)["project_activity"];
+        assert_eq!(activity["retained_events"], 0);
+        assert!(activity["first_received_at"].is_null());
+        assert!(activity["last_received_at"].is_null());
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn a_working_screen_lock_is_reported_as_working(db: PgPool) {
     let h = Harness::new(db);
     let member = h.sign_in("locked-out").await;
@@ -367,11 +406,8 @@ async fn conflicting_latest_health_does_not_fall_back_to_older_healthy_claims(db
         recent(5),
         json!({"capabilities": ["screen_lock"]}),
     );
-    let current = health(
-        &mut events,
-        recent(1),
-        json!({"capabilities": ["screen_lock"]}),
-    );
+    let at = recent(1);
+    let current = health(&mut events, at, json!({"capabilities": ["screen_lock"]}));
     let mut conflict = current.clone();
     conflict["payload"] = json!({"code": "lock-unavailable"});
     assert_eq!(
@@ -390,6 +426,27 @@ async fn conflicting_latest_health_does_not_fall_back_to_older_healthy_claims(db
     assert_eq!(view["status"], "unknown");
     assert_eq!(view["coverage_conflicted"], true);
     assert!(view["screen_lock"].is_null());
+    // Neither a clean report at the same instant nor a later unrelated capability
+    // resolves a conflicting lock observation.
+    let tied = health(&mut events, at, json!({"capabilities":["screen_lock"]}));
+    let unrelated = health(&mut events, recent(0), json!({"capabilities":["editor"]}));
+    assert_eq!(
+        statuses(
+            &h.post(
+                "/api/v1/events/batch",
+                &key,
+                json!({"events":[tied, unrelated]})
+            )
+            .await
+        ),
+        ["accepted", "accepted"]
+    );
+    let list = h.get("/api/v1/integrations", &member).await;
+    let view = source(device(&list.body, id), "recorder");
+    assert_eq!(view["status"], "unknown", "{view}");
+    assert_eq!(view["coverage_conflicted"], true);
+    assert!(view["screen_lock"].is_null());
+    assert_eq!(view["capability_report"]["capabilities"], json!(["editor"]));
     let next = health(
         &mut events,
         recent(0),
