@@ -124,7 +124,34 @@ are not time differences. This is the net difference between two snapshots, not 
 or a change to official hours. Parallel projects are not a reason to flag anyone. A fresh read cannot retract a
 copy already exported. The two GETs are independently authorized, not a single database transaction.
 
+### Is enough of a proposed claim new?
+
+Use `tandem.measurements.joint(prior, proposal, requiredMs)` for one member, organizer and project.
+Supply a complete, trusted list of up to nine previously accepted full allocations plus one proposal.
+Each `FullClaimPin` has `measurementId`, `projectId`, `revision` and `allocatedMs` (the entire exact
+eligible amount, also for the proposal). Pass a positive integer requirement in milliseconds.
+Use a dedicated client bound to the signed-in member and program. The SDK cannot detect omitted allocations.
+
+The SDK reads every aggregate anew under the same access token. All must be supported, current, final,
+unexpired and comparable down to project, metric, policy, estimator, revision, cutoff and input digest.
+A failed read or identity mismatch throws. Partial allocation, stale or incompatible facts and inconsistent
+totals yield `unresolved`. For comparable totals the answer concerns credit outside the **union** of prior
+windows. `established` means every possible allocation meets the requirement. `not_enough_new` means
+none does. `unresolved` also covers a range that crosses the threshold. None implies dishonesty.
+
+Reads are independently authorized. The method returns no schedule and awards nothing.
+[The PostgreSQL example](examples/reserve-full.ts) holds an entire amount only after separate program
+approval. Restrict its writes to the program, keep immutable bindings and append-only allocations, and
+serialize every writer by scope and generation. A program needs its own authenticated membership checks,
+appeal process and fresh authorization before an award. A remote grant can change after any HTTP read.
+
 ## Evidence requests
+
+On a server with the scoped review pilot, an app may explicitly request `evidence:continuity` alongside
+`time:read`, `measurements:create` and `evidence:read`. This optional scope allows the server to check
+up to 60 seconds of prior focus, edits and interruptions for the selected project when pinning.
+It is omitted from the SDK default scope list. The owner must still approve the fixed question separately.
+No prior activity is added to the pin or returned by this check.
 
 A program asks the owner of one of its pins for the evidence behind a figure. `requestKey` is yours, and repeating it
 for the same app and pin returns the request made first, so a retry after a lost response opens nothing new.

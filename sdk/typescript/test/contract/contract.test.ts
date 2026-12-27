@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { before, describe, it } from 'node:test';
 import pg from 'pg';
+import { reserveFull, schema } from '../../examples/reserve-full.js';
 import { Tandem, TandemError, type Measurement, type Project, type TokenSet } from '../../src/index.js';
 
 const ORIGIN = required('TANDEM_CONTRACT_ORIGIN');
@@ -97,10 +98,13 @@ function activity(
   };
   const start = Date.now() - startMinutesAgo * 60_000;
   return [
+    { ...base, event_id: randomUUID(), sequence: firstSequence, event_type: 'focus.sample',
+      actor: 'human', actor_basis: 'observed_interaction', occurred_at_ms: start-1,
+      payload: {surface:'editor', focused:true} },
     ...Array.from({ length: 30 }, (_, i) => ({
       ...base,
       event_id: randomUUID(),
-      sequence: firstSequence + i,
+      sequence: firstSequence + i + 1,
       event_type: 'human.activity.span',
       actor: 'human',
       actor_basis: 'observed_interaction',
@@ -111,7 +115,7 @@ function activity(
     {
       ...base,
       event_id: randomUUID(),
-      sequence: firstSequence + 30,
+      sequence: firstSequence + 31,
       event_type: 'editor.heartbeat',
       actor: 'unknown',
       actor_basis: 'observed_interaction',
@@ -189,7 +193,7 @@ describe('contract: SDK against tandem-server', () => {
       body: JSON.stringify({
         events: [
           ...activity(member.deviceId, 1, granted, 60, 40),
-          ...activity(member.deviceId, 32, notGranted, 20, 10),
+          ...activity(member.deviceId, 33, notGranted, 20, 10),
         ],
       }),
     });
@@ -200,7 +204,7 @@ describe('contract: SDK against tandem-server', () => {
     await queue.query('UPDATE dirty_users SET due_at = now()');
     await queue.end();
     const outcomes = ((await batch.json()) as { results?: Array<{ status: string }> }).results?.map((r) => r.status);
-    assert.deepEqual(outcomes, Array(62).fill('accepted'), 'every event was accepted');
+    assert.deepEqual(outcomes, Array(64).fill('accepted'), 'every event was accepted');
 
     const client = new Tandem({ baseUrl: ORIGIN });
     tokens = await authorize(client, s, clientId, [granted]);
@@ -324,6 +328,54 @@ describe('contract: SDK against tandem-server', () => {
     const own = await otherReader.measurements.create({projectId: granted, from: new Date(floor + 100), to: w.to});
     await assert.rejects(otherReader.measurements.compare(pin(own), pin(a)),
       (e: unknown) => e instanceof TandemError && e.status === 404);
+  });
+
+  it('joint checks one grant and a separately authorized full hold survives retries and rollback', async () => {
+    const now=Date.now();
+    const split=async (a:number,b:number) => app.measurements.create({projectId:granted,
+      from:new Date(now-a*60_000),to:new Date(now-b*60_000)});
+    const parts=await Promise.all([split(59,57),split(57,55),split(59,53),split(59,57)]);
+    const pins=parts.map(m=>({measurementId:m.id,projectId:granted,revision:m.revision,allocatedMs:m.total_milliseconds}));
+    const [a,b,c,d]=pins;
+    assert.ok(a && b && c && d);
+    assert.equal(a.allocatedMs,120_000);
+    assert.equal(await app.measurements.joint([a,b],c,120_000),'established');
+    assert.equal(await app.measurements.joint([a,b],c,120_001),'not_enough_new');
+    const scopeId=randomUUID(), memberId=(await app.me.get()).id;
+    const pool=new pg.Pool({connectionString:DATABASE_URL,max:8});
+    try {
+      await pool.query(schema);
+      await pool.query('INSERT INTO claim_scope(scope_id,program_id,member_id,project_id) VALUES($1,$2,$3,$4)',
+        [scopeId,randomUUID(),memberId,granted]);
+      const approved=async (pin:typeof a) => {
+        const approvalId=randomUUID();
+        await pool.query("INSERT INTO claim_approval VALUES($1,$2,$3,$4,$5,now()+interval '1 hour',false)",
+          [scopeId,approvalId,pin!.measurementId,pin!.revision,pin!.allocatedMs]);
+        return {scopeId,approvalId,requestId:randomUUID()};
+      };
+      const contender=await approved(a), rival=await approved(d), adjacent=await approved(b);
+      // Two distinct, independently approved pins claim exactly the same time.
+      const race=await Promise.all([reserveFull(pool,app,contender),reserveFull(pool,app,rival)]);
+      assert.deepEqual([...race].sort(),['reserved','unresolved']);
+      const first=race[0]==='reserved'?contender:rival;
+      const sameRange=race[0]==='reserved'?rival:contender;
+      // One payload and key, in eight simultaneous workers. Retry after response loss.
+      for(let i=0;i<4;i++){
+        const calls=Array.from({length:8},()=>reserveFull(pool,app,first));
+        assert.deepEqual(await Promise.all(calls),Array(8).fill('reserved'));
+      }
+      assert.equal(await reserveFull(pool,app,{...sameRange,requestId:first.requestId}),'conflict');
+      assert.equal(await reserveFull(pool,app,sameRange),'unresolved');
+      // A failure after the generation change must roll back both writes.
+      await pool.query('ALTER TABLE claim_reservation ADD CONSTRAINT reject_fixture CHECK(false) NOT VALID');
+      await assert.rejects(reserveFull(pool,app,adjacent),(e:unknown)=>(e as {code:string}).code==='23514');
+      assert.equal((await pool.query('SELECT generation FROM claim_scope')).rows[0].generation,'1');
+      await pool.query('ALTER TABLE claim_reservation DROP CONSTRAINT reject_fixture');
+      assert.equal(await reserveFull(pool,app,adjacent),'reserved');
+      assert.equal((await pool.query('SELECT * FROM claim_reservation')).rowCount,2);
+      await pool.query('UPDATE claim_approval SET revoked=true');
+      assert.equal(await reserveFull(pool,app,first),'unresolved');
+    } finally {await pool.end();}
   });
 
   it('measurements: a stale expected_revision is refused with revision_changed', async () => {

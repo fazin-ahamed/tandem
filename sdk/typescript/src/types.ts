@@ -16,7 +16,7 @@ export type ReasonCount = Schemas['ReasonCount'];
 export type Analytics = Schemas['Analytics'];
 export type WebhookDelivery = Schemas['Delivery'];
 
-/** The scopes the server issues (crates/server/src/auth.rs SCOPES). Anything else is refused by the server. */
+/** Standard scopes. Optional pilot scopes always need an explicit request. */
 export const SCOPES = [
   'profile:read',
   'projects:read',

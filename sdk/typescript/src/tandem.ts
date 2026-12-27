@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { TandemError } from './errors.js';
 import { compareAuthorizedMeasurements, overlapAuthorizedMeasurements, type Allocations, type CreditOverlap, type MeasurementPin, type MeasurementComparison } from './compare.js';
+import { decideAuthorizedClaims, MAX_CLAIMS, type FullClaimPin, type JointDecision } from './joint.js';
 import { makeReviewSummary, type ReviewPin, type ReviewSummary } from './review.js';
 import { OAuth } from './oauth.js';
 import { type FetchLike, type TransportOptions, Transport } from './transport.js';
@@ -105,6 +106,8 @@ export class Tandem {
     get(id: string, call?: CallOptions): Promise<Measurement>;
     /** Two independent, freshly authorized pin reads; no evidence extras, raw rows or credit decisions. */
     overlap(before: MeasurementPin, after: MeasurementPin, call?: CallOptions & {allocated?: Allocations}): Promise<CreditOverlap>;
+    /** Determine whether enough credit lies outside the union of full prior allocations. Never reserves time. */
+    joint(prior: readonly FullClaimPin[], proposal: FullClaimPin, requiredMs: number, call?: CallOptions): Promise<JointDecision>;
     compare(before: MeasurementPin, after: MeasurementPin, call?: CallOptions): Promise<MeasurementComparison>;
   };
   readonly evidence: {
@@ -151,7 +154,7 @@ export class Tandem {
     };
     this.time = { get: async (window, call) => get<TimeResult>('/api/v1/time', windowQuery(window), call) };
     this.days = { get: async (window, call) => get<Days>('/api/v1/days', windowQuery(window), call) };
-    const authorizedPair = async (before: MeasurementPin, after: MeasurementPin, call?: CallOptions) => {
+    const authorized = async (pins: readonly MeasurementPin[], call?: CallOptions) => {
         const copyPin = (p: MeasurementPin): MeasurementPin => {
           const {measurementId, projectId, revision} = p ?? {};
           if (typeof measurementId !== 'string' || typeof projectId !== 'string' ||
@@ -160,7 +163,7 @@ export class Tandem {
           }
           return {measurementId: assertUuid(measurementId, 'measurement id'), projectId: assertUuid(projectId, 'project id'), revision};
         };
-        const left = copyPin(before), right = copyPin(after);
+        const frozen = pins.map(copyPin);
         const epoch = this.#grantEpoch;
         const assertSameGrant = () => {
           if (epoch !== this.#grantEpoch) {
@@ -170,9 +173,13 @@ export class Tandem {
         const read = (pin: MeasurementPin) => this.#transport.send({
           method: 'GET', path: `/api/v1/measurements/${pin.measurementId}`, retryable: true, assertSameGrant,
         }, call) as Promise<Measurement>;
-        const [a, b] = await Promise.all([read(left), read(right)]);
+        const rows = await Promise.all(frozen.map(read));
         assertSameGrant();
-        return [left, a, right, b] as const;
+        return {frozen, rows};
+    };
+    const authorizedPair = async (before: MeasurementPin, after: MeasurementPin, call?: CallOptions) => {
+        const {frozen, rows} = await authorized([before, after], call);
+        return [frozen[0]!, rows[0]!, frozen[1]!, rows[1]!] as const;
     };
     this.measurements = {
       create: async (input, call) => {
@@ -194,6 +201,16 @@ export class Tandem {
       },
       get: async (id, call) => get<Measurement>(`/api/v1/measurements/${assertUuid(id, 'measurement id')}`, undefined, call),
       compare: async (before, after, call) => compareAuthorizedMeasurements(...await authorizedPair(before, after, call)),
+      joint: async (prior, proposal, requiredMs, call) => {
+        if (!Array.isArray(prior) || prior.length >= MAX_CLAIMS ||
+            !Number.isSafeInteger(requiredMs) || requiredMs < 1) return 'unresolved';
+        const pins: FullClaimPin[] = [...prior, proposal].map(p => ({
+          measurementId: p?.measurementId, projectId: p?.projectId, revision: p?.revision, allocatedMs: p?.allocatedMs,
+        }));
+        if (pins.some(p => !Number.isSafeInteger(p.allocatedMs) || p.allocatedMs < 0)) return 'unresolved';
+        const {rows} = await authorized(pins, call);
+        return decideAuthorizedClaims(pins, rows, requiredMs);
+      },
       overlap: async (before, after, call) => {
         const allocation = call?.allocated;
         const frozen = allocation === undefined ? undefined : {beforeMs: allocation?.beforeMs, afterMs: allocation?.afterMs};

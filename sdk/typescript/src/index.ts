@@ -9,3 +9,4 @@ export { reviewDecision } from './review.js';
 export type { DecisionInterval, ReviewDecision } from './review.js';
 export type { PinnedEvidenceStatus, ReviewPin, ReviewState, ReviewSummary } from './review.js';
 export type { MeasurementPin, MeasurementComparison, CreditOverlap, Allocations } from './compare.js';
+export type { FullClaimPin, JointDecision } from './joint.js';
