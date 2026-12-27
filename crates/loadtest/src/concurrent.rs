@@ -32,6 +32,9 @@ pub struct ConcurrentArgs {
     /// In bounded runs, give N uploads an isolated five-second edit and check it via project time reads.
     #[arg(long, default_value_t = 0)]
     pub credit_probes: usize,
+    /// Use the first live occurrence of each sampled sender instead of a historical backfill.
+    #[arg(long)]
+    pub fresh_credit_probes: bool,
     /// Number of simulated uploaders behind each shared proxy address.
     #[arg(long, default_value_t = 1)]
     pub peers_per_egress: usize,
@@ -81,6 +84,8 @@ struct Report {
     backfill_seconds: f64,
     backfill_members_per_second: f64,
     requests_planned: u64,
+    /// Bounded only, indexed by original scheduled second. Missing replies remain visible.
+    scheduled_seconds: Vec<ScheduledSecond>,
     requests_sent: u64,
     /// Planned under the driver schedule, not the number of live sockets.
     planned_senders: usize,
@@ -105,6 +110,12 @@ struct Report {
     cluster_wal_bytes: i64,
     /// Exact isolated edits visible in non-provisional project time. Missing probes never pass the gate.
     visible_credit: Latency,
+    /// Fresh probes only. Includes the time each event waited for its scheduled upload.
+    occurrence_to_visible: Option<Latency>,
+    /// Fully acknowledged live events from the bounded schedule. Excludes historical probe edits.
+    occurrence_to_ack: Option<Latency>,
+    /// Failed or missing responses rank after every complete acknowledgement. Null if p95 is one.
+    all_planned_ack_p95_ms: Option<f64>,
     probe_reads: Latency,
     probe_errors: usize,
     /// Only successful, fully accepted batches; coverage must be read alongside it.
@@ -127,6 +138,8 @@ struct Report {
     counts_per_second: f64,
     /// After the last upload, until nobody is waiting. None when it did not finish in time.
     drain_seconds: Option<f64>,
+    /// Upper bound from the last HTTP result to observing an empty queue, including sampling delays.
+    last_reply_to_empty_seconds: Option<f64>,
     server_cpu_cores: Option<f64>,
     server_peak_rss_mib: Option<f64>,
     database_cpu_cores: Option<f64>,
@@ -339,8 +352,18 @@ fn cgroup_cpu_seconds(path: Option<&PathBuf>) -> Option<f64> {
     Some(usec.trim().parse::<f64>().ok()? / 1_000_000.0)
 }
 
+#[derive(Default, Debug, Serialize)]
+struct ScheduledSecond {
+    planned: u64,
+    outcomes: u64,
+    refused_429: u64,
+    fully_acked: u64,
+    acked_within_250ms: u64,
+}
+
 #[derive(Default)]
 struct Sent {
+    seconds: Vec<ScheduledSecond>,
     latencies: Vec<f64>,
     statuses: BTreeMap<String, u64>,
     accepted: u64,
@@ -348,6 +371,8 @@ struct Sent {
     scheduled_reply: Vec<f64>,
     driver_lag: Vec<f64>,
     scheduled_ack: Vec<f64>,
+    occurrence_ack: Vec<f64>,
+    last_reply: Option<Instant>,
     /// Actual (including zero-ack) senders, indexed only in memory.
     per_user: BTreeMap<Uuid, u64>,
     expected_ids: Vec<(Uuid, Uuid, Uuid)>,
@@ -378,6 +403,13 @@ impl Schedule {
     }
     fn through(&self, ticks: u64) -> u64 {
         (self.carry + ticks as f64 * self.per_tick).floor() as u64
+    }
+    fn record_slots(&self, seconds: &mut [ScheduledSecond], cadence: u64) {
+        for tick in 0..self.ticks {
+            if self.through(tick + 1) > self.through(tick) {
+                seconds[(self.offset.as_secs() + tick * cadence) as usize].planned += 1;
+            }
+        }
     }
     fn counts(&self) -> (u64, u64) {
         let events = self.through(self.ticks);
@@ -428,16 +460,27 @@ fn accepted_indices(body: &Value, expected: usize) -> usize {
     accepted
 }
 
+/// Treat missing outcomes as unbounded instead of quietly reducing the denominator.
+fn all_planned_p95(ack: &mut [f64], planned: u64) -> Option<f64> {
+    let rank = usize::try_from((planned * 95).div_ceil(100)).ok()?;
+    if rank == 0 || rank > ack.len() || ack.len() as u64 > planned {
+        return None;
+    }
+    Some(*ack.select_nth_unstable_by(rank - 1, f64::total_cmp).1)
+}
+
 #[derive(Clone, Copy)]
 struct UploadPlan {
     index: usize,
     schedule: Schedule,
     start: Instant,
+    origin_ms: i64,
     until: Instant,
     cadence_seconds: u64,
     history: usize,
     bounded: bool,
-    probe: Option<(u64, i64)>,
+    // Only historical probes override their occurrence time.
+    probe: Option<(u64, Option<i64>)>,
 }
 
 // At 1,000 uploads/s the last slot is just 1 ms before the cutoff. Tokio's
@@ -468,6 +511,7 @@ async fn upload(
         index,
         schedule,
         start,
+        origin_ms,
         until,
         cadence_seconds,
         history,
@@ -494,21 +538,23 @@ async fn upload(
         if count == 0 {
             continue;
         }
-        let now = chrono::Utc::now().timestamp_millis();
+        // The synthetic source works on schedule even when its HTTP client runs late.
+        let slot_ms = origin_ms + deadline.duration_since(start).as_millis() as i64;
         let gap = (cadence_seconds as i64 * 1_000) / count as i64;
         let events: Vec<Value> = (0..count)
             .map(|n| {
                 sequence += 1;
-                if let Some((target, at)) = probe
+                let at = slot_ms - (count - n) as i64 * gap;
+                if let Some((target, historical)) = probe
                     && tick == target
                     && n == 0
                 {
                     // Substitute one known edit without changing any batch size or deadline.
-                    let mut edit = event(&builder, 2, at, "probe");
+                    let mut edit = event(&builder, 2, historical.unwrap_or(at), "probe");
                     edit["sequence"] = json!(sequence);
                     return edit;
                 }
-                event(&builder, sequence, now - (count - n) as i64 * gap, "live")
+                event(&builder, sequence, at, "live")
             })
             .collect();
         let started = Instant::now();
@@ -543,11 +589,19 @@ async fn upload(
         let since_due = finished.saturating_duration_since(deadline).as_secs_f64() * 1000.0;
         let mut sent = sent.lock().expect("no upload panics holding it");
         if bounded {
+            let row = &mut sent.seconds[deadline.duration_since(start).as_secs() as usize];
+            row.outcomes += 1;
+            row.refused_429 += u64::from(status == "429");
+            if accepted == count as u64 && status == "202" {
+                row.fully_acked += 1;
+                row.acked_within_250ms += u64::from(since_due <= 250.0);
+            }
             sent.expected_ids.extend(events.iter().map(|event| {
                 let id = event["event_id"].as_str().unwrap().parse::<Uuid>().unwrap();
                 (builder.user, builder.device, id)
             }));
         }
+        sent.last_reply = Some(sent.last_reply.map_or(finished, |last| last.max(finished)));
         sent.submitted += count as u64;
         *sent.per_user.entry(builder.user).or_default() += accepted;
         sent.scheduled_reply.push(since_due);
@@ -555,6 +609,15 @@ async fn upload(
             .push(started.saturating_duration_since(deadline).as_secs_f64() * 1000.0);
         if accepted == count as u64 && status == "202" {
             sent.scheduled_ack.push(since_due);
+            if bounded {
+                for (n, event) in events.iter().enumerate() {
+                    if n == 0 && matches!(probe, Some((target, Some(_))) if target == tick) {
+                        continue;
+                    }
+                    let waited = slot_ms - event["occurred_at_ms"].as_i64().unwrap();
+                    sent.occurrence_ack.push(since_due + waited as f64);
+                }
+            }
         }
         sent.latencies
             .push(finished.duration_since(started).as_secs_f64() * 1000.0);
@@ -624,6 +687,16 @@ pub async fn run(args: ConcurrentArgs) -> Result<()> {
                 && args.seconds >= args.cadence_seconds
                 && args.events_per_second * args.cadence_seconds as f64 >= 1.0),
         "credit probes require a bounded run with at least one complete cadence and event per slot, at most 100 distinct members"
+    );
+    // The first edit must be exactly one cadence old and end no later than the next
+    // occurrence. The time endpoint can then establish exactly five seconds in isolation.
+    anyhow::ensure!(
+        !args.fresh_credit_probes
+            || (args.credit_probes > 0
+                && args.cadence_seconds >= 5
+                && (args.events_per_second * args.cadence_seconds as f64).ceil()
+                    <= (args.cadence_seconds / 5).min(2) as f64),
+        "fresh credit probes require probes and one or two events per cadence, at least 5s apart"
     );
     if args.bounded_local {
         anyhow::ensure!(
@@ -744,7 +817,23 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
         .build()?;
-    let sent = Arc::new(Mutex::new(Sent::default()));
+    let mut measurements = Sent::default();
+    if args.bounded_local {
+        measurements
+            .seconds
+            .resize_with(args.seconds as usize, ScheduledSecond::default);
+        for i in 0..args.builders {
+            Schedule::for_user(
+                i,
+                args.builders,
+                args.seconds,
+                args.cadence_seconds,
+                args.events_per_second,
+            )
+            .record_slots(&mut measurements.seconds, args.cadence_seconds);
+        }
+    }
+    let sent = Arc::new(Mutex::new(measurements));
     let completed_before = completed(&db).await?;
     let before = DatabaseCounters::read(&db).await?;
     let wal_start: String = sqlx::query_scalar("SELECT pg_current_wal_insert_lsn()::text")
@@ -779,11 +868,25 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         requests_planned += requests;
         scheduled_events += events;
         let probe = watches.remove(&index).map(|(n, cookie)| {
-            let tick = (n as u64) % schedule.ticks;
+            let tick = if args.fresh_credit_probes {
+                0
+            } else {
+                n as u64 % schedule.ticks
+            };
             let due =
                 load_from + schedule.offset + Duration::from_secs(tick * args.cadence_seconds);
-            // The history ends three hours ago and regular bounded events are at most two minutes old.
-            let at = db_anchor - chrono::Duration::hours(1);
+            // Keep the historical correction scenario separate from fresh visible credit.
+            let historical =
+                (!args.fresh_credit_probes).then_some(db_anchor - chrono::Duration::hours(1));
+            let at = historical.unwrap_or_else(|| {
+                db_anchor + chrono::Duration::milliseconds(schedule.offset.as_millis() as i64)
+                    - chrono::Duration::seconds(args.cadence_seconds as i64)
+            });
+            let (from, to) = if args.fresh_credit_probes {
+                (0, 5)
+            } else {
+                (-10, 10)
+            };
             let stamp = |time: chrono::DateTime<chrono::Utc>| {
                 time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             };
@@ -791,11 +894,11 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
                 "{}/api/v1/projects/{}/time?from={}&to={}",
                 server.origin,
                 builder.project,
-                stamp(at - chrono::Duration::seconds(10)),
-                stamp(at + chrono::Duration::seconds(10))
+                stamp(at + chrono::Duration::seconds(from)),
+                stamp(at + chrono::Duration::seconds(to))
             );
             probes.spawn(observe_credit(client.clone(), path, cookie, due));
-            (tick, at.timestamp_millis())
+            (tick, historical.map(|at| at.timestamp_millis()))
         });
         tasks.spawn(upload(
             client.clone(),
@@ -805,6 +908,7 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
                 index: index / args.peers_per_egress,
                 schedule,
                 start: load_from,
+                origin_ms: db_anchor.timestamp_millis(),
                 until,
                 cadence_seconds: args.cadence_seconds,
                 history: args.history_events,
@@ -876,6 +980,7 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         Duration::from_secs(if args.bounded_local { 60 } else { 300 }),
     )
     .await?;
+    let observed_empty = drain_seconds.map(|_| Instant::now());
     let database_bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
         .fetch_one(&db)
         .await?;
@@ -957,6 +1062,7 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
             0.0
         },
         requests_planned,
+        scheduled_seconds: sent.seconds,
         requests_sent,
         planned_senders: expected.len(),
         distinct_senders: sent.per_user.len(),
@@ -973,6 +1079,16 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         durable_ids_match,
         scheduled_to_reply: Latency::of(sent.scheduled_reply),
         driver_lag: Latency::of(sent.driver_lag),
+        occurrence_to_visible: args.fresh_credit_probes.then(|| {
+            Latency::of(
+                visible
+                    .iter()
+                    .map(|v| v + args.cadence_seconds as f64 * 1000.0)
+                    .collect(),
+            )
+        }),
+        occurrence_to_ack: args.bounded_local.then(|| Latency::of(sent.occurrence_ack)),
+        all_planned_ack_p95_ms: all_planned_p95(&mut sent.scheduled_ack, requests_planned),
         visible_credit: Latency::of(visible),
         probe_reads: Latency::of(reads),
         probe_errors,
@@ -990,6 +1106,9 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
         counts_completed: counted_during,
         counts_per_second: counted_during as f64 / load_seconds,
         drain_seconds,
+        last_reply_to_empty_seconds: observed_empty
+            .zip(sent.last_reply)
+            .map(|(empty, last)| empty.duration_since(last).as_secs_f64()),
         server_cpu_cores: resources.cpu_seconds.map(|s| s / load_seconds),
         server_peak_rss_mib: resources.peak_rss_mib,
         database_cpu_cores,
@@ -1002,6 +1121,34 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
 #[cfg(test)]
 mod bounded_tests {
     use super::*;
+
+    #[test]
+    fn scheduled_seconds_include_missed_slots_and_exclude_empty_batches() {
+        for (users, horizon, cadence, eps) in [(7, 19, 10, 0.04), (15_000, 20, 10, 0.15)] {
+            let mut seconds: Vec<_> = (0..horizon).map(|_| ScheduledSecond::default()).collect();
+            let mut planned = 0;
+            for i in 0..users {
+                let s = Schedule::for_user(i, users, horizon, cadence, eps);
+                s.record_slots(&mut seconds, cadence);
+                planned += s.counts().0;
+            }
+            assert_eq!(seconds.iter().map(|s| s.planned).sum::<u64>(), planned);
+            assert!(seconds.iter().all(|s| s.fully_acked == 0));
+            if users == 15_000 {
+                assert!(seconds.iter().all(|s| s.planned == 1_500));
+            }
+        }
+    }
+
+    #[test]
+    fn failures_and_missing_slots_sort_after_the_last_ack() {
+        let mut acks: Vec<_> = (1..=20).rev().map(f64::from).collect();
+        assert_eq!(all_planned_p95(&mut acks, 20), Some(19.0));
+        assert_eq!(all_planned_p95(&mut acks, 21), Some(20.0));
+        assert_eq!(all_planned_p95(&mut acks, 22), None);
+        assert_eq!(all_planned_p95(&mut acks, 19), None);
+        assert_eq!(all_planned_p95(&mut [], 0), None);
+    }
 
     #[tokio::test]
     async fn final_timer_never_advances_a_slot() {

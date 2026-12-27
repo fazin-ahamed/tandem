@@ -42,3 +42,47 @@ test("visible credit requires every exact value and timely reads", () => {
     assert.equal(evaluate({ ...r, ...change }).bounded_ingest_gate, "fail");
   }
 });
+
+test("an on-time upload does not imply on-time visible credit from occurrence", () => {
+  const r = good();
+  Object.assign(r.settings, { fresh_credit_probes: true, cadence_seconds: 10, credit_probes: 2 });
+  Object.assign(r, {
+    visible_credit: { samples: 2, max_ms: 20_000 },
+    occurrence_to_visible: { samples: 2, max_ms: 30_000 },
+    occurrence_to_ack: { samples: 3, p95_ms: 10_008 },
+    all_planned_ack_p95_ms: 8,
+    last_reply_to_empty_seconds: 30,
+    probe_errors: 0, probe_reads: { samples: 5, p95_ms: 300 },
+  });
+  assert.equal(evaluate(r).bounded_ingest_gate, "pass");
+  for (const change of [
+    { occurrence_to_visible: { samples: 2, max_ms: 30_001 } },
+    { occurrence_to_visible: { samples: 1, max_ms: 30_000 } },
+    { occurrence_to_ack: { samples: 2, p95_ms: 10_008 } },
+    { all_planned_ack_p95_ms: null },
+    { last_reply_to_empty_seconds: 30.001 },
+  ]) {
+    assert.equal(evaluate({ ...r, ...change }).bounded_ingest_gate, "fail");
+  }
+  // In correction mode the two backdated edits are intentionally excluded.
+  r.settings.fresh_credit_probes = false;
+  r.occurrence_to_visible = null;
+  r.occurrence_to_ack.samples = 1;
+  assert.equal(evaluate(r).bounded_ingest_gate, "pass");
+});
+
+test("per-second outcomes must cover all originally scheduled slots", () => {
+  const r = good();
+  r.scheduled_seconds = Array.from({ length: 10 }, (_, i) => {
+    const planned = Number(i % 5 === 0);
+    return { planned, outcomes: planned, refused_429: 0, fully_acked: planned, acked_within_250ms: planned };
+  });
+  assert.equal(evaluate(r).bounded_ingest_gate, "pass");
+  for (const key of ["planned", "outcomes", "fully_acked", "acked_within_250ms"]) {
+    const broken = structuredClone(r);
+    broken.scheduled_seconds[5][key] = 0;
+    assert.equal(evaluate(broken).bounded_ingest_gate, "fail");
+  }
+  r.scheduled_seconds.pop();
+  assert.equal(evaluate(r).bounded_ingest_gate, "fail");
+});

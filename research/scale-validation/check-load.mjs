@@ -24,12 +24,43 @@ export function evaluate(report) {
   }
   expect(finite(r.scheduled_to_ack?.p95_ms) && r.scheduled_to_ack.p95_ms <= 250, "Scheduled-to-ack p95 exceeded 250 ms or was unavailable.");
   expect(finite(r.ingest?.p95_ms) && r.ingest.p95_ms <= 250, "Dispatch-to-reply p95 exceeded 250 ms or was unavailable.");
+  // Historical reports predate these measurements. Only new reports can exercise these gates.
+  if (s.fresh_credit_probes !== undefined) {
+    expect(typeof s.fresh_credit_probes === "boolean" && Number.isSafeInteger(s.credit_probes) &&
+      s.credit_probes >= 0 && (!s.fresh_credit_probes || s.credit_probes > 0), "Invalid credit probe settings.");
+    expect(finite(r.all_planned_ack_p95_ms) && r.all_planned_ack_p95_ms <= 250,
+      "All-planned acknowledgement p95 exceeded 250 ms or was unbounded.");
+    const ordinary = r.scheduled_events - (s.fresh_credit_probes ? 0 : s.credit_probes);
+    expect(ordinary >= 0 && r.occurrence_to_ack?.samples === ordinary &&
+      (ordinary === 0 || finite(r.occurrence_to_ack?.p95_ms)), "Live event ages omitted outcomes.");
+    expect(finite(r.last_reply_to_empty_seconds) && r.last_reply_to_empty_seconds <= 30,
+      "An empty queue was not observed within 30 s of the last result.");
+    if (s.fresh_credit_probes) {
+      expect(integer(s.cadence_seconds) && r.occurrence_to_visible?.samples === s.credit_probes &&
+        finite(r.occurrence_to_visible.max_ms) && r.occurrence_to_visible.max_ms <= 30_000 &&
+        r.occurrence_to_visible.max_ms >= s.cadence_seconds * 1_000,
+        "A fresh edit was missing or late relative to its occurrence.");
+    }
+  }
   if (s.credit_probes !== undefined && s.credit_probes !== 0) {
     expect(integer(s.credit_probes) && s.credit_probes <= s.builders &&
       r.visible_credit?.samples === s.credit_probes && finite(r.visible_credit.max_ms) && r.visible_credit.max_ms <= 30_000,
       "A scheduled exact credit value was missing or late.");
     expect(r.probe_errors === 0 && r.probe_reads?.samples >= s.credit_probes &&
       finite(r.probe_reads.p95_ms) && r.probe_reads.p95_ms <= 300, "A credit read failed or read p95 exceeded 300 ms.");
+  }
+  if (r.scheduled_seconds !== undefined) {
+    const rows = r.scheduled_seconds;
+    const sum = k => rows.reduce((total, row) => total + row[k], 0);
+    const fields = ["planned", "outcomes", "refused_429", "fully_acked", "acked_within_250ms"];
+    expect(Array.isArray(rows) && rows.length === s.seconds &&
+      rows.every(row => fields.every(k => Number.isSafeInteger(row?.[k]) && row[k] >= 0) &&
+        row.outcomes <= row.planned && row.fully_acked + row.refused_429 <= row.outcomes &&
+        row.acked_within_250ms <= row.fully_acked) &&
+      sum("planned") === r.requests_planned && sum("outcomes") === r.requests_sent &&
+      sum("refused_429") === (r.statuses?.["429"] ?? 0) && sum("fully_acked") === r.scheduled_to_ack?.samples &&
+      sum("acked_within_250ms") * 100 >= r.requests_planned * 95,
+      "The per-second series does not reconcile or too few scheduled requests were acknowledged within 250 ms.");
   }
   const slots = Math.floor(s.seconds / 2), q = r.queue_samples;
   expect(Number.isSafeInteger(slots) && slots >= 1 && r.samples_missed === 0 && Array.isArray(q) && q.length === slots &&
