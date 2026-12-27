@@ -3271,13 +3271,16 @@ mod tests {
                     "prompt": format!("{}Why does the login redirect loop back to itself on the second attempt, and what would the cheapest check be in the session middleware? Note {round}.", body.repeat(6)),
                 });
                 let began = Instant::now();
-                hook(
-                    &session.store,
-                    "claude",
-                    &payload,
-                    None,
-                    START + (round as i64 + 1) * (MINUTE + SECOND),
-                )
+                // Include the CLI's single durable commit per report in the timing.
+                crate::atomically(&session.store, || {
+                    hook(
+                        &session.store,
+                        "claude",
+                        &payload,
+                        None,
+                        START + (round as i64 + 1) * (MINUTE + SECOND),
+                    )
+                })
                 .unwrap();
                 spent.push(began.elapsed().as_micros());
             }
@@ -3464,7 +3467,10 @@ mod tests {
                 let payload = fixture(harness, &name, &session.folder);
                 at += MINUTE;
                 let started = Instant::now();
-                hook(&session.store, harness, &payload, live(0), at).unwrap();
+                crate::atomically(&session.store, || {
+                    hook(&session.store, harness, &payload, live(0), at)
+                })
+                .unwrap();
                 took.push(started.elapsed().as_micros());
             }
         }
