@@ -224,3 +224,22 @@ fn benchmark_window_totals() {
         }
     }
 }
+
+#[test]
+fn nested_parallel_work_has_one_elapsed_clock_and_two_allocations() {
+    let mut ledger = compute(&[], &Policy::strict(), 3_600_000);
+    ledger
+        .agent_wall
+        .insert(Uuid::from_u128(1), vec![Span::new(180_000, 2_460_000)]);
+    ledger
+        .agent_wall
+        .insert(Uuid::from_u128(2), vec![Span::new(280_000, 2_360_000)]);
+    let hour = Span::new(0, 3_600_000);
+    assert_eq!(ledger.totals(None, hour).agent_wall_ms, 4_360_000);
+    assert_eq!(span::measure(&ledger.agent_union(hour)), 2_280_000);
+    assert_eq!(
+        ledger.agent_union(Span::new(200_000, 300_000)),
+        vec![Span::new(200_000, 300_000)]
+    );
+    assert_eq!(ledger.totals(None, hour).credit_ms, 0);
+}

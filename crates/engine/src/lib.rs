@@ -115,6 +115,21 @@ impl Ledger {
         }
     }
 
+    /// One observed machine clock across all projects, clipped before union.
+    /// This is device-local for an offline journal and account-wide only when
+    /// the ledger actually spans the complete account.
+    pub fn agent_union(&self, window: Span) -> Vec<Span> {
+        union(
+            self.agent_wall
+                .values()
+                .flatten()
+                .filter_map(|s| s.clip(window)),
+        )
+    }
+
+    /// Project allocation totals. With no project selected, agent_wall_ms
+    /// preserves the additive project diagnostic for compatibility. Parallel
+    /// projects can overlap. Use agent_union for distinct elapsed runtime.
     pub fn totals(&self, project: Option<Uuid>, window: Span) -> Totals {
         let mut totals = Totals::default();
         let mine = |p: Uuid| project.is_none_or(|want| want == p);

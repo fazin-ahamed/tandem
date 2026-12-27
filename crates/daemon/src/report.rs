@@ -300,7 +300,11 @@ pub fn today(store: &Store, now: i64) -> Result<Totals> {
         [start - DAY_MS],
     )?;
     let ledger = compute(&events, &Policy::published_strict(), now);
-    Ok(ledger.totals(None, Span::new(start, start + DAY_MS)))
+    let day = Span::new(start, start + DAY_MS);
+    Ok(Totals {
+        agent_wall_ms: tandem_engine::span::measure(&ledger.agent_union(day)),
+        ..ledger.totals(None, day)
+    })
 }
 
 /// Reads stored events with a query that returns `seq, project, body`.

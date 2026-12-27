@@ -160,13 +160,7 @@ impl Piece {
 // agent walls can cover the same instant, including on another project.
 fn device_clock(ledger: &Ledger, window: Span) -> Vec<Piece> {
     use tandem_engine::{span::subtract, union};
-    let wall = union(
-        ledger
-            .agent_wall
-            .values()
-            .flatten()
-            .filter_map(|s| s.clip(window)),
-    );
+    let wall = ledger.agent_union(window);
     let human = union(ledger.spans.iter().filter_map(|c| c.span.clip(window)));
     let mut out = Vec::new();
     for c in &ledger.spans {
