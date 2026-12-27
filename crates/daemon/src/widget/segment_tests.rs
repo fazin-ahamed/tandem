@@ -239,3 +239,24 @@ fn benchmark_same_segments() {
         }
     }
 }
+
+#[test]
+fn device_clock_unions_other_projects_and_preserves_weight_across_cuts() {
+    let mut l = empty();
+    l.spans.push(credit(project(1), 1, 21));
+    l.spans[0].weight_ppm = 500_000;
+    for p in [project(2), project(3)] {
+        l.agent_wall.insert(p, vec![Span::new(4, 31)]);
+    }
+    let clock = device_clock(&l, Span::new(2, 31));
+    assert_eq!(clock.iter().map(Piece::counted).sum::<i64>(), 10);
+    assert_eq!(
+        clock
+            .iter()
+            .filter(|s| s.kind == Kind::AgentAlone)
+            .map(|s| s.span.len())
+            .sum::<i64>(),
+        10
+    );
+    assert_eq!(clock.iter().map(|s| s.span.len()).sum::<i64>(), 29);
+}

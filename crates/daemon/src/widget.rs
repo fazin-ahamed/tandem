@@ -53,15 +53,21 @@ pub fn state(store: &Store, now: i64) -> Result<Value> {
     let ledger = compute(&events, &Policy::published_strict(), now);
     let totals = ledger.totals(None, day);
     let segments = segments(&ledger, day);
-    let alone: i64 = segments
+    let clock = device_clock(&ledger, day);
+    let alone: i64 = clock
         .iter()
         .filter(|s| s.kind == Kind::AgentAlone)
         .map(|s| s.span.len())
         .sum();
+    let shared: i64 = clock
+        .iter()
+        .filter(|s| s.kind == Kind::WithAgent)
+        .map(|s| s.counted())
+        .sum();
     let current = match sitting(&segments, now) {
-        Some((since, counted, project)) => json!({
+        Some((since, _, project)) => json!({
             "since_ms": since,
-            "counted_ms": counted,
+            "counted_ms": ledger.totals(None,Span::new(since,day.end)).credit_ms,
             "project": report::project_name(store, project)?,
             "agent": agent_at(&events, now),
         }),
@@ -98,14 +104,16 @@ pub fn state(store: &Store, now: i64) -> Result<Value> {
             "start_ms": day.start,
             "end_ms": day.end,
             "counted_ms": totals.credit_ms,
-            "with_agent_ms": totals.agent_alongside_ms,
-            "you_ms": totals.credit_ms - totals.agent_alongside_ms,
+            "with_agent_ms": shared,
+            "you_ms": totals.credit_ms - shared,
             "agent_alone_ms": alone,
         },
-        "segments": segments.iter().map(|s| json!({
+        "policy":ledger.policy_id, "ledger":ledger.digest,
+        "segments": clock.iter().map(|s| json!({
             "start_ms": s.span.start,
             "end_ms": s.span.end,
             "kind": s.kind.name(),
+            "origin_ms":s.origin,"weight_ppm":s.weight,"counted_ms":s.counted(),
         })).collect::<Vec<_>>(),
         "current": current,
     }))
@@ -129,6 +137,68 @@ fn local_day(now: i64) -> Span {
             Span::new(start, start + DAY_MS)
         }
     }
+}
+
+struct Piece {
+    span: Span,
+    origin: i64,
+    weight: u32,
+    kind: Kind,
+}
+
+impl Piece {
+    fn counted(&self) -> i64 {
+        tandem_engine::share_ms(
+            Span::new(self.origin, self.span.end),
+            self.weight,
+            self.span,
+        )
+    }
+}
+
+// Display one physical clock. Credits are already exclusive, but several
+// agent walls can cover the same instant, including on another project.
+fn device_clock(ledger: &Ledger, window: Span) -> Vec<Piece> {
+    use tandem_engine::{span::subtract, union};
+    let wall = union(
+        ledger
+            .agent_wall
+            .values()
+            .flatten()
+            .filter_map(|s| s.clip(window)),
+    );
+    let human = union(ledger.spans.iter().filter_map(|c| c.span.clip(window)));
+    let mut out = Vec::new();
+    for c in &ledger.spans {
+        let Some(s) = c.span.clip(window) else {
+            continue;
+        };
+        let piece = |span, kind| Piece {
+            span,
+            kind,
+            origin: c.span.start,
+            weight: c.weight_ppm,
+        };
+        out.extend(subtract(s, &wall).into_iter().map(|p| piece(p, Kind::You)));
+        let i = wall.partition_point(|a| a.end <= s.start);
+        out.extend(
+            wall[i..]
+                .iter()
+                .take_while(|a| a.start < s.end)
+                .filter_map(|a| a.clip(s))
+                .map(|p| piece(p, Kind::WithAgent)),
+        );
+    }
+    for run in wall {
+        out.extend(subtract(run, &human).into_iter().map(|span| Piece {
+            span,
+            origin: span.start,
+            weight: 0,
+            kind: Kind::AgentAlone,
+        }));
+    }
+    out.sort_unstable_by_key(|p| p.span);
+    out
 }
 
 /// Splits each project's time into you alone, you with an agent, and the agent alone, in time order.

@@ -526,8 +526,26 @@ fn main() {
 
             let handle = app.handle().clone();
             std::thread::spawn(move || {
+                // Keep the five-second cadence while visible or deciding
+                // held work. Avoid replaying an entire hidden day every tick.
+                let mut skipped = 0;
                 loop {
-                    refresh(&handle);
+                    let visible = ["panel", "desktop"].iter().any(|label| {
+                        handle
+                            .get_webview_window(label)
+                            .is_some_and(|w| w.is_visible().unwrap_or(true))
+                    });
+                    if visible || skipped == 0 {
+                        let state = refresh(&handle);
+                        skipped =
+                            if visible || !state["paused"].is_null() || !state["error"].is_null() {
+                                0
+                            } else {
+                                5
+                            };
+                    } else {
+                        skipped -= 1;
+                    }
                     std::thread::sleep(EVERY);
                 }
             });

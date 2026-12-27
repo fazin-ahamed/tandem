@@ -2,7 +2,7 @@
 // What `tandem widget` reports, and the small pieces the panel draws from it. Every figure is this computer's alone.
 
 export type Kind = 'you' | 'with_agent' | 'agent_alone';
-export type Segment = { start_ms: number; end_ms: number; kind: Kind };
+export type Segment = { start_ms: number; end_ms: number; kind: Kind; origin_ms?: number; weight_ppm?: number; counted_ms?: number };
 
 export type Held = { from_ms: number; to_ms: number; counted_ms: number; project: string | null; agent: string | null };
 
@@ -251,7 +251,38 @@ export function hourly({ day, segments }: Pick<State, 'day' | 'segments'>) {
     const start = day.start_ms + i * HOUR;
     const end = Math.min(start + HOUR, day.end_ms);
     const ms = { you: 0, with_agent: 0, agent_alone: 0 };
-    for (const s of segments) ms[s.kind] += overlap(start, end, s.start_ms, s.end_ms);
+    // Older recorders return per-project walls. Union them before classifying
+    // each interval, even if a different project supplied its agent runtime.
+    const edges = new Map<number, [number, Segment][]>();
+    for (const s of segments) {
+      const a = Math.max(start, s.start_ms), b = Math.min(end, s.end_ms);
+      if (a >= b) continue;
+      for (const at of [a,b]) {
+        const list = edges.get(at) ?? [];
+        list.push([at === a ? 1 : -1, s]);
+        edges.set(at, list);
+      }
+    }
+    const active = new Set<Segment>();
+    let agents = 0, from = start;
+    for (const [at, changes] of [...edges].sort(([a],[b]) => a-b)) {
+      const s = active.values().next().value;
+      if (s) {
+        const origin = s.origin_ms ?? s.start_ms;
+        const prefix = (t: number) => s.weight_ppm != null
+          ? Math.floor((t-origin)*s.weight_ppm/1e6)
+          : Math.floor((t-s.start_ms)*(s.counted_ms ?? s.end_ms-s.start_ms)/(s.end_ms-s.start_ms));
+        ms[agents ? 'with_agent' : 'you'] += prefix(at) - prefix(from);
+      } else if (agents) ms.agent_alone += at-from;
+      for (const [delta, piece] of changes) {
+        if (piece.kind !== 'you') agents += delta;
+        if (piece.kind !== 'agent_alone') {
+          if (delta > 0) active.add(piece);
+          else active.delete(piece);
+        }
+      }
+      from = at;
+    }
     return { start, end, ...ms };
   });
 }

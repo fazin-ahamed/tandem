@@ -112,3 +112,10 @@ describe('the desktop window', () => {
     expect(report.notes).toEqual(['something new here']);
   });
 });
+
+it('unions parallel agents and keeps actual credit across hour boundaries', () => {
+  const run = {start_ms:day0,end_ms:day0+2*H,kind:'agent_alone' as const};
+  const result=hourly({day,segments:[run,{...run},{...run,kind:'you',end_ms:day0+H,weight_ppm:500000}]});
+  expect(result[0]).toMatchObject({with_agent:H/2,agent_alone:0,you:0});
+  expect(result[1].agent_alone).toBe(H);
+});
