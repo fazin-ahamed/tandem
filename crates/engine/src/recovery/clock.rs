@@ -18,7 +18,8 @@ pub struct ClockMask<'a> {
 /// Exclude the entire account's credited support, including other projects and
 /// partially weighted spans, plus any ineligible or uncertain portions of W.
 /// The returned floor never identifies *where* it occurred. Do not add bounds
-/// computed for overlapping windows, devices or projects.
+/// computed for overlapping windows, devices or projects. Exhausting the
+/// optional refinement budget falls back to the best single-epoch floor.
 pub fn duration_floor(
     window: Span,
     excluded: &[Span],
@@ -70,13 +71,24 @@ pub fn duration_floor(
     // epoch on each cell. Sum only across disjoint cells. Maximize over all
     // partitions of the supplied grid, including the uncut window. This is
     // conservative even when offsets are correlated across devices.
-    let mut best = vec![0_i64; points.len()];
     let mut budget = 262_144_usize;
+    let free = subtract(window, &holes);
+    let mut base = 0;
+    for (input, lo, hi) in &inputs {
+        base = base.max(minimum(input, &free, *lo, *hi, &mut budget)?);
+    }
+    let mut best = vec![0_i64; points.len()];
+    best[points.len() - 1] = base;
     for j in 1..points.len() {
         for i in 0..j {
+            if i == 0 && j == points.len() - 1 {
+                continue;
+            }
             let free = subtract(Span::new(points[i], points[j]), &holes);
             for (input, lo, hi) in &inputs {
-                let floor = minimum(input, &free, *lo, *hi, &mut budget)?;
+                let Some(floor) = minimum(input, &free, *lo, *hi, &mut budget) else {
+                    return Some(base);
+                };
                 best[j] = best[j].max(best[i].checked_add(floor)?);
             }
         }
@@ -162,6 +174,27 @@ mod tests {
         assert_eq!(
             duration_floor(Span::new(0, 6000), &dense, &[expensive], &[]),
             None
+        );
+    }
+
+    #[test]
+    fn optional_cuts_cannot_erase_the_uncut_bound() {
+        let input: Vec<_> = (0..4096).map(|i| Span::new(10 * i, 10 * i + 1)).collect();
+        let (a, b) = input.split_at(2048);
+        let masks = [
+            ClockMask {
+                offset_ms: (0, 0),
+                ..epoch(1, a)
+            },
+            ClockMask {
+                offset_ms: (0, 0),
+                ..epoch(2, b)
+            },
+        ];
+        let cuts: Vec<_> = (1..=8).chain(40950..=40957).collect();
+        assert_eq!(
+            duration_floor(Span::new(0, 40960), &[], &masks, &cuts),
+            Some(2048)
         );
     }
 
