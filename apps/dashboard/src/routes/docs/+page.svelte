@@ -46,12 +46,31 @@
   </div>
 
   <section class="card panel">
-    <p>
-      Every route below is live on this server, and this page reads the same document the SDKs are generated from, so
-      it cannot describe a route that does not exist. Base URL <span class="code">{location.origin}/api/v1</span>.
-      Ranges are half-open <span class="code">[from, to)</span> in RFC 3339 UTC, times are integer seconds, and a
-      refusal is a <span class="code">application/problem+json</span> body with a stable <span class="code">code</span>.
-    </p>
+    <h2>What do you want to do?</h2>
+    <details>
+      <summary>Track my own editor</summary>
+      <p>In <a href="/setup">Setup</a>, choose your computer and create a personal editor key. Copy the two values into your editor’s WakaTime settings.</p>
+      <pre class="code">[settings]
+api_url = {location.origin}/api/compat/wakatime/v1
+api_key = YOUR_EDITOR_KEY</pre>
+      <p>Restart your editor, edit a tracked project, then check <a href="/settings?section=devices">Devices &amp; tools</a>. Keep the original settings to restore forwarding. This changes the destination of heartbeats. It cannot import a WakaTime account.</p>
+    </details>
+    <details>
+      <summary>Read a member’s authorized figure for my program</summary>
+      <p>Use a server-side OAuth token for the approved project. Verify the member’s identity and the policy first. With a TypeScript SDK client, read the UTC window, then pin that same revision.</p>
+      <pre class="code">{`const from = '2026-12-01T00:00:00Z'
+const to = '2026-12-08T00:00:00Z'
+const live = await tandem.projects.time(projectId, { from, to })
+if (live.provisional || live.total_milliseconds == null) {
+  throw new Error('No final figure available')
+}
+const pin = await tandem.measurements.create({
+  projectId, from, to, expectedRevision: live.revision,
+  idempotencyKey: 'submission-' + submissionId,
+})`}</pre>
+      <p>Store the returned pin with the submission. A revision conflict needs a fresh read. A null value means unavailable. See the <a href="https://github.com/fazin-ahamed/tandem/blob/main/sdk/typescript/examples/organizer.mjs">organizer example</a> for identity, policy and scope checks.</p>
+    </details>
+    <p>Base URL <span class="code">{location.origin}/api/v1</span>. Ranges include the start and exclude the end. Use RFC 3339 UTC for dates. Compare exact milliseconds where available and round only for display. Errors use <span class="code">application/problem+json</span> with a stable <span class="code">code</span>.</p>
     <label class="field">
       Find a route
       <small>Matches a path, a word in its description, or the credential it needs.</small>
@@ -184,7 +203,7 @@
       </p>
       <Copy label="authorization address" text={`${location.origin}/oauth/authorize?client_id=…&redirect_uri=…&scope=time:read projects:read&state=…&code_challenge=…&code_challenge_method=S256`} />
       <p>
-        A member approves at <span class="code">{location.origin}/developers</span>. The TypeScript SDK in
+        Register the app at <a href="/developers">Developers</a>. Members choose what to share during authorization. The TypeScript SDK in
         <span class="code">sdk/typescript</span> is generated from this same document.
       </p>
     </section>
@@ -192,6 +211,7 @@
 </main>
 
 <style lang="css">
+  pre.code { white-space: pre-wrap; overflow-wrap: anywhere; margin: .75rem 0; }
   .route { display: grid; gap: .8rem; }
   .route-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
   .route-path { font-weight: 600; overflow-wrap: anywhere; }

@@ -81,10 +81,22 @@ h1 i{display:inline-block;font-style:normal}
 #leave::-moz-range-track{height:120px;background:none}
 #leave::-webkit-slider-thumb{-webkit-appearance:none;width:52px;height:120px;border:0;border-radius:26px;background:radial-gradient(circle 5px at 50% 18px,var(--ivory) 98%,#0000),radial-gradient(circle 5px at 50% 102px,var(--ivory) 98%,#0000),linear-gradient(var(--ink),var(--ink)) center/8px 100% no-repeat,radial-gradient(circle 18px at 50% 18px,var(--ink) 98%,#0000),radial-gradient(circle 18px at 50% 102px,var(--ink) 98%,#0000)}
 #leave::-moz-range-thumb{width:52px;height:120px;border:0;border-radius:26px;background:radial-gradient(circle 5px at 50% 18px,var(--ivory) 98%,#0000),radial-gradient(circle 5px at 50% 102px,var(--ivory) 98%,#0000),linear-gradient(var(--ink),var(--ink)) center/8px 100% no-repeat,radial-gradient(circle 18px at 50% 18px,var(--ink) 98%,#0000),radial-gradient(circle 18px at 50% 102px,var(--ink) 98%,#0000)}
+.story{display:flex;gap:8px;margin-top:14px}
+.story button{min-height:44px;padding:0 16px;border-radius:24px;box-shadow:inset 0 0 0 2px var(--ink);font-weight:600}
+.story button[aria-pressed=true]{background:var(--ink);color:var(--ivory)}
 .tally{position:absolute;left:var(--gut);top:calc(62% + 84px);display:flex;gap:clamp(28px,6vw,100px);z-index:2}
 .tally dt{font-weight:600;font-size:18px}
 .tally dd{font-family:var(--display);font-weight:850;font-stretch:105%;font-size:clamp(46px,7.2vw,112px);line-height:1;letter-spacing:-.03em}
 
+.tally{flex-wrap:wrap;row-gap:14px;right:var(--gut)}
+.story-totals{flex-basis:100%}
+.story-totals dt{position:absolute;clip-path:inset(50%)}
+.story-totals dd{max-width:52ch;font:500 17px/1.45 var(--body,sans-serif);letter-spacing:normal}
+@media(max-width:420px){
+  .tally dd:not(#split){font-size:11vw}
+  .tally dt{font-size:15px}
+  .story button{padding-inline:12px}
+}
 #week{min-height:max(820px,60vw)}
 #week .words{padding:clamp(90px,8vw,130px) 0 90px var(--gut);width:48vw}
 #week h2{font-size:clamp(38px,4.6vw,76px)}
@@ -198,7 +210,7 @@ summary:focus-visible{border-radius:35px}
   #agent{left:22%;top:calc(100% - 14px)}
   .ride{left:auto;right:20px;top:auto;bottom:24px;transform:none}
   .ride .plate,.ride .plate+.plate{margin-left:0;padding-inline:32px}
-  #minutes{min-height:830px}
+  #minutes{min-height:880px}
   #minutes .words{margin-left:var(--gut);padding-top:170px}
   #run{left:56px;right:56px;top:560px}
   .tally{top:640px;left:20px;gap:26px}
@@ -256,8 +268,8 @@ summary:focus-visible{border-radius:35px}
     <h1 aria-label="A time tracker built for two."><span class="l" aria-hidden="true"><span class="w w1">A time</span> <span class="w w2">tracker</span></span><span class="l" aria-hidden="true"><span class="w w3">built for</span> <span class="w w4">two.</span></span></h1>
     <p class="pitch">Tandem tracks the time you spend coding with AI agents. You pedal in front, they pedal in back.</p>
     <div class="links">
-      <a class="plate" href="/login"><img src="assets/hackclub.svg" alt="">Connect with Hack Club</a>
-      <a class="plate hollow" href="#install">Download</a>
+      <a class="plate" href="#install">Set up on a computer</a>
+      <a class="plate hollow" href="#minutes">See a sample session</a>
     </div>
   </div>
   <div class="cog grab" id="you" data-teeth="36" data-dir="1" data-kind="crank"><div class="time">0h 00m</div><div class="who">you</div><div id="pedal" aria-hidden="true"></div></div>
@@ -270,14 +282,20 @@ summary:focus-visible{border-radius:35px}
 
 <section id="minutes" data-ground="ivory">
   <div class="in words">
-    <h2>One link is one minute.</h2>
-    <p class="lead">Drag the handle to where you wander off. Your agent keeps riding. Reading its reply still counts, for up to 2 minutes.</p>
+    <h2>Half an hour with Sam.</h2>
+    <p class="lead">In this fictional session Sam reviews a reply, tests a change and steps away. The agent runs for all 30 minutes.</p>
+    <div class="story" role="group" aria-label="Jump to a minute">
+      <button type="button" data-minute="2">Review</button>
+      <button type="button" data-minute="12">Test</button>
+      <button type="button" data-minute="30">Away</button>
+    </div>
   </div>
   <div class="cog" data-teeth="12" data-dir="-1" data-run="start"></div>
-  <div id="run"><input id="leave" type="range" min="0" max="30" value="12" step="1" aria-label="Minutes before you leave"></div>
+  <div id="run"><input id="leave" type="range" min="0" max="30" value="30" step="1" aria-label="Minutes into Sam’s session"></div>
   <dl class="tally">
-    <div><dt>You</dt><dd id="mine">12 min</dd></div>
-    <div><dt>Your agent</dt><dd id="theirs" class="outline">30 min</dd></div>
+    <div><dt>Sam’s time</dt><dd id="mine">12 min</dd></div>
+    <div><dt>Agent runtime</dt><dd id="theirs" class="outline">30 min</dd></div>
+    <div class="story-totals"><dt>How the time splits</dt><dd id="split" aria-live="polite">2 min estimated review · 10 min direct testing · 18 min agent only</dd></div>
   </dl>
   <div class="cog" data-teeth="12" data-dir="1" data-run="end"></div>
 </section>
@@ -400,6 +418,6 @@ summary:focus-visible{border-radius:35px}
 </section>
 
 <script src="tandem.js?v=7"></script>
-<script src="page.js?v=8"></script>
+<script src="page.js?v=9"></script>
 </body>
 </html>

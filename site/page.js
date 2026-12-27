@@ -51,8 +51,6 @@ function layout() {
   if (level) level.still = true;
   run.y = lineY; run.x0 = line.left; run.width = line.width;
 
-  const minutes = Math.floor(line.width / pitch), share = leave.value / leave.max;
-  if (+leave.max !== minutes) { leave.max = minutes; leave.value = Math.round(minutes * share); }
   tally();
   for (const s of sections) {
     const box = s.el.getBoundingClientRect();
@@ -83,13 +81,23 @@ function moveSheet() {
   sheet.ctx.setTransform(dpr, 0, 0, dpr, 0, -sheet.top * dpr);
 }
 
-/* Minutes */
+/* Fictional session v1. The drawing scales, the three intervals stay fixed. */
+const stops = $$('.story [data-minute]');
 function tally() {
-  $('#mine').textContent = leave.value + ' min';
-  $('#theirs').textContent = leave.max + ' min';
-  leave.setAttribute('aria-valuetext', `${leave.value} minutes are yours, the agent rides for ${leave.max}`);
+  const at = +leave.value;
+  const reviewed = Math.min(at, +stops[0].dataset.minute);
+  const counted = Math.min(at, +stops[1].dataset.minute);
+  $('#mine').textContent = counted + ' min';
+  $('#theirs').textContent = at + ' min';
+  $('#split').textContent = reviewed + ' min estimated review · ' + (counted - reviewed) + ' min direct testing · ' + (at - counted) + ' min agent only';
+  leave.setAttribute('aria-valuetext', `Minute ${at} of 30. ${counted} minutes counted for Sam.`);
+  for (const button of stops) button.setAttribute('aria-pressed', button.dataset.minute === leave.value);
 }
 leave.addEventListener('input', () => { tally(); draw(); });
+for (const button of stops) button.addEventListener('click', () => {
+  leave.value = button.dataset.minute;
+  tally(); draw();
+});
 
 /* Week */
 let day = 5;
@@ -131,6 +139,7 @@ pickAgent(0);
 /* Install tabs */
 const tabs = $$('[role=tab]');
 function openTab(tab) {
+  $('#choose-system').hidden = !!tab;
   for (const t of tabs) {
     const on = t === tab;
     t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1;
@@ -155,7 +164,6 @@ if (desktop && platformTab) openTab(platformTab);
 else {
   openTab(null);
   tabs[0].tabIndex = 0;
-  $('#choose-system').hidden = false;
 }
 
 /* Headline: each note of the tune makes one letter hop. */

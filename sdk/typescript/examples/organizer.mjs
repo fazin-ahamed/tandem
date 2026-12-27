@@ -4,7 +4,7 @@
 // Node 22 and the SDK only. Run `pnpm build` first. The access token comes from the OAuth flow in server.mjs, with the
 // scopes `profile:read identity:read projects:read time:read measurements:create evidence:read`.
 //
-//   TANDEM_BASE_URL=http://localhost:8080 TANDEM_ACCESS_TOKEN=... \
+//   ORGANIZER_HACKCLUB_SUBJECT=... TANDEM_BASE_URL=http://localhost:8080 TANDEM_ACCESS_TOKEN=... \
 //     node examples/organizer.mjs PROJECT_ID 2026-11-01T00:00:00Z 2026-12-01T00:00:00Z SUBMISSION_ID
 import { Tandem, TandemError } from '@tandem/sdk';
 

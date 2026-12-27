@@ -120,6 +120,18 @@ the rule Tandem cannot know, because it is the program that pays:
   whether a cross-program rule was violated.
 - Never key on the handle or the project name. Key on `me.id` and, for who they are, `hackclub.subject`.
 
+To check two allocations without reading a timeline, use the TypeScript SDK with the two original authorized measurement pins.
+
+```ts
+const bounds = await tandem.measurements.overlap(before, after, {
+  allocated: { beforeMs: 900_000, afterMs: 600_000 },
+})
+```
+
+Omit `allocated` for the full amounts. Both measurements must be current, final and supported for the same project, revision, policy, estimator, human-time metric, input digest and cutoff. `sharedMinMs` and `sharedMaxMs` bound possible repeated credit. `additionalMinMs` and `additionalMaxMs` bound the new allocation. A positive upper bound alone cannot establish duplication. Treat `unresolved` as insufficient evidence. Do not sum pairwise bounds for three or more claims.
+
+The organizer example checks `ORGANIZER_HACKCLUB_SUBJECT` against the authorized identity before pinning. Supply it from the program's authenticated session. Never trust an identifier supplied on a submission form.
+
 ## Test environment
 
 You can run the whole thing on your own computer with a throwaway PostgreSQL:
