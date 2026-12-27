@@ -2035,19 +2035,22 @@ pub fn refresh_connected(ctx: &mut Context, tool: &Tool) -> Result<()> {
         }
         return Ok(());
     }
-    // Exact beta.18 and beta.20 templates before substitution of the local command.
+    // Exact beta.18, beta.20 and beta.22 templates before substitution of the local command.
     let prior = match tool.name {
         "pi" | "omp" => [
             "e87712f1fc506011eae550d8a49137d091d5a47060ecb00dbfcd745522d0275a",
             "850077b133556f36bb6efd891bdd473608f31530be25fbd73c56b2682a2f1f8f",
+            "6e85fa4bbf56e35f50b8a3638954c3f9ba8a847f5d6504f821ecf235de0e1090",
         ],
         "opencode" | "kilo" => [
             "f5259712e197f2ea084551e78b7a66710ea07e16e27f00308219d90dd20b1bc3",
             "39728c8dd336fe21dd2e98330889e2d9ba1a7d056035b453ef00e66739f336ef",
+            "d9ac6778986da58e37b5ff4a04757a561c63111e7c2a7427a2863f2bd62a0f48",
         ],
         "amp" => [
             "a21037002e5329d5de47ae4cbee7725f841b5ae28054c189cc2b03d8ef2b65ce",
             "f70ce85e5fa816476d13af8cd6925f2197d925ab1e62584d19dec695b2c783c9",
+            "0acd4e9165739af5e66542e0fa7c277c74827bb8919e1acc7ab3706e0015bc81",
         ],
         _ => return Ok(()),
     };
@@ -2436,4 +2439,58 @@ fn refresh_respects_connection_decisions_and_pause() {
     }
     store.set_meta("paused", Some("1")).unwrap();
     assert!(refreshable(&store).unwrap().is_empty());
+}
+
+/// Release rehearsal. Use a throwaway home and the original templates from
+/// the previous release. Never populate the user's real integration folders.
+#[test]
+#[ignore = "requires the beta.22 Git objects and an isolated configuration environment"]
+fn beta22_managed_plugins_refresh_without_replacing_customizations() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut ctx = Context::new(
+        root.path().into(),
+        root.path().join("data"),
+        root.path().join("state"),
+    );
+    for (name, file) in [
+        ("opencode", "opencode.js"),
+        ("kilo", "opencode.js"),
+        ("amp", "amp.ts"),
+        ("pi", "tandem.ts"),
+        ("omp", "tandem.ts"),
+    ] {
+        let tool = TOOLS.iter().find(|t| t.name == name).unwrap();
+        let old = Command::new("git")
+            .args([
+                "show",
+                &format!("8f13f85b0a08046e651d69ca79fca2f6bd78cf8b:apps/adapters/{file}"),
+            ])
+            .output()?;
+        assert!(old.status.success());
+        let old = String::from_utf8(old.stdout)?.replace(
+            "__TANDEM_COMMAND__",
+            &serde_json::to_string(&ctx.hook_argv(tool.source))?,
+        );
+        let paths = tool.files(&ctx);
+        assert_eq!(paths.len(), 1);
+        let path = &paths[0];
+        assert!(
+            path.starts_with(root.path())
+                && !path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir)
+        );
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        let custom = format!("{old}\n// my edits");
+        std::fs::write(path, &custom)?;
+        refresh_connected(&mut ctx, tool)?;
+        assert_eq!(std::fs::read_to_string(path)?, custom);
+        std::fs::write(path, old)?;
+        refresh_connected(&mut ctx, tool)?;
+        assert_eq!(std::fs::read_to_string(path)?, tool.plugin(&ctx), "{name}");
+        std::fs::remove_file(path)?;
+        refresh_connected(&mut ctx, tool)?;
+        assert!(!path.exists());
+    }
+    Ok(())
 }

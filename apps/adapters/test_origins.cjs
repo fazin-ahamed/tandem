@@ -126,3 +126,13 @@ test("Pi child emits lifecycle only", async () => {
   assert.notEqual(h.sent[0].tandem_receipt,h.sent[1].tandem_receipt);
   assert.equal(h.sent[0].tandem_turn,h.sent[1].tandem_turn);
 });
+
+test("a top-level Pi session cannot impersonate a child with a colliding id", async () => {
+  const h=host("tandem.ts");h.plugin(h);
+  const contexts=["child:s","s"].map((id,i)=>({cwd:"/p",sessionManager:{getSessionId:()=>id},agent:{kind:i?"sub":"root"}}));
+  for (const k of ["agent_start","agent_end"]) for (const ctx of contexts) await h.handlers[k]({},ctx);
+  assert.deepEqual(h.sent.map(e=>e.event),["start","start","stop","stop"]);
+  assert.notEqual(h.sent[0].session_id,h.sent[1].session_id);
+  assert.equal(h.sent[0].tandem_turn,h.sent[2].tandem_turn);
+  assert.equal(h.sent[1].tandem_turn,h.sent[3].tandem_turn);
+});

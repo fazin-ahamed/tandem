@@ -57,7 +57,8 @@ Codex to reject the whole file.
 | Gemini CLI | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
 | GitHub Copilot CLI, Factory Droid, Qwen Code | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
 | Hermes Agent | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
-| opencode, Kilo, amp, pi, omp (Tandem plugin) | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
+| opencode, Kilo, pi, omp (Tandem plugin) | yes | part | no | no | no | no | no | no | no | n/a | yes | no |
+| amp (Tandem plugin) | part | no | no | no | no | no | no | no | no | n/a | yes | no |
 | Qoder, Kimi Code, Devin, fx, Grok Build, Snowflake Cortex Code (CoCo) | yes | yes | yes | part | no | yes | part | no | no | n/a | yes | no |
 | Antigravity agent | yes | yes | part | no | no | yes | part | no | no | n/a | yes | no |
 | DeepSeek Harness (through its Claude Code bridge) | yes | yes | yes | no | no | yes | part | no | no | n/a | yes | no |
@@ -161,9 +162,19 @@ Only `model` is kept, as a label on the run's start, and only when it fits 48 ch
 
 ## The harnesses with lifecycle only
 
-Gemini CLI, GitHub Copilot CLI, Factory Droid, Qwen Code, Hermes Agent, the plugin sources (opencode, Kilo, amp, pi,
-omp) and the generic adapter report prompts, run starts and run stops. Their runs qualify under the same policies as
-any other, but with no tool calls inside them, `delegated-v2` has nothing to credit the agent for. GitHub Copilot CLI
+Gemini CLI, GitHub Copilot CLI, Factory Droid, Qwen Code and Hermes Agent report prompts and run boundaries.
+The generic adapter can report run boundaries. Without tool calls, `delegated-v2` has no basis for additional agent credit.
+
+The following plugin behavior is tested with simulated host events. Verify the installed host version before relying on it.
+
+- OpenCode and Kilo queue events separately per session and timestamp them before parent lookup. Only a confirmed root
+  can report a prompt. Synthetic and ignored parts and the headless run command are excluded. A missing parent lookup
+  can suppress a prompt while the run itself remains visible.
+- Pi and OMP require top-level interactive input in a UI for a prompt. Child runs provide machine activity and use
+  a separate session identity. A child stop cannot close a top-level run.
+- Amp reports confirmed top-level run boundaries only. Starting a thread gives no prompt evidence.
+
+GitHub Copilot CLI
 is connected by a Tandem-written hooks manifest that registers only `UserPromptSubmit`, `Stop` and `SessionEnd`;
 Factory Droid and Qwen Code are wired with the Claude Code hook shape and labelled untested by `tandem setup`.
 

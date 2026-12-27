@@ -29,15 +29,20 @@ export default function tandem(pi) {
   const active = new Map();
   const sessionOf = ctx => {
     const id = ctx?.sessionManager?.getSessionId?.();
-    return !id ? undefined : ctx?.agent?.kind === "sub" ? "child:" + id : id;
+    if (!id) return;
+    if (ctx?.agent?.kind === "sub") return "child:" + id;
+    return /^(child|root):/.test(id) ? "root:" + id : String(id);
   };
-  let stopping = Promise.resolve();
+  const stopping = new Map();
   const stop = (_event, ctx) => {
     const session = sessionOf(ctx);
     const turn = active.get(session);
-    if (!active.delete(session)) return stopping;
-    stopping = report("stop", ctx, undefined, turn);
-    return stopping;
+    if (!active.delete(session)) return stopping.get(session);
+    const job = report("stop", ctx, undefined, turn).finally(() => {
+      if (stopping.get(session) === job) stopping.delete(session);
+    });
+    stopping.set(session, job);
+    return job;
   };
   // Pi may emit "interactive" even for command-line input. Require a UI too.
   // OMP also tells us its mode. RPC, print, JSON and unknown modes are not the TUI.
