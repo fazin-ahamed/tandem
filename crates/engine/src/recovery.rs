@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use tandem_events::Event;
 
 pub mod clock;
+pub mod decision;
 
 /// Same input canonicalization, conflicts and account clock as the published computation.
 /// Return spans only, so the alternate result cannot masquerade as a signed policy/revision.
