@@ -21,6 +21,9 @@ use uuid::Uuid;
 pub struct Run {
     pub project: Uuid,
     pub device: Uuid,
+    /// The same local id can occur in two different integrations.
+    #[serde(default)]
+    pub source: String,
     pub run: String,
     pub task: String,
     pub harness: String,
@@ -1056,7 +1059,12 @@ fn reading_before_acts(
         let words = match &event.payload {
             Payload::ArtifactChange(change) if env.actor == Actor::Agent => {
                 *lines
-                    .entry((env.device_id, local(project), run.as_str()))
+                    .entry((
+                        env.device_id,
+                        local(project),
+                        env.source_id.as_str(),
+                        run.as_str(),
+                    ))
                     .or_default() += i64::from(change.lines_added.unwrap_or(0))
                     + i64::from(change.lines_removed.unwrap_or(0));
                 continue;
@@ -1065,7 +1073,12 @@ fn reading_before_acts(
             _ => continue,
         };
         let changed = lines
-            .remove(&(env.device_id, local(project), run.as_str()))
+            .remove(&(
+                env.device_id,
+                local(project),
+                env.source_id.as_str(),
+                run.as_str(),
+            ))
             .unwrap_or_default();
         if words == 0 && changed == 0 {
             continue;
@@ -1254,6 +1267,7 @@ fn reading(
 }
 
 struct Building<'a> {
+    source: &'a str,
     project: Uuid,
     device: Uuid,
     run: String,
@@ -1348,7 +1362,7 @@ fn agent_runs(
     // Source-local run names can be reused on the same device in different projects.
     // Every validated lifecycle event carries a project; never borrow a boundary from another.
     // Device and run come first to keep the ordering of unaffected histories unchanged.
-    let mut building: BTreeMap<(Uuid, &str, Uuid), Building> = BTreeMap::new();
+    let mut building = BTreeMap::new();
     for event in events {
         let env = &event.envelope;
         let (Some(project), Some(run)) = (
@@ -1357,10 +1371,11 @@ fn agent_runs(
         ) else {
             continue;
         };
-        let key = (env.device_id, run.as_str(), project);
+        let key = (env.device_id, run.as_str(), project, env.source_id.as_str());
         let at = env.occurred_at_ms;
         if let Payload::RunStart(start) = &event.payload {
             building.entry(key).or_insert_with(|| Building {
+                source: env.source_id.as_str(),
                 project,
                 device: env.device_id,
                 run: run.as_str().to_owned(),
@@ -1432,7 +1447,7 @@ fn agent_runs(
     let root_task = |b: &Building| {
         let mut current = b.run.as_str();
         for _ in 0..16 {
-            let Some(node) = building.get(&(b.device, current, b.project)) else {
+            let Some(node) = building.get(&(b.device, current, b.project, b.source)) else {
                 break;
             };
             if let Some(task) = &node.task {
@@ -1506,6 +1521,7 @@ fn agent_runs(
                 repeated,
                 project: b.project,
                 device: b.device,
+                source: b.source.to_owned(),
                 run: b.run.clone(),
                 task: root_task(b),
                 harness: b.harness.clone(),

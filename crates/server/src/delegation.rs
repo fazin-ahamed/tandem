@@ -178,6 +178,7 @@ pub(super) async fn load(
 }
 
 struct Budget {
+    directed: i64,
     support: i64,
     used: i64,
     project: Uuid,
@@ -295,7 +296,7 @@ fn allocate(
         };
         if effort >= 5000 {
             directions
-                .entry((p.device, p.project, p.task.as_str()))
+                .entry((p.device, p.project, p.source_id.as_str(), p.task.as_str()))
                 .or_insert_with(BTreeMap::new)
                 .insert(
                     p.at,
@@ -330,7 +331,12 @@ fn allocate(
         .collect();
     eligible.sort_unstable_by_key(|r| (r.activity[0].start, r.device, r.project, &r.task, &r.run));
     for run in eligible {
-        let Some(task) = directions.get_mut(&(run.device, run.project, run.task.as_str())) else {
+        let Some(task) = directions.get_mut(&(
+            run.device,
+            run.project,
+            run.source.as_str(),
+            run.task.as_str(),
+        )) else {
             continue;
         };
         let start = run.activity[0].start;
@@ -388,6 +394,7 @@ fn allocate(
         let i = budgets.len();
         let before = pieces.len();
         budgets.push(Budget {
+            directed: at,
             project: run.project,
             support: d + support,
             used: 0,
@@ -416,14 +423,27 @@ fn allocate(
     }
     directions_used.sort_unstable();
     let mut recovery = directions_used.into_iter().peekable();
-    // Earliest piece owns the overlap, with the stable run order breaking ties.
+    // Earlier work owns overlap. For simultaneous work prefer an earlier
+    // direction, then stronger support and longer coverage. If no observable
+    // fact distinguishes two claims, leave the shared portion unallocated.
     // Even a capped piece advances the shared clock, so spawning another agent
     // cannot evade the decay. Clip the requested view only after allocation.
-    pieces.sort_unstable();
+    pieces.sort_unstable_by_key(|&(start, i, end)| {
+        (
+            start,
+            budgets[i].directed,
+            std::cmp::Reverse(budgets[i].support),
+            std::cmp::Reverse(end),
+        )
+    });
     let (mut cursor, mut elapsed) = (i64::MIN, 0);
     let mut last_work = i64::MIN;
     let mut totals = Amounts::new();
-    for (start, i, end) in pieces {
+    for (idx, &(start, i, end)) in pieces.iter().enumerate() {
+        let ambiguous = pieces.get(idx + 1).is_some_and(|&(s, j, e)| {
+            (start, end, budgets[i].directed, budgets[i].support)
+                == (s, e, budgets[j].directed, budgets[j].support)
+        });
         let span = Span::new(start.max(cursor), end);
         if span.is_empty() {
             continue;
@@ -440,6 +460,10 @@ fn allocate(
                 elapsed = (elapsed - ms).max(0);
             }
             last_work = part.end;
+            if ambiguous {
+                elapsed += part.len();
+                continue;
+            }
             let offset = |d| exposure(elapsed + d) - exposure(elapsed);
             let amount = |at| value(budget.support, budget.used + offset(at - part.start));
             let first = windows.partition_point(|w| w.end <= part.start);
@@ -505,6 +529,7 @@ mod tests {
         Run {
             project: A,
             device: A,
+            source: "codex".into(),
             run: "r".into(),
             task: "task".into(),
             harness: "test".into(),
@@ -629,6 +654,10 @@ mod tests {
         }
         for r in [
             Run {
+                source: "other".into(),
+                ..run()
+            },
+            Run {
                 ended: false,
                 ..run()
             },
@@ -743,6 +772,28 @@ mod tests {
             estimate(&prompts, &rows, &conflicts, &[r.clone(), r], A, ALL),
             value(MINUTE, exposure(40_000))
         );
+    }
+
+    #[test]
+    fn simultaneous_claims_cannot_win_by_id_order() {
+        let mut other = run();
+        other.project = B;
+        let rows = [
+            direction(MINUTE),
+            (B, 0, MINUTE, Reason::HumanPromptCompose.code().into()),
+        ];
+        let prompts = [
+            prompt(MINUTE),
+            Prompt {
+                project: B,
+                ..prompt(MINUTE)
+            },
+        ];
+        for pair in [[run(), other.clone()], [other, run()]] {
+            for project in [A, B] {
+                assert_eq!(estimate(&prompts, &rows, &[], &pair, project, ALL), 0);
+            }
+        }
     }
 
     #[test]

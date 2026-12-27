@@ -479,3 +479,45 @@ fn unsorted_fractional_credit_and_overlapping_agents_match_a_millisecond_oracle(
         BTreeMap::from([(A, counted(window))])
     );
 }
+
+#[test]
+fn unrelated_passes_and_edits_do_not_complete_a_failed_task() {
+    let mut t = Trace::default();
+    t.check(0, "fail")
+        .edit(1)
+        .check(2, "pass")
+        .check(3, "pass")
+        .check(4, "fail");
+    for e in &mut t.0 {
+        e.envelope.root_task_id = tandem_events::Opaque::new("a");
+    }
+    t.0[1].envelope.root_task_id = tandem_events::Opaque::new("other");
+    t.0[2].envelope.root_task_id = tandem_events::Opaque::new("other");
+    t.0[3].envelope.device_id = B;
+    let loops = t.loops(&[], &[]);
+    assert_eq!(loops.len(), 1);
+    assert!(!loops[0].solved);
+    assert_eq!(loops[0].runs.len(), 2);
+    assert_eq!(loops[0].attempts, 0);
+}
+
+#[test]
+fn one_local_run_id_in_two_integrations_keeps_both_clocks() {
+    let mut t = Trace::default();
+    t.start(0).start(1).stop(2).stop(4);
+    for e in &mut t.0[1..3] {
+        e.envelope.source_id = serde_json::from_str("\"codex\"").unwrap();
+    }
+    let ledger = tandem_engine::compute(&t.0, &tandem_engine::Policy::published_strict(), 5 * M);
+    assert_eq!(ledger.runs.len(), 2);
+    assert_eq!(ledger.agent_wall[&A], [span(0, 4)]);
+    assert_eq!(
+        ledger
+            .runs
+            .iter()
+            .find(|r| r.source == "codex")
+            .unwrap()
+            .active,
+        [span(1, 2)]
+    );
+}

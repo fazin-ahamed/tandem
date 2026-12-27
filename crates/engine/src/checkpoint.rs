@@ -272,9 +272,9 @@ impl Checkpoint {
             .conflicts
             .splice(0..0, prefix.conflicts.iter().cloned());
         ledger.runs.extend(prefix.runs.iter().cloned());
-        ledger
-            .runs
-            .sort_by(|a, b| (a.device, &a.run, a.project).cmp(&(b.device, &b.run, b.project)));
+        ledger.runs.sort_by(|a, b| {
+            (a.device, &a.run, a.project, &a.source).cmp(&(b.device, &b.run, b.project, &b.source))
+        });
         for (project, wall) in &prefix.agent_wall {
             let entry = ledger.agent_wall.entry(*project).or_default();
             *entry = crate::span::union(wall.iter().chain(entry.iter()).copied());

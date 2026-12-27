@@ -44,6 +44,7 @@ fn substantive(a: &Anchor) -> bool {
 
 struct Reply<'a> {
     id: Uuid,
+    source: &'a str,
     run: &'a str,
     at: i64,
     task: &'a str,
@@ -122,6 +123,7 @@ fn replies<'a>(
                 {
                     out.entry((e.device_id, project)).or_default().push(Reply {
                         id: e.event_id,
+                        source: e.source_id.as_str(),
                         run: id,
                         until: at + a.reply_expiry_ms,
                         at,
@@ -148,12 +150,12 @@ pub(super) fn index(
     let completed: HashSet<_> = runs
         .iter()
         .filter(|r| r.ended && r.progress)
-        .map(|r| (r.device, r.project, r.run.as_str()))
+        .map(|r| (r.device, r.project, r.source.as_str(), r.run.as_str()))
         .collect();
     for ((id, project), answers) in replies(events, devices, a) {
         let device = devices.get_mut(&id).unwrap();
         for answer in answers {
-            if completed.contains(&(id, project, answer.run)) {
+            if completed.contains(&(id, project, answer.source, answer.run)) {
                 device.activity.entry(project).or_default().push(answer.at);
                 device.answers.insert(answer.id, answer.until);
             }

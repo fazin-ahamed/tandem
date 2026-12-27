@@ -96,14 +96,12 @@ enum Seen<'a> {
     Checked(&'a CheckResult),
 }
 
-fn opened(
-    current: &mut BTreeMap<(Uuid, String), Vec<Open>>,
-    project: Uuid,
-) -> impl Iterator<Item = &mut Open> {
-    current
-        .range_mut((project, String::new())..)
-        .take_while(move |(key, _)| key.0 == project)
-        .flat_map(|(_, open)| open)
+// Keep legacy project-only checks separate from any known task. A tool
+// label is never permission to borrow another checkout's changes.
+#[derive(Default)]
+struct Work {
+    checks: BTreeMap<(bool, String), Vec<Open>>,
+    running: BTreeMap<(String, String), i64>,
 }
 
 fn close(mut open: Open, solved: bool, until: i64, out: &mut Vec<Loop>) {
@@ -168,18 +166,21 @@ pub fn problem_loops(
     let mut delivered = BTreeSet::new();
 
     // A check can have more than one open: giving up on one test and breaking another is two problems.
-    let mut current: BTreeMap<(Uuid, String), Vec<Open>> = BTreeMap::new();
-    let mut running: BTreeMap<Uuid, BTreeMap<(Uuid, String), i64>> = BTreeMap::new();
+    let mut work = BTreeMap::new();
     let mut loops = Vec::new();
     for (now, _, event, project, seen) in wanted {
         let envelope = &event.envelope;
         if !delivered.insert((envelope.device_id, envelope.event_id)) {
             continue;
         }
-        let turns = running.entry(project).or_default();
+        let task = envelope.root_task_id.as_ref().map(|t| t.as_str());
+        let Work {
+            checks,
+            running: turns,
+        } = work.entry((project, envelope.device_id, task)).or_default();
         let run = || {
             let id = envelope.run_id.as_ref().map_or("", |r| r.as_str());
-            (envelope.device_id, id.to_owned())
+            (envelope.source_id.as_str().to_owned(), id.to_owned())
         };
         let check = match seen {
             Seen::AgentStopped => {
@@ -188,13 +189,13 @@ pub fn problem_loops(
             }
             Seen::AgentStarted => {
                 turns.insert(run(), now);
-                for open in opened(&mut current, project) {
+                for open in checks.values_mut().flatten() {
                     open.since.agent = true;
                 }
                 continue;
             }
             Seen::Edited | Seen::Typed | Seen::Prompted => {
-                for open in opened(&mut current, project) {
+                for open in checks.values_mut().flatten() {
                     match seen {
                         Seen::Edited => open.since.edits += 1,
                         Seen::Typed => open.since.typed = true,
@@ -220,7 +221,9 @@ pub fn problem_loops(
             .map_or("check", |t| t.as_str())
             .to_owned();
         let target = check.target.as_ref().map_or("", |t| t.as_str()).to_owned();
-        let open = current.entry((project, tool.clone())).or_default();
+        let open = checks
+            .entry((matches!(event.payload, Payload::Build(_)), tool.clone()))
+            .or_default();
         for stale in open.extract_if(.., |o| now - o.loop_.end_ms > LOOP_GAP_MS) {
             close(stale, false, until, &mut loops);
         }
@@ -293,7 +296,10 @@ pub fn problem_loops(
             close(done, true, until, &mut loops);
         }
     }
-    for open in current.into_values().flatten() {
+    for open in work
+        .into_values()
+        .flat_map(|w| w.checks.into_values().flatten())
+    {
         close(open, false, until, &mut loops);
     }
 
