@@ -32,6 +32,9 @@ pub struct ConcurrentArgs {
     /// In bounded runs, give N uploads an isolated five-second edit and check it via project time reads.
     #[arg(long, default_value_t = 0)]
     pub credit_probes: usize,
+    /// Number of simulated uploaders behind each shared proxy address.
+    #[arg(long, default_value_t = 1)]
+    pub peers_per_egress: usize,
     /// Builders working at the same time.
     #[arg(long, default_value_t = 1_000)]
     pub builders: usize,
@@ -599,7 +602,10 @@ async fn observe_credit(
 
 pub async fn run(args: ConcurrentArgs) -> Result<()> {
     anyhow::ensure!(
-        args.builders > 0 && args.cadence_seconds > 0 && args.seconds > 0,
+        args.peers_per_egress > 0
+            && args.builders > 0
+            && args.cadence_seconds > 0
+            && args.seconds > 0,
         "builders, cadence and seconds must be above zero"
     );
     anyhow::ensure!(
@@ -796,7 +802,7 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
             url.clone(),
             builder,
             UploadPlan {
-                index,
+                index: index / args.peers_per_egress,
                 schedule,
                 start: load_from,
                 until,

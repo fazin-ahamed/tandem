@@ -106,6 +106,19 @@ impl Limiter {
         }
     }
 
+    // Admission reserves a slot even for a plausible-looking but bogus
+    // credential. Only a validated device's acknowledged batch returns it.
+    // The process and per-credential budgets are never refunded.
+    fn release_upload(&self, client: &str) {
+        let mut id = [0u8; 17];
+        id[0] = 4;
+        id[1..].copy_from_slice(&Sha256::digest(client.as_bytes())[..16]);
+        let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((remaining, _)) = buckets.get_mut(&id) {
+            *remaining = (*remaining + 1.).min(self.limits.client.burst);
+        }
+    }
+
     fn client(&self, request: &Request) -> String {
         if self.address == ClientAddress::Forwarded {
             let forwarded = request
@@ -166,19 +179,31 @@ pub async fn limit(State(state): State<AppState>, request: Request, next: Next) 
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
     let client = limiter.client(&request);
+    let upload = request.method() == axum::http::Method::POST && path == "/api/v1/events/batch";
     let outcome = if sensitive(path) {
         limiter.take(1, client.as_bytes(), limiter.limits.sensitive, now)
     } else {
         // The address is checked first, so made-up tokens can't each claim a new bucket faster than it allows.
         limiter
-            .take(2, client.as_bytes(), limiter.limits.client, now)
+            .take(
+                if upload { 4 } else { 2 },
+                client.as_bytes(),
+                limiter.limits.client,
+                now,
+            )
             .and_then(|_| match credential {
                 Some(token) => limiter.take(3, token.as_bytes(), limiter.limits.credential, now),
                 None => Ok(()),
             })
     };
     match outcome {
-        Ok(()) => next.run(request).await,
+        Ok(()) => {
+            let response = next.run(request).await;
+            if upload && response.status() == StatusCode::ACCEPTED {
+                limiter.release_upload(&client);
+            }
+            response
+        }
         Err(wait) => too_many(wait),
     }
 }
@@ -187,6 +212,25 @@ pub async fn limit(State(state): State<AppState>, request: Request, next: Next) 
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn an_ack_returns_only_the_shared_upload_reservation() {
+        let mut limits = Limits::default();
+        limits.client.burst = 1.0;
+        let l = Limiter::new(limits, ClientAddress::Peer);
+        let now = Instant::now();
+        for k in [2, 3, 4] {
+            l.take(k, b"wifi", limits.client, now).unwrap();
+        }
+        for _ in 0..500 {
+            assert!(l.take(4, b"wifi", limits.client, now).is_err());
+            l.release_upload("wifi");
+            l.take(4, b"wifi", limits.client, now).unwrap();
+        }
+        for k in [2, 3] {
+            assert!(l.take(k, b"wifi", limits.client, now).is_err());
+        }
+    }
 
     #[test]
     fn buckets_refill_and_stay_separate() {
