@@ -263,6 +263,12 @@ pub enum SegmentKind {
 
 #[derive(Serialize, ToSchema)]
 pub struct Segment {
+    /// Policy reason and classification belong to the original credit.
+    /// Uncredited agent runtime has neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credit_kind: Option<String>,
     pub project_id: Uuid,
     pub kind: SegmentKind,
     pub start_ms: i64,
@@ -274,6 +280,10 @@ pub struct Segment {
 
 #[derive(Serialize, ToSchema)]
 pub struct Timeline {
+    #[schema(required = false)]
+    pub policy_id: String,
+    #[schema(required = false)]
+    pub cutoff_ms: i64,
     pub revision: String,
     pub provisional: bool,
     /// Oldest first. Counted segments never overlap; agent-alone segments of different projects can.
@@ -318,21 +328,35 @@ fn segments_for(ledger: &Current, credit: &Credits, window: Span) -> Vec<Segment
                 .filter_map(|s| s.clip(window)),
         );
         for (kind, spans) in split(&counted, &agent) {
-            out.extend(spans.into_iter().map(|s| {
-                Segment {
-                    project_id: project,
-                    kind,
-                    start_ms: s.start,
-                    end_ms: s.end,
-                    counted_ms: match kind {
-                        SegmentKind::AgentAlone => s.len(),
-                        _ => overlapping(spans_of, s, |c| c.span)
-                            .iter()
-                            .map(|c| share_ms(c.span, c.weight, s))
-                            .sum(),
-                    },
+            for s in spans {
+                if matches!(kind, SegmentKind::AgentAlone) {
+                    out.push(Segment {
+                        project_id: project,
+                        kind,
+                        start_ms: s.start,
+                        end_ms: s.end,
+                        counted_ms: s.len(),
+                        reason: None,
+                        credit_kind: None,
+                    });
+                    continue;
                 }
-            }));
+                // Split at a policy reason boundary even if the visual lane
+                // continues. Keep the original weight origin for every cut.
+                for c in overlapping(spans_of, s, |c| c.span) {
+                    if let Some(part) = c.span.clip(s) {
+                        out.push(Segment {
+                            project_id: project,
+                            kind,
+                            start_ms: part.start,
+                            end_ms: part.end,
+                            counted_ms: share_ms(c.span, c.weight, part),
+                            reason: Some(c.reason.clone()),
+                            credit_kind: Some(c.kind.clone()),
+                        });
+                    }
+                }
+            }
         }
     }
     out.sort_by_key(|s| (s.start_ms, s.kind, s.project_id));
@@ -411,6 +435,8 @@ pub async fn timeline(
     let provisional = is_provisional(&mut tx, user).await?;
     tx.commit().await?;
     Ok(Json(Timeline {
+        policy_id: ledger.policy_id.clone(),
+        cutoff_ms: ledger.input_cutoff_ms,
         revision: format!("rev_{}", ledger.revision),
         provisional,
         segments: segments_for(&ledger, &credit, window),

@@ -1506,6 +1506,8 @@ export interface components {
             longest?: number;
             random: number;
             risk: number;
+            /** @description How the seeded portion was selected. Older requests retain their original rule. */
+            sampling_basis: string;
             /** Format: int64 */
             seconds_sampled: number;
             /**
@@ -1661,6 +1663,11 @@ export interface components {
             /** @description `editor_key` for a WakaTime key, `computer` for the recorder. */
             kind: string;
             label: string;
+            /**
+             * @description Newest durable, non-conflicting project activity. Health, presence
+             *     and pairing alone cannot finish setup. This is not a credit decision.
+             */
+            last_activity_at?: string | null;
             /** @description The newest report from any of its sources. Null when nothing was ever received. */
             last_reported_at?: string | null;
             /** @description The operating system the computer reported when paired, such as `linux`. Null when it didn't say. */
@@ -2183,6 +2190,11 @@ export interface components {
             sources: components["schemas"]["Source"][];
         };
         PairingCode: {
+            /**
+             * Format: uuid
+             * @description The future device id for this browser approval. It grants no access.
+             */
+            attempt_id?: string | null;
             code: string;
             /** Format: int64 */
             expires_in_seconds: number;
@@ -2596,11 +2608,17 @@ export interface components {
              *     segments it is the runtime, none of which counts.
              */
             counted_ms: number;
+            credit_kind?: string | null;
             /** Format: int64 */
             end_ms: number;
             kind: components["schemas"]["SegmentKind"];
             /** Format: uuid */
             project_id: string;
+            /**
+             * @description Policy reason and classification belong to the original credit.
+             *     Uncredited agent runtime has neither.
+             */
+            reason?: string | null;
             /** Format: int64 */
             start_ms: number;
         };
@@ -2750,6 +2768,9 @@ export interface components {
             total_seconds?: number | null;
         };
         Timeline: {
+            /** Format: int64 */
+            cutoff_ms?: number;
+            policy_id?: string;
             provisional: boolean;
             revision: string;
             /** @description Oldest first. Counted segments never overlap; agent-alone segments of different projects can. */

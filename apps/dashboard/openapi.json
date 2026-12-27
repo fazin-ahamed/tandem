@@ -3882,6 +3882,7 @@
         "type": "object",
         "required": [
           "intervals_total",
+          "sampling_basis",
           "intervals_sampled",
           "random",
           "risk",
@@ -3915,6 +3916,10 @@
           "risk": {
             "type": "integer",
             "minimum": 0
+          },
+          "sampling_basis": {
+            "type": "string",
+            "description": "How the seeded portion was selected. Older requests retain their original rule."
           },
           "seconds_sampled": {
             "type": "integer",
@@ -4367,6 +4372,13 @@
           },
           "label": {
             "type": "string"
+          },
+          "last_activity_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Newest durable, non-conflicting project activity. Health, presence\nand pairing alone cannot finish setup. This is not a credit decision."
           },
           "last_reported_at": {
             "type": [
@@ -5912,6 +5924,14 @@
           "expires_in_seconds"
         ],
         "properties": {
+          "attempt_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The future device id for this browser approval. It grants no access."
+          },
           "code": {
             "type": "string"
           },
@@ -7012,6 +7032,12 @@
             "format": "int64",
             "description": "Milliseconds of the segment that count: all of it unless only part of an interval does. For agent-alone\nsegments it is the runtime, none of which counts."
           },
+          "credit_kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "end_ms": {
             "type": "integer",
             "format": "int64"
@@ -7022,6 +7048,13 @@
           "project_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Policy reason and classification belong to the original credit.\nUncredited agent runtime has neither."
           },
           "start_ms": {
             "type": "integer",
@@ -7431,6 +7464,13 @@
           "segments"
         ],
         "properties": {
+          "cutoff_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "policy_id": {
+            "type": "string"
+          },
           "provisional": {
             "type": "boolean"
           },

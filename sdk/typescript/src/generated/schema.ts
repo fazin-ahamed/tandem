@@ -259,38 +259,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/attribution-moves": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_attribution_moves"];
-        put?: never;
-        post: operations["create_attribution_move"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/attribution-moves/{id}/undo": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["undo_attribution_move"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/auth/hackclub": {
         parameters: {
             query?: never;
@@ -746,6 +714,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/learning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status"];
+        put: operations["participate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/research-preferences": {
         parameters: {
             query?: never;
@@ -760,6 +744,38 @@ export interface paths {
          *     already sent carry no account and can't be picked out.
          */
         put: operations["choose"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/time-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["review"];
+        put: operations["answer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/tool-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["limits"];
+        put: operations["set_limits"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1326,32 +1342,6 @@ export interface components {
             name: string;
             redirect_uris: string[];
         };
-        AttributionMove: {
-            /** Format: date-time */
-            created_at?: string | null;
-            dry_run: boolean;
-            /** Format: date-time */
-            from: string;
-            /** Format: uuid */
-            from_project: string;
-            /** Format: uuid */
-            id?: string | null;
-            /**
-             * Format: int64
-             * @description Credited seconds the move carries, under the published policy.
-             */
-            moved_seconds: number;
-            reason: string;
-            /** Format: date-time */
-            to: string;
-            /** Format: uuid */
-            to_project: string;
-            /** Format: date-time */
-            undone_at?: string | null;
-        };
-        AttributionMoves: {
-            moves: components["schemas"]["AttributionMove"][];
-        };
         Batch: {
             /** @description Event envelope v1 objects. */
             events: Record<string, never>[];
@@ -1384,6 +1374,18 @@ export interface components {
             /** @description base64url of the SHA-256 of the computer's PKCE verifier: 43 characters. */
             challenge: string;
             label: string;
+        };
+        CalibratedTime: {
+            /** Format: int64 */
+            adjusted_ms: number;
+            /** Format: double */
+            calibrated_error_ms: number;
+            /** Format: double */
+            original_error_ms: number;
+            /** Format: int64 */
+            original_ms: number;
+            /** Format: int32 */
+            test_windows: number;
         };
         Candidate: {
             artifact_digest: string;
@@ -1504,6 +1506,8 @@ export interface components {
             longest?: number;
             random: number;
             risk: number;
+            /** @description How the seeded portion was selected. Older requests retain their original rule. */
+            sampling_basis: string;
             /** Format: int64 */
             seconds_sampled: number;
             /**
@@ -1659,6 +1663,11 @@ export interface components {
             /** @description `editor_key` for a WakaTime key, `computer` for the recorder. */
             kind: string;
             label: string;
+            /**
+             * @description Newest durable, non-conflicting project activity. Health, presence
+             *     and pairing alone cannot finish setup. This is not a credit decision.
+             */
+            last_activity_at?: string | null;
             /** @description The newest report from any of its sources. Null when nothing was ever received. */
             last_reported_at?: string | null;
             /** @description The operating system the computer reported when paired, such as `linux`. Null when it didn't say. */
@@ -1827,6 +1836,7 @@ export interface components {
         };
         /** @description The same window read under the published policy and under the owner-only shadow policy. */
         Experimental: {
+            calibrated_time?: null | components["schemas"]["CalibratedTime"];
             delegated?: null | components["schemas"]["DelegatedFigure"];
             estimate?: null | components["schemas"]["Estimate"];
             from: string;
@@ -2012,6 +2022,24 @@ export interface components {
                 [key: string]: number;
             };
         };
+        LearningChoice: {
+            participating: boolean;
+        };
+        LearningStatus: {
+            /** Format: double */
+            baseline?: number | null;
+            /** Format: double */
+            brier?: number | null;
+            /** Format: date-time */
+            evaluated_at?: string | null;
+            /** Format: int64 */
+            generation: number;
+            participating: boolean;
+            /** Format: int32 */
+            test_windows?: number | null;
+            /** Format: int32 */
+            training_windows?: number | null;
+        };
         /** @description The Hack Club account linked to a member, for the member's own settings. */
         Link: {
             /** Format: date-time */
@@ -2089,6 +2117,13 @@ export interface components {
             /** @description That model learned from made-up data only. */
             model_synthetic: boolean;
         };
+        MinuteReview: {
+            /** Format: int32 */
+            minutes: number;
+            release: string;
+            /** Format: int64 */
+            start_ms: number;
+        };
         NewApp: {
             /** @description Server apps get a client secret. Native and browser apps rely on PKCE alone. */
             confidential?: boolean;
@@ -2124,25 +2159,6 @@ export interface components {
              */
             required_direct_ms?: number | null;
         };
-        NewMove: {
-            /** @description Only work out what would move. */
-            dry_run?: boolean;
-            /** Format: date-time */
-            from: string;
-            /**
-             * Format: uuid
-             * @description The project that holds the time now.
-             */
-            from_project: string;
-            reason?: string;
-            /** Format: date-time */
-            to: string;
-            /**
-             * Format: uuid
-             * @description The project the time belongs to.
-             */
-            to_project: string;
-        };
         NewProject: {
             name: string;
             repo_url?: string;
@@ -2164,6 +2180,7 @@ export interface components {
             activity?: components["schemas"]["DayActivity"][];
             as_of: string;
             days: components["schemas"]["ProjectDay"][];
+            first_activity_at?: string | null;
             /** @description The newest activity ever received, if any. */
             last_activity_at?: string | null;
             policy_id: string;
@@ -2173,6 +2190,11 @@ export interface components {
             sources: components["schemas"]["Source"][];
         };
         PairingCode: {
+            /**
+             * Format: uuid
+             * @description The future device id for this browser approval. It grants no access.
+             */
+            attempt_id?: string | null;
             code: string;
             /** Format: int64 */
             expires_in_seconds: number;
@@ -2339,7 +2361,7 @@ export interface components {
             approval: string;
             /** Format: int64 */
             delegated_seconds: number;
-            /** @description Directed runs waiting for you to review them. */
+            /** @description Legacy policies only. Automatic delegation never queues a review. */
             pending_runs: number;
             policy_id: string;
             /** Format: int64 */
@@ -2517,6 +2539,10 @@ export interface components {
              */
             sandbox_refusals_last_day: number;
         };
+        ReviewWindows: {
+            release: string;
+            starts: number[];
+        };
         RevokeRequest: {
             /** Format: uuid */
             client_id: string;
@@ -2582,11 +2608,17 @@ export interface components {
              *     segments it is the runtime, none of which counts.
              */
             counted_ms: number;
+            credit_kind?: string | null;
             /** Format: int64 */
             end_ms: number;
             kind: components["schemas"]["SegmentKind"];
             /** Format: uuid */
             project_id: string;
+            /**
+             * @description Policy reason and classification belong to the original credit.
+             *     Uncredited agent runtime has neither.
+             */
+            reason?: string | null;
             /** Format: int64 */
             start_ms: number;
         };
@@ -2736,6 +2768,9 @@ export interface components {
             total_seconds?: number | null;
         };
         Timeline: {
+            /** Format: int64 */
+            cutoff_ms?: number;
+            policy_id?: string;
             provisional: boolean;
             revision: string;
             /** @description Oldest first. Counted segments never overlap; agent-alone segments of different projects can. */
@@ -2750,6 +2785,19 @@ export interface components {
             grant_type: string;
             redirect_uri?: string | null;
             refresh_token?: string | null;
+        };
+        ToolLimits: {
+            tier?: string | null;
+            tool: string;
+            windows: components["schemas"]["UsageWindow"][];
+        };
+        UsageWindow: {
+            /** Format: int32 */
+            minutes: number;
+            /** Format: int64 */
+            resets_at: number;
+            /** Format: int32 */
+            used_percent: number;
         };
         Webhook: {
             /** Format: date-time */
@@ -3160,84 +3208,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Webhook"];
                 };
-            };
-        };
-    };
-    list_attribution_moves: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttributionMoves"];
-                };
-            };
-        };
-    };
-    create_attribution_move: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewMove"];
-            };
-        };
-        responses: {
-            /** @description With dry_run, 200 and nothing is stored. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttributionMove"];
-                };
-            };
-            /** @description pinned: a live measurement covers the range. overlap: another move already covers it. too_old: older than the detailed history. move_limit: too many moves. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    undo_attribution_move: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttributionMove"];
-                };
-            };
-            /** @description pinned: a live measurement covers the range. too_old: older than the detailed history. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };
@@ -3911,6 +3881,46 @@ export interface operations {
             };
         };
     };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningStatus"];
+                };
+            };
+        };
+    };
+    participate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LearningChoice"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     preferences: {
         parameters: {
             query?: never;
@@ -3951,6 +3961,86 @@ export interface operations {
             };
             /** @description consent_outdated: read the current terms and agree again. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewWindows"];
+                };
+            };
+        };
+    };
+    answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MinuteReview"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolLimits"][];
+                };
+            };
+        };
+    };
+    set_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolLimits"];
+            };
+        };
+        responses: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
