@@ -21,7 +21,7 @@ CLASSES = ("eligible_human", "eligible_delegated")
 def features(events, cutoff):
     """Thirty-second grid plus observed boundaries. The grid never depends on annotations."""
     stream = sorted((e for e in events if e["occurred_at_ms"] < cutoff and
-                     e["event_type"] != "agent.run.liveness"), key=lambda e: e["occurred_at_ms"])
+                     e["event_type"] != "agent.run.liveness"), key=lambda e: (e["occurred_at_ms"], e.get("sequence", 0), e.get("event_id", "")))
     if not stream:
         return np.empty((0, 2), dtype=np.int64), None
     times = defaultdict(list)
@@ -31,7 +31,7 @@ def features(events, cutoff):
         a, kind = e["occurred_at_ms"], e["event_type"]
         b = min(cutoff, a + (e.get("duration_ms") or 0))
         task = e.get("project_id"), e.get("root_task_id")
-        run = task, e.get("device_id"), e.get("run_id")
+        run = task, e.get("device_id"), e.get("source_id"), e.get("run_id")
         if e["actor"] == "human" and kind in ACTS:
             times["act"].append(a)
             times["end"].append(b)

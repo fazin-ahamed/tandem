@@ -50,6 +50,9 @@ pub struct Session {
     pub split: Split,
     pub events: String,
     pub labels: String,
+    /// The labelled period may end well before the replay has settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_window_ms: Option<[i64; 2]>,
     pub cutoff_ms: i64,
 }
 
@@ -165,6 +168,16 @@ impl Dataset {
             labels.windows(2).all(|w| w[0].to_ms <= w[1].from_ms),
             "labels overlap"
         );
+        if let Some([start, end]) = session.label_window_ms {
+            ensure!(
+                start < end
+                    && end <= session.cutoff_ms
+                    && labels.first().is_some_and(|l| l.from_ms == start)
+                    && labels.last().is_some_and(|l| l.to_ms == end)
+                    && labels.windows(2).all(|w| w[0].to_ms == w[1].from_ms),
+                "incomplete label window"
+            );
+        }
         Ok(Loaded { events, labels })
     }
 }

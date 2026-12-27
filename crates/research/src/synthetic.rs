@@ -834,6 +834,7 @@ pub fn write_with_coverage(
                 split,
                 events: format!("{stem}.events.jsonl"),
                 labels: format!("{stem}.labels.json"),
+                label_window_ms: Some([labels[0].from_ms, cutoff_ms - 24 * HOUR]),
                 cutoff_ms,
             };
             let lines: Vec<String> = events.iter().map(Value::to_string).collect();

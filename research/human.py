@@ -21,7 +21,7 @@ def context(events, cutoff):
     marks = defaultdict(list)
     prompted = set()
     last = None
-    for e in sorted(events, key=lambda event: event["occurred_at_ms"]):
+    for e in sorted(events, key=lambda event: (event["occurred_at_ms"], event.get("sequence", 0), event.get("event_id", ""))):
         at, kind = e["occurred_at_ms"], e["event_type"]
         if at >= cutoff:
             break
@@ -73,16 +73,25 @@ def fit(roots):
 
 def select(prob, duration, editor):
     """Use only predicted probabilities and observed durations. No annotations or cohort IDs."""
+    if not np.isscalar(editor):
+        # Only intervals directly covered by editor evidence can take that
+        # route. A single edit cannot switch an unrelated terminal session.
+        selected = np.zeros(len(prob))
+        selected[editor] = prob[editor] >= .45
+        selected[~editor] = select(prob[~editor], duration[~editor], False)
+        return selected
     if editor:
         return prob >= 0.45
     # With sparse evidence, spend at most the expected minutes on the strongest intervals.
     # A 70% predicted average is a selection heuristic, not a guarantee of measured precision.
-    order = np.argsort(-prob, kind="stable")
-    lengths = duration[order]
-    remaining = prob @ duration - lengths.cumsum()
-    keep = ((prob[order] - 0.70) * lengths).cumsum() >= 0
-    selected = np.zeros_like(prob)
-    selected[order] = np.clip(1 + remaining / lengths, 0, 1) * keep
+    if not len(prob):
+        return np.zeros(0)
+    # Equal predictions share one fraction, independent of row order.
+    scores, group = np.unique(-prob, return_inverse=True)
+    lengths = np.bincount(group, weights=duration)
+    remaining = -scores @ lengths - lengths.cumsum()
+    keep = ((-scores - 0.70) * lengths).cumsum() >= 0
+    selected = (np.clip(1 + remaining / lengths, 0, 1) * keep)[group]
     return selected
 
 
@@ -92,7 +101,16 @@ def observed(events, cutoff):
         return bins, None
     # Store the decoder inputs separately from the tree features. Labelled duration may be partial.
     human = any(e["occurred_at_ms"] < cutoff and e["actor"] == "human" and e["event_type"] in ACTS for e in events)
-    editor = any(e["occurred_at_ms"] < cutoff and e["event_type"] == "human.activity.span" for e in events)
+    coverage = np.zeros(len(bins) + 1, dtype=int)
+    for e in events:
+        a = e["occurred_at_ms"]
+        if a >= cutoff or e["actor"] != "human" or e["event_type"] != "human.activity.span":
+            continue
+        b = min(a + (e.get("duration_ms") or 0), cutoff)
+        if b > a:
+            coverage[np.searchsorted(bins[:, 0], a)] += 1
+            coverage[np.searchsorted(bins[:, 1], b, side="right")] -= 1
+    editor = coverage[:-1].cumsum() > 0
     return bins, (x, np.diff(bins).ravel() / 60000, human, editor)
 
 

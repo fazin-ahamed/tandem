@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from day_estimate import features, fit, predict
+from day_estimate import labelled_minutes, features, fit, predict
 from evaluate import retry_heavy
 
 
@@ -13,6 +13,15 @@ def event(at, kind, actor="agent", task="a"):
 
 
 class DayEstimate(unittest.TestCase):
+    def test_declared_label_window_is_exact_and_distinct_from_replay_cutoff(self):
+        good = {"from_ms": 10, "to_ms": 60010, "class": "eligible_human"}
+        session = dict(cutoff_ms=99999, label_window_ms=[10, 60010])
+        self.assertEqual(labelled_minutes([good], session)["eligible_human"], 1)
+        for bad in ([], [good, good], [dict(good, from_ms=11)], [dict(good, to_ms=60011)],
+                    [dict(good, to_ms=60009)], [{**good, "class": "typo"}], [{**good, "class": "unknown"}]):
+            with self.assertRaises(ValueError):
+                labelled_minutes(bad, session)
+
     def test_no_human_evidence_keeps_the_reference(self):
         events = [event(0, "agent.run.start"), event(60000, "agent.run.end")]
         base = np.zeros(2)

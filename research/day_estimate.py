@@ -10,6 +10,7 @@ import subprocess
 
 import numpy as np
 
+from adaption import CLASSES
 from evaluate import REPO, acts, load, run_history
 
 REFERENCE = REPO / "models/synthetic-v1"
@@ -56,6 +57,26 @@ def baseline(path, cutoff):
                      result["strict-v1"]["counted_hours"], result["delegated-v2"]["counted_hours"]]) * 60
 
 
+def labelled_minutes(labels, session):
+    # The synthetic generator leaves a day for late evidence after work ends.
+    cutoff = session["cutoff_ms"]
+    start, stop = session.get("label_window_ms", [0, cutoff])
+    if any(type(t) is not int for t in (start, stop, cutoff)) or not 0 <= start < stop <= cutoff:
+        raise ValueError("invalid label window")
+    totals = Counter()
+    end = start
+    for span in labels:
+        a, b, kind = span["from_ms"], span["to_ms"], span["class"]
+        if (type(a) is not int or type(b) is not int or a != end or not a < b <= stop
+                or kind not in CLASSES or kind == "unknown"):
+            raise ValueError("need contiguous, fully labelled days")
+        totals[kind] += (b - a) / MINUTE
+        end = b
+    if end != stop:
+        raise ValueError("incomplete label window")
+    return totals
+
+
 def dataset(root, split):
     manifest = json.loads((root / "dataset.json").read_text())
     if manifest["schema"] != "tandem.dataset.v1" or manifest["data"] != "synthetic":
@@ -69,19 +90,11 @@ def dataset(root, split):
 
     def example(s):
         events, labels = load(root, s)
+        totals = labelled_minutes(labels, s)
         events = sorted((e for e in events if e["occurred_at_ms"] < s["cutoff_ms"]),
                         key=lambda e: (e["occurred_at_ms"], e["event_id"]))
         base = baseline(root / s["events"], s["cutoff_ms"]) if events else np.zeros(5)
         observed = features([e for e in events if e["event_type"] != "agent.run.liveness"], base)
-        totals = Counter()
-        if not labels:
-            raise ValueError("missing day labels")
-        end = labels[0]["from_ms"]
-        for span in labels:
-            if span["from_ms"] != end or span["to_ms"] <= end or span["class"] == "unknown":
-                raise ValueError("need contiguous, fully labelled days")
-            totals[span["class"]] += (span["to_ms"] - end) / MINUTE
-            end = span["to_ms"]
         h = totals["eligible_human"]
         return observed, base[:2], np.array([h, h + totals["eligible_delegated"]])
 
