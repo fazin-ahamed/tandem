@@ -6,7 +6,7 @@
 # agent session reported through the same hook an agent runs. It never touches a server.
 #
 #   docker run --rm -v "$PWD/packaging:/p:ro" ubuntu:24.04 sh /p/smoke-linux.sh
-#   TANDEM_VERSION=v3.0.0-beta.24 docker run ... (pass -e TANDEM_VERSION=...)
+#   Pass -e TANDEM_VERSION=... to test a different release.
 #
 # As root (a container) it first installs the two things the installer asks for, as a plain user would have to, then
 # runs the member steps as a new user without sudo. As a plain user it runs the member steps in a throwaway HOME.
@@ -46,7 +46,9 @@ member_steps() {
   step_done "install the release" "$t"
 
   t=$(now)
-  smoke_recorder --version
+  version=$(smoke_recorder --version)
+  printf '%s\n' "$version"
+  [ "$version" = "tandem $VERSION" ] || { echo "FAIL expected tandem $VERSION"; exit 1; }
   step_done "first run of tandem" "$t"
 
   t=$(now)
@@ -85,7 +87,7 @@ if [ "$(id -u)" = 0 ]; then
   useradd -m dev
   cp "$0" /home/dev/smoke.sh
   chown dev /home/dev/smoke.sh
-  exec su dev -c "TANDEM_VERSION=$VERSION sh /home/dev/smoke.sh"
+  exec env TANDEM_VERSION="$VERSION" su dev -c 'sh /home/dev/smoke.sh'
 fi
 
 home=$(mktemp -d /tmp/tandem-smoke.XXXXXXXX)
