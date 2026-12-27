@@ -30,6 +30,7 @@ const EXTENSION_ID: &str = "tandem.tandem-recorder";
 const EXTENSION: &[u8] = include_bytes!("../../../apps/vscode-extension/tandem-recorder.vsix");
 const PI_PLUGIN: &str = include_str!("../../../apps/adapters/tandem.ts");
 const OPENCODE_PLUGIN: &str = include_str!("../../../apps/adapters/opencode.js");
+const OPENCODE_V2: &str = include_str!("../../../apps/adapters/opencode-v2.js");
 const AMP_PLUGIN: &str = include_str!("../../../apps/adapters/amp.ts");
 const CLAUDE_TURNS: [&str; 3] = ["UserPromptSubmit", "Stop", "SessionEnd"];
 /// Reported in the background, so the agent never waits for Tandem.
@@ -303,7 +304,7 @@ const fn editor(command: &'static str, label: &'static str) -> Tool {
     }
 }
 
-pub static TOOLS: [Tool; 32] = [
+pub static TOOLS: [Tool; 33] = [
     tool(
         "claude",
         "Claude Code (also in T3 Code)",
@@ -317,6 +318,12 @@ pub static TOOLS: [Tool; 32] = [
     tool("omp", "oh-my-pi (omp)", Kind::Plugin),
     tool("pi", "pi", Kind::Plugin),
     tool("opencode", "opencode", Kind::Plugin),
+    Tool {
+        name: "opencode2",
+        label: "OpenCode v2",
+        source: "opencode",
+        kind: Kind::Plugin,
+    },
     tool(
         "copilot",
         "GitHub Copilot (CLI and VS Code agent)",
@@ -517,6 +524,9 @@ impl Tool {
                     .join("extensions/tandem.ts"),
             ],
             "opencode" => vec![Self::opencode_folder(ctx).join("plugins/tandem.js")],
+            "opencode2" => {
+                vec![Self::opencode_folder(ctx).join("plugins/tandem-recorder/server.js")]
+            }
             "copilot" => vec![
                 ctx.folder(Some("COPILOT_HOME"), ".copilot")
                     .join("hooks/tandem.json"),
@@ -721,6 +731,7 @@ impl Tool {
         }
         let template = match self.name {
             "opencode" | "kilo" => OPENCODE_PLUGIN,
+            "opencode2" => OPENCODE_V2,
             "amp" => AMP_PLUGIN,
             _ => PI_PLUGIN,
         };
@@ -2035,19 +2046,22 @@ pub fn refresh_connected(ctx: &mut Context, tool: &Tool) -> Result<()> {
         }
         return Ok(());
     }
-    // Exact beta.18, beta.20 and beta.22 templates before substitution of the local command.
+    // Exact beta.18, beta.20, beta.22 and beta.24 templates before substitution of the local command.
     let prior = match tool.name {
         "pi" | "omp" => [
+            "3c4d8ab952c2f3744053cf4be08681a7996480775c3084ffd5cda822b26402cd",
             "e87712f1fc506011eae550d8a49137d091d5a47060ecb00dbfcd745522d0275a",
             "850077b133556f36bb6efd891bdd473608f31530be25fbd73c56b2682a2f1f8f",
             "6e85fa4bbf56e35f50b8a3638954c3f9ba8a847f5d6504f821ecf235de0e1090",
         ],
         "opencode" | "kilo" => [
+            "9487b3e93486fe134ccf2917409b1cf3f8848db33222857f4e757adeb074a119",
             "f5259712e197f2ea084551e78b7a66710ea07e16e27f00308219d90dd20b1bc3",
             "39728c8dd336fe21dd2e98330889e2d9ba1a7d056035b453ef00e66739f336ef",
             "d9ac6778986da58e37b5ff4a04757a561c63111e7c2a7427a2863f2bd62a0f48",
         ],
         "amp" => [
+            "de4c675877d035980a5ad4920aa83f750470682ba120f4f239f4bd2bb53ab6d7",
             "a21037002e5329d5de47ae4cbee7725f841b5ae28054c189cc2b03d8ef2b65ce",
             "f70ce85e5fa816476d13af8cd6925f2197d925ab1e62584d19dec695b2c783c9",
             "0acd4e9165739af5e66542e0fa7c277c74827bb8919e1acc7ab3706e0015bc81",
@@ -2256,6 +2270,53 @@ pub async fn uninstall(ctx: &mut Context, yes: bool, purge: bool) -> Result<bool
         );
     }
     Ok(true)
+}
+
+/// Source totals are not per-integration totals. Several editors share the
+/// vscode source, and a successful local append says nothing about scoring.
+pub fn sources_json(ctx: &Context) -> Result<()> {
+    use serde_json::json;
+    let store = Store::open(&ctx.state, &ctx.home)?;
+    let tools: Vec<_> = TOOLS
+        .iter()
+        .map(|tool| {
+            let detected = tool.detect(ctx);
+            json!({"name":tool.name, "source":tool.source, "detected":detected,
+             "configured":detected.then(|| tool.installed(ctx))})
+        })
+        .collect();
+    let tx = store.db.unchecked_transaction()?;
+    let mut counts = tx.prepare(
+        "SELECT source, min(occurred_at_ms), max(occurred_at_ms), count(*),
+           count(*) FILTER (WHERE sent=0 AND held_ms IS NULL),
+           count(*) FILTER (WHERE sent=0 AND held_ms IS NOT NULL),
+           count(*) FILTER (WHERE sent=1 AND rejected IS NULL),
+           count(*) FILTER (WHERE sent=1 AND rejected IS NOT NULL),
+           count(*) FILTER (WHERE sent=2)
+         FROM events WHERE project IS NOT NULL AND event_type IN
+          ('editor.heartbeat','human.activity.span','human.prompt.submit','agent.run.start',
+           'artifact.change','terminal.run.start','test.result','build.result')
+         GROUP BY source ORDER BY source",
+    )?;
+    let activity = counts.query_map([], |r| Ok(json!({
+        "source":r.get::<_,String>(0)?, "first_ms":r.get::<_,i64>(1)?, "last_ms":r.get::<_,i64>(2)?,
+        "retained":r.get::<_,i64>(3)?, "queued":r.get::<_,i64>(4)?, "held":r.get::<_,i64>(5)?,
+        "acknowledged":r.get::<_,i64>(6)?, "rejected":r.get::<_,i64>(7)?, "local_only":r.get::<_,i64>(8)?,
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut dispositions = tx.prepare(
+        "SELECT source, disposition, count(*) FROM adapter_status
+         GROUP BY source, disposition ORDER BY source, disposition",
+    )?;
+    let receipts = dispositions.query_map([], |r| Ok(json!({
+        "source":r.get::<_,String>(0)?, "disposition":r.get::<_,String>(1)?, "count":r.get::<_,i64>(2)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    println!(
+        "{}",
+        json!({"version":1,"recorder_version":crate::release_version(),
+        "paused":store.paused()?, "project_activity":activity, "integrations":tools,
+        "receipts":receipts, "ledger_visibility":"unknown"})
+    );
+    Ok(())
 }
 
 pub async fn doctor(ctx: &Context) -> Result<bool> {

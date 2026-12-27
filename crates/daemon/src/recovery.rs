@@ -47,6 +47,50 @@ pub fn hook(store: &Store, now: i64, outcome: &'static str) {
     }
 }
 
+/// Terminal summaries stay in the existing consented, expiring daily counts.
+/// A tool failure is not necessarily a failed test or an intervention.
+pub fn machine_summary(store: &Store, source: &str, payload: &serde_json::Value, now: i64) {
+    let summary = &payload["tandem_summary"];
+    if !matches!(source, "pi" | "omp" | "opencode" | "kilo")
+        || summary["version"] != 1
+        || !enabled(store).unwrap_or(false)
+    {
+        return;
+    }
+    let record = |label: &str, n: i64| {
+        let _ = store.db.execute(
+            "INSERT INTO recovery_hooks VALUES (?1,?2,?3)
+             ON CONFLICT(day,outcome) DO UPDATE SET n=min(9007199254740991,n+excluded.n)",
+            params![now.div_euclid(DAY_MS), format!("{source} {label}"), n],
+        );
+    };
+    if let Some(status @ ("completed" | "failed" | "interrupted" | "unknown")) =
+        summary["outcome"].as_str()
+    {
+        record(&format!("run {status}"), 1);
+    }
+    for name in ["input_tokens", "output_tokens"] {
+        if let Some(n @ 0..=1_000_000_000) = summary[name].as_i64() {
+            record(name, n);
+        }
+    }
+    if let Some(tools) = summary["tools"].as_array().filter(|t| t.len() <= 16) {
+        for item in tools {
+            if let (
+                Some(kind @ ("shell" | "read" | "edit" | "other")),
+                Some(result @ ("completed" | "failed" | "interrupted" | "unknown")),
+                Some(n @ 1..=10_000),
+            ) = (
+                item["category"].as_str(),
+                item["result"].as_str(),
+                item["count"].as_i64(),
+            ) {
+                record(&format!("{kind} tool {result}"), n);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Probe {

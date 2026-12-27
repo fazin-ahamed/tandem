@@ -27,11 +27,17 @@ export const TandemPlugin = async ({ directory, client }) => {
     return parent == null;
   };
 
-  const send = payload => new Promise(done => {
+  const send = (payload, retry = true) => new Promise(done => {
     const child = spawn(COMMAND[0], COMMAND.slice(1), { detached: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
-    const timer = setTimeout(done, 2500);
+    let ended = false;
+    const timer = setTimeout(() => { ended = true; done(); }, 2500);
     const finish = () => { clearTimeout(timer); done(); };
-    child.on("exit", finish);
+    child.on("exit", code => {
+      if (!ended && retry && code === 1 && payload.tandem_receipt) {
+        clearTimeout(timer);
+        send(payload, false).then(done, done);
+      } else finish();
+    });
     child.on("error", finish);
     child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify(payload));
