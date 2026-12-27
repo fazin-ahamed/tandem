@@ -20,7 +20,7 @@ base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
 hmac.workspace = true
-keyring = "4"
+keyring-core = "1"
 reqwest.workspace = true
 ring = "0.17"
 semver = "1"
@@ -34,13 +34,17 @@ tokio = { workspace = true, features = ["process", "io-util"] }
 url.workspace = true
 uuid.workspace = true
 
+# Use the same native credential stores directly. keyring 4 still pulls in zbus 5.
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
 # The Secret Service keyring in pure Rust (zbus, no libdbus). The crypto feature encrypts the session.
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
-zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 # Screen lock from systemd-logind over D-Bus. zbus is already in the tree (Secret Service); no C library.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5"
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy"] }
 
 # Idle time on Linux, without a C library: Wayland's idle protocol, or the X11 screen saver extension.
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
@@ -50,4 +54,5 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 x11rb = { version = "0.13", features = ["screensaver"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = "1"
 windows-sys = {version = "0.61.2", features = ["Win32_Foundation", "Win32_System_RemoteDesktop"]}

@@ -7,6 +7,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(target_os = "linux")]
+mod instance;
+#[cfg(target_os = "linux")]
 mod popover;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -424,16 +426,22 @@ async fn sync_now(app: AppHandle) -> Result<Value, String> {
     .map_err(|e| e.to_string())?
 }
 
+// Opening Tandem again shows the panel of the one already running.
+fn reopen(app: &AppHandle, args: &[String]) {
+    if args.iter().any(|a| a == "--widget") {
+        show(app, None);
+    } else if !args.iter().any(|a| a == "--hidden") {
+        launch(app);
+    }
+}
+
 fn main() {
-    tauri::Builder::default()
-        // Opening Tandem again shows the panel of the one already running.
-        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if args.iter().any(|a| a == "--widget") {
-                show(app, None);
-            } else if !args.iter().any(|a| a == "--hidden") {
-                launch(app);
-            }
-        }))
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+        reopen(app, &args);
+    }));
+    builder
         .manage(Shared::default())
         .invoke_handler({
             let local: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
@@ -455,6 +463,8 @@ fn main() {
             }
         })
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            instance::start(app.handle())?;
             // A tray app: no Dock icon.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);

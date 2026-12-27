@@ -186,6 +186,27 @@ pub fn compact(store: &Store) -> Result<()> {
 /// The operating system's store.
 struct System;
 
+// Keep the service and username identical across upgrades. Opening a journal
+// alone must not connect to the desktop credential store.
+fn system_entry(device: &str) -> Result<keyring_core::Entry, String> {
+    use std::sync::{Arc, LazyLock};
+    static STORE: LazyLock<keyring_core::Result<Arc<keyring_core::CredentialStore>>> =
+        LazyLock::new(|| {
+            #[cfg(target_os = "macos")]
+            use apple_native_keyring_store::keychain::Store;
+            #[cfg(windows)]
+            use windows_native_keyring_store::Store;
+            #[cfg(all(
+                unix,
+                not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+            ))]
+            use zbus_secret_service_keyring_store::Store;
+            Ok(Store::new()?)
+        });
+    let store = STORE.as_ref().map_err(|e| e.to_string())?;
+    keyring_core::Entry::new_in_store(store, SERVICE, device).map_err(|e| e.to_string())
+}
+
 impl Keep for System {
     fn name(&self) -> &'static str {
         if cfg!(windows) {
@@ -198,23 +219,23 @@ impl Keep for System {
     }
 
     fn load(&self, device: &str) -> Result<Option<String>, String> {
-        let entry = keyring::Entry::new(SERVICE, device).map_err(|e| e.to_string())?;
+        let entry = system_entry(device)?;
         match entry.get_password() {
             Ok(key) => Ok(Some(key)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(why) => Err(why.to_string()),
         }
     }
 
     fn save(&self, device: &str, key: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new(SERVICE, device).map_err(|e| e.to_string())?;
+        let entry = system_entry(device)?;
         entry.set_password(key).map_err(|e| e.to_string())
     }
 
     fn remove(&self, device: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new(SERVICE, device).map_err(|e| e.to_string())?;
+        let entry = system_entry(device)?;
         match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
             Err(why) => Err(why.to_string()),
         }
     }

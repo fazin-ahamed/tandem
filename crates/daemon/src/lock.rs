@@ -168,18 +168,12 @@ fn classify_session_lock(dictionary: Option<Option<bool>>) -> Result<bool, Strin
 mod os {
     //! The session's `LockedHint` from systemd-logind. Read without caching, so each answer is current.
 
-    use std::fmt::Display;
-    use zbus::blocking::{Connection, Proxy};
     use zbus::proxy::CacheProperties;
-    use zbus::zvariant::OwnedObjectPath;
+    use zbus::{Connection, OwnedObjectPath, Proxy, block_on};
 
     const SERVICE: &str = "org.freedesktop.login1";
     const MANAGER: &str = "/org/freedesktop/login1";
     const SESSION: &str = "org.freedesktop.login1.Session";
-
-    fn text(error: impl Display) -> String {
-        error.to_string()
-    }
 
     pub struct Session {
         connection: Connection,
@@ -188,54 +182,52 @@ mod os {
 
     impl Session {
         pub fn open() -> Result<Self, String> {
-            let connection = Connection::system()
-                .map_err(|e| format!("the system bus is unavailable ({})", text(e)))?;
-            let manager = Proxy::new(
-                &connection,
-                SERVICE,
-                MANAGER,
-                "org.freedesktop.login1.Manager",
-            )
-            .map_err(text)?;
-            let path: OwnedObjectPath = manager
-                .call("GetSessionByPID", &std::process::id())
-                // A systemd user service has no session of its own. Ask logind for this user's display.
-                .or_else(|_| manager.call("GetSession", &"auto"))
-                .map_err(|e| {
-                    format!(
-                        "systemd-logind has no session for this process ({})",
-                        text(e)
-                    )
-                })?;
-            let session = Session { connection, path };
-            if session.get("Remote")? {
-                return Err(
-                    "this is a remote session, so the desktop's lock isn't seen here".into(),
-                );
-            }
-            session.locked()?;
-            Ok(session)
+            // The lock monitor already runs on a blocking worker.
+            block_on(async {
+                let connection = Connection::system()
+                    .await
+                    .map_err(|e| format!("the system bus is unavailable ({e})"))?;
+                let manager = Proxy::new(
+                    &connection,
+                    SERVICE,
+                    MANAGER,
+                    "org.freedesktop.login1.Manager",
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+                // A systemd user service has no session of its own. Ask for the display session.
+                let path: OwnedObjectPath =
+                    match manager.call("GetSessionByPID", &std::process::id()).await {
+                        Ok(path) => path,
+                        Err(_) => manager.call("GetSession", &"auto").await.map_err(|e| {
+                            format!("systemd-logind has no session for this process ({e})")
+                        })?,
+                    };
+                let session = Session { connection, path };
+                if session.get("Remote").await? {
+                    return Err(
+                        "this is a remote session, so the desktop's lock isn't seen here".into(),
+                    );
+                }
+                session.get("LockedHint").await?;
+                Ok(session)
+            })
         }
 
-        fn proxy(&self) -> Result<Proxy<'_>, String> {
-            zbus::blocking::proxy::Builder::<Proxy>::new(&self.connection)
+        async fn get(&self, name: &str) -> Result<bool, String> {
+            let proxy = zbus::proxy::Builder::<Proxy>::new(&self.connection)
                 .destination(SERVICE)
-                .and_then(|b| b.path(self.path.as_str()))
-                .and_then(|b| b.interface(SESSION))
-                .map(|b| b.cache_properties(CacheProperties::No))
-                .and_then(|b| b.build())
-                .map_err(text)
-        }
-
-        fn get<T: TryFrom<zbus::zvariant::OwnedValue>>(&self, name: &str) -> Result<T, String>
-        where
-            T::Error: Into<zbus::Error>,
-        {
-            self.proxy()?.get_property(name).map_err(text)
+                .path(self.path.as_str())
+                .interface(SESSION)
+                .cache_properties(CacheProperties::No)
+                .build()
+                .await
+                .map_err(|e| e.to_string())?;
+            proxy.get_property(name).await.map_err(|e| e.to_string())
         }
 
         pub fn locked(&self) -> Result<bool, String> {
-            self.get("LockedHint")
+            block_on(self.get("LockedHint"))
         }
     }
 }
