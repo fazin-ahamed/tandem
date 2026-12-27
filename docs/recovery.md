@@ -55,3 +55,9 @@ Run `tandem handoff` in the checkout to see the available task and producer when
 For a manual check, use an interactive terminal in the checkout. For example, run `tandem handoff --source pi --task TASK --manual-file src/page.ts --condition layout` with the producer, task and file from the recorded change. Conditions are `launch`, `layout`, `interaction`, `accessibility` and `regression`.
 
 Test the file yourself and enter `pass`, `fail` or `inconclusive` within ten minutes. A blank answer cancels. A change of input, expired record, pause or detected lock invalidates the attempt. The result stays on this computer as a self-report tied to the file revision. Tandem cannot verify which build ran on another device. The result earns no time.
+
+## Private machine diagnostics
+
+The development recorder adds `tandem recovery --enable --machine`. This enables the local recovery trial and separately allows daily Pi and OpenCode counts. An older trial grant alone does not authorize them. Run `tandem recovery --disable` to erase the trial, including machine counts. To continue without these diagnostics, enable the desired trial again without the machine flag.
+
+The plugin summarizes a matching execution in memory. Only normal start and end pairs within one active grant can contribute counts. An intervening pause, lock, changed mapping or withdrawn grant can discard diagnostics. The recorder stores sums by UTC day, source, tool category and outcome, plus host-reported input and output token totals when available. Missing usage stays unknown. A failed tool does not establish a failed test. An interrupted execution does not establish a human intervention. These local counters confer no credit and are pruned with the journal. Run `tandem doctor --sources-json` for configuration, retained project activity and delivery diagnostics without project names or paths.

@@ -1372,7 +1372,7 @@ pub fn hook(
                 let words = text(payload, "last_assistant_message")
                     .map(|reply| reply.split_whitespace().count());
                 if matched && !store.paused()? {
-                    crate::recovery::machine_summary(store, source, payload, now);
+                    crate::recovery::machine_summary(store, source, &run.id, payload, now);
                 }
                 end_run(store, source, &task, run, status, words, now)?;
             }

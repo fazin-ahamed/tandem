@@ -326,7 +326,7 @@ fn migrate(db: &mut Connection) -> Result<()> {
                UPDATE meta SET value=value-1 WHERE key='adapter_count'; END;
              CREATE TABLE machine_turns (turn TEXT PRIMARY KEY, source TEXT NOT NULL,
                project TEXT NOT NULL, scope TEXT NOT NULL, received_ms INTEGER NOT NULL,
-               anchor_ms INTEGER, start_ms INTEGER, stop_ms INTEGER, disposition TEXT NOT NULL,
+               anchor_ms INTEGER, start_ms INTEGER, stop_ms INTEGER, disposition TEXT NOT NULL, diagnostic_epoch TEXT,
                CHECK(disposition<>'shadow' OR
                  (start_ms IS NOT NULL AND stop_ms IS NOT NULL AND stop_ms>=start_ms)));
              CREATE VIEW adapter_status AS
@@ -722,7 +722,9 @@ impl Store {
             [now - RETENTION_MS],
         )?;
         self.db.execute(
-            "DELETE FROM recovery_hooks WHERE day < ?1",
+            // A daily bucket has no finer timestamps. Drop the entire
+            // boundary day to avoid keeping its oldest records beyond 30 days.
+            "DELETE FROM recovery_hooks WHERE day <= ?1",
             [(now - RETENTION_MS).div_euclid(DAY_MS)],
         )?;
         self.db

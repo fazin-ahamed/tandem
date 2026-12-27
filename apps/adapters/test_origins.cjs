@@ -8,12 +8,12 @@ const { runInNewContext } = require("node:vm");
 function host(file, exit = 0, argv = []) {
   const sent = [], handlers = {};
   const source = readFileSync(require.resolve("./" + file), "utf8")
-    .replace(/^import .*$/m, "").replace(/export (default|const TandemPlugin =)/, "plugin =");
+    .replace(/^import .*$/gm, "").replace(/export (default|const TandemPlugin =)/, "plugin =");
   const plugin = runInNewContext(source, {
     process: { argv }, crypto:require("node:crypto").webcrypto,
-    __TANDEM_COMMAND__: ["tandem"], setTimeout, clearTimeout, AbortSignal,
+    __TANDEM_COMMAND__: ["tandem"], setTimeout, clearTimeout, AbortSignal, AbortController, createHash:require("node:crypto").createHash,
     spawn: () => ({
-      on(event, f) { if (event === "exit") Promise.resolve().then(() => f(exit)); }, unref() {},
+      on(event, f) { if (event === "exit") Promise.resolve().then(() => f(Array.isArray(exit) ? exit.shift() : exit)); }, unref() {},
       stdin: { on() {}, end(value, done) { sent.push(JSON.parse(value)); done?.(); } },
     }),
   });
@@ -135,4 +135,69 @@ test("a top-level Pi session cannot impersonate a child with a colliding id", as
   assert.notEqual(h.sent[0].session_id,h.sent[1].session_id);
   assert.equal(h.sent[0].tandem_turn,h.sent[2].tandem_turn);
   assert.equal(h.sent[1].tandem_turn,h.sent[3].tandem_turn);
+});
+
+test("Pi diagnostics collapse repeated tool ends and retry the exact receipt once", async () => {
+  const h = host("tandem.ts", [1, 0, 0]);
+  h.plugin(h);
+  const ctx = { cwd: "/p", sessionManager: { getSessionId: () => "id" } };
+  await h.handlers.agent_start({}, ctx);
+  for (let i=0; i<2; i++) await h.handlers.tool_execution_end({
+    toolCallId: "private-id", toolName: "bash", isError: true, result: "private-output",
+  }, ctx);
+  await h.handlers.message_end({message:{role:"assistant",content:"private-response",usage:{input:2,output:3}}}, ctx);
+  await h.handlers.agent_settled({aborted:true}, ctx);
+  await h.handlers.agent_end({}, ctx);
+  assert.deepEqual(h.sent.map(x=>x.event), ["start","start","stop"]);
+  assert.deepEqual(h.sent[1],h.sent[0]);
+  assert.deepEqual(h.sent[2].tandem_summary, {version:1, outcome:"interrupted",input_tokens:2,output_tokens:3,
+    tools:[{category:"shell",result:"failed",count:1}]});
+  assert.doesNotMatch(JSON.stringify(h.sent), /private/);
+});
+
+const location = { directory: "/p", workspaceID: "w" };
+function event(type, seq, data = {}, version = 1) {
+  return { type: "session."+type, id: "evt_"+seq, created: 1000+seq, data:{sessionID:"s", ...data},
+    durable:{aggregateID:"s",seq,version} };
+}
+async function openCodeTwo(events, lookup = () => ({id:"s",location}), codes = 0) {
+  const h = host("opencode-v2.js", codes);
+  const close = await h.plugin.setup({ location, session: {get:lookup},
+    event: {async *subscribe() {yield* events;}} });
+  await close();
+  return h.sent;
+}
+test("OpenCode v2 uses ordered execution receipts without inferring who sent an inbox item", async () => {
+  const tool = event("tool.failed", 4, {id:"private",executed:true,output:"private"}, 2);
+  const sent = await openCodeTwo([
+    event("inbox.created",1,{text:"private"}), event("execution.started",2),event("execution.started",2),
+    event("tool.input.started",3,{id:"private",name:"read"}),tool,tool,
+    event("step.ended",5,{tokens:{input:42,output:17}}),
+    event("execution.failed",6),event("execution.failed",6),
+  ], undefined, [1,0,0]);
+  assert.deepEqual(sent.map(x=>x.event), ["start","start","stop"]);
+  assert.deepEqual(sent[0],sent[1]);
+  assert.equal(sent[1].tandem_turn,sent[2].tandem_turn);
+  assert.equal(sent[2].tandem_at_ms,1006);
+  assert.deepEqual(sent[2].tandem_summary,{version:1,outcome:"failed",input_tokens:42,output_tokens:17,
+    tools:[{category:"read",result:"failed",count:1}]});
+  assert.doesNotMatch(JSON.stringify(sent), /private/);
+});
+
+test("OpenCode v2 never borrows a project, parent or generation from another execution", async () => {
+  const start=event("execution.started",1), stop=event("execution.succeeded",2);
+  const other={...location,workspaceID:"other"};
+  for (const bad of [null,{id:"other",location},{id:"s",location:other},{id:"s",location:{}}]) {
+    assert.deepEqual(await openCodeTwo([start,stop],()=>bad),[]);
+  }
+  for (const bad of [{id:"s", location:other}, {id:"s",location,parentID:"switched"}]) {
+    const choices=[{id:"s",location},bad];
+    assert.deepEqual((await openCodeTwo([start,stop],()=>choices.shift())).map(x=>x.event),["start"]);
+  }
+  assert.deepEqual(await openCodeTwo([{...start,location:other},stop]),[]);
+  assert.deepEqual(await openCodeTwo([{...start,id:""},stop]),[]);
+  assert.deepEqual(await openCodeTwo([start,stop],()=>{throw Error("registry offline");}),[]);
+  assert.deepEqual((await openCodeTwo([start,{...stop,created:777}])).map(x=>x.event),["start"]);
+  assert.deepEqual((await openCodeTwo([start,event("execution.started",4),stop,event("execution.succeeded",5)]))
+    .map(x=>x.tandem_at_ms), [1001,1004,1005]);
 });

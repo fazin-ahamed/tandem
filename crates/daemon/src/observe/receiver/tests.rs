@@ -411,3 +411,57 @@ fn summaries_do_not_export_counts_or_create_a_human_interruption() {
         assert_eq!(event["payload"], json!({"status":expected}));
     }
 }
+
+#[test]
+fn only_an_uninterrupted_machine_grant_can_keep_aggregate_diagnostics() {
+    for scenario in ["legacy", "late", "pause", "renew", "lock", "allowed"] {
+        let j = Journal::new();
+        let store = &j.store;
+        crate::recovery::consent(store, true).unwrap();
+        if scenario != "legacy" {
+            let since = if scenario == "late" {
+                j.now
+            } else {
+                j.now - 1000
+            };
+            store
+                .set_meta("machine_diagnostics", Some(&since.to_string()))
+                .unwrap();
+        }
+        let (start, mut end) = j.pair();
+        end["tandem_summary"] = json!({"version":1,"outcome":"failed","input_tokens":117,
+            "output_tokens":-100,"tools":[{"category":"canary","result":"failed","count":1},
+                {"category":"read","result":"failed","count":2}]});
+        assert_eq!(j.send(&start), 0);
+        match scenario {
+            "renew" => {
+                crate::recovery::consent(store, false).unwrap();
+                crate::recovery::consent(store, true).unwrap();
+                store
+                    .set_meta("machine_diagnostics", Some(&j.now.to_string()))
+                    .unwrap();
+            }
+            "pause" | "lock" => {
+                let key = if scenario == "pause" {
+                    "paused"
+                } else {
+                    "locked_since"
+                };
+                store.set_meta(key, Some("1")).unwrap();
+                store.set_meta(key, None).unwrap();
+            }
+            _ => (),
+        }
+        assert_eq!((j.send(&end), j.send(&end)), (0, 2));
+        let allowed = scenario == "allowed";
+        assert_eq!(
+            j.count("SELECT coalesce(sum(n),0) FROM recovery_hooks WHERE outcome LIKE 'pi %'"),
+            if allowed { 120 } else { 0 },
+            "{scenario}"
+        );
+        assert_eq!(j.count("SELECT count(*) FROM events"), 2);
+        crate::recovery::consent(store, false).unwrap();
+        assert_eq!(j.count("SELECT count(*) FROM recovery_hooks"), 0);
+        assert!(store.meta("machine_diagnostics").unwrap().is_none());
+    }
+}

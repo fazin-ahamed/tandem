@@ -431,6 +431,12 @@ impl Tool {
                 &["opencode"],
                 vec![Self::opencode_folder(ctx), ctx.home.join(".opencode")],
             ),
+            // Both generations ship an executable named opencode. Detect the
+            // shared host but install the new server API only on explicit choice.
+            "opencode2" => (
+                &["opencode", "opencode2"],
+                vec![Self::opencode_folder(ctx), ctx.home.join(".opencode")],
+            ),
             // VS Code's agent reads the same hook folder, so VS Code alone is reason enough.
             "copilot" => (
                 &["copilot", "code", "code-insiders"],
@@ -1641,6 +1647,7 @@ fn selected(ctx: &Context, options: &Options) -> Result<Vec<&'static Tool>> {
         .iter()
         .filter(|t| {
             t.detect(ctx)
+                && (t.name != "opencode2" || !options.only.is_empty())
                 && !options.skip.iter().any(|s| s == t.name)
                 && (options.only.is_empty() || options.only.iter().any(|o| o == t.name))
         })
@@ -1996,7 +2003,10 @@ pub fn due(store: &Store, ctx: &Context) -> Result<Vec<&'static Tool>> {
     }
     let mut due = Vec::new();
     for tool in &TOOLS {
-        if may_connect_by_itself(store.meta(&decision_key(tool))?.as_deref()) && tool.detect(ctx) {
+        if tool.name != "opencode2"
+            && may_connect_by_itself(store.meta(&decision_key(tool))?.as_deref())
+            && tool.detect(ctx)
+        {
             due.push(tool);
         }
     }
@@ -2281,8 +2291,27 @@ pub fn sources_json(ctx: &Context) -> Result<()> {
         .iter()
         .map(|tool| {
             let detected = tool.detect(ctx);
+            let configured = detected.then(|| tool.installed(ctx));
+            let template = match tool.name {
+                "opencode2" => Some("opencode-server-v2"),
+                "opencode" | "kilo" => Some("opencode-plugin-v1"),
+                "pi" | "omp" => Some("pi-events-v1"),
+                _ => None,
+            };
+            // A marker can survive edits or an older build. Exact equality
+            // describes this template, never the host version or a live callback.
+            let current = template.filter(|_| configured == Some(true)).map(|_| {
+                let expected = tool.plugin(ctx);
+                tool.files(ctx)
+                    .iter()
+                    .any(|p| read(p).ok().flatten().as_ref() == Some(&expected))
+            });
             json!({"name":tool.name, "source":tool.source, "detected":detected,
-             "configured":detected.then(|| tool.installed(ctx))})
+            "configured":configured, "expected_protocol":template, "current_template":current,
+            "state":match (configured,current) {
+               (None,_)=>"not_detected", (Some(false),_)=>"not_configured",
+               (_,Some(false))=>"different_template", _=>"configured",
+            }})
         })
         .collect();
     let tx = store.db.unchecked_transaction()?;

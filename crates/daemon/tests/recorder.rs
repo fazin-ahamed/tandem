@@ -1258,3 +1258,69 @@ echo "42 %3 27 $(/bin/date +%s) 1 0 0 0 0 0 0"
     let kept = std::fs::read_to_string(settings).unwrap();
     assert!(kept.contains("say done") && !kept.contains("hook claude"));
 }
+
+#[test]
+fn source_health_separates_local_queue_dispositions_and_plain_configuration() {
+    let machine = Machine::new("diagnostics");
+    let read = || {
+        let text = machine.ok(&["doctor", "--sources-json"]);
+        assert!(!text.contains("secret-client") && !text.contains("canary"));
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let empty = read();
+    assert_eq!(empty["project_activity"], json!([]));
+    assert_eq!(empty["ledger_visibility"], "unknown");
+    let db = Connection::open(machine.state().join("recorder.sqlite3")).unwrap();
+    db.execute_batch(
+        "INSERT INTO projects(id,root,name) VALUES ('canary','canary','canary');
+        INSERT INTO events(occurred_at_ms, source, event_type, project, body, sent, rejected, held_ms) VALUES
+        (1,'pi','agent.run.start','canary','{}',0,NULL,NULL),
+        (2,'pi','agent.run.start','canary','{}',0,NULL,2),
+        (3,'pi','agent.run.start','canary','{}',1,NULL,NULL),
+        (4,'pi','agent.run.start','canary','{}',1,'canary',NULL),
+        (5,'pi','agent.run.start','canary','{}',2,NULL,NULL),
+        (6,'pi','agent.run.end','canary','{}',1,NULL,NULL),
+        (7,'recorder','source.health',NULL,'{}',1,NULL,NULL);"
+    ).unwrap();
+    assert_eq!(
+        read()["project_activity"],
+        json!([{"source":"pi","first_ms":1,"last_ms":5,"retained":5,
+         "queued":1,"held":1,"acknowledged":1,"rejected":1,"local_only":1}])
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn opencode_v2_requires_explicit_choice_and_supports_the_shared_executable() {
+    let _alone = setup_runs_alone();
+    let m = Machine::new("opencode2");
+    std::fs::write(m.root.join("bin/opencode"), "").unwrap();
+    assert!(
+        !m.ok(&["setup", "--dry-run", "--offline"])
+            .contains("OpenCode v2")
+    );
+    let _stop = Stop(&m);
+    let log = m.ok(&["setup", "--yes", "--offline", "--only", "opencode2"]);
+    let plugins = m.home.join(".config/opencode/plugins");
+    let installed = plugins.join("tandem-recorder/server.js");
+    assert!(installed.is_file(), "{log}");
+    assert!(!plugins.join("tandem.js").exists());
+    let report = || {
+        let report: Value = serde_json::from_str(&m.ok(&["doctor", "--sources-json"])).unwrap();
+        assert_eq!(report["project_activity"], json!([]));
+        report["integrations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "opencode2")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(report()["current_template"], true);
+    std::fs::write(
+        &installed,
+        "// Managed by tandem setup. Edited by the owner",
+    )
+    .unwrap();
+    assert_eq!(report()["state"], "different_template");
+}

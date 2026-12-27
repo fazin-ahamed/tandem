@@ -20,7 +20,7 @@ function startChat(expected){
      let b;try{b=JSON.parse(Buffer.concat(parts));}catch{return deny(400);}parts=[];
      stats.requests++;
      if(b.model!==MODEL||b.stream!==true||!Array.isArray(b.messages))return deny(400);
-     const make=(delta,finish=null)=>({id:'chatcmpl_tandem_'+stage,object:'chat.completion.chunk',created:1,model:MODEL,choices:[{index:0,delta,finish_reason:finish}]});
+     const make=(delta,finish=null)=>({id:'chatcmpl_tandem_'+stage,object:'chat.completion.chunk',created:1,model:MODEL,choices:[{index:0,delta,finish_reason:finish}],...(finish ? {usage:{prompt_tokens:6,completion_tokens:2,total_tokens:8}} : {})});
      const send=chunks=>{res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});res.end(chunks.map(x=>'data: '+JSON.stringify(x)+'\n\n').join('')+'data: [DONE]\n\n');};
      if(stage===0){
        const read=(b.tools||[]).find(t=>t?.type==='function'&&t.function?.name==='read');
@@ -39,11 +39,11 @@ function startChat(expected){
 }
 async function runPi(onFrame=()=>{}, opts={}){
  const bin=opts.binary||'pi', tmp=fs.mkdtempSync(path.join(os.tmpdir(),'tandem-pi-fixture-'));
- const work=path.join(tmp,'work'),home=path.join(tmp,'home'),agent=path.join(tmp,'config');
+ const home=path.join(tmp,'home'),work=path.join(opts.prepare ? home : tmp,'work'),agent=path.join(tmp,'config');
  const marker='fixture-reached-'+randomUUID(), expected=new Set(['agent_start','agent_end','turn_start','turn_end','tool_execution_start','tool_execution_end']);
  let provider,proc,timer;const counts={},diagnostics=[],failureLabels=new Set();let dispatchError;
  try{
-   for(const d of [work,home,agent])fs.mkdirSync(d,{mode:0o700});if(!opts.missingFile)fs.writeFileSync(path.join(work,FILENAME),marker+'\n',{mode:0o600});
+   for(const d of [home,work,agent])fs.mkdirSync(d,{mode:0o700});if(!opts.missingFile)fs.writeFileSync(path.join(work,FILENAME),marker+'\n',{mode:0o600});
    provider=await startChat(marker);const {baseUrl}=provider;
    const models={providers:{'tandem-fixture':{baseUrl,api:'openai-completions',apiKey:'tandem-fixture-only',models:[{id:MODEL,name:'Tandem local fixture',reasoning:false,input:['text'],contextWindow:32768,maxTokens:256,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}]}}};
    fs.writeFileSync(path.join(agent,'models.json'),JSON.stringify(models),{mode:0o600});
@@ -51,6 +51,10 @@ async function runPi(onFrame=()=>{}, opts={}){
    for(const k of ['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'])env[k]='http://127.0.0.1:9';
    env.NO_PROXY=env.no_proxy='localhost,127.0.0.1,::1';
    const args=['--mode','json','--no-session','--no-extensions','--no-skills','--no-prompt-templates','--no-themes','--no-context-files','--no-mcp','--offline','--tools','read','--provider','tandem-fixture','--model',MODEL,'--api-key','tandem-fixture-only','--thinking','off','Local protocol fixture.'];
+   if (opts.prepare) {
+     const extension = opts.prepare({work,home,agent,env});
+     args.unshift("--extension",extension);
+   }
    proc=spawn(bin,args,{cwd:work,env,stdio:['ignore','pipe','pipe']});
    const start=performance.now();let validLines=0;
    createInterface({input:proc.stdout}).on('line',line=>{
@@ -70,6 +74,7 @@ async function runPi(onFrame=()=>{}, opts={}){
    timer=setTimeout(()=>proc.kill('SIGTERM'),45000);
    const status=await new Promise((ok,no)=>{proc.once('error',no);proc.once('close',(code,signal)=>ok({code,signal}));});
    if(dispatchError)throw dispatchError;
+   opts.inspect?.({work,home,agent,env});
    return {status,counts,validLines,diagnostics,failureLabels:[...failureLabels],provider:{...provider.stats}};
  }finally{clearTimeout(timer);if(proc?.exitCode===null&&proc?.signalCode===null)proc.kill('SIGTERM');if(provider)await provider.close();fs.rmSync(tmp,{recursive:true,force:true});}
 }

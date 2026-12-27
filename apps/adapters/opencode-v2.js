@@ -12,7 +12,13 @@ const endpoints = {
 const types = ["session.execution.started", ...Object.keys(endpoints), "session.tool.input.started",
   "session.tool.success", "session.tool.failed", "session.step.ended"];
 const token = (domain, id) => createHash("sha256").update(domain + ":" + id).digest("hex").slice(0, 32);
-const same = (a, b) => Boolean(a?.directory && a.directory === b?.directory && a.workspaceID === b.workspaceID);
+const same = (a, b) => Boolean(typeof a?.directory === "string" && a.directory &&
+  a.directory === b?.directory && a.workspaceID === b.workspaceID);
+async function within(work, ms) {
+  let timer;
+  try { return await Promise.race([work, new Promise(resolve => { timer = setTimeout(resolve, ms); })]); }
+  finally { clearTimeout(timer); }
+}
 const category = name => name === "bash" ? "shell" : name === "read" ? "read" :
   ["edit", "write", "apply_patch"].includes(name) ? "edit" : "other";
 
@@ -42,6 +48,7 @@ export default {
     const controller = new AbortController();
     const running = new Map();
     const sending = new Set();
+    let lookups = 0;
 
     // Some executions have no location on the envelope. Resolve the exact
     // session at BOTH ends. Never borrow a neighbouring chat's directory.
@@ -83,7 +90,12 @@ export default {
       }
       running.delete(id);
       if (durable.version !== 1 || sending.size >= 64 || running.size >= 256) return;
-      const session = await ctx.session.get({ sessionID: id });
+      // The API cannot cancel a registry lookup. Bound both the head-of-line
+      // delay and the number that may remain unresolved after a timeout.
+      if (lookups >= 8) return;
+      lookups++;
+      const query = Promise.resolve().then(() => ctx.session.get({ sessionID: id })).finally(() => lookups--);
+      const session = await within(query, 500);
       if (session?.id !== id || !same(session.location, ctx.location) ||
           (session.parentID != null && (typeof session.parentID !== "string" || !session.parentID))) return;
       const identity = (session.parentID ? "child:oc2:" : "oc2:") + id;
@@ -99,7 +111,9 @@ export default {
       };
       const body = JSON.stringify({ event: start ? "start" : "stop", session_id: identity, cwd: session.location.directory,
         tandem_at_ms: created, tandem_turn: run.turn, tandem_receipt: token("receipt", ev.id), tandem_summary: summary });
-      const sendingNow = deliver(body).catch(() => {}).finally(() => sending.delete(sendingNow));
+      const sendingNow = Promise.resolve(run.startDelivery).then(() => deliver(body))
+        .catch(() => {}).finally(() => sending.delete(sendingNow));
+      if (start) run.startDelivery = sendingNow;
       sending.add(sendingNow);
     }
     const subscribed = (async () => {
@@ -109,7 +123,7 @@ export default {
     })().catch(() => {});
     return async () => {
       controller.abort();
-      await Promise.race([subscribed.then(() => Promise.allSettled(sending)), new Promise(resolve => setTimeout(resolve, 1500))]);
+      await within(subscribed.then(() => Promise.allSettled(sending)), 1500);
     };
   },
 };

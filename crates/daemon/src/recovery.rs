@@ -21,6 +21,7 @@ pub fn consent(store: &Store, on: bool) -> Result<()> {
     store.set_meta("recovery", on.then_some("v1"))?;
     store.set_meta("t3_match_state", None)?;
     if !on {
+        store.set_meta("machine_diagnostics", None)?;
         store.set_meta("t3_desktop", None)?;
         store.set_meta("t3_scope", None)?;
         store
@@ -47,13 +48,41 @@ pub fn hook(store: &Store, now: i64, outcome: &'static str) {
     }
 }
 
+/// Bind both endpoints to the same uninterrupted local opt-in. An existing
+/// browser/desktop grant, a delayed pre-grant start or a failed read is insufficient.
+pub fn machine_epoch(store: &Store, at: i64) -> Option<String> {
+    let since: i64 = store.meta("machine_diagnostics").ok()??.parse().ok()?;
+    if at < since || !enabled(store).ok()? {
+        return None;
+    }
+    store.meta("review_epoch").ok()?
+}
+
 /// Terminal summaries stay in the existing consented, expiring daily counts.
 /// A tool failure is not necessarily a failed test or an intervention.
-pub fn machine_summary(store: &Store, source: &str, payload: &serde_json::Value, now: i64) {
+pub fn machine_summary(
+    store: &Store,
+    source: &str,
+    run: &str,
+    payload: &serde_json::Value,
+    now: i64,
+) {
     let summary = &payload["tandem_summary"];
-    if !matches!(source, "pi" | "omp" | "opencode" | "kilo")
-        || summary["version"] != 1
-        || !enabled(store).unwrap_or(false)
+    if !matches!(source, "pi" | "omp" | "opencode" | "kilo") || summary["version"] != 1 {
+        return;
+    }
+    let Some(epoch) = machine_epoch(store, now) else {
+        return;
+    };
+    if !store
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM machine_turns WHERE turn=?1 AND source=?2
+         AND disposition='open' AND diagnostic_epoch=?3)",
+            params![run, source, epoch],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
     {
         return;
     }

@@ -329,9 +329,10 @@ impl Endpoint<'_> {
                 )?;
             } else {
                 store.db.execute(
-                    "INSERT INTO machine_turns(turn,source,project,scope,received_ms,start_ms,disposition)
-                     VALUES(?1,?2,?3,?4,?5,?6,'open')",
-                    params![self.turn,self.source,project.id,scope,self.now,self.at],
+                    "INSERT INTO machine_turns(turn,source,project,scope,received_ms,start_ms,disposition,diagnostic_epoch)
+                     VALUES(?1,?2,?3,?4,?5,?6,'open',?7)",
+                    params![self.turn,self.source,project.id,scope,self.now,self.at,
+                        crate::recovery::machine_epoch(store, self.at)],
                 )?;
             }
         } else {

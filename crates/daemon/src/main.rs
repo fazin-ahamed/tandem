@@ -176,6 +176,9 @@ enum Do {
         /// Allow private T3 web activity estimates and daily hook diagnostics on this computer.
         #[arg(long, conflicts_with = "disable")]
         enable: bool,
+        /// Also retain daily local plugin tool, outcome and token totals for up to 30 days.
+        #[arg(long, requires = "enable")]
+        machine: bool,
         /// Also allow private T3 Desktop input estimates on this Wayland computer.
         #[arg(long, conflicts_with = "disable")]
         desktop: bool,
@@ -859,6 +862,7 @@ fn run(cli: Cli) -> Result<bool> {
             println!("Unpaired. Revoke this computer's key under Settings in your dashboard too.");
         }
         Do::Recovery {
+            machine,
             desktop,
             scope,
             enable,
@@ -884,6 +888,9 @@ fn run(cli: Cli) -> Result<bool> {
                 }
                 atomically(&store, || {
                     recovery::consent(&store, !disable)?;
+                    if machine {
+                        store.set_meta("machine_diagnostics", Some(&now.to_string()))?;
+                    }
                     if desktop {
                         desktop::allow(&store)?;
                         if scope {
@@ -895,6 +902,11 @@ fn run(cli: Cli) -> Result<bool> {
                     }
                     Ok(())
                 })?;
+                if machine {
+                    println!(
+                        "Private machine diagnostics enabled. Use tandem recovery --disable to erase all recovery data."
+                    );
+                }
                 println!(
                     "{}",
                     if desktop {
