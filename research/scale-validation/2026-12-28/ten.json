@@ -1,0 +1,252 @@
+{
+  "settings": {
+    "bounded_local": true,
+    "natural_checkpoints": false,
+    "credit_probes": 12,
+    "fresh_credit_probes": true,
+    "peers_per_egress": 500,
+    "builders": 10000,
+    "seconds": 40,
+    "cadence_seconds": 10,
+    "events_per_second": 0.15,
+    "history_events": 0,
+    "server_bin": "before/tandem-server"
+  },
+  "host": {
+    "arch": "x86_64",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12400F x 12",
+    "kernel": "7.3.3-200.fc44.x86_64",
+    "memory": "32655188 kB",
+    "os": "linux"
+  },
+  "server_environment": {
+    "TANDEM_DB_CONNECTIONS": "12",
+    "TANDEM_MAX_REQUESTS_PER_SECOND": "300",
+    "TANDEM_SHARED_UPLOADS": "true",
+    "TANDEM_WORKERS": "2"
+  },
+  "seed_seconds": 0.4621516,
+  "history_rows": 0,
+  "backfill_seconds": 1.26e-07,
+  "backfill_members_per_second": 0.0,
+  "requests_planned": 40000,
+  "requests_sent": 40000,
+  "planned_senders": 10000,
+  "distinct_senders": 10000,
+  "fully_acknowledged_senders": 131,
+  "socket_connections_measured": null,
+  "scheduled_events": 60000,
+  "submitted_events": 60000,
+  "accepted_events": 17061,
+  "durable_new_event_rows": 17061,
+  "distinct_durable_senders": 6734,
+  "senders_with_ack_row_mismatch": 0,
+  "incomplete_driver_tasks": 0,
+  "accounting_matches": false,
+  "durable_ids_match": false,
+  "scheduled_to_reply": {
+    "samples": 40000,
+    "p50_ms": 1.85097,
+    "p95_ms": 449.16834300000005,
+    "p99_ms": 1006.3681739999998,
+    "max_ms": 1797.8880219999999,
+    "mean_ms": 48.64417352499998
+  },
+  "driver_lag": {
+    "samples": 40000,
+    "p50_ms": 1.418592,
+    "p95_ms": 1.992256,
+    "p99_ms": 2.36074,
+    "max_ms": 7.519815,
+    "mean_ms": 1.4481300037750076
+  },
+  "cluster_wal_bytes": 65440840,
+  "visible_credit": {
+    "samples": 4,
+    "p50_ms": 7061.727239,
+    "p95_ms": 12553.711088,
+    "p99_ms": 12553.711088,
+    "max_ms": 12553.711088,
+    "mean_ms": 8857.920330500001
+  },
+  "occurrence_to_visible": {
+    "samples": 4,
+    "p50_ms": 17061.727239,
+    "p95_ms": 22553.711088,
+    "p99_ms": 22553.711088,
+    "max_ms": 22553.711088,
+    "mean_ms": 18857.9203305
+  },
+  "occurrence_to_ack": {
+    "samples": 17061,
+    "p50_ms": 10004.003224,
+    "p95_ms": 10847.175738,
+    "p99_ms": 11213.02102,
+    "max_ms": 11797.888022,
+    "mean_ms": 8482.539658956017
+  },
+  "all_planned_ack_p95_ms": null,
+  "probe_reads": {
+    "samples": 481,
+    "p50_ms": 0.215327,
+    "p95_ms": 496.554543,
+    "p99_ms": 1745.4898970000002,
+    "max_ms": 2155.739386,
+    "mean_ms": 68.48207986070686
+  },
+  "probe_errors": 346,
+  "scheduled_to_ack": {
+    "samples": 11369,
+    "p50_ms": 4.79495,
+    "p95_ms": 953.230902,
+    "p99_ms": 1620.19164,
+    "max_ms": 1797.8880219999999,
+    "mean_ms": 166.95319613659956
+  },
+  "statuses": {
+    "202": 11369,
+    "429": 28631
+  },
+  "elapsed_through_replies_seconds": 41.452411418,
+  "events_accepted_per_second": 411.5803982537806,
+  "ingest": {
+    "samples": 40000,
+    "p50_ms": 0.205239,
+    "p95_ms": 447.511877,
+    "p99_ms": 1004.3258610000001,
+    "max_ms": 1796.2500430000002,
+    "mean_ms": 47.196043521225036
+  },
+  "backlog_peak": 4103,
+  "backlog_at_end": 4080,
+  "samples_missed": 0,
+  "queue_samples": [
+    {
+      "planned_second": 2,
+      "due_members": 0,
+      "oldest_due_ms": 0.0
+    },
+    {
+      "planned_second": 4,
+      "due_members": 496,
+      "oldest_due_ms": 989.503
+    },
+    {
+      "planned_second": 6,
+      "due_members": 421,
+      "oldest_due_ms": 1778.859
+    },
+    {
+      "planned_second": 8,
+      "due_members": 292,
+      "oldest_due_ms": 850.733
+    },
+    {
+      "planned_second": 10,
+      "due_members": 316,
+      "oldest_due_ms": 1065.181
+    },
+    {
+      "planned_second": 12,
+      "due_members": 841,
+      "oldest_due_ms": 2849.719
+    },
+    {
+      "planned_second": 14,
+      "due_members": 987,
+      "oldest_due_ms": 4095.6929999999998
+    },
+    {
+      "planned_second": 16,
+      "due_members": 1256,
+      "oldest_due_ms": 4779.4
+    },
+    {
+      "planned_second": 18,
+      "due_members": 1481,
+      "oldest_due_ms": 5539.76
+    },
+    {
+      "planned_second": 20,
+      "due_members": 2001,
+      "oldest_due_ms": 7286.5
+    },
+    {
+      "planned_second": 22,
+      "due_members": 2417,
+      "oldest_due_ms": 9259.395
+    },
+    {
+      "planned_second": 24,
+      "due_members": 2735,
+      "oldest_due_ms": 11015.516
+    },
+    {
+      "planned_second": 26,
+      "due_members": 2801,
+      "oldest_due_ms": 10959.626
+    },
+    {
+      "planned_second": 28,
+      "due_members": 2998,
+      "oldest_due_ms": 12191.518
+    },
+    {
+      "planned_second": 30,
+      "due_members": 3162,
+      "oldest_due_ms": 13390.606
+    },
+    {
+      "planned_second": 32,
+      "due_members": 3575,
+      "oldest_due_ms": 15235.423
+    },
+    {
+      "planned_second": 34,
+      "due_members": 3724,
+      "oldest_due_ms": 16788.167
+    },
+    {
+      "planned_second": 36,
+      "due_members": 4027,
+      "oldest_due_ms": 18164.588
+    },
+    {
+      "planned_second": 38,
+      "due_members": 4103,
+      "oldest_due_ms": 19429.893
+    },
+    {
+      "planned_second": 40,
+      "due_members": 4079,
+      "oldest_due_ms": 20646.412
+    }
+  ],
+  "oldest_due": {
+    "samples": 20,
+    "p50_ms": 7286.5,
+    "p95_ms": 19429.893,
+    "p99_ms": 20646.412,
+    "max_ms": 20646.412,
+    "mean_ms": 8815.824600000002
+  },
+  "counts_completed": 4858,
+  "counts_per_second": 117.19462954790845,
+  "drain_seconds": 32.118931135,
+  "last_reply_to_empty_seconds": 33.324380014,
+  "server_cpu_cores": 0.24244669142784686,
+  "server_peak_rss_mib": 37.58203125,
+  "database_cpu_cores": 1.307898796364301,
+  "generator_cpu_cores": 0.13605963578637376,
+  "database": {
+    "backends": 14,
+    "transactions": 28690,
+    "queries_returned_rows": 317921762,
+    "blocks_read": 5,
+    "blocks_hit": 15360608,
+    "temp_files": 0,
+    "temp_bytes": 0,
+    "deadlocks": 0
+  },
+  "database_bytes": 73373363
+}

@@ -1,0 +1,279 @@
+{
+  "executable_sha256": {
+    "before/tandem-server": "a0de24310939a200c2343668b67cc001ebeb7d853653a2868bd9da9a054fec1f",
+    "before/tandem-loadtest": "68920e50f6bdaaedb5090da500c9940615bdf8e87a51945241f0e2807e9c096d",
+    "after/tandem-loadtest": "c454286a5a92e16a88fb0e515c7788d8a709af81d966d9c88b31edf3678e68b8",
+    "after/timed": "e6fc56d31c43e3b7381a1d2d6212bdbf6edba592ff3bfe2d43cb6c679692ca1e"
+  },
+  "date_utc": "2026-12-27",
+  "runs": [
+    {
+      "name": "base20",
+      "start_utc": "21:33:00",
+      "driver": "before/tandem-loadtest",
+      "report_hash": "d7f3a1057955e7a527061387c845119f82c25b3ab420044b091130eb594a3c78",
+      "gate": "pass",
+      "failed_checks": []
+    },
+    {
+      "name": "base500off",
+      "start_utc": "21:33:33",
+      "driver": "before/tandem-loadtest",
+      "report_hash": "89e441528158121facf8b956b579eca120116835254f04908dd0a6bf17cc7b93",
+      "gate": "fail",
+      "failed_checks": [
+        "Durable event identities differ or were not verified.",
+        "Driver or per-member acknowledged/database counts did not reconcile.",
+        "Not every configured member sent, fully acknowledged and persisted the planned work.",
+        "Not every offered request completed with HTTP 202.",
+        "Submitted, acknowledged or database row totals differ from offered work.",
+        "scheduled_to_ack omitted outcomes.",
+        "A scheduled exact credit value was missing or late."
+      ]
+    },
+    {
+      "name": "base500on",
+      "start_utc": "21:34:24",
+      "failed": "Report write failed EDQUOT after the run. No measurements recovered. Repeated as base500on2."
+    },
+    {
+      "name": "base500on2",
+      "start_utc": "21:35:14",
+      "driver": "before/tandem-loadtest",
+      "report_hash": "74cc4b9f6831ff6a34426dcc09b3b08f96b5e2931affff33c2a4d0bd5b4c43d6",
+      "gate": "pass",
+      "failed_checks": []
+    },
+    {
+      "name": "base1000",
+      "start_utc": "21:35:40",
+      "driver": "before/tandem-loadtest",
+      "report_hash": "2bad90194d7fd29f090a2d9b02f5cd4d6db8902b94996f9c2b344c0d4b3cab5b",
+      "gate": "pass",
+      "failed_checks": []
+    },
+    {
+      "name": "fresh20",
+      "start_utc": "21:36:11",
+      "driver": "after/tandem-loadtest",
+      "report_hash": "d09ad95f81cffec7df22f666349900ec48fbb1d2a99dc4665da6dd5c78e2752f",
+      "gate": "pass",
+      "failed_checks": []
+    },
+    {
+      "name": "fresh1000",
+      "start_utc": "21:36:27",
+      "driver": "after/tandem-loadtest",
+      "report_hash": "37ef3d46fb33c4c613c7bc5c41962ec0c22db67921fa2f9cc3a202249465c64b",
+      "gate": "fail",
+      "failed_checks": [
+        "Scheduled-to-ack p95 exceeded 250 ms or was unavailable.",
+        "Dispatch-to-reply p95 exceeded 250 ms or was unavailable.",
+        "All-planned acknowledgement p95 exceeded 250 ms or was unbounded."
+      ]
+    },
+    {
+      "name": "fresh1000b",
+      "start_utc": "21:37:07",
+      "driver": "after/tandem-loadtest",
+      "report_hash": "0f8dd4fa6991b01ca36b13943cd58c154dafddf67084ca89127eb2d1ed6adde1",
+      "gate": "pass",
+      "failed_checks": []
+    },
+    {
+      "name": "fresh1000natural",
+      "start_utc": "21:37:41",
+      "driver": "after/tandem-loadtest",
+      "report_hash": "4cdddc8932a01e68ff4a722a36758025080e936d1059ae4747c107c579760577",
+      "gate": "fail",
+      "failed_checks": [
+        "Durable event identities differ or were not verified.",
+        "Driver or per-member acknowledged/database counts did not reconcile.",
+        "Not every configured member sent, fully acknowledged and persisted the planned work.",
+        "Not every offered request completed with HTTP 202.",
+        "Submitted, acknowledged or database row totals differ from offered work.",
+        "scheduled_to_ack omitted outcomes.",
+        "Scheduled-to-ack p95 exceeded 250 ms or was unavailable.",
+        "Dispatch-to-reply p95 exceeded 250 ms or was unavailable.",
+        "All-planned acknowledgement p95 exceeded 250 ms or was unbounded.",
+        "Live event ages omitted outcomes.",
+        "A credit read failed or read p95 exceeded 300 ms."
+      ]
+    },
+    {
+      "name": "ten",
+      "start_utc": "21:38:22",
+      "driver": "after/tandem-loadtest",
+      "report_hash": "afdc08c134d80145b75cc86a11b103fad28d8bd20eec5b7d31ea4bc387c33080",
+      "gate": "fail",
+      "failed_checks": [
+        "Durable event identities differ or were not verified.",
+        "Driver or per-member acknowledged/database counts did not reconcile.",
+        "Not every configured member sent, fully acknowledged and persisted the planned work.",
+        "Not every offered request completed with HTTP 202.",
+        "Submitted, acknowledged or database row totals differ from offered work.",
+        "scheduled_to_ack omitted outcomes.",
+        "Scheduled-to-ack p95 exceeded 250 ms or was unavailable.",
+        "Dispatch-to-reply p95 exceeded 250 ms or was unavailable.",
+        "All-planned acknowledgement p95 exceeded 250 ms or was unbounded.",
+        "Live event ages omitted outcomes.",
+        "An empty queue was not observed within 30 s of the last result.",
+        "A fresh edit was missing or late relative to its occurrence.",
+        "A scheduled exact credit value was missing or late.",
+        "A credit read failed or read p95 exceeded 300 ms.",
+        "The post-load queue did not empty within 30 s."
+      ],
+      "postgresql_whole_run_and_setup": {
+        "timed_checkpoints": 0.0,
+        "requested_checkpoints": 2.0,
+        "wal_write": 18432.0,
+        "wal_sync": 18381.0,
+        "wal_write_ms": 393.138,
+        "wal_sync_ms": 41058.96
+      }
+    },
+    {
+      "name": "fifteen",
+      "start_utc": "21:39:40",
+      "driver": "after/tandem-loadtest",
+      "report_hash": "0428ddee89bffee1679b9764908649c3dfd0c013dcfcd12e46db1a97c54a2ecf",
+      "gate": "fail",
+      "failed_checks": [
+        "Durable event identities differ or were not verified.",
+        "Driver or per-member acknowledged/database counts did not reconcile.",
+        "Not every configured member sent, fully acknowledged and persisted the planned work.",
+        "Not every offered request completed with HTTP 202.",
+        "Submitted, acknowledged or database row totals differ from offered work.",
+        "scheduled_to_ack omitted outcomes.",
+        "Scheduled-to-ack p95 exceeded 250 ms or was unavailable.",
+        "All-planned acknowledgement p95 exceeded 250 ms or was unbounded.",
+        "Live event ages omitted outcomes.",
+        "An empty queue was not observed within 30 s of the last result.",
+        "A fresh edit was missing or late relative to its occurrence.",
+        "A scheduled exact credit value was missing or late.",
+        "A credit read failed or read p95 exceeded 300 ms."
+      ],
+      "postgresql_whole_run_and_setup": {
+        "timed_checkpoints": 0.0,
+        "requested_checkpoints": 2.0,
+        "wal_write": 17983.0,
+        "wal_sync": 17928.0,
+        "wal_write_ms": 334.178,
+        "wal_sync_ms": 39331.404
+      }
+    },
+    {
+      "name": "one-series",
+      "start_utc": "21:41:36",
+      "driver": "after/timed",
+      "report_hash": "644f66eb1322bc48e4d90c11be18a64d97b18824a9253857fbedb0cce7c442bc",
+      "gate": "fail",
+      "failed_checks": [
+        "Durable event identities differ or were not verified.",
+        "Driver or per-member acknowledged/database counts did not reconcile.",
+        "Not every configured member sent, fully acknowledged and persisted the planned work.",
+        "Not every offered request completed with HTTP 202.",
+        "Submitted, acknowledged or database row totals differ from offered work.",
+        "scheduled_to_ack omitted outcomes.",
+        "Scheduled-to-ack p95 exceeded 250 ms or was unavailable.",
+        "Dispatch-to-reply p95 exceeded 250 ms or was unavailable.",
+        "All-planned acknowledgement p95 exceeded 250 ms or was unbounded.",
+        "Live event ages omitted outcomes.",
+        "A credit read failed or read p95 exceeded 300 ms.",
+        "The per-second series does not reconcile or too few scheduled requests were acknowledged within 250 ms."
+      ],
+      "postgresql_whole_run_and_setup": {
+        "timed_checkpoints": 0.0,
+        "requested_checkpoints": 2.0,
+        "wal_write": 5149.0,
+        "wal_sync": 4727.0,
+        "wal_write_ms": 99.768,
+        "wal_sync_ms": 9782.679
+      }
+    },
+    {
+      "name": "ten-series",
+      "start_utc": "21:42:07",
+      "driver": "after/timed",
+      "report_hash": "8874709c14b9b0a0fd5158f4261c1982ea07223e867cde3d38215e8dcf82a356",
+      "gate": "fail",
+      "failed_checks": [
+        "Durable event identities differ or were not verified.",
+        "Driver or per-member acknowledged/database counts did not reconcile.",
+        "Not every configured member sent, fully acknowledged and persisted the planned work.",
+        "Not every offered request completed with HTTP 202.",
+        "Submitted, acknowledged or database row totals differ from offered work.",
+        "scheduled_to_ack omitted outcomes.",
+        "Scheduled-to-ack p95 exceeded 250 ms or was unavailable.",
+        "All-planned acknowledgement p95 exceeded 250 ms or was unbounded.",
+        "Live event ages omitted outcomes.",
+        "A fresh edit was missing or late relative to its occurrence.",
+        "A scheduled exact credit value was missing or late.",
+        "A credit read failed or read p95 exceeded 300 ms.",
+        "The per-second series does not reconcile or too few scheduled requests were acknowledged within 250 ms."
+      ],
+      "postgresql_whole_run_and_setup": {
+        "timed_checkpoints": 0.0,
+        "requested_checkpoints": 2.0,
+        "wal_write": 20774.0,
+        "wal_sync": 20720.0,
+        "wal_write_ms": 523.985,
+        "wal_sync_ms": 27135.518
+      }
+    },
+    {
+      "name": "fifteen-series",
+      "start_utc": "21:42:56",
+      "driver": "after/timed",
+      "report_hash": "03fe133d3ea8d56863b3c57105a7fa6ff3ae03b96a7c85977ac7a20e55f7d0d4",
+      "gate": "fail",
+      "failed_checks": [
+        "Durable event identities differ or were not verified.",
+        "Driver or per-member acknowledged/database counts did not reconcile.",
+        "Not every configured member sent, fully acknowledged and persisted the planned work.",
+        "Not every offered request completed with HTTP 202.",
+        "Submitted, acknowledged or database row totals differ from offered work.",
+        "scheduled_to_ack omitted outcomes.",
+        "Scheduled-to-ack p95 exceeded 250 ms or was unavailable.",
+        "All-planned acknowledgement p95 exceeded 250 ms or was unbounded.",
+        "Live event ages omitted outcomes.",
+        "A fresh edit was missing or late relative to its occurrence.",
+        "A scheduled exact credit value was missing or late.",
+        "A credit read failed or read p95 exceeded 300 ms.",
+        "The per-second series does not reconcile or too few scheduled requests were acknowledged within 250 ms."
+      ],
+      "postgresql_whole_run_and_setup": {
+        "timed_checkpoints": 0.0,
+        "requested_checkpoints": 2.0,
+        "wal_write": 18225.0,
+        "wal_sync": 18170.0,
+        "wal_write_ms": 1033.969,
+        "wal_sync_ms": 35080.79
+      }
+    },
+    {
+      "name": "ten-delayed",
+      "start_utc": "21:44:09",
+      "driver": "after/timed",
+      "report_hash": "544f8d97f1561613c8bc43c991193e23b6ef861a3b029ea2f13c207cebe9b0c2",
+      "gate": "fail",
+      "failed_checks": [
+        "Durable event identities differ or were not verified.",
+        "Driver or per-member acknowledged/database counts did not reconcile.",
+        "Not every configured member sent, fully acknowledged and persisted the planned work.",
+        "Not every offered request completed with HTTP 202.",
+        "Submitted, acknowledged or database row totals differ from offered work.",
+        "scheduled_to_ack omitted outcomes.",
+        "Live event ages omitted outcomes."
+      ],
+      "postgresql_whole_run_and_setup": {
+        "timed_checkpoints": 0.0,
+        "requested_checkpoints": 2.0,
+        "wal_write": 19238.0,
+        "wal_sync": 19199.0,
+        "wal_write_ms": 394.639,
+        "wal_sync_ms": 23966.027
+      }
+    }
+  ]
+}

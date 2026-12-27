@@ -1,0 +1,182 @@
+{
+  "settings": {
+    "bounded_local": true,
+    "natural_checkpoints": false,
+    "credit_probes": 8,
+    "peers_per_egress": 500,
+    "builders": 1000,
+    "seconds": 20,
+    "cadence_seconds": 10,
+    "events_per_second": 0.15,
+    "history_events": 10,
+    "server_bin": "before/tandem-server"
+  },
+  "host": {
+    "arch": "x86_64",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12400F x 12",
+    "kernel": "7.3.3-200.fc44.x86_64",
+    "memory": "32655188 kB",
+    "os": "linux"
+  },
+  "server_environment": {
+    "TANDEM_DB_CONNECTIONS": "12",
+    "TANDEM_MAX_REQUESTS_PER_SECOND": "300",
+    "TANDEM_SHARED_UPLOADS": "true",
+    "TANDEM_WORKERS": "2"
+  },
+  "seed_seconds": 0.727031932,
+  "history_rows": 10000,
+  "backfill_seconds": 5.030880577,
+  "backfill_members_per_second": 198.77235897265467,
+  "requests_planned": 2000,
+  "requests_sent": 2000,
+  "planned_senders": 1000,
+  "distinct_senders": 1000,
+  "fully_acknowledged_senders": 1000,
+  "socket_connections_measured": null,
+  "scheduled_events": 3000,
+  "submitted_events": 3000,
+  "accepted_events": 3000,
+  "durable_new_event_rows": 3000,
+  "distinct_durable_senders": 1000,
+  "senders_with_ack_row_mismatch": 0,
+  "incomplete_driver_tasks": 0,
+  "accounting_matches": true,
+  "durable_ids_match": true,
+  "scheduled_to_reply": {
+    "samples": 2000,
+    "p50_ms": 3.477932,
+    "p95_ms": 5.972902,
+    "p99_ms": 14.469855,
+    "max_ms": 29.162343,
+    "mean_ms": 3.8652554054999992
+  },
+  "driver_lag": {
+    "samples": 2000,
+    "p50_ms": 0.8279259999999999,
+    "p95_ms": 1.316055,
+    "p99_ms": 1.712469,
+    "max_ms": 6.571067,
+    "mean_ms": 0.858159077500001
+  },
+  "cluster_wal_bytes": 20787472,
+  "visible_credit": {
+    "samples": 8,
+    "p50_ms": 3521.820474,
+    "p95_ms": 3569.797969,
+    "p99_ms": 3569.797969,
+    "max_ms": 3569.797969,
+    "mean_ms": 3469.572084
+  },
+  "probe_reads": {
+    "samples": 55,
+    "p50_ms": 2.313266,
+    "p95_ms": 7.02852,
+    "p99_ms": 34.279471,
+    "max_ms": 34.279471,
+    "mean_ms": 3.6944648181818183
+  },
+  "probe_errors": 0,
+  "scheduled_to_ack": {
+    "samples": 2000,
+    "p50_ms": 3.477932,
+    "p95_ms": 5.972902,
+    "p99_ms": 14.469855,
+    "max_ms": 29.162343,
+    "mean_ms": 3.8652554054999992
+  },
+  "statuses": {
+    "202": 2000
+  },
+  "elapsed_through_replies_seconds": 20.004451074,
+  "events_accepted_per_second": 149.96662437286932,
+  "ingest": {
+    "samples": 2000,
+    "p50_ms": 2.592755,
+    "p95_ms": 4.8996200000000005,
+    "p99_ms": 13.282812,
+    "max_ms": 25.86322,
+    "mean_ms": 3.0070963280000034
+  },
+  "backlog_peak": 50,
+  "backlog_at_end": 40,
+  "samples_missed": 0,
+  "queue_samples": [
+    {
+      "planned_second": 2,
+      "due_members": 0,
+      "oldest_due_ms": 0.0
+    },
+    {
+      "planned_second": 4,
+      "due_members": 20,
+      "oldest_due_ms": 190.111
+    },
+    {
+      "planned_second": 6,
+      "due_members": 47,
+      "oldest_due_ms": 469.42400000000004
+    },
+    {
+      "planned_second": 8,
+      "due_members": 24,
+      "oldest_due_ms": 231.254
+    },
+    {
+      "planned_second": 10,
+      "due_members": 32,
+      "oldest_due_ms": 309.56
+    },
+    {
+      "planned_second": 12,
+      "due_members": 41,
+      "oldest_due_ms": 399.598
+    },
+    {
+      "planned_second": 14,
+      "due_members": 50,
+      "oldest_due_ms": 499.024
+    },
+    {
+      "planned_second": 16,
+      "due_members": 2,
+      "oldest_due_ms": 18.863
+    },
+    {
+      "planned_second": 18,
+      "due_members": 14,
+      "oldest_due_ms": 139.472
+    },
+    {
+      "planned_second": 20,
+      "due_members": 40,
+      "oldest_due_ms": 392.122
+    }
+  ],
+  "oldest_due": {
+    "samples": 10,
+    "p50_ms": 231.254,
+    "p95_ms": 499.024,
+    "p99_ms": 499.024,
+    "max_ms": 499.024,
+    "mean_ms": 264.9428
+  },
+  "counts_completed": 1775,
+  "counts_per_second": 88.73025275394768,
+  "drain_seconds": 2.012450109,
+  "server_cpu_cores": 0.06998442470733904,
+  "server_peak_rss_mib": 20.796875,
+  "database_cpu_cores": null,
+  "generator_cpu_cores": 0.016496328681015627,
+  "database": {
+    "backends": 10,
+    "transactions": 6453,
+    "queries_returned_rows": 586082,
+    "blocks_read": 2,
+    "blocks_hit": 361633,
+    "temp_files": 0,
+    "temp_bytes": 0,
+    "deadlocks": 0
+  },
+  "database_bytes": 42751667
+}
