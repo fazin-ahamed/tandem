@@ -147,7 +147,16 @@ tabs.forEach((t, i) => {
     openTab(next); next.focus();
   });
 });
-openTab(/Win/.test(navigator.platform) ? tabs[1] : /Mac/.test(navigator.platform) ? tabs[2] : tabs[0]);
+const desktop = !/android|mobile|iphone|ipad|ipod|cros/i.test(navigator.userAgent)
+  && !(/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+const platformTab = /Win/.test(navigator.platform) ? tabs[1] : /Mac/.test(navigator.platform) ? tabs[2]
+  : /Linux/.test(navigator.platform) ? tabs[0] : null;
+if (desktop && platformTab) openTab(platformTab);
+else {
+  openTab(null);
+  tabs[0].tabIndex = 0;
+  $('#choose-system').hidden = false;
+}
 
 /* Headline: each note of the tune makes one letter hop. */
 const letters = [];

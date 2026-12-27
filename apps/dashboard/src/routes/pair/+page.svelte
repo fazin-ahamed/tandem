@@ -9,6 +9,7 @@
   import { installFirst, route } from '#lib/onboard.ts';
   import { approvedUrl, defaultDeviceName, deniedUrl, parsePairing } from '#lib/pair.ts';
   import { me as meQuery } from '#lib/queries.ts';
+  import { approvalChannel, type Approval } from '#lib/setup.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
 
@@ -24,6 +25,16 @@
       return unwrap(api.POST('/api/v1/devices/browser-codes', { body: { label: label.trim(), challenge: pairing.challenge } }));
     },
     onSuccess: (answer) => {
+      // Only the public device ID crosses tabs. The code goes to the loopback callback alone.
+      if (answer.attempt_id && who.data && typeof BroadcastChannel !== 'undefined') {
+        try {
+          const channel = new BroadcastChannel(approvalChannel);
+          const issued = Date.now();
+          channel.postMessage({ id: answer.attempt_id, label: label.trim(), account: who.data.id,
+            issued, expires: issued + answer.expires_in_seconds * 1000 } satisfies Approval);
+          channel.close();
+        } catch { /* Browser restrictions must never interrupt registration. */ }
+      }
       if (pairing) location.assign(approvedUrl(pairing, answer.code));
     },
   }));

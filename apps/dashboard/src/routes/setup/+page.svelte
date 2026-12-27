@@ -2,66 +2,72 @@
      Add this computer: pick the system, install, approve in the browser, and watch that computer’s
      first activity arrive. -->
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
   import Onboard from '#lib/components/Onboard.svelte';
   import { route, signUpFirst } from '#lib/onboard.ts';
   import { keys, me as meQuery } from '#lib/queries.ts';
-  import { attempt, detect, download, editorCommand, HOSTED, releasePage, RELEASE, systems, type System } from '#lib/setup.ts';
+  import { attempt, approvalChannel, current, type Approval, detect, download, editorCommand, HOSTED, releasePage, RELEASE, systems, type System } from '#lib/setup.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import Problem from '#lib/ui/Problem.svelte';
 
   const client = useQueryClient();
   const who = createQuery(meQuery);
-  let system = $state<System>(detect(navigator.userAgent));
-
-  // Which computers existed when this attempt began. Kept for the tab, so a reload doesn't lose the attempt.
-  const KNOWN = 'tandem.setup.known';
-  function remembered(): Set<string> | undefined {
+  let system = $state<System | null>(detect(navigator.userAgent, navigator.maxTouchPoints));
+  const account = $derived(who.data?.id ?? '');
+  let now = $state(Date.now());
+  let approvals = $state<Approval[]>([]);
+  let chosen = $state('');
+  const visible = $derived(approvals.filter(a => current(a, account, now)));
+  const selected = $derived(approvals.find(a => a.id === chosen && a.account === account));
+  const storageKey = 'tandem.setup.selection';
+  function select(id: string) {
+    chosen = id;
     try {
-      const raw = sessionStorage.getItem(KNOWN);
-      return raw ? new Set<string>(JSON.parse(raw)) : undefined;
-    } catch {
-      return undefined;
-    }
+      if (id) sessionStorage.setItem(storageKey, JSON.stringify(approvals.find(a => a.id === id)));
+      else sessionStorage.removeItem(storageKey);
+    } catch { /* The choice then lasts only while this page is open. */ }
   }
-  let known = $state(remembered());
-  let connected = $state(false);
+  onMount(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+      if (saved?.id && current(saved, saved.account, Date.now())) {
+        approvals = [saved];
+        chosen = saved.id;
+      } else sessionStorage.removeItem(storageKey);
+    } catch { /* A fresh approval still works in a private window. */ }
+    const tick = setInterval(() => now = Date.now(), 4000);
+    let channel: BroadcastChannel | undefined;
+    try {
+      channel = new BroadcastChannel(approvalChannel);
+      channel.onmessage = ({data}: MessageEvent<Approval>) => {
+        if (!data?.id || !current(data, account, Date.now())) return;
+        now = Date.now();
+        approvals = [...visible.filter(a => a.id !== data.id), data];
+      };
+    } catch { /* Device settings also work across separate browsers. */ }
+    return () => { clearInterval(tick); channel?.close(); };
+  });
 
-  // Watch for the new computer while this page is open, and stop once it has reported.
+  let completed = $state('');
+  const tracking = $derived(!!selected && current(selected, account, now));
   const devices = createQuery(() => ({
-    queryKey: keys.devices,
+    queryKey: [...keys.devices, 'setup', account, chosen],
     queryFn: () => unwrap(api.GET('/api/v1/devices')),
-    refetchInterval: connected ? false : 4000,
-    staleTime: 0,
+    enabled: tracking,
+    refetchInterval: completed === chosen ? false : 4000,
   }));
+  const registered = $derived(tracking && devices.data?.some(d => d.id === chosen));
   const health = createQuery(() => ({
-    queryKey: keys.integrations,
+    queryKey: [...keys.integrations, 'setup', account, chosen],
     queryFn: () => unwrap(api.GET('/api/v1/integrations')),
-    refetchInterval: connected ? false : 4000,
-    staleTime: 0,
+    enabled: !!registered,
+    refetchInterval: q => q.state.data?.some(d => d.id === chosen && d.last_activity_at) ? false : 4000,
   }));
-  const progress = $derived(attempt(known, devices.data, health.data));
+  const progress = $derived(attempt(selected, account, now, devices.data, health.data));
 
-  $effect(() => {
-    // Only a fresh answer may start an attempt: a cached list would make a computer added since look new.
-    if (known || !devices.data || !devices.isFetchedAfterMount) return;
-    known = new Set(devices.data.map((d) => d.id));
-    try {
-      sessionStorage.setItem(KNOWN, JSON.stringify([...known]));
-    } catch {
-      // A private window may refuse. The attempt then lasts until the page closes.
-    }
-  });
-  $effect(() => {
-    if (progress.state !== 'active') return;
-    connected = true;
-    try {
-      sessionStorage.removeItem(KNOWN);
-    } catch {
-      // Nothing was stored.
-    }
-  });
+  $effect(() => { completed = progress.state === 'active' ? progress.id : ''; });
 
   let label = $state('My editors');
   const editorKey = createMutation(() => ({
@@ -79,6 +85,10 @@
     {/each}
   </div>
 
+  {#if !system}
+    <p>Use Tandem on a computer. Open this link there, or pick a system above to see the steps.</p>
+    <Copy label="setup link" text={location.origin + '/setup'} />
+  {:else}
   <ol class="steps">
     <li>
       <span class="step-link chain" aria-hidden="true"><i class="time-plain" style:--part="100%"></i></span>
@@ -140,10 +150,14 @@
     </form>
     <Problem error={editorKey.error} />
     {#if editorKey.data}
-      <Copy label="editor setup command" text={editorCommand(system, editorKey.data.api_url, editorKey.data.api_key)} />
-      <p class="notice">This key is shown once. The command keeps a copy of your old settings as <span class="code">.wakatime.cfg.bak</span>.</p>
+      <p>Run this with Python 3 in {system === 'windows' ? 'PowerShell' : 'your terminal'}. Paste the key only at the hidden prompt.</p>
+      <Copy label="editor setup command" text={editorCommand(system, editorKey.data.api_url)} />
+      <Copy label="editor key" text={editorKey.data.api_key} />
+      <p>Prefer to edit by hand? Under <code>[settings]</code>, set <code>api_url</code> to <code>{editorKey.data.api_url}</code> and <code>api_key</code> to this key.</p>
+      <p class="notice">This key is shown once. The command preserves unrelated settings. To undo it, restore the printed backup (or remove the new file if none existed), then revoke this key in Settings.</p>
     {/if}
   </details>
+  {/if}
 {/snippet}
 
 <Onboard riders={progress.state === 'active' ? 'both' : 'agent'} steps={route(signUpFirst, progress.state === 'waiting' ? 1 : signUpFirst.length)} children={progress.state === 'active' ? undefined : details}>
@@ -154,9 +168,9 @@
         <p><strong>{progress.label}</strong> has sent its first activity.</p>
       </div>
       <section class="card arrival on-ivory" data-state="active">
-        <p>There’s no timer to start. Work as usual and your time appears on your dashboard.</p>
+        <p>Tandem saved project activity from this computer. The dashboard shows how much human time counted after processing.</p>
       </section>
-      <p><a class="pill pill--primary" href="/dashboard">Open dashboard</a></p>
+      <p><a class="pill pill--primary" href="/dashboard">Open dashboard</a> <button type="button" class="pill" onclick={() => select('')}>Check another computer</button></p>
     {:else}
       <div class="onboard-head">
         <h1>Add this computer</h1>
@@ -164,12 +178,20 @@
       </div>
       <section class="card arrival on-ivory" data-state={progress.state} aria-live="polite">
         <div>
-          <h2>{progress.state === 'paired' ? `${progress.label} is paired` : 'Waiting for this computer'}</h2>
+          <h2>{progress.state === 'paired' ? `${progress.label} is paired` : progress.state === 'expired' ? 'Setup check expired' : progress.state === 'approved' ? 'Approved, waiting for the recorder' : visible.length ? 'Which computer did you approve?' : 'Waiting for this computer'}</h2>
           <p>
-            {#if progress.state === 'paired'}Now work for a few minutes in your editor or with your agent. This page waits for something from that computer.
-            {:else}Follow the steps below. This page updates by itself, no need to reload.{/if}
+            {#if progress.state === 'paired'}Waiting for a project event. Edit a file in a connected project. If you’re offline, queued work can arrive when you reconnect.
+            {:else if progress.state === 'expired'}Check your devices before repeating setup. This check can’t confirm the installation.
+            {:else if progress.state === 'approved'}Keep the recorder open while it finishes pairing.
+            {:else if visible.length}Choose the approval from your installation. Other computers won’t complete this check.
+            {:else}Keep this tab open and approve setup in the same browser profile. If you approved elsewhere, check your devices.{/if}
           </p>
-          <Problem error={devices.error ?? health.error} />
+          {#each visible as a (a.id)}
+            <button class="pill" type="button" aria-pressed={a.id === chosen} onclick={() => select(a.id)}>{a.label} · {new Date(a.issued).toLocaleTimeString()} · {a.id.slice(0,8)}</button>
+          {/each}
+          {#if selected}<button class="pill" type="button" onclick={() => select('')}>Stop checking</button>{/if}
+          <p><a href="/settings?section=devices">Check devices</a> · Run <code>tandem doctor</code> to check your tools.</p>
+          <Problem error={devices.error ?? health.error} retry={() => devices.error ? devices.refetch() : health.refetch()} />
         </div>
       </section>
     {/if}

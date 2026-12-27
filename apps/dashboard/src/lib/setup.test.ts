@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { describe, expect, it } from 'vitest';
 import feed from '../../static/recorder-update.txt?raw';
 import shell from '../../static/install.sh?raw';
@@ -21,30 +25,113 @@ describe('setup', () => {
     expect(feed.split('\n')[1]).toBe(RELEASE);
     expect(shell).toContain(`version=${RELEASE}\n`);
     expect(windows).toContain(`'${RELEASE}'`);
+    const hashes = new Map(feed.trim().split('\n').slice(2).map(line => {
+      const [hash, file] = line.split('  ');
+      return [file,hash] as const;
+    }));
+    for (const [name, bootstrap] of [['install.sh',shell],['install.ps1',windows]]) {
+      const file = readFileSync(new URL('../../../../packaging/'+name, import.meta.url));
+      const digest = createHash('sha256').update(file).digest('hex');
+      expect(hashes.get(name)).toBe(digest);
+      expect(bootstrap).toContain(digest);
+    }
+    const landing = readFileSync(new URL('../../../../site/index.html', import.meta.url), 'utf8');
+    const links = [...landing.matchAll(/releases\/download\/([^/]+)\/(tandem-recorder-[^"]+)/g)];
+    expect(links.length).toBeGreaterThanOrEqual(5);
+    for (const [,version,name] of links) {
+      expect(version).toBe(RELEASE);
+      expect(hashes.get(name)).toMatch(/^[a-f0-9]{64}$/);
+    }
   });
 
-  it('keeps a copy of old editor settings', () => {
-    expect(editorCommand('linux', 'https://t/api', 'k')).toContain('.wakatime.cfg.bak');
-    expect(editorCommand('windows', 'https://t/api', 'k')).toContain('`napi_key = k');
+  it.skipIf(process.platform === 'win32')('refuses truncated installer bytes before executing them', () => {
+    const home = mkdtempSync(tmpdir() + '/tandem-bootstrap-');
+    try {
+      writeFileSync(home+'/curl', '#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\necho "touch $HOME/ran" > "$2"\n',{mode:0o700});
+      const result = spawnSync('sh', ['-c',shell],{env:{PATH:home+':'+process.env.PATH,HOME:home,TMPDIR:home}});
+      expect(result.status).toBe(1);
+      expect(result.stderr.toString()).toContain('checksum mismatch');
+      expect(readdirSync(home)).toEqual(['curl']);
+    } finally { rmSync(home,{recursive:true}); }
+  });
+
+  it('waits for a choice on mobile and unknown platforms', () => {
+    for (const ua of ['Linux Android', 'iPhone like Mac OS', 'iPad', 'CrOS', 'other']) expect(detect(ua)).toBeNull();
+    expect(detect('Macintosh', 5)).toBeNull();
+  });
+
+  it('uses a hidden prompt and the same isolated updater on Windows', () => {
+    const command = editorCommand('windows', 'https://t/api');
+    expect(command).toContain('getpass.getpass');
+    expect(command).toContain('py -3 -I -');
+    expect(command).not.toContain('Copy-Item');
+  });
+
+  it.skipIf(process.platform === 'win32')('runs the generated shell command in a disposable home and keeps every backup', () => {
+    const home = mkdtempSync(tmpdir() + '/tandem-editor-');
+    const file = home + '/.wakatime.cfg';
+    const read = () => readFileSync(file, 'utf8');
+    const run = (interrupt=false) => {
+      // Supply a synthetic key instead of requiring a terminal for getpass.
+      const script = editorCommand('linux', 'https://t/api')
+        .replace('getpass.getpass("Paste your Tandem editor key: ")', '"test-key"')
+        .replace('os.replace(name, path)', interrupt ? 'raise SystemExit(7)' : 'os.replace(name, path)');
+      return spawnSync('sh', ['-c',script], { env: { HOME:home, PATH:process.env.PATH } }).status;
+    };
+    try {
+      expect(run()).toBe(0);
+      expect(read()).toBe('[settings]\napi_url = https://t/api\napi_key = test-key\n');
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      const original = '; hello\r\n[settings]\r\napi_key = old  # note\r\nexclude =\r\n    secret/*\r\n[projectmap]\r\napi_key = unrelated';
+      writeFileSync(file, original);
+      writeFileSync(file+'.bak', 'older');
+      expect(run()).toBe(0);
+      const next = read();
+      expect(next).toBe(original.replace('[settings]', '[settings]\r\napi_url = https://t/api').replace('old  ', 'test-key  '));
+      expect(readFileSync(file+'.bak','utf8')).toBe('older');
+      expect(readFileSync(file+'.bak.1','utf8')).toBe(original);
+      expect(run()).toBe(0);
+      expect(read()).toBe(next);
+      expect(readdirSync(home)).toHaveLength(3);
+      writeFileSync(file,original);
+      expect(run(true)).toBe(7);
+      expect(read()).toBe(original);
+      const bad = '[settings]\n[settings]';
+      writeFileSync(file,bad);
+      expect(run()).not.toBe(0);
+      expect(read()).toBe(bad);
+      writeFileSync(file,original);
+      chmodSync(file,0o400);
+      expect(run()).not.toBe(0);
+      unlinkSync(file);
+      symlinkSync(file+'.bak',file);
+      expect(run()).not.toBe(0);
+      expect(read()).toBe('older');
+    } finally { rmSync(home, {recursive:true}); }
   });
 });
 
 describe('a setup attempt', () => {
-  const device = (id: string, platform = 'linux-x86_64') => ({ id, label: id, platform, created_at: '2026-01-01T00:00:00Z', last_seen_at: null });
-  const health = (id: string, last_reported_at: string | null) => ({ id, label: id, kind: 'computer', os: 'linux', last_reported_at, sources: [] });
-  const known = new Set(['old']);
+  const stamp = '2026-01-01T00:00:00Z';
+  const approval = {id:'mine', label:'Laptop', account:'a', issued:0, expires:120000};
+  const device = (id: string, platform='linux') => ({ id, label:'Laptop', platform, created_at:stamp, last_seen_at:null });
+  const health = (id: string, at?:string) => ({ id, label:'Laptop', kind:'computer', os:'linux', last_reported_at:stamp, last_activity_at:at, sources:[] });
+  const list = [device('mine'),device('other')];
+  const reports = [health('other',stamp),health('mine',stamp)];
 
-  it('ignores a computer that was already connected, however busy it is', () => {
-    expect(attempt(known, [device('old')], [health('old', '2026-01-02T00:00:00Z')])).toEqual({ state: 'waiting' });
-    expect(attempt(known, [device('old'), device('new')], [health('old', '2026-01-02T00:00:00Z'), health('new', null)])).toMatchObject({ state: 'paired', id: 'new' });
+  it('ties success to one explicit browser approval and the authenticated account', () => {
+    expect(attempt(undefined,'a',10,list,reports).state).toBe('waiting');
+    expect(attempt(approval,'b',10,list,reports).state).toBe('waiting');
+    expect(attempt(approval,'a',10,[device('other')],reports).state).toBe('approved');
+    expect(attempt(approval,'a',10,[device('mine','wakatime')],reports).state).toBe('approved');
+    expect(attempt(approval,'a',10,list,reports)).toEqual({state:'active',label:'Laptop',id:'mine'});
   });
-
-  it('succeeds only on what the new computer sent', () => {
-    expect(attempt(known, [device('old'), device('new')], [health('new', '2026-01-02T00:00:00Z')])).toMatchObject({ state: 'active', id: 'new' });
-  });
-
-  it('waits until it knows what was there before, and passes over editor keys', () => {
-    expect(attempt(undefined, [device('new')], [])).toEqual({ state: 'waiting' });
-    expect(attempt(known, [device('key', 'wakatime')], [health('key', '2026-01-02T00:00:00Z')])).toEqual({ state: 'waiting' });
+  it('waits through health-only and stale events and stops on expiry or revocation', () => {
+    for (const at of [undefined,'invalid','2025-12-01T00:00:00Z']) {
+      expect(attempt(approval,'a',10,list,[reports[0],health('mine',at)]).state).toBe('paired');
+    }
+    expect(attempt(approval,'a',120000,[],reports).state).toBe('expired');
+    expect(attempt(approval,'a',120000,list,reports).state).toBe('active');
+    expect(attempt(approval,'a',1800000,list,reports).state).toBe('expired');
   });
 });
