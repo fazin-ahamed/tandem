@@ -4,6 +4,8 @@ use crate::{CreditSpan, Policy, Span, credit, prepare, reconstruct, union};
 use std::collections::BTreeSet;
 use tandem_events::Event;
 
+pub mod clock;
+
 /// Same input canonicalization, conflicts and account clock as the published computation.
 /// Return spans only, so the alternate result cannot masquerade as a signed policy/revision.
 pub fn scoped_review(events: &[Event], cutoff: i64) -> Vec<CreditSpan> {
