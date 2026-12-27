@@ -848,12 +848,18 @@ pub async fn export(
 ) -> Result<Response> {
     let user = caller.member()?;
     recent_sign_in(&state, &headers, user).await?;
-    let one = |sql: &'static str| {
-        let db = state.db.clone();
-        async move {
-            let value: Option<Value> = sqlx::query_scalar(sql).bind(user).fetch_one(&db).await?;
-            Ok::<_, sqlx::Error>(value.unwrap_or_else(|| json!([])))
-        }
+    // Read raw events, their immutable receipts and any expiry exclusions
+    // from one snapshot, even if retention completes during this export.
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let mut one = async |sql: &'static str| -> sqlx::Result<Value> {
+        let value: Option<Value> = sqlx::query_scalar(sql)
+            .bind(user)
+            .fetch_one(&mut *tx)
+            .await?;
+        Ok(value.unwrap_or_else(|| json!([])))
     };
     let body = json!({
         "exported_at": chrono::Utc::now(),
@@ -862,6 +868,7 @@ pub async fn export(
         "projects": one("SELECT jsonb_agg(to_jsonb(p)) FROM (SELECT id, name, repo_url, repo_managed, public, archived_at, created_at FROM projects WHERE user_id = $1) p").await?,
         "devices": one("SELECT jsonb_agg(to_jsonb(d)) FROM (SELECT id, label, platform, created_at, last_seen_at, revoked_at FROM devices WHERE user_id = $1) d").await?,
         "events": one("SELECT jsonb_agg(envelope ORDER BY occurred_at_ms) FROM events WHERE user_id = $1").await?,
+        "retired_conflicts": one("SELECT coalesce(jsonb_agg(jsonb_build_object('device_id', device_id,'event_id', event_id)), '[]') FROM events WHERE user_id=$1 AND retired_conflict").await?,
         "event_receipts": one("SELECT jsonb_agg(to_jsonb(e)) FROM (SELECT device_id, event_id, encode(digest, 'hex') AS event_digest, received_at, coalesce(ingest_channel, 'legacy_unverified') AS transport, observer_root, CASE WHEN ingest_channel IS NULL THEN NULL ELSE ingest_channel = 'wakatime_compat' END AS derived FROM events WHERE user_id = $1 ORDER BY received_at, device_id, event_id, digest) e").await?,
         "measurements": one("SELECT jsonb_agg(to_jsonb(m)) FROM (SELECT id, response, created_at, expires_at FROM measurements WHERE user_id = $1) m").await?,
         "grants": one("SELECT jsonb_agg(to_jsonb(g)) FROM (SELECT g.id, a.name AS app, g.scopes, g.project_ids, g.created_at, g.revoked_at FROM grants g JOIN oauth_apps a ON a.id = g.app_id WHERE g.user_id = $1) g").await?,
@@ -879,6 +886,7 @@ pub async fn export(
         "shadow_objective_graphs": one("SELECT jsonb_agg(to_jsonb(g) ORDER BY g.policy_id, g.revision) FROM (SELECT policy_id, revision, graph_revision, horizon_ms, cutoff_ms, encode(digest, 'hex') AS digest, node_count, edge_count, objective_count, confidence_pm, created_at FROM objective_graphs WHERE user_id = $1) g").await?,
         "shadow_objective_edges": one("SELECT jsonb_agg(to_jsonb(e) ORDER BY e.policy_id, e.revision, e.from_node, e.to_node) FROM (SELECT policy_id, revision, from_node, to_node, basis, hard, score_pm, proximity_pm, groups, confidence_pm FROM objective_edges WHERE user_id = $1) e").await?,
     });
+    tx.commit().await?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/json"),

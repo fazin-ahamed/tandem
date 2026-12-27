@@ -1057,7 +1057,7 @@ async fn devices(
 ) -> Result<Vec<DeviceActivity>> {
     let rows = sqlx::query(
         "SELECT device_id, count(*) AS events, array_agg(DISTINCT source_id) AS sources
-         FROM events WHERE user_id = $1 AND project_id = $2 AND occurred_at_ms >= $3 AND occurred_at_ms < $4
+         FROM tandem_uncontested_events WHERE user_id = $1 AND project_id = $2 AND occurred_at_ms >= $3 AND occurred_at_ms < $4
          GROUP BY device_id ORDER BY device_id",
     )
     .bind(user)

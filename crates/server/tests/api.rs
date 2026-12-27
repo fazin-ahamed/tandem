@@ -2408,3 +2408,104 @@ async fn public_reads_keep_one_revision_through_publication(db: PgPool) {
     }
     assert_eq!(h.get(&pin, &member).await.body["credit"][0]["seconds"], 60);
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn partial_expiry_cannot_rehabilitate_a_conflicting_id(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("split-expiry").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Conflict expiry").await;
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let old = events.typing(recent(10 * 24 * 60), M, project);
+    let mut newer = events.typing(recent(60), 5 * M, project);
+    newer["event_id"] = old["event_id"].clone();
+    let good = events.typing(recent(40), M, project);
+    let batch = json!({"events":[old,newer,good]});
+    let reply = h.post("/api/v1/events/batch", &device, batch).await;
+    assert_eq!(statuses(&reply), ["accepted", "conflict", "accepted"]);
+    h.drain().await;
+    let path = format!("/api/v1/projects/{project}/time?{}", window());
+    let before = h.get(&path, &member).await;
+    assert_eq!(before.body["total_seconds"], 60, "{}", before.body);
+    let later = chrono::Utc::now().timestamp_millis() + 29 * 24 * 60 * M;
+    assert_eq!(
+        retention::expire(&h.state, later)
+            .await
+            .unwrap()
+            .events_deleted,
+        1
+    );
+    let after = h.get(&path, &member).await;
+    assert_eq!(
+        after.body["total_seconds"], 60,
+        "a retired conflict must never generate fresh credit"
+    );
+    let sources = h.get("/api/v1/integrations", &member).await;
+    assert_eq!(
+        sources.body[0]["sources"][0]["project_activity"]["retained_events"], 1,
+        "{}",
+        sources.body
+    );
+    let export = h.get("/api/v1/export", &member).await;
+    assert_eq!(
+        export.body["retired_conflicts"],
+        json!([{"device_id":device_id,"event_id":newer["event_id"]}])
+    );
+    assert_eq!(export.body["event_receipts"].as_array().unwrap().len(), 2);
+    let mut third = newer.clone();
+    third["duration_ms"] = json!(3 * M);
+    let retry = h
+        .post(
+            "/api/v1/events/batch",
+            &device,
+            json!({"events":[newer,third]}),
+        )
+        .await;
+    assert_eq!(statuses(&retry), ["duplicate", "rejected"]);
+    assert_eq!(
+        retention::expire(&h.state, later + 10 * 24 * 60 * M)
+            .await
+            .unwrap()
+            .events_deleted,
+        2
+    );
+    assert_eq!(
+        h.get("/api/v1/export", &member).await.body["retired_conflicts"],
+        json!([])
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_future_conflicting_copy_is_not_permission_to_credit_the_past(db: PgPool) {
+    let h = Harness::new(db);
+    let member = h.sign_in("clock-edge").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Clock edge").await;
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let past = events.typing(recent(10), M, project);
+    let mut future = events.typing(recent(-1), M, project);
+    future["event_id"] = past["event_id"].clone();
+    let good = events.typing(recent(30), 2 * M, project);
+    let reply = h
+        .post(
+            "/api/v1/events/batch",
+            &device,
+            json!({"events":[good,past,future]}),
+        )
+        .await;
+    assert_eq!(statuses(&reply), ["accepted", "accepted", "conflict"]);
+    h.drain().await;
+    let response = h
+        .get(
+            &format!("/api/v1/projects/{project}/time?{}", window()),
+            &member,
+        )
+        .await;
+    assert_eq!(response.body["total_seconds"], 120, "{}", response.body);
+}

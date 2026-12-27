@@ -608,7 +608,7 @@ pub async fn overview(
     let credit = credit_in(&mut tx, user, &ledger, window).await?;
     let provisional = is_provisional(&mut tx, user).await?;
     let sources = sqlx::query(
-        "SELECT source_id, max(occurred_at_ms) AS last FROM events
+        "SELECT source_id, max(occurred_at_ms) AS last FROM tandem_uncontested_events
          WHERE user_id = $1 AND occurred_at_ms >= $2 AND occurred_at_ms < $3 GROUP BY source_id ORDER BY last DESC",
     )
     .bind(user)
@@ -632,7 +632,7 @@ pub async fn overview(
              WHERE c.user_id=$1 AND c.policy_id=$2 AND c.from_revision <= $3
              AND (c.to_revision IS NULL OR c.to_revision > $3)
              ORDER BY c.day,lower(s.span) LIMIT 1
-         )), max(occurred_at_ms) FROM events WHERE user_id = $1",
+         )), max(occurred_at_ms) FROM tandem_uncontested_events WHERE user_id = $1",
     )
     .bind(user)
     .bind(&ledger.policy_id)

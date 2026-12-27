@@ -86,10 +86,10 @@ pub async fn resume(
     // Probe the event primary key for IDs that straddle the cut.
     let rows = sqlx::query(
         "SELECT e.device_id, e.event_id, e.digest, e.occurred_at_ms, e.envelope,
-                EXISTS (SELECT 1 FROM events p WHERE p.device_id = e.device_id
+                EXISTS (SELECT 1 FROM tandem_replay_events p WHERE p.device_id = e.device_id
                         AND p.event_id = e.event_id AND p.user_id = $1
                         AND p.occurred_at_ms < $2) AS crosses
-         FROM evidence_revisions r LEFT JOIN events e
+         FROM evidence_revisions r LEFT JOIN tandem_replay_events e
            ON e.user_id = r.user_id AND e.occurred_at_ms >= $2
          WHERE r.user_id = $1 AND r.checkpoint_guard = $3
            AND (r.dirty_from_ms IS NULL OR r.dirty_from_ms >= $2)",
@@ -109,7 +109,13 @@ pub async fn resume(
         let mut identities = Vec::with_capacity(rows.len());
         let mut later = Vec::new();
         for row in rows {
-            if row.get::<bool, _>("crosses") {
+            // A future variant can contradict a current suffix or a stored
+            // prefix. Only full replay excludes its entire identity.
+            if row.get::<bool, _>("crosses")
+                || row
+                    .get::<Option<i64>, _>("occurred_at_ms")
+                    .is_some_and(|at| at > cutoff)
+            {
                 return Ok(None);
             }
             if let Some(envelope) = row.get::<Option<serde_json::Value>, _>("envelope") {

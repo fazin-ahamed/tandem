@@ -438,3 +438,42 @@ async fn a_single_old_session_resumes_until_late_input_changes_the_prefix(db: Pg
     assert_eq!(state_of(&db).await.1, Some(false));
     assert!(full_replay_agrees(&db).await);
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn future_variant_forces_full_replay_and_disqualifies_its_past_twin(db: PgPool) {
+    let h = harness(db.clone(), Duration::from_secs(3600));
+    let member = h.sign_in("future-suffix").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Clock").await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let mut first = session(&mut events, project, now - 50 * HOUR, "first");
+    first.extend(session(&mut events, project, now - 30 * HOUR, "second"));
+    send(&h, &device, first).await;
+    h.drain().await;
+    let user: Uuid = sqlx::query_scalar("SELECT user_id FROM evidence_revisions")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let resume = || async {
+        let mut tx = db.begin().await.unwrap();
+        tandem_server::checkpoints::resume(&h.state, &mut tx, user, now)
+            .await
+            .unwrap()
+    };
+    assert!(resume().await.is_some());
+    let past = events.typing(now - HOUR, 1000, project);
+    let mut ahead = past.clone();
+    ahead["occurred_at_ms"] = json!(now + 60_000);
+    send(&h, &device, vec![past, ahead]).await;
+    assert!(resume().await.is_none());
+    h.drain().await;
+    let late: i64=sqlx::query_scalar(
+        "SELECT count(*) FROM credit_spans c JOIN current_ledgers l USING(user_id,policy_id,revision)
+         WHERE lower(span)>=$1"
+    ).bind(now-2*HOUR).fetch_one(&db).await.unwrap();
+    assert_eq!(late, 0);
+}

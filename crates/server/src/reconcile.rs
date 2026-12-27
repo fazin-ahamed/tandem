@@ -272,15 +272,20 @@ async fn recompute_locked(
         publish(tx, user, &resumed.ledger, boundary, true, &resumed.inputs).await?;
         return Ok(());
     }
+    // A tolerated future variant is still an identity contradiction today.
+    // Withhold that whole identity until both variants enter the same cutoff.
     // The uncorrelated generation subquery runs once under the very same
     // snapshot as the full history. No extra round trip or lock during replay.
     let by_model = state.config.policy.id == Policy::model().id;
     let keep_checkpoint = !state.config.full_replay_every.is_zero() && !by_model;
     let rows: Vec<(sqlx::types::Json<Envelope>, Option<i64>)> = sqlx::query_as(
         "SELECT envelope, (SELECT revision FROM evidence_revisions WHERE user_id = $1)
-         FROM events WHERE user_id = $1",
+         FROM tandem_replay_events WHERE user_id = $1
+           AND (device_id,event_id) NOT IN
+             (SELECT device_id,event_id FROM events WHERE user_id=$1 AND occurred_at_ms>$2)",
     )
     .bind(user)
+    .bind(cutoff)
     .fetch_all(&mut **tx)
     .await?;
     let generation = rows.first().and_then(|row| row.1);

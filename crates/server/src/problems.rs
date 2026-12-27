@@ -137,10 +137,8 @@ pub async fn problem_loops(
 
     // An ID that arrived with two different contents is trusted in neither.
     let rows = sqlx::query(
-        "SELECT envelope FROM events e WHERE user_id = $1 AND occurred_at_ms >= $2 AND occurred_at_ms < $3
+        "SELECT envelope FROM tandem_uncontested_events e WHERE user_id = $1 AND occurred_at_ms >= $2 AND occurred_at_ms < $3
            AND event_type = ANY($4)
-           AND NOT EXISTS (SELECT 1 FROM events other WHERE other.device_id = e.device_id
-                           AND other.event_id = e.event_id AND other.digest <> e.digest)
          ORDER BY occurred_at_ms DESC LIMIT $5",
     )
     .bind(user)

@@ -123,17 +123,22 @@ pub(crate) async fn store(
     }
     let ids: Vec<Uuid> = events.iter().map(|e| e.envelope.event_id).collect();
     let mut known: HashMap<Uuid, Vec<Vec<u8>>> = HashMap::new();
-    let rows: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
-        "SELECT event_id, digest FROM events WHERE device_id = $1 AND event_id = ANY($2)",
+    let mut disputed = BTreeSet::new();
+    let rows: Vec<(Uuid, Vec<u8>,bool)> = sqlx::query_as(
+        "SELECT event_id, digest, retired_conflict FROM events WHERE device_id = $1 AND event_id = ANY($2)",
     )
     .bind(device)
     .bind(&ids)
     .fetch_all(&mut **tx)
     .await?;
-    for (id, digest) in rows {
+    for (id, digest, contested) in rows {
+        if contested {
+            disputed.insert(id);
+        }
         known.entry(id).or_default().push(digest);
     }
 
+    let mut verify = Vec::new();
     let mut fates = Vec::with_capacity(events.len());
     let (mut id, mut digest, mut at, mut project) = (vec![], vec![], vec![], vec![]);
     let (mut source, mut kind, mut envelope) = (vec![], vec![], vec![]);
@@ -143,11 +148,16 @@ pub(crate) async fn store(
         let copies = known.entry(env.event_id).or_default();
         let fate = if copies.contains(&hash) {
             Stored::Duplicate
-        } else if copies.len() >= 2 {
+        } else if copies.len() >= 2 || disputed.contains(&env.event_id) {
             Stored::Refused
         } else if copies.is_empty() {
             Stored::New
         } else {
+            // A conflict with an earlier batch, unlike two new variants,
+            // may race retention. Recheck only those identities under lock.
+            if !id.contains(&env.event_id) {
+                verify.push(env.event_id);
+            }
             Stored::Conflict
         };
         if matches!(fate, Stored::New | Stored::Conflict) {
@@ -161,6 +171,21 @@ pub(crate) async fn store(
             envelope.push(serde_json::to_value(env).expect("envelopes serialize"));
         }
         fates.push(fate);
+    }
+    if !verify.is_empty() {
+        let present: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT event_id FROM events WHERE device_id=$1 AND event_id=ANY($2)
+             AND NOT retired_conflict ORDER BY event_id FOR KEY SHARE",
+        )
+        .bind(device)
+        .bind(&verify)
+        .fetch_all(&mut **tx)
+        .await?;
+        if present.len() != verify.len() {
+            return Err(sqlx::Error::Protocol(
+                "event history changed during upload, retry".into(),
+            ));
+        }
     }
     if !id.is_empty() {
         let queue_after = fates

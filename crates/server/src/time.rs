@@ -690,7 +690,7 @@ pub(crate) async fn evidence_for(
         .into_iter()
         .chain(reasons);
     let sources: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT source_id FROM events WHERE user_id = $1 AND project_id = $2 AND occurred_at_ms >= $3 AND occurred_at_ms < $4 ORDER BY 1",
+        "SELECT DISTINCT source_id FROM tandem_uncontested_events WHERE user_id = $1 AND project_id = $2 AND occurred_at_ms >= $3 AND occurred_at_ms < $4 ORDER BY 1",
     )
     .bind(user)
     .bind(project)

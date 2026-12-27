@@ -107,10 +107,10 @@ pub(super) async fn load(
     let mut prompts: Vec<Prompt> = sqlx::query_as(
         "WITH turns AS (
              SELECT device_id AS device, project_id AS project, source_id, envelope->>'root_task_id' AS task,
-                    occurred_at_ms AS at, event_type, envelope,
+                    occurred_at_ms AS at, event_type, envelope, disputed,
                     lead(coalesce(envelope->>'run_id',envelope->>'session_id')) OVER w AS next_id,
-                    lead(event_type) OVER w AS next_type
-             FROM events WHERE user_id=$1 AND event_type IN ('human.prompt.submit','agent.run.start')
+                    lead(CASE WHEN NOT disputed THEN event_type END) OVER w AS next_type
+             FROM tandem_event_status WHERE user_id=$1 AND event_type IN ('human.prompt.submit','agent.run.start')
                AND project_id IS NOT NULL AND envelope->>'root_task_id' IS NOT NULL
                AND envelope->>'parent_run_id' IS NULL AND received_at <= $2 AND occurred_at_ms <= $3
              WINDOW w AS (PARTITION BY device_id,project_id,source_id,envelope->>'root_task_id'
@@ -119,7 +119,7 @@ pub(super) async fn load(
          SELECT device,project,source_id,task,at,coalesce((envelope #>> '{payload,typed_ms}')::bigint,
                 (envelope #>> '{payload,composition_ms}')::bigint) AS typed,
                 CASE WHEN next_type='agent.run.start' THEN next_id END AS next_run
-         FROM turns WHERE event_type='human.prompt.submit' AND envelope->>'actor'='human'
+         FROM turns WHERE NOT disputed AND event_type='human.prompt.submit' AND envelope->>'actor'='human'
          ORDER BY at",
     )
     .bind(user)
@@ -156,7 +156,7 @@ pub(super) async fn load(
                  envelope->>'root_task_id' AS task,envelope->>'run_id' AS run,
                  occurred_at_ms AS at,(envelope->>'duration_ms')::bigint AS duration,
                  envelope #>> '{payload,activity}' AS activity
-             FROM events WHERE user_id=$1 AND received_at <= $2 AND occurred_at_ms <= $3
+             FROM tandem_uncontested_events WHERE user_id=$1 AND received_at <= $2 AND occurred_at_ms <= $3
                AND event_type='human.activity.span' AND project_id IS NOT NULL
                AND envelope->>'actor'='human' AND envelope->>'actor_basis'='observed_interaction'
                AND envelope->>'root_task_id' IS NOT NULL AND envelope->>'run_id' IS NOT NULL

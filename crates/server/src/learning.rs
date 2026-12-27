@@ -179,7 +179,7 @@ pub async fn train(db: &PgPool, now: i64) -> sqlx::Result<()> {
             count(DISTINCT e.at_ms / 60000) FILTER (WHERE actor='human') AS minutes,
             coalesce(max(e.at_ms % 600000) FILTER (WHERE actor='human'),0) AS last
         FROM members m CROSS JOIN LATERAL (
-            SELECT occurred_at_ms at_ms,event_type,envelope->>'actor' actor FROM events
+            SELECT occurred_at_ms at_ms,event_type,envelope->>'actor' actor FROM tandem_uncontested_events
             WHERE user_id=m.user_id AND occurred_at_ms >= greatest($1::bigint - 604800000,
                 ceil(extract(epoch FROM m.joined_at)/600)::bigint * 600000)
             AND occurred_at_ms < $1 AND received_at >= m.joined_at

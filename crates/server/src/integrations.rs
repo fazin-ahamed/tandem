@@ -181,7 +181,7 @@ pub async fn integrations(
                     FILTER (WHERE ingest_channel IS NOT NULL), ARRAY[]::text[]) AS transports
          FROM (
              SELECT device_id, source_id, received_at, ingest_channel,
-                CASE WHEN project_id IS NOT NULL AND ingest_channel='device_key'
+                CASE WHEN NOT e.retired_conflict AND project_id IS NOT NULL AND ingest_channel='device_key'
                     AND event_type IN ('editor.heartbeat','human.activity.span','human.prompt.submit','agent.run.start',
                          'artifact.change','terminal.run.start','test.result','build.result')
                     AND EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.user_id=e.user_id AND p.archived_at IS NULL)
@@ -202,7 +202,7 @@ pub async fn integrations(
                     OR envelope->'payload'->>'code' IN ('lock-unconfirmed', 'lock-unavailable') THEN 'lock'
                 WHEN envelope->'payload'->>'code' IS NOT NULL THEN 'gap'
                 ELSE 'capability' END AS kind,
-                EXISTS (SELECT 1 FROM events conflict
+                e.retired_conflict OR EXISTS (SELECT 1 FROM events conflict
                     WHERE conflict.device_id = e.device_id AND conflict.event_id = e.event_id
                         AND conflict.digest <> e.digest) AS conflicted
             FROM events e WHERE user_id = $1 AND event_type = 'source.health'

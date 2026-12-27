@@ -93,7 +93,7 @@ pub(super) async fn intervals(
     // The scope includes negative device interruptions, never their contents.
     let mut rows = sqlx::query_as::<_,Marker>(
         "SELECT device_id AS device,occurred_at_ms AS at,
-          CASE WHEN project_id=$6 AND ingest_channel='device_key' AND observer_root=device_id
+          CASE WHEN NOT disputed AND project_id=$6 AND ingest_channel='device_key' AND observer_root=device_id
                   AND envelope->>'project_basis' IN ('workspace','explicit_mapping','local_root','provider_id')
                   AND envelope->>'boot_id'<>'00000000-0000-0000-0000-000000000000'
                   AND lower(trim(envelope->>'source_version')) NOT IN ('', 'unknown') AND source_id<>'unknown'
@@ -114,7 +114,7 @@ pub(super) async fn intervals(
           event_type='focus.sample' AS focus,
           CASE WHEN project_id=$6 AND event_type='human.activity.span'
                THEN (envelope->>'duration_ms')::bigint END AS duration
-         FROM events WHERE user_id=$1 AND occurred_at_ms >= $2 AND occurred_at_ms < $3
+         FROM tandem_event_status WHERE user_id=$1 AND occurred_at_ms >= $2 AND occurred_at_ms < $3
            AND received_at <= $4 AND occurred_at_ms <= $5
            AND event_type IN ('focus.sample','human.activity.span','presence.change','human.prompt.submit','source.health')
          ORDER BY device_id,occurred_at_ms,event_id")

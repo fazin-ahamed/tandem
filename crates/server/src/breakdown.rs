@@ -104,7 +104,7 @@ async fn produced(
          FROM (
              SELECT DISTINCT ON (device_id, event_id)
                     event_type, envelope->'payload' AS p, envelope->>'actor' = 'agent' AS agent
-             FROM events
+             FROM tandem_uncontested_events
              WHERE user_id = $1 AND project_id = ANY($2) AND occurred_at_ms >= $3 AND occurred_at_ms < $4
                AND event_type IN ('artifact.change', 'agent.run.end')
              ORDER BY device_id, event_id, received_at
@@ -446,7 +446,7 @@ pub async fn breakdown(
         for row in sqlx::query(
             "SELECT e.project_id, e.occurred_at_ms, e.device_id, e.event_type='editor.heartbeat' AS heartbeat,
                     CASE WHEN e.event_type='human.activity.span' THEN 'vscode' ELSE e.envelope->'payload'->>'editor' END AS editor, e.envelope->'payload'->>'language' AS language
-             FROM events e
+             FROM tandem_uncontested_events e
              WHERE e.user_id = $1 AND (e.event_type = 'editor.heartbeat' OR (e.event_type='human.activity.span' AND e.source_id='vscode')) AND e.project_id = ANY($2)
                AND e.occurred_at_ms >= $3 AND e.occurred_at_ms < $4
              ORDER BY e.project_id, e.occurred_at_ms",
@@ -477,11 +477,11 @@ pub async fn breakdown(
             let rows = sqlx::query(
                 "SELECT e.project_id, e.occurred_at_ms, e.device_id, e.event_type='editor.heartbeat' AS heartbeat,
                         CASE WHEN e.event_type='human.activity.span' THEN 'vscode' ELSE e.envelope->'payload'->>'editor' END AS editor, e.envelope->'payload'->>'language' AS language
-                 FROM events e
+                 FROM tandem_uncontested_events e
                  WHERE e.user_id = $1 AND (e.event_type = 'editor.heartbeat' OR (e.event_type='human.activity.span' AND e.source_id='vscode')) AND e.project_id = $2
                    AND e.occurred_at_ms >= $3 AND e.occurred_at_ms < $4
                    AND e.occurred_at_ms = (
-                     SELECT max(e2.occurred_at_ms) FROM events e2
+                     SELECT max(e2.occurred_at_ms) FROM tandem_uncontested_events e2
                      WHERE e2.user_id = $1 AND e2.event_type=e.event_type AND (e2.event_type='editor.heartbeat' OR e2.source_id='vscode') AND e2.project_id = $2
                        AND e2.occurred_at_ms >= $3 AND e2.occurred_at_ms < $4
                    )

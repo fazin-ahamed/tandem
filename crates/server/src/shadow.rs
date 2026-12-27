@@ -1448,7 +1448,7 @@ const CUTOFF_STEP_MS: i64 = 60_000;
 async fn stamp(state: &AppState, user: Uuid, rules: String) -> anyhow::Result<Option<Stamp>> {
     let (revision, last_ms): (i64, Option<i64>) = sqlx::query_as(
         "SELECT COALESCE((SELECT revision FROM evidence_revisions WHERE user_id = $1), 0),
-                (SELECT max(occurred_at_ms) FROM events WHERE user_id = $1)",
+                (SELECT max(occurred_at_ms) FROM tandem_uncontested_events WHERE user_id = $1)",
     )
     .bind(user)
     .fetch_one(&state.db)
@@ -1479,7 +1479,7 @@ const EXPERIMENTAL_EVENTS: i64 = 50_000;
 /// older than the stamp asked for, and anything newer moves the revision.
 async fn retained(state: &AppState, user: Uuid) -> anyhow::Result<(Vec<serde_json::Value>, bool)> {
     let mut rows: Vec<serde_json::Value> = sqlx::query_scalar(
-        "SELECT envelope FROM events WHERE user_id = $1 ORDER BY occurred_at_ms DESC LIMIT $2",
+        "SELECT envelope FROM tandem_uncontested_events WHERE user_id = $1 ORDER BY occurred_at_ms DESC LIMIT $2",
     )
     .bind(user)
     .bind(EXPERIMENTAL_EVENTS + 1)

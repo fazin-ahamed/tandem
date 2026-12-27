@@ -57,6 +57,17 @@ pub async fn expire(state: &AppState, now_ms: i64) -> anyhow::Result<Summary> {
     let mut summary = Summary::default();
     for user in users {
         let mut tx = state.db.begin().await?;
+        // Lock only rows due for retirement, before the fresh snapshot below.
+        // An uploader of a conflicting variant takes KEY SHARE on the original.
+        // Thus either the conflict is visible here or that writer must retry.
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM (SELECT 1 FROM events WHERE user_id=$1 AND occurred_at_ms<$2
+             ORDER BY device_id,event_id FOR UPDATE) retiring",
+        )
+        .bind(user)
+        .bind(drop_before)
+        .fetch_one(&mut *tx)
+        .await?;
         // First bring the ledger up to date while every event is still here, then freeze and delete.
         reconcile::recompute(state, &mut tx, user).await?;
         sqlx::query(
@@ -65,6 +76,19 @@ pub async fn expire(state: &AppState, now_ms: i64) -> anyhow::Result<Summary> {
         )
         .bind(user)
         .bind(boundary)
+        .execute(&mut *tx)
+        .await?;
+        // Only a partial expiry needs a marker. Existing statement triggers
+        // invalidate checkpoints in the same transaction as the raw deletion.
+        sqlx::query(
+            "UPDATE events survivor SET retired_conflict=true
+             FROM events retiring WHERE retiring.user_id=$1 AND retiring.occurred_at_ms<$2
+               AND survivor.user_id=$1 AND survivor.device_id=retiring.device_id
+               AND survivor.event_id=retiring.event_id AND survivor.occurred_at_ms>=$2
+               AND NOT survivor.retired_conflict",
+        )
+        .bind(user)
+        .bind(drop_before)
         .execute(&mut *tx)
         .await?;
         summary.events_deleted +=
@@ -142,11 +166,11 @@ pub(crate) async fn preserve_v2(
                 (SELECT min(e.occurred_at_ms - least(600000,
                     coalesce((e.envelope #>> '{payload,typed_ms}')::bigint,
                              (e.envelope #>> '{payload,composition_ms}')::bigint)))
-                 FROM events e WHERE e.user_id = c.user_id AND e.event_type='human.prompt.submit'
+                 FROM tandem_uncontested_events e WHERE e.user_id = c.user_id AND e.event_type='human.prompt.submit'
                     AND (e.envelope->'payload') ?| array['typed_ms','composition_ms']))
              FROM current_ledgers c JOIN ledgers l USING (user_id,policy_id,revision)
              WHERE c.user_id=$1 AND c.policy_id='strict-v2'
-               AND EXISTS (SELECT 1 FROM events e WHERE e.user_id=c.user_id
+               AND EXISTS (SELECT 1 FROM tandem_uncontested_events e WHERE e.user_id=c.user_id
                  AND e.event_type='human.prompt.submit' AND e.occurred_at_ms <= coalesce(c.input_cutoff_ms,l.cutoff_ms)
                  AND NOT ((e.envelope->'payload') ?| array['typed_ms','composition_ms']))"
         )
