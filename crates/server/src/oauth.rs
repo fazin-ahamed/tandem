@@ -223,6 +223,16 @@ async fn check(state: &AppState, request: &AuthorizeRequest) -> Result<(String, 
         .collect();
     scopes.sort();
     scopes.dedup();
+    if scopes.iter().any(|s| s == auth::CONTINUITY)
+        && (!state.config.scoped_review_pilot
+            || !["time:read", "measurements:create", "evidence:read"]
+                .iter()
+                .all(|required| scopes.iter().any(|s| s == required)))
+    {
+        return Err(Problem::bad_request(
+            "Continuity needs the review pilot and explicit time, measurement creation and evidence access.",
+        ));
+    }
     if scopes.is_empty()
         || !scopes
             .iter()

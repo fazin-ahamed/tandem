@@ -69,7 +69,7 @@ function validateScopes(scopes: readonly string[]): Scope[] {
   const unique = [...new Set(scopes)];
   if (unique.length === 0) throw new TandemError({ code: 'invalid_argument', message: 'Ask for at least one scope.' });
   for (const scope of unique) {
-    if (!(SCOPES as readonly string[]).includes(scope)) {
+    if (scope !== 'evidence:continuity' && !(SCOPES as readonly string[]).includes(scope)) {
       throw new TandemError({ code: 'invalid_argument', message: `Unknown scope: ${scope}.` });
     }
   }

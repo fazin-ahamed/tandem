@@ -54,6 +54,8 @@ pub fn digest(secret: &str) -> Vec<u8> {
     Sha256::digest(secret.as_bytes()).to_vec()
 }
 
+pub(crate) const CONTINUITY: &str = "evidence:continuity";
+
 pub const SCOPES: &[(&str, &str)] = &[
     ("profile:read", "See your handle and name"),
     (
@@ -70,6 +72,10 @@ pub const SCOPES: &[(&str, &str)] = &[
         "See agent runtime and how you worked alongside it",
     ),
     ("evidence:read", "See why time was or wasn't counted"),
+    (
+        CONTINUITY,
+        "For selected projects, let Tandem check up to 60 seconds of focus, edits and device interruptions before each saved window. Only a separately approved answer can use this check.",
+    ),
     (
         "identity:read",
         "Confirm which Hack Club account you are, so a program can match your hours to you",

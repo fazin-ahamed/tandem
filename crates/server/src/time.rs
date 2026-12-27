@@ -19,6 +19,8 @@ use tandem_engine::{Policy, Reason, Run, Span, Status};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+mod continuity;
+
 pub(crate) const MAX_WINDOW_MS: i64 = 400 * 86_400_000;
 const MEASUREMENT_DAYS: i64 = 90;
 
@@ -550,7 +552,11 @@ pub async fn check_metric_boundary(state: &AppState, policy_id: &str, window: Sp
     check_boundary(&state.db, policy_id, window).await
 }
 
-async fn check_boundary(db: impl PgExecutor<'_>, policy_id: &str, window: Span) -> Result<()> {
+pub(crate) async fn check_boundary(
+    db: impl PgExecutor<'_>,
+    policy_id: &str,
+    window: Span,
+) -> Result<()> {
     let rows: Vec<(String, bool)> = sqlx::query_as(
         "SELECT DISTINCT metric_definition, aggregable FROM policy_epochs
          WHERE policy_id = $1 AND valid_from_ms < $2 AND coalesce(valid_to_ms, 9223372036854775807) > $3",
@@ -950,6 +956,7 @@ async fn direct_support(
     project: Uuid,
     window: Span,
     ledger: &Current,
+    allow_prefix: bool,
 ) -> Result<i64> {
     use tandem_engine::{Finding, share_ms, span::subtract, union};
     let Ok(findings) = Vec::<Finding>::deserialize(&ledger.detail["findings"]) else {
@@ -972,73 +979,7 @@ async fn direct_support(
         }
     }
     let excluded = union(excluded);
-    // Resolve positive foreground evidence on the originating device.
-    // An older focus outside the claim cannot qualify it. A loss of
-    // coverage, change of boot/focus or activity elsewhere cuts support.
-    let observed=sqlx::query(
-        "SELECT device_id,project_id,occurred_at_ms AS at,event_type,
-            envelope->>'boot_id' AS boot, envelope->>'actor' AS actor,
-            envelope->>'actor_basis' AS basis, envelope#>>'{payload,focused}' AS focused,
-            (envelope->>'duration_ms')::bigint AS duration
-         FROM events WHERE user_id=$1 AND occurred_at_ms >= $2 AND occurred_at_ms < $3
-           AND received_at <= $4 AND occurred_at_ms <= $5
-           AND event_type IN ('focus.sample','human.activity.span','presence.change','human.prompt.submit','source.health')
-         ORDER BY device_id,occurred_at_ms,(envelope->>'sequence')::numeric,event_id")
-        .bind(user).bind(window.start).bind(window.end).bind(ledger.as_of).bind(ledger.input_cutoff_ms)
-        .fetch_all(&mut *db).await?;
-    let mut focus = None;
-    let mut supported = Vec::new();
-    // Finalize spans only up to the first subsequent barrier.
-    let mut pending = Vec::<Span>::new();
-    let mut close = |pending: &mut Vec<Span>, at: i64| {
-        supported.extend(
-            pending
-                .drain(..)
-                .filter_map(|s| s.clip(Span::new(window.start, at))),
-        );
-    };
-    let mut device = None;
-    for row in observed {
-        let id: Uuid = row.get("device_id");
-        let at: i64 = row.get("at");
-        let boot: Option<String> = row.get("boot");
-        if device != Some(id) {
-            close(&mut pending, window.end);
-            focus = None;
-            device = Some(id);
-        }
-        let same = row.get::<Option<Uuid>, _>("project_id") == Some(project);
-        let kind: &str = row.get("event_type");
-        let positive = kind == "focus.sample"
-            && same
-            && row.get::<Option<&str>, _>("focused") == Some("true")
-            && boot.is_some();
-        if !same
-            || matches!(kind, "presence.change" | "source.health")
-            || (kind == "focus.sample" && !positive)
-            || focus.as_ref().is_some_and(|(_, b)| b != &boot)
-        {
-            close(&mut pending, at);
-            focus = None;
-        }
-        if positive {
-            focus = Some((at, boot));
-        } else if same
-            && kind == "human.activity.span"
-            && row.get::<Option<&str>, _>("actor") == Some("human")
-            && row.get::<Option<&str>, _>("basis") == Some("observed_interaction")
-            && let Some((since, _)) = focus.as_ref()
-            && let Some(duration) = row.get::<Option<i64>, _>("duration")
-        {
-            let end = at
-                .saturating_add(duration)
-                .min(since.saturating_add(60_000));
-            if end > at {
-                pending.push(Span::new(at, end));
-            }
-        }
-    }
-    close(&mut pending, window.end);
+    let supported = continuity::intervals(db, user, project, window, ledger, allow_prefix).await?;
     let allowed = union(supported)
         .into_iter()
         .flat_map(|s| subtract(s, &excluded))
@@ -1164,7 +1105,38 @@ pub async fn create_measurement(
     {
         Some(0)
     } else {
-        Some(direct_support(&mut tx, user, request.project_id, window, &ledger).await?)
+        // A web session, the pilot switch alone and all existing grants have
+        // no prefix permission. Lock the explicitly consented grant for the
+        // same snapshot as the evidence read, stopping concurrent revocation.
+        let mut allow_prefix = false;
+        if let Credential::App(app) = &caller.credential
+            && app.scopes.iter().any(|s| s == crate::auth::CONTINUITY)
+        {
+            sqlx::query(
+                "SELECT id FROM grants WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL
+                 AND (project_ids IS NULL OR $3=ANY(project_ids)) AND $4=ANY(scopes)
+                 AND 'evidence:read'=ANY(scopes) FOR SHARE",
+            )
+            .bind(app.grant)
+            .bind(user)
+            .bind(request.project_id)
+            .bind(crate::auth::CONTINUITY)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(Problem::not_found)?;
+            allow_prefix = true;
+        }
+        Some(
+            direct_support(
+                &mut tx,
+                user,
+                request.project_id,
+                window,
+                &ledger,
+                allow_prefix,
+            )
+            .await?,
+        )
     };
     let id = Uuid::new_v4();
     sqlx::query(

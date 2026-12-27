@@ -27,7 +27,8 @@ export const SCOPES = [
   'identity:read',
 ] as const;
 
-export type Scope = (typeof SCOPES)[number];
+// Keep optional pilot permission out of the standard list even when a client requests every standard scope.
+export type Scope = (typeof SCOPES)[number] | 'evidence:continuity';
 
 /**
  * A half-open range [from, to). `to` is excluded. Strings must be RFC 3339 with a time and offset,

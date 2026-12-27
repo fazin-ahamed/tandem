@@ -1258,3 +1258,270 @@ async fn pilot_sampling_is_frozen_on_the_request_across_restarts(db: PgPool) {
         assert_eq!(first.body[field], reread.body[field]);
     }
 }
+
+/// Same edit, same approved requirement, independently authorized views.
+/// Keeping focus state for a bounded prefix must never change the pin's total.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn continuity_needs_its_own_grant_and_is_frozen_at_the_pin(db: PgPool) {
+    let h = pilot(db.clone());
+    let owner = h.sign_in("window-builder").await;
+    let (auth, device) = h.pair(&owner).await;
+    let project = h.project(&auth, "one").await;
+    let mut events = Events {
+        device,
+        sequence: 0,
+    };
+    let t = recent(45) / 1000 * 1000;
+    let focus = events.event(
+        t - 20_001,
+        "focus.sample",
+        "human",
+        Some(project),
+        json!({"surface":"editor","focused":true}),
+    );
+    let edit = events.typing(t, 10_000, project);
+    let sent = h
+        .post(
+            "/api/v1/events/batch",
+            &auth,
+            json!({"events":[focus,edit]}),
+        )
+        .await;
+    assert_eq!(sent.status, 202, "{}", sent.body);
+    h.drain().await;
+    let strict = authorize(&h, &owner, ALL, Some(vec![project])).await;
+    let authorized = authorize(
+        &h,
+        &owner,
+        &format!("{ALL} evidence:continuity"),
+        Some(vec![project]),
+    )
+    .await;
+    let mut urls = Vec::new();
+    let mut revision = None;
+    for (token, start, total, proof) in [
+        (&strict, t - 20_000, 10000, 0),
+        (&authorized, t - 20_000, 10000, 10000),
+        (&strict, t + 5_000, 5000, 0),
+        (&authorized, t + 5_000, 5000, 5000),
+    ] {
+        let pin = h
+            .post(
+                "/api/v1/measurements",
+                &bearer(token),
+                json!({"project_id":project,"from":iso(start),"to":iso(t+20000)}),
+            )
+            .await;
+        assert_eq!(pin.status, 201, "{}", pin.body);
+        assert_eq!(pin.body["total_milliseconds"], total);
+        assert_eq!(
+            *revision.get_or_insert_with(|| pin.body["revision"].clone()),
+            pin.body["revision"]
+        );
+        let id: Uuid = pin.body["id"].as_str().unwrap().parse().unwrap();
+        let supported: i64 =
+            sqlx::query_scalar("SELECT supported_direct_ms FROM measurements WHERE id=$1")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(supported, proof);
+        let made = ask(&h, token, id, json!({"request_key":"verify","purpose":"verification","extra":["answer"],"required_direct_ms":total})).await;
+        if start > t {
+            // The clipped pin has its own support bound but cannot be used
+            // for a second probe of this grant's overlapping requirement.
+            assert_eq!(made.status, 409, "{}", made.body);
+            continue;
+        }
+        assert_eq!(made.status, 201, "{}", made.body);
+        let url = format!(
+            "/api/v1/evidence-requests/{}",
+            made.body["id"].as_str().unwrap()
+        );
+        let pending = h.get(&url, &bearer(token)).await;
+        assert!(pending.body["answer"].is_null());
+        let approved = h
+            .post(
+                &format!("{url}/decision"),
+                &owner,
+                json!({"decision":"approve"}),
+            )
+            .await;
+        assert_eq!(approved.status, 200);
+        urls.push((
+            url,
+            token,
+            if proof == 0 {
+                "unresolved"
+            } else {
+                "established"
+            },
+        ));
+    }
+    let barrier = events.event(
+        t + 6_000,
+        "focus.sample",
+        "human",
+        Some(project),
+        json!({"surface":"editor","focused":false}),
+    );
+    assert_eq!(
+        h.post("/api/v1/events/batch", &auth, json!({"events":[barrier]}))
+            .await
+            .status,
+        202
+    );
+    h.drain().await;
+    for (url, token, answer) in &urls {
+        let result = h.get(url, &bearer(token)).await;
+        assert_eq!(result.status, 200, "{}", result.body);
+        assert_eq!(result.body["answer"], *answer);
+        for field in [
+            "sample",
+            "details",
+            "supported_direct_ms",
+            "coverage",
+            "seed",
+        ] {
+            assert!(result.body.get(field).is_none());
+        }
+    }
+    sqlx::query("UPDATE grants SET revoked_at=now() WHERE 'evidence:continuity'=ANY(scopes)")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(h.get(&urls[1].0, &bearer(&authorized)).await.status, 401);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn recorder_focus_is_a_state_and_cannot_support_another_context(db: PgPool) {
+    let h = pilot(db.clone());
+    let owner = h.sign_in("editor").await;
+    let (auth, device) = h.pair(&owner).await;
+    let (other_auth, other_device) = h.pair(&owner).await;
+    let project = h.project(&auth, "selected").await;
+    let other = h.project(&auth, "unshared").await;
+    let token = authorize(
+        &h,
+        &owner,
+        &format!("{ALL} evidence:continuity"),
+        Some(vec![project]),
+    )
+    .await;
+    let mut events = Events {
+        device,
+        sequence: 0,
+    };
+    // Shape emitted by observe::editor: unknown/unknown VS Code state, then
+    // 1 second of human navigation. Only the latter can provide duration.
+    let mut now = recent(70) / 1000 * 1000;
+    for (reason, expected) in [
+        ("matched", 1000),
+        ("other device", 0),
+        ("other project", 0),
+        ("switch", 0),
+        ("boot", 0),
+        ("no boot", 0),
+        ("version", 0),
+        ("unknown version", 0),
+        ("source", 0),
+        ("unobserved", 0),
+        ("nonhuman", 0),
+        ("revoke focus", 0),
+    ] {
+        now += 120_000;
+        let mut focus = events.event(
+            now - 2_001,
+            "focus.sample",
+            "unknown",
+            Some(project),
+            json!({"surface":"editor","focused":true}),
+        );
+        if reason == "no boot" {
+            focus["boot_id"] = json!(Uuid::nil());
+        }
+        if reason == "unknown version" {
+            focus["source_version"] = json!("unknown");
+        }
+        focus["actor_basis"] = json!("unknown");
+        focus["project_basis"] = json!("local_root");
+        let mut batch = vec![];
+        if reason == "other device" {
+            focus["device_id"] = json!(other_device);
+            let reply = h
+                .post(
+                    "/api/v1/events/batch",
+                    &other_auth,
+                    json!({"events":[focus]}),
+                )
+                .await;
+            assert_eq!(reply.body["results"][0]["status"], "accepted");
+        } else {
+            if reason == "other project" {
+                focus["project_id"] = json!(other);
+            }
+            batch.push(focus);
+        }
+        if matches!(reason, "switch" | "revoke focus") {
+            batch.push(events.event(
+                now - 1_100,
+                "focus.sample",
+                "human",
+                Some(if reason == "switch" { other } else { project }),
+                json!({"surface":"editor","focused":reason=="switch"}),
+            ));
+        }
+        let mut interaction = events.typing(now, 1000, project);
+        interaction["project_basis"] = json!("local_root");
+        interaction["payload"]["activity"] = json!("navigate");
+        match reason {
+            "source" => interaction["source_id"] = json!("other"),
+            "no boot" => interaction["boot_id"] = json!(Uuid::nil()),
+            "unknown version" => interaction["source_version"] = json!("unknown"),
+            "boot" => interaction["boot_id"] = json!(Uuid::new_v4()),
+            "version" => interaction["source_version"] = json!("2.0.0"),
+            "unobserved" => interaction["actor_basis"] = json!("inferred_correlation"),
+            "nonhuman" => {
+                interaction["actor"] = json!("unknown");
+                interaction["actor_basis"] = json!("unknown");
+            }
+            _ => {}
+        }
+        batch.push(interaction);
+        let reply = h
+            .post("/api/v1/events/batch", &auth, json!({"events":batch}))
+            .await;
+        if reason == "nonhuman" {
+            assert_eq!(reply.body["results"][1]["status"], "rejected");
+            continue;
+        }
+        assert!(
+            reply.body["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["status"] == "accepted"),
+            "{reason} {}",
+            reply.body
+        );
+        h.drain().await;
+        let pin = h
+            .post(
+                "/api/v1/measurements",
+                &bearer(&token),
+                json!({
+                   "project_id":project,"from":iso(now-2_000),"to":iso(now+2_000)
+                }),
+            )
+            .await;
+        assert_eq!(pin.status, 201, "{reason} {}", pin.body);
+        let id: Uuid = pin.body["id"].as_str().unwrap().parse().unwrap();
+        let actual: i64 =
+            sqlx::query_scalar("SELECT supported_direct_ms FROM measurements WHERE id=$1")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(actual, expected, "{reason} {}", pin.body);
+    }
+}
