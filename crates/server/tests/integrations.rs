@@ -70,6 +70,7 @@ async fn each_source_shows_its_coverage_problems_and_its_newest_lock_state(db: P
     let list = h.get("/api/v1/integrations", &member).await;
     assert_eq!(list.status, 200, "{}", list.body);
     let laptop_view = device(&list.body, laptop_id);
+    assert!(laptop_view["last_activity_at"].is_string(), "{laptop_view}");
     assert_eq!(laptop_view["kind"], "computer");
     assert_eq!(laptop_view["os"], "linux");
     assert!(laptop_view["last_reported_at"].is_string(), "{laptop_view}");
@@ -112,6 +113,7 @@ async fn a_working_screen_lock_is_reported_as_working(db: PgPool) {
         .await;
     assert!(sent.status.is_success(), "{}", sent.body);
     let list = h.get("/api/v1/integrations", &member).await;
+    assert!(device(&list.body, laptop_id)["last_activity_at"].is_null());
     let recorder = source(device(&list.body, laptop_id), "recorder");
     assert_eq!(recorder["screen_lock"]["state"], "working", "{recorder}");
     assert_eq!(recorder["status"], "ok", "{recorder}");
@@ -435,4 +437,128 @@ async fn apps_and_devices_cannot_read_source_health(db: PgPool) {
         h.get("/api/v1/integrations", &bearer(&token)).await.status,
         403
     );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn opposite_order_browser_approvals_need_their_own_durable_project_activity(db: PgPool) {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+    let h = Harness::new(db);
+    let account = h.sign_in("two-laptops").await;
+    let mut approvals = Vec::new();
+    for ch in ["X", "Y"] {
+        let verifier = ch.repeat(43);
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let a = h
+            .post(
+                "/api/v1/devices/browser-codes",
+                &account,
+                json!({"challenge":challenge,"label":"Identical"}),
+            )
+            .await;
+        assert_eq!(a.status, 201, "{}", a.body);
+        approvals.push((a.body, verifier));
+    }
+    let mut registered = Vec::new();
+    for (a, verifier) in approvals.iter().rev() {
+        let r = h
+            .post(
+                "/api/v1/devices/register",
+                &Auth::default(),
+                json!({"platform":"linux","code":a["code"],"code_verifier":verifier}),
+            )
+            .await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        assert_eq!(r.body["device_id"], a["attempt_id"]);
+        let id: Uuid = r.body["device_id"].as_str().unwrap().parse().unwrap();
+        registered.push((
+            bearer(r.body["token"].as_str().unwrap()),
+            Events {
+                device: id,
+                sequence: 0,
+            },
+        ));
+    }
+    let project = h.project(&registered[0].0, "Reversed").await;
+    let (token, events) = &mut registered[1];
+    let report = health(events, recent(50), json!({"capabilities":["screen_lock"]}));
+    assert_eq!(
+        h.post("/api/v1/events/batch", token, json!({"events":[report]}))
+            .await
+            .status,
+        202
+    );
+    for i in 0..2 {
+        let (token, events) = &mut registered[i];
+        let write = events.heartbeat(recent(20), project, "vscode", None);
+        assert_eq!(
+            h.post("/api/v1/events/batch", token, json!({"events":[write]}))
+                .await
+                .status,
+            202
+        );
+        let list = h.get("/api/v1/integrations", &account).await;
+        for (j, (_, e)) in registered.iter().enumerate() {
+            assert_eq!(
+                device(&list.body, e.device)["last_activity_at"].is_string(),
+                j <= i
+            );
+        }
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn one_throttled_recorder_cannot_consume_all_network_slots_and_retry_is_idempotent(
+    db: PgPool,
+) {
+    use tandem_server::{AppState, Config, app, limits::Rate};
+    let mut cfg = Config::new(ORIGIN, tandem_engine::Policy::strict()).unwrap();
+    cfg.limits.credential = Rate {
+        per_second: 0.01,
+        burst: 2.0,
+    };
+    cfg.limits.client = Rate {
+        per_second: 0.01,
+        burst: 3.0,
+    };
+    let state = AppState::new(db.clone(), cfg);
+    let h = Harness {
+        app: app(state.clone()),
+        state,
+    };
+    let user = h.sign_in("campus").await;
+    let (a, aid) = h.pair(&user).await;
+    let (b, bid) = h.pair(&user).await;
+    let project = h.project(&a, "Demo").await;
+    let batch = |device| {
+        let mut events = Events {
+            device,
+            sequence: 0,
+        };
+        json!({"events":[events.heartbeat(recent(50),project,"vim",None)]})
+    };
+    let upload = "/api/v1/events/batch";
+    let noisy = batch(aid);
+    let quiet = batch(bid);
+    assert_eq!(h.post(upload, &a, noisy.clone()).await.status, 202);
+    for _ in 0..6 {
+        assert_eq!(h.post(upload, &a, noisy.clone()).await.status, 429);
+    }
+    for _ in 0..2 {
+        assert_eq!(h.post(upload, &b, quiet.clone()).await.status, 202);
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE device_id=$1")
+        .bind(bid)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    // Fresh unauthenticated traffic still consumes the finite address budget.
+    for _ in 0..3 {
+        assert_eq!(
+            h.post(upload, &Auth::default(), quiet.clone()).await.status,
+            401
+        );
+    }
+    assert_eq!(h.post(upload, &Auth::default(), quiet).await.status, 429);
 }

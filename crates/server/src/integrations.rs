@@ -31,6 +31,10 @@ pub struct DeviceHealth {
     pub os: Option<String>,
     /// The newest report from any of its sources. Null when nothing was ever received.
     pub last_reported_at: Option<String>,
+    /// Newest durable, non-conflicting project activity. Health, presence
+    /// and pairing alone cannot finish setup. This is not a credit decision.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<String>,
     pub sources: Vec<SourceHealth>,
 }
 
@@ -147,6 +151,12 @@ pub async fn integrations(
     .await?;
     let reported = sqlx::query(
         "SELECT device_id, source_id, max(received_at) AS last,
+                max(received_at) FILTER (WHERE project_id IS NOT NULL AND ingest_channel='device_key'
+                    AND EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.user_id=e.user_id AND p.archived_at IS NULL)
+                    AND event_type IN ('editor.heartbeat','human.activity.span','human.prompt.submit','agent.run.start',
+                         'artifact.change','terminal.run.start','test.result','build.result')
+                    AND NOT EXISTS (SELECT 1 FROM events bad WHERE bad.device_id=e.device_id
+                         AND bad.event_id=e.event_id AND bad.digest<>e.digest)) AS last_activity,
                 bool_or(ingest_channel IS NOT NULL) AS authenticated,
                 bool_or(ingest_channel IS NULL) AS unverified,
                 max(occurred_at_ms) FILTER (WHERE event_type = 'source.health' AND EXISTS (
@@ -187,7 +197,14 @@ pub async fn integrations(
 
     let mut sources: HashMap<(Uuid, String), SourceHealth> = HashMap::new();
     let mut conflicts: HashMap<(Uuid, String), i64> = HashMap::new();
+    let mut activity = HashMap::<Uuid, DateTime<Utc>>::new();
     for row in &reported {
+        if let Some(at) = row.get::<Option<DateTime<Utc>>, _>("last_activity") {
+            activity
+                .entry(row.get("device_id"))
+                .and_modify(|last| *last = (*last).max(at))
+                .or_insert(at);
+        }
         let last: DateTime<Utc> = row.get("last");
         let conflict_at: Option<i64> = row.get("conflict_at");
         if let Some(at) = conflict_at {
@@ -312,6 +329,9 @@ pub async fn integrations(
             }
             .to_owned(),
             os: os_family(platform.as_deref()),
+            last_activity_at: activity
+                .remove(&id)
+                .map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true)),
             last_reported_at: list.first().map(|s| s.last_reported_at.clone()),
             sources: list,
         });

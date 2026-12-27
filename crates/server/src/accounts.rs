@@ -386,6 +386,9 @@ pub struct PairingRequest {
 
 #[derive(Serialize, ToSchema)]
 pub struct PairingCode {
+    /// The future device id for this browser approval. It grants no access.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<Uuid>,
     pub code: String,
     pub expires_in_seconds: i64,
 }
@@ -410,6 +413,7 @@ pub async fn pairing_code(
         StatusCode::CREATED,
         Json(PairingCode {
             code,
+            attempt_id: None,
             expires_in_seconds: 600,
         }),
     ))
@@ -453,17 +457,20 @@ pub async fn browser_code(
         ));
     }
     let code = auth::new_secret(Prefix::Pairing);
-    sqlx::query("INSERT INTO pairing_codes (digest, user_id, label, challenge, expires_at) VALUES ($1, $2, $3, $4, now() + interval '2 minutes')")
+    let attempt_id = Uuid::new_v4();
+    sqlx::query("INSERT INTO pairing_codes (digest, user_id, label, challenge, reserved_device_id, expires_at) VALUES ($1, $2, $3, $4, $5, now() + interval '2 minutes')")
         .bind(auth::digest(&code))
         .bind(user)
         .bind(label)
         .bind(challenge)
+        .bind(attempt_id)
         .execute(&state.db)
         .await?;
     Ok((
         StatusCode::CREATED,
         Json(PairingCode {
             code,
+            attempt_id: Some(attempt_id),
             expires_in_seconds: 120,
         }),
     ))
@@ -499,7 +506,7 @@ pub async fn register(
     }
     let mut tx = state.db.begin().await?;
     // Used up as soon as it's read. Returning early below rolls that back, and a wrong answer commits it.
-    let row = sqlx::query("DELETE FROM pairing_codes WHERE digest = $1 AND expires_at > now() RETURNING user_id, label, challenge")
+    let row = sqlx::query("DELETE FROM pairing_codes WHERE digest = $1 AND expires_at > now() RETURNING user_id, label, challenge, reserved_device_id")
         .bind(auth::digest(register.code.trim()))
         .fetch_optional(&mut *tx)
         .await?
@@ -525,7 +532,10 @@ pub async fn register(
             }
         }
     }
-    let (device_id, token) = (Uuid::new_v4(), auth::new_secret(Prefix::Device));
+    let device_id = row
+        .get::<Option<Uuid>, _>("reserved_device_id")
+        .unwrap_or_else(Uuid::new_v4);
+    let token = auth::new_secret(Prefix::Device);
     sqlx::query("INSERT INTO devices (id, user_id, label, platform, token_digest) VALUES ($1, $2, $3, $4, $5)")
         .bind(device_id)
         .bind(row.get::<Uuid, _>("user_id"))

@@ -107,7 +107,8 @@ impl Limiter {
     }
 
     // Admission reserves a slot even for a plausible-looking but bogus
-    // credential. Only a validated device's acknowledged batch returns it.
+    // credential. Return it on a durable ACK or when the credential
+    // bucket itself rejected the request before reaching any handler.
     // The process and per-credential budgets are never refunded.
     fn release_upload(&self, client: &str) {
         let mut id = [0u8; 17];
@@ -192,7 +193,15 @@ pub async fn limit(State(state): State<AppState>, request: Request, next: Next) 
                 now,
             )
             .and_then(|_| match credential {
-                Some(token) => limiter.take(3, token.as_bytes(), limiter.limits.credential, now),
+                Some(token) => limiter
+                    .take(3, token.as_bytes(), limiter.limits.credential, now)
+                    .inspect_err(|_| {
+                        // A single throttled recorder must not exhaust every other
+                        // recorder's network reservation while backing off.
+                        if upload {
+                            limiter.release_upload(&client);
+                        }
+                    }),
                 None => Ok(()),
             })
     };
