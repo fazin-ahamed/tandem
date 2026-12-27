@@ -132,6 +132,12 @@ enum Command {
         /// Requests one process answers each second, across everyone. A recorder at work uploads every 10 seconds.
         #[arg(long, env = "TANDEM_MAX_REQUESTS_PER_SECOND", default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..))]
         max_requests_per_second: u32,
+        /// Return shared network upload reservations on durable acknowledgement.
+        #[arg(long, env = "TANDEM_SHARED_UPLOADS")]
+        shared_uploads: bool,
+        /// Freeze scoped direct support and sample credited milliseconds on new pilot records.
+        #[arg(long, env = "TANDEM_SCOPED_REVIEW_PILOT")]
+        scoped_review_pilot: bool,
         /// Where the account deletion journal lives, on separate storage from the database and its backups: a folder,
         /// or gs://BUCKET/FOLDER on Cloud Storage. Restoring an older backup then deletes those accounts again.
         #[arg(long, env = "TANDEM_DELETION_JOURNAL")]
@@ -341,6 +347,8 @@ async fn main() -> anyhow::Result<()> {
             no_worker,
             client_address,
             max_requests_per_second,
+            shared_uploads,
+            scoped_review_pilot,
             dashboard,
             deletion_journal,
             hackclub_client_id,
@@ -406,6 +414,8 @@ async fn main() -> anyhow::Result<()> {
             }
             config.limits.total.per_second = f64::from(max_requests_per_second);
             config.limits.total.burst = (f64::from(max_requests_per_second) / 5.0).max(200.0);
+            config.shared_uploads = shared_uploads;
+            config.scoped_review_pilot = scoped_review_pilot;
             config.recompute_on_read = no_worker;
             if client_address == "forwarded" {
                 config.client_address = ClientAddress::Forwarded;

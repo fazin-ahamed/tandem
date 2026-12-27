@@ -67,6 +67,8 @@ pub struct Config {
     pub limits: limits::Limits,
     /// Where each request's client address comes from. Use `Forwarded` only behind a proxy that appends it.
     pub client_address: limits::ClientAddress,
+    /// Reuse address capacity for accepted recorder batches on shared networks.
+    pub shared_uploads: bool,
     /// Lets webhooks reach this computer over plain http. For tests only; the command line never sets it.
     pub webhooks_allow_local: bool,
     /// Only disposable pilot servers opt in. A pin freezes its rule, even if the server later changes.
@@ -130,6 +132,7 @@ impl Config {
             policy,
             limits: limits::Limits::default(),
             client_address: limits::ClientAddress::Peer,
+            shared_uploads: false,
             webhooks_allow_local: false,
             scoped_review_pilot: false,
             recompute_on_read: false,

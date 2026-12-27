@@ -180,7 +180,9 @@ pub async fn limit(State(state): State<AppState>, request: Request, next: Next) 
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
     let client = limiter.client(&request);
-    let upload = request.method() == axum::http::Method::POST && path == "/api/v1/events/batch";
+    let upload = state.config.shared_uploads
+        && request.method() == axum::http::Method::POST
+        && path == "/api/v1/events/batch";
     let outcome = if sensitive(path) {
         limiter.take(1, client.as_bytes(), limiter.limits.sensitive, now)
     } else {

@@ -606,7 +606,7 @@ pub async fn run(args: ConcurrentArgs) -> Result<()> {
             && args.builders > 0
             && args.cadence_seconds > 0
             && args.seconds > 0,
-        "builders, cadence and seconds must be above zero"
+        "builders, peers per egress, cadence and seconds must be above zero"
     );
     anyhow::ensure!(
         args.seconds <= 86_400
@@ -944,6 +944,7 @@ async fn measure_run(args: &ConcurrentArgs, server: &Server) -> Result<Report> {
                         | "TANDEM_DB_CONNECTIONS"
                         | "TANDEM_RECOUNT_SECONDS"
                         | "TANDEM_MAX_REQUESTS_PER_SECOND"
+                        | "TANDEM_SHARED_UPLOADS"
                 )
             })
             .collect(),

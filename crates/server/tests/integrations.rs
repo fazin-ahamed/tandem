@@ -513,6 +513,7 @@ async fn one_throttled_recorder_cannot_consume_all_network_slots_and_retry_is_id
 ) {
     use tandem_server::{AppState, Config, app, limits::Rate};
     let mut cfg = Config::new(ORIGIN, tandem_engine::Policy::strict()).unwrap();
+    cfg.shared_uploads = true;
     cfg.limits.credential = Rate {
         per_second: 0.01,
         burst: 2.0,
