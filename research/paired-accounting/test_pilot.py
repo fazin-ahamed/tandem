@@ -59,3 +59,43 @@ class ContextBreakdown(unittest.TestCase):
             self.assertEqual(row["wrong_project_ms"], 1000)
             self.assertEqual(row["missed_correct_project_ms"], 1000)
         self.assertEqual(result["assistive_input"]["neither"]["candidate"]["unknown_label_ms"], 1000)
+
+
+class PairedBounds(unittest.TestCase):
+    def test_midsecond_project_switch_and_unknown_truth(self):
+        from pilot import interval_bounds
+        old = [(0, 1000, "A", 1_000_000)]
+        new = [(0, 450, "A", 1_000_000), (450, 1000, "B", 1_000_000)]
+        for options, low in [({"B"}, 550), ({"A", "B"}, -550)]:
+            r = interval_bounds(0, 1000, [(0, 450, {"A"}), (450, 1000, options)], old, new)
+            self.assertEqual((r["lower_ms"], r["upper_ms"]), (low, 550))
+
+    def test_silence_does_not_identify_a_gain(self):
+        from pilot import interval_bounds
+        r = interval_bounds(0, 91_000, [(0, 91_000, {None, "A"})],
+                            [(0, 91_000, None, 0)], [(0, 91_000, "A", 1_000_000)])
+        self.assertEqual((r["lower_ms"], r["upper_ms"]), (-91_000, 91_000))
+
+    def test_no_rescaling_at_a_cut_and_no_imputation_of_missing_inputs(self):
+        from pilot import interval_bounds
+        r = interval_bounds(1, 6, [(1, 2, {"A"}), (2, 5, {"A"})],
+                            [(0, 4, None, 0)], [(0, 5, "A", 500_000)])
+        self.assertEqual((r["lower_ms"], r["upper_ms"], r["unpaired_ms"], r["unlabelled_ms"]), (2, 2, 1, 1))
+        for bad in ([(0, 5, "A", 1), (2, 4, "B", 1)], [(1, 1, "A", 1)], [(1, 3, None, 1)]):
+            with self.assertRaises(ValueError):
+                interval_bounds(0, 5, [], bad, [])
+
+    def test_integer_extrema_match_exhaustive_assignments(self):
+        from itertools import product
+        from random import Random
+        from pilot import interval_bounds
+        rng = Random(4628)
+        for _ in range(1000):
+            truth = [rng.sample([None, "A", "B"], rng.randrange(1, 4)) for _ in range(4)]
+            old, new = [[rng.choice([None, "A", "B"]) for _ in truth] for _ in range(2)]
+            def ledger(seq):
+                return [(i, i+1, p, 1_000_000 if p else 0) for i,p in enumerate(seq)]
+            r = interval_bounds(0, 4, [(i, i+1, labels) for i,labels in enumerate(truth)], ledger(old), ledger(new))
+            gains = [sum((a != t) - (b != t) for a, b, t in zip(old, new, possible))
+                     for possible in product(*truth)]
+            self.assertEqual((r["lower_ms"], r["upper_ms"]), (min(gains), max(gains)))
