@@ -67,6 +67,8 @@ struct Finish {
     elapsed_ms: i64,
     active_ms: i64,
     submitted_ms: Option<i64>,
+    #[serde(default)]
+    link_only: bool,
 }
 
 impl Probe {
@@ -135,12 +137,39 @@ impl Probe {
             || !(1000..=finish.elapsed_ms).contains(&finish.active_ms)
             || self.at > now
             || now - self.at < finish.elapsed_ms
-            || now - self.at - finish.elapsed_ms > 2000
+            || now - self.at - finish.elapsed_ms > if finish.link_only { 20_000 } else { 2000 }
             || finish.submitted_ms.is_some_and(|t| {
                 kind != "desktop-compose" || t < self.at + finish.elapsed_ms || t > now
             })
         {
             return Ok(Reply::Skipped("invalid"));
+        }
+        if finish.link_only {
+            let Some(sent) = finish
+                .submitted_ms
+                .filter(|t| scope.is_some() && now - *t <= 2000)
+            else {
+                return Ok(Reply::Skipped("invalid"));
+            };
+            // A link can only annotate the exact earlier receipt. No insert,
+            // duration update, extension of retention, or new bridge.
+            let changed = store.db.execute(
+                "UPDATE pane_scope SET submitted_ms=?2 WHERE id=?1 AND submitted_ms IS NULL
+                 AND EXISTS (SELECT 1 FROM recovery WHERE id=?1 AND kind='desktop-compose'
+                  AND start_ms=?3 AND end_ms=?4 AND active_ms=?5)",
+                params![
+                    token,
+                    sent,
+                    self.at,
+                    self.at + finish.elapsed_ms,
+                    finish.active_ms
+                ],
+            )?;
+            return Ok(if changed == 1 {
+                Reply::Recorded
+            } else {
+                Reply::Skipped("duplicate")
+            });
         }
         // One use per start. The database contains only bounded aggregate durations.
         let added = store.db.execute(
@@ -313,6 +342,7 @@ mod tests {
             elapsed_ms: 6000,
             active_ms: 4000,
             submitted_ms: None,
+            link_only: false,
         });
         p
     }
@@ -333,6 +363,8 @@ mod tests {
         let p = store.add_project(&root).unwrap();
         let dir = home.join(".t3/userdata");
         std::fs::create_dir_all(&dir).unwrap();
+        let environment = Uuid::new_v4();
+        std::fs::write(dir.join("environment-id"), environment.to_string()).unwrap();
         let db = Connection::open(dir.join("statev2.sqlite")).unwrap();
         db.execute_batch("CREATE TABLE projection_projects(project_id,workspace_root,deleted_at,archived_at);
           CREATE TABLE orchestration_v2_projection_threads(thread_id,project_id,payload_json,archived_at,deleted_at);").unwrap();
@@ -347,7 +379,7 @@ mod tests {
         crate::desktop::allow(&store).unwrap();
         store.set_meta("t3_scope", Some("on")).unwrap();
         let focus = Some(Uuid::new_v4());
-        let mut request = json!({"v":1,"type":"recovery","kind":"compose","at":START,"target":{"thread":id,"subject":Uuid::new_v4()}});
+        let mut request = json!({"v":1,"type":"recovery","kind":"compose","at":START,"target":{"environment":environment,"thread":id,"subject":Uuid::new_v4()}});
         let record = |request: &serde_json::Value, now| {
             atomically(&store, || {
                 Probe::parse(&serde_json::to_vec(request)?)
@@ -359,9 +391,23 @@ mod tests {
         let Reply::Binding(key) = record(&request, START) else {
             panic!()
         };
-        request["finish"] =
-            json!({"token":key,"elapsed_ms":4600,"active_ms":3900,"submitted_ms":START+4610});
+        request["finish"] = json!({"token":key,"elapsed_ms":4600,"active_ms":3900});
         assert_eq!(record(&request, START + 4700), Reply::Recorded);
+        request["finish"]["link_only"] = json!(true);
+        request["finish"]["submitted_ms"] = json!(START + 22500);
+        request["target"]["environment"] = json!(Uuid::new_v4());
+        assert_eq!(record(&request, START + 22510), Reply::Skipped("invalid"));
+        request["target"]["environment"] = json!(environment);
+        assert_eq!(record(&request, START + 22510), Reply::Recorded);
+        assert_eq!(record(&request, START + 22520), Reply::Skipped("duplicate"));
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT sum(active_ms) FROM recovery", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            3900
+        );
         let (project, task, send): (String, String, i64) = store
             .db
             .query_row(
@@ -371,8 +417,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(project, p.id);
-        assert_eq!(task, store.key("t3-thread", id));
-        assert_eq!(send, START + 4610);
+        assert_eq!(task, store.key("t3-thread", &format!("{environment}:{id}")));
+        assert_eq!(send, START + 22500);
         consent(&store, false).unwrap();
         for table in [
             "pane_scope",

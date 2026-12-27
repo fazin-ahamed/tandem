@@ -25,11 +25,20 @@ describe('T3 private estimates', () => {
 
 it('rejects ambiguous routes and never uses the project title', () => {
   const id='a1234567-0000-4000-8000-000000000000';
-  expect(selectedThread('/local/'+id)).toBe(id);
-  expect(selectedThread('/env%3Alocal.1/'+id+'?x=1#focus')).toBe(id);
-  expect(selectedThread('/env:1/thread%3Aworkflow%3Aab123456789abcde')).toBe('thread:workflow:ab123456789abcde');
+  const env="12345678-0000-4000-8000-000000000000";
+  expect(selectedThread('/local/'+id)).toBeUndefined();
+  expect(selectedThread('/'+env+'/'+id+'?x=1#focus')).toEqual({environment:env,thread:id});
+  expect(selectedThread('/'+env+'/thread%3Aworkflow%3Aab123456789abcde')?.thread).toBe('thread:workflow:ab123456789abcde');
+  expect(selectedThread('/'+env+'/'+id)).not.toEqual(selectedThread('/'+id+'/'+id));
   for (const bad of ['/draft/'+id, '/new/'+id, '/a/%Z', '/a/thread:abc%2Fdef12345678901234']) {
     expect(selectedThread(bad)).toBeUndefined();
   }
   for (const path of ['/local/'+id+'/other','/new','/'+id,'/env/a name']) expect(selectedThread(path)).toBeUndefined();
+});
+
+it('accepts only deliberate navigation outside the composer', () => {
+  const ev = {type:'keydown',isTrusted:true,key:'PageDown'};
+  expect(deliberate(ev as KeyboardEvent)).toBe(true);
+  for (const change of [{repeat:true},{key:'a'},{ctrlKey:true},{isTrusted:false}])
+    expect(deliberate({...ev,...change} as unknown as KeyboardEvent)).toBe(false);
 });

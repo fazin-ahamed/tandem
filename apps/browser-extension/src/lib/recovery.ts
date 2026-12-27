@@ -5,8 +5,8 @@ export type Request = {
   type: 'recovery';
   kind: Surface;
   at: number;
-  target?: { thread: string; subject: string };
-  finish?: { token: string; elapsed_ms: number; active_ms: number; submitted_ms?: number };
+  target?: { environment: string; thread: string; subject: string };
+  finish?: { token: string; elapsed_ms: number; active_ms: number; submitted_ms?: number; link_only?: true };
 };
 
 // Estimate only the short gaps between distinct interactions on the same subject.
@@ -46,18 +46,25 @@ export function deliberate(event: Event): boolean {
     return ['insertText', 'insertCompositionText', 'deleteContentBackward', 'deleteContentForward']
       .includes((event as InputEvent).inputType);
   }
+  if (event.type === 'keydown') {
+    const key = event as KeyboardEvent;
+    return !key.repeat && !key.isComposing && !key.altKey && !key.metaKey && !key.ctrlKey &&
+      ['ArrowDown','ArrowUp','PageDown','PageUp','Home','End'].includes(key.key);
+  }
   if (event.type === 'wheel') return !(event as WheelEvent).ctrlKey;
   return event.type === 'pointerup' && (event as PointerEvent).button === 0;
 }
 
 // Only the selected chat route. Environment identifiers can contain encoded
 // delimiters. Do not fall back to an active sidebar row or a previous thread.
-export function selectedThread(path: string): string | undefined {
+export function selectedThread(path: string): { environment: string; thread: string } | undefined {
   const route = /^\/([^/?#]+)\/([^/?#]+)\/?$/.exec(path.split(/[?#]/, 1)[0]!);
   if (!route || route[1] === 'draft' || route[1] === 'new') return;
   try {
+    const environment = decodeURIComponent(route[1]!);
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(environment)) return;
     const id = decodeURIComponent(route[2]!);
     if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
-        /^thread:[a-zA-Z0-9:%_-]{17,233}$/.test(id)) return id;
+        /^thread:[a-zA-Z0-9:%_-]{17,233}$/.test(id)) return {environment, thread:id};
   } catch { /* Malformed paths carry no identity. */ }
 }

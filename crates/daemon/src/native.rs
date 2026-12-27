@@ -205,11 +205,45 @@ pub fn respond(
             if end > now || now - end > GRACE_MS {
                 return Ok(Reply::Skipped("idle"));
             }
+            // A fixed slice endpoint is an idempotency key. Claim it inside
+            // the same transaction as the append, before resolving location.
+            let receipt = end_ms
+                .map(|_| store.key("browser-slice", &format!("{end}:{source:?}:{ms}:{age_ms}")));
+            if let Some(id) = &receipt
+                && let Some(prior) = store.db.query_row(
+                    "SELECT (SELECT fingerprint FROM receipts WHERE id=?1)",
+                    [id],
+                    |r| r.get::<_, Option<String>>(0),
+                )?
+            {
+                return Ok(if prior == "paused" {
+                    Reply::Skipped("paused")
+                } else {
+                    Reply::Recorded
+                });
+            }
             let reading = reading.and_then(|mut r| {
                 r.idle_ms = r.idle_ms.checked_sub(now - end)?;
                 (r.idle_ms >= 0).then_some(r)
             });
-            activity(store, cache, *source, *ms, *age_ms, reading, end)
+            let reply = activity(store, cache, *source, *ms, *age_ms, reading, end)?;
+            if let Some(id) = receipt
+                && matches!(reply, Reply::Recorded | Reply::Skipped("paused"))
+            {
+                store.db.execute(
+                    "INSERT INTO receipts VALUES(?1,?2,?3)",
+                    rusqlite::params![
+                        id,
+                        if matches!(reply, Reply::Recorded) {
+                            "recorded"
+                        } else {
+                            "paused"
+                        },
+                        now
+                    ],
+                )?;
+            }
+            Ok(reply)
         }
     }
 }
@@ -652,6 +686,34 @@ mod tests {
             at,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_lost_browser_ack_cannot_append_a_second_event() {
+        let journal = Journal::new();
+        journal.typed(NOW - 60 * SECOND);
+        let (age_ms, ms, reading) = live(2000, 15000);
+        let request = Request::Activity {
+            source: Source::Docs,
+            ms,
+            age_ms,
+            end_ms: Some(NOW),
+        };
+        for at in [NOW, NOW + 150] {
+            let reply = atomically(&journal.store, || {
+                respond(&journal.store, &mut Cache::default(), &request, reading, at)
+            })
+            .unwrap();
+            assert_eq!(reply, Reply::Recorded);
+        }
+        assert_eq!(
+            journal
+                .store
+                .db
+                .query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
     }
 
     #[test]

@@ -56,12 +56,19 @@ export default defineBackground(() => {
     const now = Date.now();
     const host = await loadHost();
     if (host.nextAttemptAt > now) return { at: now, recorded: false, reason: 'recorder_unavailable' };
-    const reply = parseActivityReply(await exchange(request));
+    let reply = parseActivityReply(await exchange(request));
+    // Never relabel a stale slice as present activity. A retry has the
+    // original end time and must still pass both input checks.
+    if (!reply && request.end_ms && Date.now() - request.end_ms < 1500) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      if (!await isPaused() && Date.now() - request.end_ms <= 2000)
+        reply = parseActivityReply(await exchange(request));
+    }
     if (reply?.ok === true) {
       await saveHost({ ...host, failures: 0, nextAttemptAt: 0, connected: true, checkedAt: now });
       return { at: now, recorded: reply.recorded, reason: reply.reason };
     }
-    // Dropped, not queued: the slice is already settled and the next one starts after the backoff.
+    // Surface the uncovered interval even after a later exchange succeeds.
     const failures = host.failures + 1;
     await saveHost({ ...host, failures, nextAttemptAt: now + backoffDelayMs(failures), connected: false, checkedAt: now });
     return { at: now, recorded: false, reason: 'recorder_unavailable' };
@@ -98,6 +105,10 @@ export default defineBackground(() => {
     else if (!tabFocused || !pageFocused) outcome = { at: now, recorded: false, reason: 'not_focused' };
     else if (interactionAge(now, beat.lastInteraction) === null) outcome = { at: now, recorded: false, reason: 'no_interaction' };
 
+    if (slice && outcome?.reason === 'recorder_unavailable') {
+      const {missed} = await browser.storage.session.get('missed') as {missed?: {count: number}};
+      await browser.storage.session.set({missed: {count: (missed?.count ?? 0) + 1, at: now}});
+    }
     if (outcome) {
       const outcomes = await loadOutcomes();
       outcomes[key] = outcome;
@@ -137,6 +148,7 @@ export default defineBackground(() => {
       paired: host.paired,
       recorderPaused: host.recorderPaused,
       paused: await isPaused(),
+      missed: (await browser.storage.session.get('missed')).missed,
       retryInSeconds: Math.max(0, Math.ceil((host.nextAttemptAt - Date.now()) / 1000)),
       outcome: outcome as (Outcome & { reason: RecorderReason | LocalReason | null }) | null,
       tabKind,

@@ -4,7 +4,7 @@
 export const BEAT_INTERVAL_MS = 15_000;
 
 /** Only these events count as interaction. Pointer moves alone are hover, not use, so they are excluded. */
-export const INTERACTION_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'] as const;
+export const INTERACTION_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
 
 export function isCountedInteraction(type: string, isTrusted: boolean): boolean {
   return isTrusted && (INTERACTION_EVENTS as readonly string[]).includes(type);

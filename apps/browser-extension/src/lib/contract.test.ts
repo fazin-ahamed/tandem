@@ -63,10 +63,10 @@ describe('probe messages carry no page data', () => {
     expect(parseBeat({ kind: 'other', pageId: 'x', visible: true, focused: true, lastInteraction: null })).toBeNull();
   });
 
-  it('counts only trusted pointer, key, wheel, touch and scroll events', () => {
+  it('counts only trusted pointer, key, wheel, and touch events', () => {
     expect(isCountedInteraction('keydown', true)).toBe(true);
     expect(isCountedInteraction('pointerdown', true)).toBe(true);
-    expect(isCountedInteraction('scroll', true)).toBe(true);
+    expect(isCountedInteraction('scroll', true)).toBe(false);
     expect(isCountedInteraction('keydown', false)).toBe(false);
     expect(isCountedInteraction('pointermove', true)).toBe(false);
     expect(isCountedInteraction('click', true)).toBe(false);

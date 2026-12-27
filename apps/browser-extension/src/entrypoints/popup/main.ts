@@ -9,6 +9,7 @@ interface PopupState {
   paired: boolean | null;
   recorderPaused: boolean | null;
   paused: boolean;
+  missed?: {count:number; at:number};
   retryInSeconds: number;
   outcome: { at: number; recorded: boolean; reason: RecorderReason | LocalReason | null } | null;
   tabKind: TabKind;
@@ -25,7 +26,7 @@ const REASON_TEXT: Record<RecorderReason | LocalReason, string> = {
   incognito: 'Never counted in private windows.',
   not_focused: 'Not counted: this tab is not the focused tab.',
   no_interaction: 'Not counted yet: click, type, scroll or tap here to count.',
-  recorder_unavailable: 'Not counted: the Tandem recorder is not reachable. Activity is dropped, not queued.',
+  recorder_unavailable: 'The recorder did not confirm this interval. Check the connection.',
 };
 
 function render(state: PopupState) {
@@ -41,6 +42,8 @@ function render(state: PopupState) {
         : 'Recorder status unknown';
   $('conn').dataset.state = state.connected === true ? 'ok' : 'off';
 
+  $('coverage').textContent = state.missed
+    ? `${state.missed.count} intervals unconfirmed this browser session. Last at ${new Date(state.missed.at).toLocaleTimeString()}.` : '';
   const kind = state.tabKind;
   $('tab-state').textContent =
     kind?.kind === 'preview'

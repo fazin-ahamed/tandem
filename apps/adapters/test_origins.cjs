@@ -10,7 +10,7 @@ function host(file, exit = 0, argv = []) {
   const source = readFileSync(require.resolve("./" + file), "utf8")
     .replace(/^import .*$/m, "").replace(/export (default|const TandemPlugin =)/, "plugin =");
   const plugin = runInNewContext(source, {
-    process: { argv },
+    process: { argv }, crypto:require("node:crypto").webcrypto,
     __TANDEM_COMMAND__: ["tandem"], setTimeout, clearTimeout, AbortSignal,
     spawn: () => ({
       on(event, f) { if (event === "exit") Promise.resolve().then(() => f(exit)); }, unref() {},
@@ -33,14 +33,14 @@ test("headless, RPC and extension input never become human prompts, runs survive
     await h.handlers[event]({}, { ...ctx, mode: "print" });
   }
   await h.handlers.input({ source: "interactive", text: "secret" }, { ...ctx, mode: "tui" });
-  assert.deepEqual(h.sent, ["start", "stop", "prompt"].map(event => ({ event, session_id: "one", cwd: "/p", ...(event === "prompt" ? {word_count:1} : {}) })));
+  assert.deepEqual(h.sent.map(({tandem_receipt,tandem_at_ms,tandem_turn,...payload})=>payload), ["start", "stop", "prompt"].map(event => ({ event, session_id: "one", cwd: "/p", ...(event === "prompt" ? {word_count:1} : {}) })));
 });
 
 test("OpenCode retries uncertain parents and suppresses child and synthetic inputs", async () => {
   const h = host("opencode.js");
-  const replies = [null, {}, { data: { id: "other" } }, { error: true, data: { id: "one" } },
-    { data: { id: "child", parentID: "one" } }, { data: { id: "one" } }];
-  const plugin = await h.plugin({ directory: "/p", client: { session: { get: async () => {
+  const replies = [null, {}, { data: { id: "other" } }, { error: true, data: { id: "one" } }, { data: { id: "one" } }];
+  const plugin = await h.plugin({ directory: "/p", client: { session: { get: async ({path}) => {
+    if(path.id === "child") return { data: { id: "child", parentID: "one" } };
     const next = replies.shift();
     if (!next) throw Error();
     return next;
@@ -53,7 +53,7 @@ test("OpenCode retries uncertain parents and suppresses child and synthetic inpu
     await plugin.event({ event: { type: "session.status", properties: { sessionID: "one", status: { type } } } });
   }
   await new Promise(setImmediate);
-  assert.deepEqual(h.sent, ["prompt", "start", "stop"].map(event => ({ event, session_id: "one", cwd: "/p", ...(event === "prompt" ? {word_count:1} : {}) })));
+  assert.deepEqual(h.sent.map(({tandem_receipt,tandem_at_ms,tandem_turn,...payload})=>payload), ["prompt", "start", "stop"].map(event => ({ event, session_id: "one", cwd: "/p", ...(event === "prompt" ? {word_count:1} : {}) })));
 });
 
 test("OpenCode run keeps agent activity without asserting a human prompt", async () => {
@@ -102,4 +102,27 @@ test("Amp never closes a rejected start", async () => {
   await h.handlers["agent.start"](e,{thread:{parentThreadID:()=>null}});
   await h.handlers["agent.end"](e);
   assert.deepEqual(h.sent.map(x=>x.event),["start"]);
+});
+
+test("a delayed OpenCode session cannot block another run or retime its endpoints", async () => {
+  const h=host("opencode.js");
+  let release;
+  const p=await h.plugin({directory:"/p",client:{session:{get:()=>new Promise(r=>{release=r;})}}});
+  await p["chat.message"]({sessionID:"slow"},{parts:[{type:"text",text:"secret"}]});
+  for(const type of ["busy","idle"]) await p.event({event:{type:"session.status",properties:{sessionID:"fast",status:{type}}}});
+  await new Promise(setImmediate);
+  assert.deepEqual(h.sent.map(x=>x.event),["start","stop"]);
+  assert.equal(h.sent[0].tandem_turn,h.sent[1].tandem_turn);
+  release({data:{id:"slow"}});
+  await new Promise(setImmediate);
+  assert.ok(h.sent[2].tandem_at_ms <= h.sent[0].tandem_at_ms);
+  assert.equal(JSON.stringify(h.sent).includes("secret"),false);
+});
+test("Pi child emits lifecycle only", async () => {
+  const h=host("tandem.ts");h.plugin(h);
+  const ctx={agent:{kind:"sub"},cwd:"/p",hasUI:true,sessionManager:{getSessionId:()=>"s"}};
+  for(const k of ["input","agent_start","agent_end"]) await h.handlers[k]({source:"interactive"},ctx);
+  assert.deepEqual(h.sent.map(x=>x.event),["start","stop"]);
+  assert.notEqual(h.sent[0].tandem_receipt,h.sent[1].tandem_receipt);
+  assert.equal(h.sent[0].tandem_turn,h.sent[1].tandem_turn);
 });

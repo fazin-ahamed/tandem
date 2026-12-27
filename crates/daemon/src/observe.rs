@@ -285,9 +285,10 @@ fn start_run(
     project: &str,
     model: Option<&str>,
     at: i64,
+    turn: Option<String>,
 ) -> Result<Run> {
     let run = Run {
-        id: format!("r-{}", uuid::Uuid::new_v4().simple()),
+        id: turn.unwrap_or_else(|| format!("r-{}", uuid::Uuid::new_v4().simple())),
         project: project.to_owned(),
         waiting: false,
         seen: at,
@@ -1250,7 +1251,38 @@ pub fn hook(
         return Ok(());
     }
     let task = format!("t-{}", store.hash("task", &format!("{source}:{session}")));
+    // A delayed callback can only refer to its own generation. Keep the
+    // session as the task so a follow-up can still refer to a prior run.
+    let mut turn = None;
+    let mut at = now;
+    if PLUGINS.contains(&source) && payload.get("tandem_receipt").is_some() {
+        if let Some(value) = payload.get("tandem_at_ms") {
+            at = value
+                .as_i64()
+                .ok_or_else(|| anyhow::anyhow!("invalid adapter clock"))?;
+            anyhow::ensure!(
+                at >= 0 && at <= now && now - at <= 15_000,
+                "expired adapter callback"
+            );
+        }
+        if let Some(id) = text(payload, "tandem_turn") {
+            let id = uuid::Uuid::parse_str(id)?;
+            turn = Some(format!(
+                "r-{}",
+                store.hash("adapter-generation", &format!("{task}:{id}"))
+            ));
+        }
+    }
+    // Input sampled on delivery cannot describe an earlier prompt.
+    let idle = idle.filter(|_| now - at <= 250);
+    let now = at;
     let mut run = open_run(store, &task)?;
+    if let (Some(open), Some(generation)) = (&run, &turn)
+        && open.id != *generation
+        && (found != Phase::Start || now < open.seen)
+    {
+        return Ok(());
+    }
     if let Some(open) = &run {
         store.db.execute(
             "UPDATE sessions SET seen_ms = ?2 WHERE task = ?1",
@@ -1289,7 +1321,8 @@ pub fn hook(
         }
         Phase::Prompt | Phase::Start => {
             if let Some(open) = &mut run {
-                if now - open.seen > SILENT_RUN_MS {
+                if now - open.seen > SILENT_RUN_MS || turn.as_ref().is_some_and(|id| id != &open.id)
+                {
                     let last = open.seen;
                     end_run(store, source, &task, open, "unknown", None, last)?;
                     run = None;
@@ -1378,8 +1411,16 @@ pub fn hook(
             let starts_here = found == Phase::Start || !PLUGINS.contains(&source);
             let mut started = None;
             if run.is_none() && starts_here {
-                started =
-                    start_run(store, source, &task, &project, text(payload, "model"), now)?.into();
+                started = start_run(
+                    store,
+                    source,
+                    &task,
+                    &project,
+                    text(payload, "model"),
+                    now,
+                    turn,
+                )?
+                .into();
                 usage::mark(store, &task, text(payload, "transcript_path"))?;
             }
             if author == Some(Actor::Human) && features::wants(store, source) {
@@ -1456,7 +1497,7 @@ fn adapter(store: &Store, payload: &Value, now: i64) -> Result<()> {
     match (phase, run) {
         ("start", None) => {
             if let Some((project, _)) = store.locate(path)? {
-                start_run(store, &source, &task, &project.id, None, now)?;
+                start_run(store, &source, &task, &project.id, None, now, None)?;
             }
         }
         ("stop", Some(mut run)) => {
@@ -2389,6 +2430,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn plugin_occurrence_is_preserved_and_an_old_stop_cannot_close_a_new_generation() {
+        let s = Session::new();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        for (event, turn, offset) in [
+            ("start", first, 0),
+            ("stop", first, 150),
+            ("start", second, 300),
+            ("stop", first, 350),
+            ("stop", second, 400),
+        ] {
+            let payload = json!({"session_id":"session", "cwd": s.folder.join("home/app"),"tandem_turn":turn,"tandem_at_ms":START+offset,
+                                "tandem_receipt":Uuid::new_v4(), "event":event});
+            hook(&s.store, "opencode", &payload, None, START + 700).unwrap();
+        }
+        let mut rows = s
+            .store
+            .db
+            .prepare("SELECT occurred_at_ms FROM events ORDER BY seq")
+            .unwrap();
+        let times: Vec<i64> = rows
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(times, [START, START + 150, START + 300, START + 400]);
+    }
     #[test]
     fn a_run_that_went_silent_is_closed_where_it_was_last_heard() {
         let session = Session::new();

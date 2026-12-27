@@ -6,9 +6,9 @@ import { spawn } from "node:child_process";
 const COMMAND = __TANDEM_COMMAND__;
 
 export const TandemPlugin = async ({ directory, client }) => {
-  const busy = new Set();
+  const busy = new Map();
   const roots = new Map();
-  let queue = Promise.resolve();
+  const queues = new Map();
 
   // Never cache a failed, partial or mismatched lookup as a root. The next
   // event retries, but cannot retrospectively turn a missed prompt into input.
@@ -19,9 +19,9 @@ export const TandemPlugin = async ({ directory, client }) => {
       client.session.get({ path: { id }, signal }),
       new Promise(resolve => signal.addEventListener("abort", () => resolve(null), { once: true })),
     ]);
-    if (result?.error || result?.data?.id !== id) return false;
+    if (result?.error || result?.data?.id !== id) return undefined;
     const parent = result.data.parentID;
-    if (parent != null && (typeof parent !== "string" || !parent)) return false;
+    if (parent != null && (typeof parent !== "string" || !parent)) return undefined;
     if (roots.size >= 512) roots.delete(roots.keys().next().value);
     roots.set(id, parent == null);
     return parent == null;
@@ -38,11 +38,18 @@ export const TandemPlugin = async ({ directory, client }) => {
     child.unref();
   });
 
-  // Reports leave in order and never make opencode wait.
-  const report = (event, id, word_count) => {
-    queue = queue.then(async () => {
-      if (await isRoot(id)) await send({ event, word_count, tandem_receipt: globalThis.crypto?.randomUUID?.(), session_id: id, cwd: directory });
-    }).catch(() => {});
+  // Capture occurrence before any async lookup. Only a positive root lookup
+  // can authorize a prompt. A missed lookup cannot erase a machine run.
+  const report = (event, id, word_count, tandem_turn) => {
+    const payload = { event, word_count, tandem_turn, tandem_at_ms: Date.now(),
+      tandem_receipt: globalThis.crypto?.randomUUID?.(), session_id: id, cwd: directory };
+    const job = (queues.get(id) ?? Promise.resolve()).then(async () => {
+      if (event === "prompt" && !await isRoot(id)) return;
+      await send(payload);
+    }).catch(() => {}).finally(() => {
+      if (queues.get(id) === job) queues.delete(id);
+    });
+    queues.set(id,job);
   };
 
   return {
@@ -64,10 +71,12 @@ export const TandemPlugin = async ({ directory, client }) => {
       const { sessionID, status } = event.properties ?? {};
       if (!sessionID) return;
       if (status?.type === "idle") {
-        if (busy.delete(sessionID)) report("stop", sessionID);
+        const turn = busy.get(sessionID);
+        if (busy.delete(sessionID)) report("stop", sessionID, undefined, turn);
       } else if (status?.type === "busy" && !busy.has(sessionID)) {
-        busy.add(sessionID);
-        report("start", sessionID);
+        const turn = globalThis.crypto?.randomUUID?.();
+        busy.set(sessionID,turn);
+        report("start", sessionID, undefined, turn);
       }
     },
   };

@@ -9,18 +9,26 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
   let enabled = desktop;
   let status = 'Off';
   let current: { node: Element; target: Request["target"]; burst: Burst; token: Promise<string | null> } | undefined;
+  // A completed burst may be linked once to a later submit. It is
+  // never extended, even when the user spends time rereading the draft.
+  let pending: {sample: NonNullable<typeof current>; closed: Promise<void>} | undefined;
   let timer: number | undefined;
   let repeated = false;
   let generation = 0;
   const reset = () => {
     current = undefined;
+    pending = undefined;
     generation++;
     window.clearTimeout(timer);
   };
-  let selected: {node:Element; thread:string; subject:string} | undefined;
+  let selected: {node:Element; environment:string; thread:string; subject:string} | undefined;
   const barrier = () => { reset(); selected = undefined; };
   const thread = () => desktop ? selectedThread(location.hash.startsWith('#/') ? location.hash.slice(1).split('?')[0]! : location.pathname) : undefined;
-  const stop = () => { reset(); enabled = false; repeated = false; status = 'Off'; };
+  const matches = (target: Request['target']) => {
+    const route = thread();
+    return !!target && route?.thread === target.thread && route.environment === target.environment;
+  };
+  const stop = () => { barrier(); enabled = false; repeated = false; status = 'Off'; };
   const supported = () => document.querySelectorAll(column).length === 1 &&
     document.querySelectorAll(column + ' ' + editor).length === 1;
   const focused = () => enabled && document.visibilityState === 'visible' && document.hasFocus() && supported();
@@ -44,15 +52,39 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
     const token = await sample.token;
     if (!token || epoch !== generation || !sample.node.isConnected || !focused()) return;
     const request = sample.burst.finish(token);
-    if (sample.target && thread() !== sample.target.thread) return barrier();
+    if (sample.target && !matches(sample.target)) return barrier();
     if (request) {
       if (sample.target) request.target = sample.target;
       if (submit && request.finish && sample.target) request.finish.submitted_ms = submit;
       await send(request, epoch);
     }
   };
+  const close = () => {
+    const sample = current;
+    const closed = finish();
+    if (sample?.target && sample.burst.kind === 'compose') pending = { sample, closed };
+  };
+  const link = async (ticket: NonNullable<typeof pending>, submitted: number) => {
+    const epoch = generation;
+    const {sample} = ticket;
+    const elapsed = performance.now() - sample.burst.start;
+    if (elapsed < 0 || Math.abs(submitted - sample.burst.at - elapsed) > 250) return;
+    await ticket.closed;
+    const token = await sample.token;
+    const request = token && sample.burst.finish(token);
+    if (!request || !request.finish || !matches(sample.target) || generation !== epoch ||
+        !focused() || !sample.node.isConnected || submitted - request.at - request.finish.elapsed_ms > 20_000) return;
+    request.target = sample.target;
+    request.finish.submitted_ms = submitted;
+    request.finish.link_only = true;
+    await send(request,epoch);
+  };
   const observe = (event: Event) => {
-    if (!enabled || !event.isTrusted || !(event.target instanceof Element)) return;
+    if (!enabled || !(event.target instanceof Element)) return;
+    if (!event.isTrusted) {
+      if (event.type === 'input') barrier();
+      return;
+    }
     const target = event.target;
     if (!focused() || !deliberate(event) || repeated || target.closest('[inert]')) return barrier();
     const composer = target.closest(editor);
@@ -67,9 +99,9 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
     const now = Math.floor(performance.now());
     const at = Date.now();
     const route = thread();
-    if (selected && (selected.node !== node || selected.thread !== route)) barrier();
-    if (route && !selected) selected = {node, thread:route, subject:crypto.randomUUID()};
-    const targetScope = selected ? {thread:selected.thread, subject:selected.subject} : undefined;
+    if (selected && (selected.node !== node || !matches(selected))) barrier();
+    if (route && !selected) selected = {node, ...route, subject:crypto.randomUUID()};
+    const targetScope = selected ? {environment:selected.environment, thread:selected.thread, subject:selected.subject} : undefined;
     const step = current?.node === node ? current.burst.next(now, at) : 'restart';
     if (step === 'ignore') return;
     if (step === 'restart') {
@@ -77,15 +109,20 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
       current = { node, target:targetScope, burst: new Burst(kind, now, at), token: send({v:1,type:'recovery',kind,at,...(targetScope ? {target:targetScope} : {})},generation) };
     }
     window.clearTimeout(timer);
-    if (step === 'close') void finish();
-    else if (current?.burst.ready()) timer = window.setTimeout(() => void finish(), 1200);
+    if (step === 'close') close();
+    else if (current?.burst.ready()) timer = window.setTimeout(close, 1200);
     else timer = window.setTimeout(reset, 5000);
   };
   for (const event of ['input','pointerup','wheel']) window.addEventListener(event, observe, {capture:true, passive:true});
   window.addEventListener('keydown', e => {
     if (!enabled || !e.isTrusted || !(e.target instanceof Element)) return;
     repeated = e.repeat;
-    if (repeated || !e.target.closest(editor)) barrier();
+    if (repeated) return barrier();
+    if (!e.target.closest(editor)) {
+      if (deliberate(e) && e.target === document.activeElement &&
+          !e.target.closest('button, a, input, textarea, [contenteditable=true]')) observe(e);
+      else barrier();
+    }
   }, true);
   window.addEventListener('keyup', () => { repeated = false; }, true);
   for (const event of ['blur','popstate','hashchange']) window.addEventListener(event, barrier);
@@ -97,6 +134,11 @@ export function trackT3(exchange: (request: Request) => Promise<Answer | null>, 
         e.target === current.node.closest('[data-chat-composer-form]')) {
       void finish(Date.now());
       selected = undefined;
+    } else if (desktop && e.isTrusted && pending && e.target === pending.sample.node.closest('[data-chat-composer-form]')) {
+      const ticket = pending;
+      pending = undefined;
+      selected = undefined;
+      void link(ticket, Date.now());
     } else barrier();
   }, true);
   window.navigation?.addEventListener('navigate', barrier);

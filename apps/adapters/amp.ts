@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 const COMMAND = __TANDEM_COMMAND__;
 
 export default function tandem(amp) {
-  const report = (event, thread) => new Promise(done => {
+  const report = (event, thread, tandem_at_ms, tandem_turn) => new Promise(done => {
     try {
       const root = String(amp.system?.workspaceRoot ?? "").replace(/^file:\/\//, "");
       if (!thread || !root) return done();
@@ -16,7 +16,7 @@ export default function tandem(amp) {
       child.on("error", finish);
       child.on("exit", finish);
       child.stdin.on("error", () => {});
-      child.stdin.end(JSON.stringify({ tandem_receipt: globalThis.crypto?.randomUUID?.(), event, session_id: String(thread), cwd: decodeURIComponent(root) }));
+      child.stdin.end(JSON.stringify({ tandem_at_ms, tandem_turn, tandem_receipt: globalThis.crypto?.randomUUID?.(), event, session_id: String(thread), cwd: decodeURIComponent(root) }));
       child.unref();
     } catch {
       done();
@@ -26,27 +26,33 @@ export default function tandem(amp) {
   // A thread start has no reliable human origin. Keep top-level machine
   // runs, and pair stops only with starts we actually reported.
   const threads = new Map();
+  const ending = new Map();
   amp.on("agent.start", (event, ctx) => {
     const id = event?.thread?.id;
     if (!id || threads.has(id) || typeof ctx?.thread?.parentThreadID !== "function") return;
     // Reserve before awaiting the parent. An overlapping end must wait for this start.
-    const pending = Promise.resolve().then(async () => {
+    const at = Date.now(), turn = globalThis.crypto?.randomUUID?.();
+    const pending = (ending.get(id) ?? Promise.resolve()).then(async () => {
       const timeout = AbortSignal.timeout(1000);
       const parent = await Promise.race([
         ctx.thread.parentThreadID(),
         new Promise(resolve => timeout.addEventListener("abort", () => resolve("unknown"), { once: true })),
       ]);
       if (parent != null) return false;
-      return report("start", id);
+      return report("start", id, at, turn);
     }).catch(() => false);
-    threads.set(id, pending);
-    return pending.then(ok => { if (!ok && threads.get(id) === pending) threads.delete(id); });
+    const state = { pending, turn };
+    threads.set(id, state);
+    return pending.then(ok => { if (!ok && threads.get(id) === state) threads.delete(id); });
   });
   amp.on("agent.end", async event => {
     const id = event?.thread?.id;
     const pending = threads.get(id);
     if (!pending) return;
     threads.delete(id);
-    if (await pending) await report("stop", id);
+    const at = Date.now();
+    const job = pending.pending.then(ok => ok && report("stop", id, at, pending.turn));
+    ending.set(id,job);
+    try { await job; } finally { if (ending.get(id) === job) ending.delete(id); }
   });
 }

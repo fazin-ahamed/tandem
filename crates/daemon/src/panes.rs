@@ -10,6 +10,7 @@ use uuid::Uuid;
 #[derive(Debug, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
+    environment: Option<Uuid>,
     thread: String,
     // Random per continuous selection, never the message ID.
     subject: Uuid,
@@ -33,6 +34,10 @@ impl Target {
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| store.home.join(".t3"));
+        let instance = std::fs::read_to_string(home.join("userdata/environment-id")).ok()?;
+        if self.environment? != Uuid::parse_str(instance.trim()).ok()? {
+            return None;
+        }
         let db = Connection::open_with_flags(
             home.join("userdata/statev2.sqlite"),
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -72,7 +77,7 @@ impl Target {
         Some(Binding {
             project: project.id,
             checkout,
-            task: store.key("t3-thread", id),
+            task: store.key("t3-thread", &format!("{}:{id}", self.environment?)),
             subject: store.key("t3-pane", &self.subject.to_string()),
         })
     }
@@ -259,6 +264,7 @@ mod tests {
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let store = Store::open(&dir.path().join("journal"), dir.path()).unwrap();
         let target = Target {
+            environment: Some(Uuid::new_v4()),
             thread: Uuid::new_v4().to_string(),
             subject: Uuid::new_v4(),
         };
@@ -275,6 +281,7 @@ mod tests {
         let project = store.add_project(&root.canonicalize().unwrap()).unwrap();
         assert_eq!(target.resolve(&store, &db).unwrap().project, project.id);
         let opaque = Target {
+            environment: target.environment,
             thread: "thread:workflow:ab123456789abcde".into(),
             subject: target.subject,
         };
