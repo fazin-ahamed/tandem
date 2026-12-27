@@ -1323,4 +1323,5 @@ fn opencode_v2_requires_explicit_choice_and_supports_the_shared_executable() {
     )
     .unwrap();
     assert_eq!(report()["state"], "different_template");
+    m.ok(&["uninstall", "--yes"]);
 }
