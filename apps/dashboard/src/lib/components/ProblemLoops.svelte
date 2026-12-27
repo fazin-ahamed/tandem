@@ -25,8 +25,11 @@
     <p class="loop-key"><span class="pip is-ran is-mine"><span class="pip-mark" aria-hidden="true"></span></span> Ringed runs have human activity observed since the prior run</p>
   </div>
   <p class="problem-summary">{loopSummary(newest, seconds)}</p>
+  {#if shown.length}
+    <p class="rule">Time covers the project during these checks. A passing report can’t verify the exact build or who fixed it.</p>
+  {/if}
   <ul class="loops">
-    {#each shown as loop (`${loop.project_id}:${loop.tool}:${loop.start_ms}`)}
+    {#each shown as loop (loop)}
       {@const state = loopState(loop)}
       <li class="loop">
         <div class="loop-head">

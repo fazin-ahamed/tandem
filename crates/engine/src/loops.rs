@@ -173,7 +173,11 @@ pub fn problem_loops(
         if !delivered.insert((envelope.device_id, envelope.event_id)) {
             continue;
         }
-        let task = envelope.root_task_id.as_ref().map(|t| t.as_str());
+        // Root IDs are scoped to the integration which issued them.
+        let task = envelope
+            .root_task_id
+            .as_ref()
+            .map(|t| (envelope.source_id.as_str(), t.as_str()));
         let Work {
             checks,
             running: turns,

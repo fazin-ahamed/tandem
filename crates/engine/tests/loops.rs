@@ -521,3 +521,23 @@ fn one_local_run_id_in_two_integrations_keeps_both_clocks() {
         [span(1, 2)]
     );
 }
+
+#[test]
+fn same_named_tasks_in_two_producers_keep_independent_attempts() {
+    let mut t = Trace::default();
+    t.check(0, "fail")
+        .agent_check(0, "fail")
+        .edit(1)
+        .agent_check(2, "pass")
+        .check(3, "fail");
+    for e in &mut t.0 {
+        e.envelope.root_task_id = tandem_events::Opaque::new("same");
+    }
+    let loops = t.loops(&[], &[]);
+    assert_eq!(loops.len(), 2);
+    assert_eq!(loops.iter().filter(|l| l.solved).count(), 1);
+    let agent = loops.iter().find(|l| l.solved).unwrap();
+    let editor = loops.iter().find(|l| !l.solved).unwrap();
+    assert_eq!((agent.your_attempts, agent.runs[1].edits), (0, 0));
+    assert_eq!((editor.your_attempts, editor.runs[1].edits), (1, 1));
+}

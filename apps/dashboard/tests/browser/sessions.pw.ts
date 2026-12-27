@@ -186,3 +186,23 @@ test('project recovery retries the failing dependency', async ({page})=>{
   await expect(notice).toHaveCount(0);
   expect(calls).toBe(2);
 });
+
+test('two tasks starting the same check together keep separate reports', async ({ page }) => {
+  await serve(page);
+  const at = Date.now() - 5000;
+  await page.route('**/api/v1/problem-loops?**', route => route.fulfill({ json: {
+    your_seconds: 0,
+    loops: [true, false].map(solved => ({
+      project_id: 'p1', tool: 'npm test', start_ms: at, end_ms: at + 1000, solved, active: !solved,
+      your_ms: 0, agent_alone_ms: 0, attempts: 0, your_attempts: 0,
+      runs: ['fail', solved ? 'pass' : 'fail'].map((result, i) => ({
+        at_ms: at + 1000 * i, result, by: 'unclear', agent: false, prompts: 0, edits: 0,
+      })),
+    })),
+  } }));
+  await page.goto('/sessions');
+  const rows = page.getByRole('region', { name: 'Observed check activity' }).locator('.loop');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator('.pip-mark')).toHaveText(['✕', '✕']);
+  await expect(rows.last().locator('.pip-mark')).toHaveText(['✕', '✓']);
+});
