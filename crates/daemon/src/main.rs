@@ -192,6 +192,15 @@ enum Do {
         /// Choose the local task ID shown when several tasks changed this checkout.
         #[arg(long)]
         task: Option<String>,
+        /// Limit the task to its originating tool, as printed in the task list.
+        #[arg(long, requires = "task")]
+        source: Option<String>,
+        /// Record a local self-report after testing this file. This adds no credit.
+        #[arg(long, requires_all = ["source","task","condition"], conflicts_with_all = ["revision","check_json"])]
+        manual_file: Option<PathBuf>,
+        /// The condition you intend to test on this revision.
+        #[arg(long, requires = "manual_file", value_parser = ["launch","layout","interaction","accessibility","regression"])]
+        condition: Option<String>,
         /// Revisit an exact retained file revision even after newer changes.
         #[arg(long, requires = "task")]
         revision: Option<String>,
@@ -931,6 +940,9 @@ fn run(cli: Cli) -> Result<bool> {
             );
         }
         Do::Handoff {
+            source,
+            manual_file,
+            condition,
             task,
             revision,
             check_json,
@@ -940,18 +952,37 @@ fn run(cli: Cli) -> Result<bool> {
             let (project, checkout) = store
                 .checkout(cwd.to_str().context("Unsupported folder name.")?)?
                 .context("Run tandem handoff in a tracked project folder.")?;
-            let tested = if let Some(file) = check_json {
-                let (revision, passed) = report::validate_json(
-                    &store,
-                    &project.id,
-                    &checkout,
-                    task.as_deref().unwrap(),
-                    &file,
-                )?;
-                Some((revision, passed))
-            } else {
-                None
+            let target = report::Target {
+                project: &project.id,
+                checkout: &checkout,
+                task: task.as_deref().unwrap_or_default(),
+                source: source.as_deref(),
             };
+            let mut revision = revision;
+            let mut failed = false;
+            if let Some(file) = check_json {
+                let (rev, passed) = report::validate_json(&store, &target, &file)?;
+                revision = Some(rev);
+                failed = !passed;
+            } else if let (Some(file), Some(condition)) = (manual_file, condition) {
+                if !std::io::stdin().is_terminal() {
+                    bail!("A manual check needs an interactive terminal.");
+                }
+                revision = Some(report::manual_check(
+                    &store,
+                    &target,
+                    &file,
+                    &condition,
+                    |rev| {
+                        eprintln!(
+                            "Manual {condition} check · file revision {rev}\nTest this file within 10 minutes. Enter pass, fail or inconclusive. Press Enter to cancel. The result stays on this computer and adds no time."
+                        );
+                        let mut answer = String::new();
+                        std::io::stdin().read_line(&mut answer)?;
+                        Ok(answer.trim().to_owned())
+                    },
+                )?);
+            }
             println!(
                 "{}",
                 report::handoff(
@@ -959,13 +990,11 @@ fn run(cli: Cli) -> Result<bool> {
                     &project.id,
                     &checkout,
                     task.as_deref(),
-                    tested
-                        .as_ref()
-                        .map(|v| v.0.as_str())
-                        .or(revision.as_deref())
+                    source.as_deref(),
+                    revision.as_deref()
                 )?
             );
-            if tested.is_some_and(|(_, ok)| !ok) {
+            if failed {
                 bail!("JSON validation failed for the checked input.");
             }
         }

@@ -24,7 +24,9 @@ Use beta.21 or newer and run `tandem recovery --desktop`. Beta.20 supports the w
 
 ## Optional task matching
 
-Run `tandem recovery --desktop --scope` to allow the custom desktop frontend to send a thread ID, a random selection ID and an observed form submit time to the local recorder. The recorder looks up only active thread and project metadata in the local T3 database. The workspace and worktree must both resolve to the same tracked project. Only keyed identifiers and times survive in the private journal. A submit time describes the form interaction. It cannot identify a later queued run. Remote-only threads, missing metadata and ambiguous views do not qualify. Disable the trial to erase its history and withdraw this permission.
+Run `tandem recovery --desktop --scope` to allow the custom desktop frontend to send the local T3 environment and thread IDs, a random selection ID and an observed form submit time to the local recorder. The recorder looks up only active thread and project metadata in the local T3 database. The workspace and worktree must both resolve to the same tracked project. Only keyed identifiers and times survive in the private journal. A submit time describes the form interaction. It cannot identify a later queued run. Remote-only threads, missing metadata and ambiguous views do not qualify. Disable the trial to erase its history and withdraw this permission.
+
+Rebuild the custom frontend with the matching recorder when upgrading from beta.22. A trusted Send or Enter action and submission on the same form can link a completed draft once after a pause. The pause adds no typing time. A script-only submission, changed selection, loss of focus or expired draft cannot create that link. Draft content and individual keys stay out of the request.
 
 The experimental replay compares consecutive interactions up to 180 seconds apart. Both need two seconds of activity on the same task, checkout, selected pane, surface and continuous focus session. Submission, conflicting work, an intervening run boundary or a presence change can block the pair. Only a separately observed irregular input group fully inside that gap contributes, with up to two seconds of context on either side. The rest stays unknown. This can still include unrelated activity, so the estimate stays private.
 
@@ -41,3 +43,9 @@ The browser and recorder still trust programs running as you. A macro producing 
 ## Check a recorded revision
 
 In a tracked checkout, `tandem handoff --task TASK --check-json FILE` validates a recorded JSON file up to 8 MiB. The recorder hashes and parses the same bytes, then keeps a local attempt linked to the matching task and recorded change. A successful result means only that this input parsed as JSON with the stated configuration. It says nothing about another file, a full build or a later edit. Ordinary tool reports remain unverified. No check awards time.
+
+Run `tandem handoff` in the checkout to see the available task and producer when several are active. Use the values it prints. Linked worktrees retain their own checkout identity.
+
+For a manual check, use an interactive terminal in the checkout. For example, run `tandem handoff --source pi --task TASK --manual-file src/page.ts --condition layout` with the producer, task and file from the recorded change. Conditions are `launch`, `layout`, `interaction`, `accessibility` and `regression`.
+
+Test the file yourself and enter `pass`, `fail` or `inconclusive` within ten minutes. A blank answer cancels. A change of input, expired record, pause or detected lock invalidates the attempt. The result stays on this computer as a self-report tied to the file revision. Tandem cannot verify which build ran on another device. The result earns no time.

@@ -118,11 +118,11 @@ pub fn private_file(path: &Path) -> std::io::Result<()> {
     options.open(path).map(drop)
 }
 
-/// Brings the schema up to version 12. Each step runs once, under a lock, however many hooks open the journal.
+/// Brings the schema up to version 13. Each step runs once, under a lock, however many hooks open the journal.
 fn migrate(db: &mut Connection) -> Result<()> {
     // Hooks open the journal on every call, so a current schema is read without taking the write lock.
     let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= 12 {
+    if current >= 13 {
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -291,6 +291,20 @@ fn migrate(db: &mut Connection) -> Result<()> {
               UPDATE journal_bytes SET n=n+length(CAST(NEW.body AS BLOB))-length(CAST(OLD.body AS BLOB)) WHERE queue='{table}'; END;"))?;
         }
         tx.pragma_update(None, "user_version", 12)?;
+    }
+    if version < 13 {
+        // An explicit self-report is never an event, checked input, or upload.
+        tx.execute_batch(
+            "CREATE TABLE manual_checks (attempt TEXT PRIMARY KEY, change_seq INTEGER NOT NULL,
+              condition TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('pass','fail','inconclusive')),
+              at_ms INTEGER NOT NULL);
+             CREATE INDEX manual_by_change ON manual_checks(change_seq,at_ms);
+             CREATE TRIGGER forget_manual AFTER DELETE ON events BEGIN
+              DELETE FROM manual_checks WHERE change_seq=OLD.seq; END;
+             CREATE TRIGGER interrupt_manual AFTER INSERT ON meta WHEN NEW.key='locked_since' BEGIN
+              UPDATE meta SET value=hex(randomblob(16)) WHERE key='review_epoch'; END;"
+        )?;
+        tx.pragma_update(None, "user_version", 13)?;
     }
     tx.commit()?;
     Ok(())

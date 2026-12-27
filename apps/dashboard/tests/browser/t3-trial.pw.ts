@@ -28,7 +28,7 @@ for (const action of ['button','enter','programmatic','blur','route','expired','
     await page.goto(route);
     await page.clock.pauseAt(new Date('2026-12-27T00:01:00Z'));
     const composer = page.getByTestId('composer-editor');
-    for (const key of ['a','b','c']) {
+    for (const key of ['w','y','z']) {
       await composer.press(key);
       await page.clock.runFor(1050);
     }
@@ -48,6 +48,12 @@ for (const action of ['button','enter','programmatic','blur','route','expired','
       expect(sent[2].target).toEqual(sent[0].target);
       expect(sent[2].finish).toMatchObject({link_only:true,elapsed_ms:2100,active_ms:2100,token:'opaque'});
     } else expect(sent).toHaveLength(2);
-    expect(JSON.stringify(sent)).not.toContain('abc');
+    expect(JSON.stringify(sent)).not.toContain('wyz');
+    for (const row of sent) {
+      expect(Object.keys(row).sort()).toEqual(row.finish ? ['at','finish','kind','target','type','v'] : ['at','kind','target','type','v']);
+      expect(Object.keys(row.target!).sort()).toEqual(['environment','subject','thread']);
+      if (row.finish) expect(Object.keys(row.finish).every(k =>
+        ['token','active_ms','elapsed_ms','submitted_ms','link_only'].includes(k))).toBe(true);
+    }
   });
 }
