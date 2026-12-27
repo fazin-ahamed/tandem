@@ -132,7 +132,11 @@ enum Do {
         purge_data: bool,
     },
     /// Check what's connected and when it last reported.
-    Doctor,
+    Doctor {
+        /// Report local source coverage as JSON.
+        #[arg(long)]
+        sources_json: bool,
+    },
     /// Pair this computer through your browser. Remembers the server once paired.
     Login {
         /// Decide what to do with earlier queued events before pairing this account.
@@ -590,38 +594,12 @@ fn hook(state: Option<PathBuf>, source: &str) -> ExitCode {
         let generation = store.meta("review_epoch")?;
         let write = || {
             atomically(&store, || {
-                if !observe::accept(&store, source, &payload, now)? {
-                    store.set_meta("hook_disposition", Some("duplicate"))?;
-                    return Ok(2);
-                }
                 // Never carry an in-flight observation across a remap or pause.
                 anyhow::ensure!(
                     store.meta("review_epoch")? == generation,
                     "capture scope changed"
                 );
-                let sequence = || {
-                    store.db.query_row("SELECT coalesce(sum(seq),0) FROM sqlite_sequence WHERE name IN ('events','paused_work')",[],|r|r.get::<_,i64>(0))
-                };
-                let before = sequence()?;
-                observe::hook(&store, source, &payload, idle, now)?;
-                let added = sequence()? > before;
-                let paused = store.paused()?;
-                if added {
-                    store.set_meta("hook_commit_ms", Some(&now.to_string()))?;
-                }
-                if receipt {
-                    store.set_meta(
-                        "hook_disposition",
-                        Some(if !added {
-                            "no event"
-                        } else if paused {
-                            "held"
-                        } else {
-                            "queued"
-                        }),
-                    )?;
-                }
-                Ok(if added { 0 } else { 3 })
+                observe::deliver(&store, source, &payload, idle, now, receipt)
             })
         };
         outcome = match write() {
@@ -838,7 +816,13 @@ fn run(cli: Cli) -> Result<bool> {
         Do::Uninstall { yes, purge_data } => {
             return runtime()?.block_on(setup::uninstall(&mut context(), yes, purge_data));
         }
-        Do::Doctor => return runtime()?.block_on(setup::doctor(&context())),
+        Do::Doctor { sources_json } => {
+            if sources_json {
+                setup::sources_json(&context())?;
+                return Ok(true);
+            }
+            return runtime()?.block_on(setup::doctor(&context()));
+        }
         Do::Login { server, history } => {
             let store = Mutex::new(open()?);
             let server = upload::pair_with(&upload::lock(&store), server.as_deref())?;

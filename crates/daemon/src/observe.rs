@@ -2,6 +2,9 @@
 //! Turns what tools report into events. Prompts, replies, commands, file contents and paths are read here, if at
 //! all, and only the fields of event envelope v1 are kept.
 
+mod receiver;
+pub use receiver::deliver;
+
 use crate::checks::{self, Category};
 use crate::composing::{Report, composition_ms};
 use crate::features::{self, Links};
@@ -195,9 +198,20 @@ struct Run {
     asked: Option<(i64, String)>,
 }
 
+fn task_id(store: &Store, source: &str, session: &str) -> String {
+    format!("t-{}", store.hash("task", &format!("{source}:{session}")))
+}
+
+fn turn_id(store: &Store, task: &str, id: uuid::Uuid) -> String {
+    format!(
+        "r-{}",
+        store.hash("adapter-generation", &format!("{task}:{id}"))
+    )
+}
+
 /// Whether this session has a run that reported recently enough to still be going.
 pub fn running(store: &Store, source: &str, session: &str) -> rusqlite::Result<bool> {
-    let task = format!("t-{}", store.hash("task", &format!("{source}:{session}")));
+    let task = task_id(store, source, session);
     Ok(open_run(store, &task)?.is_some_and(|run| crate::now_ms() - run.seen <= SILENT_RUN_MS))
 }
 
@@ -1135,7 +1149,7 @@ pub fn wants_input(store: &Store, source: &str, payload: &Value) -> bool {
         let Some(session) = session_of(source, payload) else {
             return false;
         };
-        let task = format!("t-{}", store.hash("task", &format!("{source}:{session}")));
+        let task = task_id(store, source, session);
         store
             .db
             .query_row(
@@ -1219,8 +1233,7 @@ fn author(
     Ok(Some(if typed { Actor::Human } else { Actor::Unknown }))
 }
 
-/// New adapter receipts are idempotent across restart. Only the keyed digest
-/// survives, including for ignored callbacks. A retry cannot cross a remap.
+/// Admission for senders without the plugin disposition protocol.
 pub fn accept(store: &Store, source: &str, payload: &Value, now: i64) -> Result<bool> {
     let Some(id) = payload.get("tandem_receipt") else {
         return Ok(true);
@@ -1286,7 +1299,7 @@ pub fn hook(
     if turn_boundary && from_subagent(payload) {
         return Ok(());
     }
-    let task = format!("t-{}", store.hash("task", &format!("{source}:{session}")));
+    let task = task_id(store, source, session);
     // A delayed callback can only refer to its own generation. Keep the
     // session as the task so a follow-up can still refer to a prior run.
     let mut turn = None;
@@ -1297,16 +1310,13 @@ pub fn hook(
                 .as_i64()
                 .ok_or_else(|| anyhow::anyhow!("invalid adapter clock"))?;
             anyhow::ensure!(
-                at >= 0 && at <= now && now - at <= 15_000,
+                at >= 0 && at <= now && now - at <= receiver::FRESH_MS,
                 "expired adapter callback"
             );
         }
         if let Some(id) = text(payload, "tandem_turn") {
             let id = uuid::Uuid::parse_str(id)?;
-            turn = Some(format!(
-                "r-{}",
-                store.hash("adapter-generation", &format!("{task}:{id}"))
-            ));
+            turn = Some(turn_id(store, &task, id));
         }
     }
     // Input sampled on delivery cannot describe an earlier prompt.
@@ -1314,6 +1324,19 @@ pub fn hook(
     let idle = idle.filter(|_| !delayed);
     let now = at;
     let mut run = open_run(store, &task)?;
+    if found == Phase::Stop
+        && PLUGINS.contains(&source)
+        && turn.is_none()
+        && let Some(open) = &run
+        && store.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM machine_turns WHERE turn=?1)",
+            [&open.id],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        // A generation-less callback cannot retire a generation-aware run.
+        return Ok(());
+    }
     if let (Some(open), Some(generation)) = (&run, &turn)
         && open.id != *generation
         && (found != Phase::Start || now < open.seen)
@@ -1330,13 +1353,27 @@ pub fn hook(
         Phase::Stop | Phase::Interrupted | Phase::Failed => {
             if let Some(run) = &mut run {
                 usage::finish(store, &task, text(payload, "transcript_path"))?;
+                let matched = PLUGINS.contains(&source) && turn.is_some();
+                let summary = &payload["tandem_summary"];
                 let status = match found {
+                    Phase::Stop if matched && summary["version"] == 1 => {
+                        match text(summary, "outcome") {
+                            Some("failed") => "failed",
+                            Some("completed") => "completed",
+                            // Host interruption is not proof that a human
+                            // intervened. Never trigger the policy exception.
+                            _ => "unknown",
+                        }
+                    }
                     Phase::Interrupted => "interrupted",
                     Phase::Failed => "failed",
                     _ => "completed",
                 };
                 let words = text(payload, "last_assistant_message")
                     .map(|reply| reply.split_whitespace().count());
+                if matched && !store.paused()? {
+                    crate::recovery::machine_summary(store, source, payload, now);
+                }
                 end_run(store, source, &task, run, status, words, now)?;
             }
         }
@@ -1560,7 +1597,7 @@ fn adapter(store: &Store, payload: &Value, now: i64) -> Result<()> {
     if tandem_events::Slug::new(source.as_str()).is_none() || !(1..=256).contains(&session.len()) {
         return Ok(());
     }
-    let task = format!("t-{}", store.hash("task", &format!("{source}:{session}")));
+    let task = task_id(store, &source, session);
     let run = open_run(store, &task)?;
     match (phase, run) {
         ("start", None) => {

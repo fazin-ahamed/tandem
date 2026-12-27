@@ -118,11 +118,11 @@ pub fn private_file(path: &Path) -> std::io::Result<()> {
     options.open(path).map(drop)
 }
 
-/// Brings the schema up to version 13. Each step runs once, under a lock, however many hooks open the journal.
+/// Brings the schema up to version 14. Each step runs once, under a lock, however many hooks open the journal.
 fn migrate(db: &mut Connection) -> Result<()> {
     // Hooks open the journal on every call, so a current schema is read without taking the write lock.
     let current: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= 13 {
+    if current >= 14 {
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -305,6 +305,66 @@ fn migrate(db: &mut Connection) -> Result<()> {
               UPDATE meta SET value=hex(randomblob(16)) WHERE key='review_epoch'; END;"
         )?;
         tx.pragma_update(None, "user_version", 13)?;
+    }
+    if version < 14 {
+        // Keep the three-column receipts table intact for native producers and
+        // old binaries. A v13 receipt has *unknown* disposition, never success.
+        tx.execute_batch(
+            "CREATE TABLE adapter_outcomes (id TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL,
+               source TEXT NOT NULL, turn TEXT, disposition TEXT NOT NULL, held_seq INTEGER);
+             CREATE INDEX outcome_held ON adapter_outcomes(held_seq) WHERE held_seq IS NOT NULL;
+             CREATE TRIGGER retire_hold AFTER DELETE ON paused_work BEGIN
+               UPDATE adapter_outcomes SET disposition='hold ended',held_seq=NULL WHERE held_seq=OLD.seq; END;
+             CREATE INDEX outcome_turn ON adapter_outcomes(turn) WHERE disposition IN ('pending','shadow');
+             CREATE TRIGGER forget_outcome AFTER DELETE ON receipts BEGIN
+               DELETE FROM adapter_outcomes WHERE id=OLD.id; END;
+             CREATE INDEX receipt_age ON receipts(at_ms);
+             INSERT INTO meta VALUES ('adapter_count','0');
+             CREATE TRIGGER count_outcome AFTER INSERT ON adapter_outcomes BEGIN
+               UPDATE meta SET value=value+1 WHERE key='adapter_count'; END;
+             CREATE TRIGGER uncount_outcome AFTER DELETE ON adapter_outcomes BEGIN
+               UPDATE meta SET value=value-1 WHERE key='adapter_count'; END;
+             CREATE TABLE machine_turns (turn TEXT PRIMARY KEY, source TEXT NOT NULL,
+               project TEXT NOT NULL, scope TEXT NOT NULL, received_ms INTEGER NOT NULL,
+               anchor_ms INTEGER, start_ms INTEGER, stop_ms INTEGER, disposition TEXT NOT NULL,
+               CHECK(disposition<>'shadow' OR
+                 (start_ms IS NOT NULL AND stop_ms IS NOT NULL AND stop_ms>=start_ms)));
+             CREATE VIEW adapter_status AS
+               SELECT a.source, r.at_ms, CASE
+                 WHEN m.disposition='conflict' THEN 'conflict'
+                 WHEN a.disposition NOT IN ('pending','shadow') THEN a.disposition
+                 WHEN m.disposition='pending' AND m.stop_ms<unixepoch('subsec')*1000-15000 THEN 'expired'
+                 ELSE coalesce(m.disposition,'revoked') END AS disposition
+               FROM adapter_outcomes a JOIN receipts r ON a.id=r.id LEFT JOIN machine_turns m ON m.turn=a.turn;
+             CREATE INDEX turn_age ON machine_turns(received_ms);
+             CREATE INDEX turn_project ON machine_turns(project);
+             CREATE INDEX turn_pending ON machine_turns(scope) WHERE disposition='pending';
+             CREATE TRIGGER remap_machine AFTER UPDATE ON projects
+               WHEN OLD.server_id IS NOT NEW.server_id OR OLD.root<>NEW.root OR OLD.id<>NEW.id BEGIN
+               UPDATE machine_turns SET disposition='revoked',stop_ms=NULL,anchor_ms=NULL
+                 WHERE project=OLD.id AND disposition='pending'; END;
+             CREATE TRIGGER forget_machine AFTER DELETE ON projects BEGIN
+               UPDATE machine_turns SET disposition='revoked' WHERE project=OLD.id;
+               DELETE FROM machine_turns WHERE project=OLD.id; END;
+             CREATE TRIGGER retire_turn BEFORE DELETE ON machine_turns BEGIN
+               UPDATE adapter_outcomes SET disposition=CASE
+                 WHEN OLD.disposition IN ('revoked','conflict') THEN OLD.disposition ELSE 'expired' END
+               WHERE turn=OLD.turn AND disposition IN ('pending','shadow'); END;",
+        )?;
+        // Direct review resets use Store::set_meta (an UPSERT). BEFORE INSERT
+        // also fires on its conflict branch. Mapping triggers instead UPDATE
+        // review_epoch for *every* discovered folder. Scope those revocations
+        // to the affected project so concurrent work elsewhere can continue.
+        for (op, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
+            tx.execute_batch(&format!(
+                "CREATE TRIGGER revoke_machine_{op} BEFORE {op} ON meta
+                   WHEN {row}.key IN ('paused','locked_since','device','server','recovery','t3_scope')
+                     OR ('{op}'<>'UPDATE' AND {row}.key='review_epoch')
+                 BEGIN UPDATE machine_turns SET disposition='revoked',stop_ms=NULL,anchor_ms=NULL
+                   WHERE disposition='pending'; END;"
+            ))?;
+        }
+        tx.pragma_update(None, "user_version", 14)?;
     }
     tx.commit()?;
     Ok(())
@@ -653,6 +713,10 @@ impl Store {
         )?;
         self.db
             .execute("DELETE FROM receipts WHERE at_ms<=?1", [now - RETENTION_MS])?;
+        self.db.execute(
+            "DELETE FROM machine_turns WHERE received_ms<=?1",
+            [now - DAY_MS],
+        )?;
         self.db.execute(
             "DELETE FROM recovery WHERE end_ms <= ?1",
             [now - RETENTION_MS],
