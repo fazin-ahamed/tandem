@@ -7,7 +7,6 @@
   import { toasts } from '#lib/ui/toast.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
   import Avatar from './Avatar.svelte';
-  import Icon from './Icon.svelte';
   import Brand from './Brand.svelte';
 
   let { children }: { children: Snippet } = $props();
@@ -29,13 +28,20 @@
     return () => stream.close();
   });
 
-  type Item = { icon: 'overview' | 'clock' | 'podium' | 'settings'; href: string; label: string; active: boolean };
-  // Four places. Projects and sessions open from Overview; computers, apps and the API live in Settings. The chosen
+  // Drawn heavier than the line icons, so they hold up at the size of a sidebar label.
+  const GLYPHS = {
+    overview: '<circle cx="8.5" cy="12" r="6"/><rect x="11" y="6" width="11" height="12" rx="1.5"/>',
+    sessions: '<path d="M4 8h9" stroke-width="5"/><path d="M11 16h9" stroke-width="5" stroke-linecap="butt"/>',
+    board: '<path d="M5 20v-6M12 20V5M19 20v-9" stroke-width="4"/>',
+    settings: '<path d="M4 8h7M17 8h3M4 16h3M13 16h7"/><circle cx="14" cy="8" r="2.6"/><circle cx="10" cy="16" r="2.6"/>',
+  } as const;
+  type Item = { icon: keyof typeof GLYPHS; href: string; label: string; active: boolean };
+  // Four places. Projects and tools open from Overview; computers, apps and the API live in Settings. The chosen
   // week travels between the pages that show it.
   const items = $derived<Item[]>([
     { href: `/dashboard${chosen.query}`, label: 'Overview', icon: 'overview', active: path === '/' || path === '/dashboard' || path.startsWith('/projects') || path === '/agents' },
-    { href: `/sessions${chosen.query}`, label: 'Sessions', icon: 'clock', active: path === '/sessions' },
-    { href: '/leaderboard', label: 'Leaderboard', icon: 'podium', active: path === '/leaderboard' },
+    { href: `/sessions${chosen.query}`, label: 'Sessions', icon: 'sessions', active: path === '/sessions' },
+    { href: '/leaderboard', label: 'Leaderboard', icon: 'board', active: path === '/leaderboard' },
     { href: '/settings', label: 'Settings', icon: 'settings', active: path === '/settings' || path === '/developers' || path === '/ops' },
   ]);
 </script>
@@ -43,7 +49,7 @@
 {#snippet links(items: Item[])}
   <ul>
     {#each items as item (item.label)}
-      <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}><Icon name={item.icon} size={19} /><span>{item.label}</span></a></li>
+      <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html GLYPHS[item.icon]}</svg><span>{item.label}</span></a></li>
     {/each}
   </ul>
 {/snippet}
@@ -57,7 +63,7 @@
         <nav class="tabs" aria-label="Main">{@render links(items)}</nav>
         {#if member.data}
           <div class="rail-who">
-            <a class="who-link" href="/settings"><Avatar name={member.data.display_name} url={member.data.avatar_url} size={28} /><span class="who-name">{member.data.display_name}</span></a>
+            <a class="who-link" href="/settings"><Avatar name={member.data.display_name} url={member.data.avatar_url} size={30} me /><span class="who-name">{member.data.display_name}</span></a>
           </div>
         {/if}
       {/if}

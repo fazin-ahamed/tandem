@@ -134,7 +134,7 @@
     {/if}
     <ul class="agents" aria-label="Agents">
       {#each rows as row, i (row.id)}
-        <li id={"tool-"+row.id} class="card agent" class:on-green={i === 0} class:is-picked={row === featured}>
+        <li id={"tool-"+row.id} class="card agent" class:is-picked={row === featured}>
           <div class="agent-top">
             <span class="logo-tile" aria-hidden="true"><AgentMark material={row.material} name={row.name} /></span>
             <div>
@@ -148,7 +148,7 @@
           <div class="agent-body">
             <div class="agent-time">
             <p class="agent-share"><strong>{row.share == null ? '–' : percent(row.share)}</strong> with you</p>
-            <Meter bar zones={shareOf(row.share)} of={1} />
+            <Meter zones={shareOf(row.share)} of={1} />
             <dl class="agent-figures">
               <div><dt>Agent ran</dt><dd>{duration(row.ran)}</dd></div>
               <div><dt>With you</dt><dd>{duration(row.withYou)}</dd></div>
@@ -193,7 +193,7 @@
                 <span class="logo-tile"><AgentMark material={row.material} name={row.name} /></span>
                 <span class="agent-row-main">
                   <span class="agent-row-top"><strong>{row.name}</strong><span>{row.share == null ? '–' : percent(row.share)}</span></span>
-                  <Meter bar zones={shareOf(row.share)} of={1} />
+                  <Meter zones={shareOf(row.share)} of={1} />
 
                   <span class="agent-row-sub">{duration(row.ran)} agent time · {duration(row.withYou)} with you</span>
                 </span>

@@ -9,12 +9,11 @@
     dates,
     children,
     actions,
-    compact = false,
     nav = true,
-  }: { title: string; dates: Date[]; children?: Snippet; actions?: Snippet; compact?: boolean; nav?: boolean } = $props();
+  }: { title: string; dates: Date[]; children?: Snippet; actions?: Snippet; nav?: boolean } = $props();
 </script>
 
-<header class="page-head" class:compact>
+<header class="page-head">
   <div>
     <h1>{title}</h1>
     {#if children}<div class="page-context">{@render children()}</div>{/if}

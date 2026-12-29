@@ -19,16 +19,15 @@
 
 <main class="profile" id="main" tabindex="-1">
   {#if profile.data}
-    <section class="card on-green profile-hero">
+    <section class="card on-dark profile-hero">
       <Avatar name={profile.data.display_name} url={profile.data.avatar_url} size={72} />
       <h1>{profile.data.display_name}</h1>
       {#if profile.data.display_name !== profile.data.handle}<p class="profile-handle">@{profile.data.handle}</p>{/if}
       {#if profile.data.total_hours !== undefined && profile.data.total_hours !== null}
         <p class="profile-hours"><span>{profile.data.total_hours}h</span> Counted in the last year, up to yesterday</p>
       {/if}
-      <span class="profile-chain chain" aria-hidden="true"><i class="time-you" style:--part="100%"></i></span>
     </section>
-    <section class="card on-ivory profile-projects" aria-labelledby="public-projects">
+    <section class="card profile-projects" aria-labelledby="public-projects">
       <h2 id="public-projects">{profile.data.projects.length ? 'Public projects' : 'No public projects.'}</h2>
       {#if profile.data.projects.length}
         <ul class="bag">
@@ -37,12 +36,12 @@
       {/if}
     </section>
   {:else if missing}
-    <section class="card on-green profile-hero">
+    <section class="card on-dark profile-hero">
       <h1>No public profile</h1>
       <p>This handle doesn’t exist, or its owner keeps it private.</p>
     </section>
   {:else if profile.error}
-    <section class="card on-green profile-hero">
+    <section class="card on-dark profile-hero">
       <h1>Couldn’t load this profile</h1>
       <p>{profile.error.message}</p>
     </section>

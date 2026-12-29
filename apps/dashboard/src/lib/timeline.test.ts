@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { frame, place, sessions, slots, ticks, totals, type Segment } from './timeline.ts';
+import { frame, place, runs, sessions, slots, ticks, totals, type Segment } from './timeline.ts';
 
 const H = 3_600_000;
 const day = 24 * H;
@@ -50,6 +50,18 @@ describe('timeline', () => {
       ['q', 10.2, 10.3, expect.closeTo(360), 0, 0],
       ['p', 9, 10.5, expect.closeTo(5040), expect.closeTo(1440), 0],
     ]);
+  });
+});
+
+describe('runs', () => {
+  it('joins pieces that touch or nearly touch, across projects, and keeps real breaks', () => {
+    const out = runs([seg('with_agent', 10, 11), seg('you', 9, 10, 'q'), seg('you', 11.01, 12), seg('you', 14, 15)], 0.02 * H);
+    expect(out.map((r) => [r.start / H, r.end / H, r.segments.length])).toEqual([[9, 12, 3], [14, 15, 1]]);
+  });
+
+  it('keeps the end of a long piece when a shorter one starts inside it', () => {
+    expect(runs([seg('you', 9, 12), seg('you', 10, 11)])).toMatchObject([{ start: 9 * H, end: 12 * H }]);
+    expect(runs([])).toEqual([]);
   });
 });
 

@@ -209,7 +209,7 @@
     display: grid;
     place-content: center;
     block-size: 2.1rem;
-    border-radius: 0.5rem;
+    border-radius: 7px;
     background: color-mix(in oklab, var(--accent) var(--level, 0%), var(--shell));
     color: var(--ink);
     font-size: 0.85rem;
@@ -218,18 +218,18 @@
   }
   /* Past the halfway tint the figure turns light, which is where dark ink stops holding contrast. */
   .tile.is-deep {
-    color: #0a0d0b;
+    color: #0f2a22;
   }
   /* A cell with no count is hollow, so "nothing" is not just a pale colour. */
   .tile.is-none {
     background: none;
-    box-shadow: inset 0 0 0 2px var(--line-strong);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
   .tile.is-shown {
     box-shadow: inset 0 0 0 2px var(--card), 0 0 0 2px var(--brand);
   }
   .tile.is-pinned {
-    box-shadow: inset 0 0 0 2px var(--card), 0 0 0 2px var(--agent-edge);
+    box-shadow: inset 0 0 0 2px var(--card), 0 0 0 2px var(--line-strong);
   }
   .readout {
     display: flex;
@@ -249,7 +249,7 @@
   }
   .readout-note {
     padding-inline: 0.4rem;
-    border-radius: 100px;
+    border-radius: 6px;
     background: var(--sun);
     color: var(--sun-ink);
     font-size: 0.7rem;
@@ -275,7 +275,7 @@
     block-size: 0.75rem;
     border-radius: 0.25rem;
     background: none;
-    box-shadow: inset 0 0 0 2px var(--line-strong);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
   @media (prefers-reduced-motion: no-preference) {
     .tile,

@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     "Coding time": the last fourteen days as upright links. Each day is a button: the shown week's days
+     "Coding time": the last fourteen days as columns. Each day is a button: the shown week's days
      filter the page. Earlier days open their own week. -->
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
+  import Icon from './Icon.svelte';
   import type { DayTotals } from '#lib/overview.ts';
   import { dayLong, weekdayShort, duration, monthDay, spokenDuration } from '#lib/format.ts';
 
@@ -31,6 +32,8 @@
   const tip = $derived(hover >= 0 && hover < days.length ? hover : selected >= 0 ? selected : today);
 
   const label = (i: number) => (i === today ? 'Today' : monthDay.format(dates[i]));
+  // Under a column there is only room for the day, so the month shows on the first one and where it changes.
+  const under = (i: number) => (i === today ? 'Today' : phone.current ? weekdayShort.format(dates[i]) : i === start || dates[i].getDate() === 1 ? monthDay.format(dates[i]) : String(dates[i].getDate()));
   function spoken(i: number) {
     const day = days[i];
     const parts = [dayLong.format(dates[i]), `${spokenDuration(day.counted)} counted`];
@@ -41,16 +44,16 @@
   }
 </script>
 
-<figure class="card fortnight" aria-labelledby="fortnight-title">
+<figure class="card on-dark fortnight" aria-labelledby="fortnight-title">
   <div class="card-head">
     <h2 id="fortnight-title">{agentOnly ? 'Agent time by day' : 'Coding time'}</h2>
     <p class="rule">{ranged ? days.length === 1 ? '1 day' : days.length+' days' : phone.current ? '7 days' : 'Last 14 days'}</p>
   </div>
   {#if ranged && days.length > size}
     <div class="chart-nav">
-      <button class="week-step" disabled={!start} aria-label="Earlier days" onclick={() => back += size}>‹</button>
+      <button class="week-step" disabled={!start} aria-label="Earlier days" onclick={() => back += size}><Icon name="back" /></button>
       <span>{monthDay.format(dates[start])} to {monthDay.format(dates[end-1])}</span>
-      <button class="week-step" disabled={!back} aria-label="Newer days" onclick={() => back -= size}>›</button>
+      <button class="week-step" disabled={!back} aria-label="Newer days" onclick={() => back -= size}><Icon name="forward" /></button>
     </div>
   {/if}
   <div class="fn-plot" class:ranged>
@@ -83,11 +86,11 @@
           <span class="fn-stack" aria-hidden="true">
             {#if !loading}
               {#each [['alone', day.alone ?? 0], ['with', day.withAgent], ['you', day.counted - day.withAgent]] as const as [kind, seconds] (kind)}
-                {#if seconds > 0}<i class="time-{kind}" class:is-link={seconds / longest > 0.17} style:height="{(seconds / longest) * 100}%"></i>{/if}
+                {#if seconds > 0}<i class="time-{kind}" style:height="{(seconds / longest) * 100}%"></i>{/if}
               {/each}
             {/if}
           </span>
-          <span class="fn-label">{i === today ? 'Today' : phone.current ? weekdayShort.format(dates[i]) : monthDay.format(dates[i])}</span>
+          <span class="fn-label">{under(i)}</span>
         </button>
       {/each}
     </div>

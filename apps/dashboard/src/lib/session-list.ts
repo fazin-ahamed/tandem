@@ -11,6 +11,9 @@ export function kind(s: Session): Kind {
   return s.withAgent || s.alone ? 'agent' : 'you';
 }
 
+/** The word under a sitting's time. */
+export const kindWord = (s: Session) => (!s.counted ? 'not counted' : s.withAgent ? 'in tandem' : 'just you');
+
 export const keyOf = (s: Session) => `${s.project}-${s.start}`;
 
 export type DayGroup = { date: Date; counted: number; sessions: Session[] };

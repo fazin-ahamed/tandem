@@ -10,14 +10,16 @@
   import Icon from '#lib/components/Icon.svelte';
   import RecentSessions from '#lib/components/RecentSessions.svelte';
   import ResearchInvite from '#lib/components/ResearchInvite.svelte';
-  import TandemBike from '#lib/components/TandemBike.svelte';
+  import Mark from '#lib/components/Mark.svelte';
+  import PairArt from '#lib/components/PairArt.svelte';
+  import Ribbon from '#lib/components/Ribbon.svelte';
   import TopProjects from '#lib/components/TopProjects.svelte';
-  import WeekWheel from '#lib/components/WeekWheel.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
   import { dayLong, duration, weekdayShort } from '#lib/format.ts';
   import { countedSeconds, creditBreakdown, summarise, withAgentSeconds } from '#lib/overview.ts';
-  import { sessions } from '#lib/timeline.ts';
+  import { frame, sessions } from '#lib/timeline.ts';
   import Problem from '#lib/ui/Problem.svelte';
+  import Skeleton from '#lib/ui/Skeleton.svelte';
   import { weekData } from '#lib/week-data.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
   import { edgeParam, ymd } from '#lib/week.ts';
@@ -77,7 +79,7 @@
   });
   const range = $derived(chosen.day >= 0 ? dayLong.format(data.dates[chosen.day]) : data.period?.label ?? (chosen.week === 0 ? 'this week' : 'that week'));
 
-  // The day open on the wheel, from the read the recent list makes too.
+  // The day drawn on the ribbon, from the read the recent list makes too.
   const dialDay = $derived<[Date, Date] | null>(data.period ? null : [data.dates[data.timelineDay], data.dates[data.timelineDay + 1]]);
   const dial = createQuery(() => {
     const edges = dialDay ? edgeParam(dialDay) : '';
@@ -87,18 +89,15 @@
       enabled: !!dialDay,
     };
   });
-  const rides = $derived(dialDay ? (dial.data?.segments ?? []) : []);
-  const sittings = $derived(sessions(rides).filter((s) => s.counted).length);
-  const dialName = $derived(dialDay?.[0].toDateString() === new Date().toDateString() ? 'today' : weekdayShort.format(dialDay?.[0]));
+  const segments = $derived(dialDay ? (dial.data?.segments ?? []) : []);
+  const ribbon = $derived(dialDay ? frame(segments, dialDay[0].getTime(), dialDay[1].getTime()) : null);
+  // Read the clock again whenever new data arrives, so the marker moves with it.
+  const now = $derived((dial.dataUpdatedAt, Date.now()));
+  const sittings = $derived(sessions(segments).filter((s) => s.counted).length);
+  const dialName = $derived(dialDay?.[0].toDateString() === new Date().toDateString() ? 'Today' : dayLong.format(dialDay?.[0]));
 
   const kinds = $derived({ you: Math.max(0, shown.counted - shown.withAgent), withAgent: shown.withAgent, alone: activity ? (activity.agent - activity.overlap) / 1000 : null });
-  const zones = $derived([
-    { kind: 'you' as const, value: kinds.you },
-    { kind: 'with' as const, value: kinds.withAgent },
-    { kind: 'alone' as const, value: kinds.alone ?? 0 },
-  ]);
   const total = $derived(loading ? '–' : duration(shown.counted));
-  const ridden = $derived(data.view?.days.filter((d) => d.counted).length ?? 0);
 
   // The shown week as a spreadsheet, made here from what's already on screen.
   function exportWeek() {
@@ -121,95 +120,91 @@
 
 <svelte:head><title>Overview · Tandem</title></svelte:head>
 
-{#snippet head()}
-  <WeekHead compact title="Overview" dates={data.dates} nav={!never} />
+{#snippet buttons()}
+  <button type="button" class="pill only-wide" title="Agent time can overlap between projects. Do not sum those rows." onclick={exportWeek} disabled={!overview.data}><Icon name="download" size={16} />Export</button>
 {/snippet}
 
 <main class="view overview-page" id="main" tabindex="-1">
+  <WeekHead title="Overview" dates={data.dates} nav={!never} actions={never ? undefined : buttons} />
+  <Problem error={overview.error ?? projects.error} retry={() => overview.error ? overview.refetch() : projects.refetch()} />
   {#if never}
-    {@render head()}
-    <Problem error={overview.error ?? projects.error} retry={() => overview.error ? overview.refetch() : projects.refetch()} />
-    <section class="card on-green welcome" aria-labelledby="welcome-title">
+    <section class="card welcome" aria-labelledby="welcome-title">
       <div>
-        <h2 id="welcome-title">Your agent’s already on the back seat.</h2>
+        <h2 id="welcome-title">Your agent’s waiting for you.</h2>
         <p>Add this computer and your hours show up here a few minutes after you start working.</p>
         <div class="actions">
           <a class="pill pill--primary" href="/setup">Add this computer</a>
           <a class="pill" href="/settings?section=devices">Use a WakaTime plugin</a>
         </div>
       </div>
-      <TandemBike riders="agent" ground="green" moving />
+      <PairArt />
     </section>
   {:else}
-    <section class="hero" aria-label="Totals">
-      {@render head()}
-      <Problem error={overview.error ?? projects.error} retry={() => overview.error ? overview.refetch() : projects.refetch()} />
-      <div class="hero-sum stat">
-        <p class="hero-big" data-size={total.length > 7 ? 'long' : total.length < 6 ? 'short' : undefined}>{total}</p>
-        <p class="hero-line">
-          Counted human time · {range}
-          {#if change != null}<span class="stat-change" class:is-down={change < 0}>{change > 0 ? '+' : ''}{change}%</span> vs last week{/if}
-        </p>
-        <div class="hero-notes">
-        {#if activity?.reasons.length}
-          <details class="hero-note credit-breakdown">
-            <summary>What counted{shown.inferred > 0 ? ` · ${duration(shown.inferred)} estimated` : ''}</summary>
-            <dl>
-              {#each activity.reasons as [label, ms] (label)}
-                <div><dt>{label}</dt><dd>{duration(ms / 1000)}</dd></div>
-              {/each}
-            </dl>
-            <p>Each moment counts once. The total uses milliseconds before rounding.</p>
-          </details>
-        {:else if shown.inferred >= 60}
-          <p class="hero-note">{duration(shown.inferred)} of it is estimated</p>
-        {/if}
-        {#if activity && activity.agent > 0}
-          <details class="hero-note">
-            <summary><strong>{duration(activity.combined / 1000)}</strong> of activity across all projects</summary>
-            <p>Agents ran for {duration(activity.agent / 1000)}. Of that, {duration(activity.overlap / 1000)} overlapped your work. This clock counts each moment once, even across parallel projects. It uses full intervals before weighting and adds no credit.</p>
-          </details>
-        {/if}
-        {#if shown.delegatedMs >= 1000}
-          <details class="hero-note">
-            <summary><strong>{duration(shown.counted + shown.delegatedMs / 1000)}</strong> with delegated work</summary>
-            <p>Includes {duration(shown.delegatedMs / 1000)} for work you directed. Tandem automatically checks for progress, follow-up and overlap. This private estimate uses recent records. Programs and rankings use the human total above.</p>
-          </details>
-        {/if}
-        {#if !loading && shown.delegatedMs < 1000 && ['strict-v4', 'strict-v5'].includes(overview.data?.policy_id ?? '')}
-          {#if data.delegationRequested}
-            <p>Less than a second of private delegated credit in this period.</p>
-          {:else}
-            <button type="button" class="pill pill--small" onclick={data.requestDelegation}>Show private delegated estimate</button>
-          {/if}
-        {/if}
+    <section class="hero on-dark" aria-label="Totals">
+      <div class="hero-top">
+        <div class="stat">
+          <p class="hero-big">{total}</p>
+          <p class="hero-line">
+            counted {range}
+            {#if change != null}<span class="stat-change" class:is-down={change < 0}>{change > 0 ? '+' : ''}{change}%</span> vs last week{/if}
+          </p>
         </div>
-        {#if !data.period}
+        <dl class="hero-kinds">
+          <div><Mark agent={false} /><dt>just you</dt><dd>{loading ? '–' : duration(kinds.you)}</dd></div>
+          <div><Mark /><dt>in tandem</dt><dd>{loading ? '–' : duration(kinds.withAgent)}</dd></div>
+          <div class="is-quiet"><Mark you={false} /><dt>agent alone</dt><dd>{loading ? '–' : kinds.alone === null ? 'Unavailable' : duration(kinds.alone)}</dd></div>
+        </dl>
+      </div>
+      {#if dialDay && ribbon}
+        <div class="hero-day">
+          <p><strong>{dialName}</strong>{data.view ? duration(data.view.days[data.timelineDay].counted) : '–'}{#if dial.data}, {sittings} {sittings === 1 ? 'session' : 'sessions'}{/if}</p>
           <div class="day-pick" role="group" aria-label="Day">
             {#each data.dates.slice(0, 7) as date, i (i)}
-              <button type="button" aria-label={dayLong.format(date)} aria-pressed={chosen.day === i} disabled={date.getTime() > Date.now()} onclick={() => (chosen.day = chosen.day === i ? -1 : i)}>{weekdayShort.format(date)}</button>
+              <button type="button" class:is-open={i === data.timelineDay} aria-label={dayLong.format(date)} aria-pressed={chosen.day === i} disabled={date.getTime() > Date.now()} onclick={() => (chosen.day = chosen.day === i ? -1 : i)}>{weekdayShort.format(date)}</button>
             {/each}
           </div>
-        {/if}
-      </div>
-      <WeekWheel dates={data.period ? null : data.dates} day={data.timelineDay} ready={!!dial.data} {zones} onpick={(i) => (chosen.day = chosen.day === i ? -1 : i)}>
-        {#if dialDay}
-          <strong>{data.view ? duration(data.view.days[data.timelineDay].counted) : '–'}</strong>
-          <span>{dialName}{#if dial.data}, {sittings} {sittings === 1 ? 'session' : 'sessions'}{/if}</span>
+        </div>
+        {#if dial.data}
+          <Ribbon {segments} view={ribbon} names={data.names} now={now < dialDay[1].getTime() ? now : null} />
+        {:else if dial.error}
+          <Problem error={dial.error} retry={() => dial.refetch()} />
         {:else}
-          <strong>{ridden} of {data.view?.days.length ?? 0}</strong><span>days ridden</span>
+          <Skeleton height="8.4rem" />
         {/if}
-      </WeekWheel>
-      <div class="hero-foot">
-      <dl class="hero-kinds">
-        <div><dt class="key">You</dt><dd>{loading ? '–' : duration(kinds.you)}</dd></div>
-        <div><dt class="key key--tandem">With an agent</dt><dd>{loading ? '–' : duration(kinds.withAgent)}</dd></div>
-        <div class="is-quiet"><dt class="key key--solo">Agent outside counted work</dt><dd>{loading ? '–' : kinds.alone === null ? 'Unavailable' : duration(kinds.alone)}</dd></div>
-      </dl>
-      <div class="actions only-wide">
-        <button type="button" class="pill pill--small" title="Agent time can overlap between projects. Do not sum those rows." onclick={exportWeek} disabled={!overview.data}><Icon name="download" size={16} />Export</button>
-        <a class="pill pill--small pill--primary" href="/setup"><Icon name="plus" size={16} />Pair device</a>
-      </div>
+      {/if}
+      <div class="hero-notes">
+      {#if activity?.reasons.length}
+        <details class="hero-note credit-breakdown">
+          <summary>What counted{shown.inferred > 0 ? ` · ${duration(shown.inferred)} estimated` : ''}</summary>
+          <dl>
+            {#each activity.reasons as [label, ms] (label)}
+              <div><dt>{label}</dt><dd>{duration(ms / 1000)}</dd></div>
+            {/each}
+          </dl>
+          <p>Each moment counts once. The total uses milliseconds before rounding.</p>
+        </details>
+      {:else if shown.inferred >= 60}
+        <p class="hero-note">{duration(shown.inferred)} of it is estimated</p>
+      {/if}
+      {#if activity && activity.agent > 0}
+        <details class="hero-note">
+          <summary><strong>{duration(activity.combined / 1000)}</strong> of activity across all projects</summary>
+          <p>Agents ran for {duration(activity.agent / 1000)}. Of that, {duration(activity.overlap / 1000)} overlapped your work. This clock counts each moment once, even across parallel projects. It uses full intervals before weighting and adds no credit.</p>
+        </details>
+      {/if}
+      {#if shown.delegatedMs >= 1000}
+        <details class="hero-note">
+          <summary><strong>{duration(shown.counted + shown.delegatedMs / 1000)}</strong> with delegated work</summary>
+          <p>Includes {duration(shown.delegatedMs / 1000)} for work you directed. Tandem automatically checks for progress, follow-up and overlap. This private estimate uses recent records. Programs and rankings use the human total above.</p>
+        </details>
+      {/if}
+      {#if !loading && shown.delegatedMs < 1000 && ['strict-v4', 'strict-v5'].includes(overview.data?.policy_id ?? '')}
+        {#if data.delegationRequested}
+          <p>Less than a second of private delegated credit in this period.</p>
+        {:else}
+          <button type="button" class="text-button" onclick={data.requestDelegation}>Show private delegated estimate</button>
+        {/if}
+      {/if}
       </div>
     </section>
 
@@ -220,7 +215,7 @@
       </div>
       <div class="col-side">
         <AgentFuel />
-        <section class="card on-ivory panel top-projects" aria-labelledby="top-projects">
+        <section class="card panel top-projects" aria-labelledby="top-projects">
           <div class="card-head">
             <h2 id="top-projects">Projects</h2>
             <a class="pill pill--small" href="/projects{chosen.query}">All projects</a>

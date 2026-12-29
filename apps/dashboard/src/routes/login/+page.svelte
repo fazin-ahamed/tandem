@@ -56,7 +56,7 @@
   </div>
 {/snippet}
 
-<Onboard {steps} art="crank" children={methods.data?.hackclub ? details : undefined}>
+<Onboard {steps} together children={methods.data?.hackclub ? details : undefined}>
   {#snippet head()}
     <div class="onboard-head">
       <h1>{joining ? 'Sign up for Tandem' : 'Sign in to Tandem'}</h1>
@@ -74,7 +74,7 @@
     {/if}
     {#if asksCode}
       <form
-        class="card panel stack-form on-ivory"
+        class="card panel stack-form"
         onsubmit={(event) => {
           event.preventDefault();
           signIn.mutate();

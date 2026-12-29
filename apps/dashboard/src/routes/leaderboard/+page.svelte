@@ -46,7 +46,7 @@
   </header>
 
   {#if board.data}
-    <section class="card on-green standing" aria-label="Your place">
+    <section class="card standing" aria-label="Your place">
       {#if board.data.me}
         <div>
           <p class="rule">Your place</p>
@@ -75,12 +75,12 @@
         {#each board.data.entries as entry, i (entry.handle)}
           <li class:is-me={i === mine}>
             <span class="board-rank">{entry.rank}</span>
-            <Avatar name={entry.display_name} url={entry.avatar_url} size={28} />
+            <Avatar name={entry.display_name} url={entry.avatar_url} size={30} me={i === mine} />
             <span class="board-who">
               {#if entry.public}<a href="/u/{entry.handle}">{entry.display_name}</a>{:else}{entry.display_name}{/if}
               {#if i === mine}<small>You</small>{/if}
             </span>
-            <Meter zones={[{ kind: i === mine ? 'with' : 'plain', value: entry.seconds }]} of={top} />
+            <Meter zones={[{ kind: i === mine ? 'you' : 'plain', value: entry.seconds }]} of={top} />
             <strong>{duration(entry.seconds)}</strong>
           </li>
         {/each}

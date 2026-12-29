@@ -90,8 +90,8 @@
     display: flex;
     align-items: center;
     min-inline-size: 0;
-    block-size: 2.25rem;
-    border-radius: 0.6rem;
+    block-size: 2.1rem;
+    border-radius: 8px;
     background: var(--shell);
     overflow: hidden;
   }
@@ -100,7 +100,7 @@
     inset-block: 0;
     inset-inline-start: 0;
     inline-size: var(--bar, 0%);
-    background: #0a5c43;
+    background: light-dark(#ffd0e3, #6b3350);
   }
   .name {
     position: relative;
@@ -110,14 +110,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--ink);
-    font-size: 0.95rem;
+    font-size: 0.9rem;
     font-weight: 600;
   }
   .value {
     text-align: end;
     color: var(--ink);
-    font-size: 0.95rem;
-    font-weight: 700;
+    font-size: 0.9rem;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -129,7 +129,7 @@
   .nothing {
     padding-block: 0.9rem;
     color: var(--muted);
-    font-size: 0.95rem;
+    font-size: 0.9rem;
   }
   a {
     color: inherit;

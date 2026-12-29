@@ -5,9 +5,10 @@
   import { createQueries } from '@tanstack/svelte-query';
   import { api, unwrap } from '#lib/api/client.ts';
   import { clockTime, duration, monthDay } from '#lib/format.ts';
-  import { kind } from '#lib/session-list.ts';
+  import { kind, kindWord } from '#lib/session-list.ts';
   import { sessions, type Session } from '#lib/timeline.ts';
   import { edgeParam } from '#lib/week.ts';
+  import Mark from './Mark.svelte';
   import Meter from './Meter.svelte';
 
   let { dates, names, href, limit = 5 }: { dates?:Date[]; names: Map<string, string>; href: string; limit?: number } = $props();
@@ -41,17 +42,16 @@
 
   const longest = $derived(Math.max(1, ...list.map((s) => s.counted + s.alone)));
 
-  const WHO = { agent: 'You and your agent', you: 'You', alone: 'Agent without you' } as const;
   function whenText(s: Session) {
     const start = new Date(s.start);
     const back = Math.round((midnight.getTime() - new Date(start).setHours(0, 0, 0, 0)) / 86_400_000);
-    if (back <= 0) return `today, ${clockTime.format(start)}`;
-    if (back === 1) return `yesterday, ${clockTime.format(start)}`;
+    if (back <= 0) return `Today, ${clockTime.format(start)}`;
+    if (back === 1) return `Yesterday, ${clockTime.format(start)}`;
     return monthDay.format(start);
   }
 </script>
 
-<section class="recent" aria-labelledby="recent-title">
+<section class="card recent" aria-labelledby="recent-title">
   <div class="card-head">
     <h2 id="recent-title">Recent sessions</h2>
     <a class="pill pill--small" {href}>View all</a>
@@ -65,9 +65,10 @@
       {#each list as s (`${s.project}-${s.start}`)}
         {@const k = kind(s)}
         <li>
-          <span class="ride-what"><strong>{names.get(s.project) ?? 'Unnamed project'}</strong><small>{WHO[k]}, {whenText(s)}</small></span>
+          <Mark you={s.counted > 0} agent={s.withAgent > 0 || !s.counted} />
+          <span class="ride-what"><strong>{names.get(s.project) ?? 'Unnamed project'}</strong><small>{whenText(s)}</small></span>
           <Meter zones={[{ kind: 'you', value: s.counted - s.withAgent }, { kind: 'with', value: s.withAgent }, { kind: 'alone', value: s.alone }]} of={longest} />
-          <span class="ride-time" class:is-quiet={k === 'alone'}>{duration(k === 'alone' ? s.alone || (s.end - s.start) / 1000 : s.counted)}</span>
+          <span class="ride-time" class:is-quiet={k === 'alone'}>{duration(k === 'alone' ? s.alone || (s.end - s.start) / 1000 : s.counted)}<small>{kindWord(s)}</small></span>
         </li>
       {/each}
     </ul>

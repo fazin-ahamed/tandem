@@ -23,11 +23,11 @@
 {/each}
 
 <style>
-.quota { display:grid;grid-template-columns:1fr auto;gap:.3rem;margin-block:.65rem;color:var(--muted);font-size:.9rem }
-strong {color:var(--ink)}
+.quota { display:grid;grid-template-columns:1fr auto;gap:.3rem;margin-block:.65rem;color:var(--muted);font-size:.875rem }
+strong {color:var(--ink);font-weight:600}
 small,progress {grid-column:1/-1}
-progress {accent-color:var(--agent);height:8px;width:100%;border:none;border-radius:100px;overflow:hidden}
-progress::-webkit-progress-bar {background:var(--line-strong)}
-progress::-webkit-progress-value {background:var(--agent)}
-:global(.on-green) progress::-webkit-progress-bar {background:var(--line)}
+progress {appearance:none;height:8px;width:100%;border:none;border-radius:3px;overflow:hidden;background:var(--shell)}
+progress::-webkit-progress-bar {background:var(--shell)}
+progress::-webkit-progress-value {background:var(--alone)}
+progress::-moz-progress-bar {background:var(--alone)}
 </style>

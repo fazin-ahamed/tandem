@@ -76,7 +76,7 @@
   </div>
 {/snippet}
 
-<Onboard art="crank" children={consent.data ? details : undefined}>
+<Onboard together children={consent.data ? details : undefined}>
   {#snippet head()}
     <div class="onboard-head">
       {#if consent.data}

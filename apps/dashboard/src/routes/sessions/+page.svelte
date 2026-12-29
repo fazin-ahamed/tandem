@@ -6,6 +6,7 @@
   import { MediaQuery } from 'svelte/reactivity';
   import { agentRows } from '#lib/agents.ts';
   import { api, unwrap } from '#lib/api/client.ts';
+  import Mark from '#lib/components/Mark.svelte';
   import Meter, { type Zone } from '#lib/components/Meter.svelte';
   import Breakdown from '#lib/components/Breakdown.svelte';
   import DaySquares from '#lib/components/DaySquares.svelte';
@@ -15,7 +16,7 @@
   import RecentWeeks from '#lib/components/RecentWeeks.svelte';
   import WeekHead from '#lib/components/WeekHead.svelte';
   import { clockTime, dayLong, duration } from '#lib/format.ts';
-  import { counts, groupByDay, keyOf, kind, pickVisibleSession, sessionActivity, type Filter } from '#lib/session-list.ts';
+  import { counts, groupByDay, keyOf, kind, kindWord, pickVisibleSession, sessionActivity, type Filter } from '#lib/session-list.ts';
   import { sessions, type Session } from '#lib/timeline.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -192,13 +193,13 @@
                 {#each group.sessions as session (keyOf(session))}
                   <li class:is-selected={selected === session}>
                     <button type="button" class="session-row" aria-pressed={selected === session} onclick={() => (picked = keyOf(session))}>
-                      <span class="session-when">{range(session)}</span>
+                      <Mark you={session.counted > 0} agent={session.withAgent > 0 || !session.counted} />
                       <span class="session-what">
-                        <strong>{name(session)}<span class="session-when-inline">{range(session)}</span></strong>
-                        <small>{session.alone && session.counted ? `${duration(session.alone)} agent alone, not counted` : sessionActivity(session)}</small>
+                        <strong>{name(session)}</strong>
+                        <small>{range(session)}<span class="sr-only">, {session.alone && session.counted ? `${duration(session.alone)} agent alone, not counted` : sessionActivity(session)}</span></small>
                       </span>
                       <Meter zones={zonesOf(session)} of={longest} />
-                      <span class="session-time" class:is-quiet={kind(session) === 'alone'}>{duration(session.counted || session.alone)}</span>
+                      <span class="session-time" class:is-quiet={kind(session) === 'alone'}>{duration(session.counted || session.alone)}<small aria-hidden="true">{kindWord(session)}</small></span>
                     </button>
                     {#if selected === session}{@render inline(session)}{/if}
                   </li>
@@ -214,7 +215,7 @@
 
     <div class="col-side">
       {#if selected}
-        <section class="card on-ivory panel session-detail" aria-labelledby="detail-title">
+        <section class="card panel session-detail" aria-labelledby="detail-title">
           <p class="rule">Selected sitting</p>
           <h2 id="detail-title"><a href="/projects/{selected.project}">{name(selected)}</a></h2>
           <p class="rule">{dayName(new Date(selected.start))}, {range(selected)}</p>
@@ -223,7 +224,7 @@
             <span>{kind(selected) === 'alone' ? 'Agent alone, not counted' : 'Counted'}</span>
             <strong>{duration(selected.counted || selected.alone)}</strong>
           </div>
-          <Meter bar zones={zonesOf(selected)} of={selected.counted + selected.alone} />
+          <Meter zones={zonesOf(selected)} of={selected.counted + selected.alone} />
           <dl class="figures">
             <div><dt><i class="swatch"></i>Just you</dt><dd>{duration(Math.max(0, selected.counted - selected.withAgent))}</dd></div>
             <div><dt><i class="swatch swatch--tandem"></i>With your agent</dt><dd>{selected.withAgent ? duration(selected.withAgent) : 'None'}</dd></div>

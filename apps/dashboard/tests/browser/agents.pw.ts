@@ -107,7 +107,7 @@ test('coding time ends today and shows uncounted agent time on earlier days', as
   await expect(days.last()).toContainText('Today');
   await expect(page.locator('.stat').first()).toContainText('1h 0m');
   await expect(page.locator('.stat-change')).toContainText('+100%');
-  await expect(days.first().locator('.time-alone')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(days.first().locator('.time-alone')).toHaveCSS('background-color', 'rgb(255, 217, 61)');
   await days.first().hover();
   await expect(page.locator('.fn-tip')).toContainText('1h 0m agent outside counted work');
   await days.first().click();

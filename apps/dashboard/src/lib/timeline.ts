@@ -25,16 +25,31 @@ export function frame(segments: Segment[], from: number, to: number): [number, n
   return [start, end];
 }
 
-/** Whole local hours to label, spaced so about six fit. */
-export function ticks([start, end]: [number, number]): number[] {
-  const step = Math.max(1, Math.ceil((end - start) / HOUR / 6)) * HOUR;
+/** Whole local hours to label, spaced so about `fit` of them show. */
+export function ticks([start, end]: [number, number], fit = 6): number[] {
+  const step = Math.max(1, Math.ceil((end - start) / HOUR / fit)) * HOUR;
   const out = [];
   for (let at = start; at <= end; at += step) out.push(at);
   return out;
 }
 
+export type Run = { start: number; end: number; segments: Segment[] };
+
+/** Segments that touch, or sit closer than `gap`, joined into one piece to draw. */
+export function runs(segments: Segment[], gap = 0): Run[] {
+  const out: Run[] = [];
+  for (const s of [...segments].sort((a, b) => a.start_ms - b.start_ms)) {
+    const last = out.at(-1);
+    if (last && s.start_ms - last.end <= gap) {
+      last.end = Math.max(last.end, s.end_ms);
+      last.segments.push(s);
+    } else out.push({ start: s.start_ms, end: s.end_ms, segments: [s] });
+  }
+  return out;
+}
+
 /** Left edge and width as percentages of the frame. */
-export function place(segment: Segment, [start, end]: [number, number]) {
+export function place(segment: Pick<Segment, 'start_ms' | 'end_ms'>, [start, end]: [number, number]) {
   const left = ((segment.start_ms - start) / (end - start)) * 100;
   const width = ((segment.end_ms - segment.start_ms) / (end - start)) * 100;
   return { left, width };

@@ -69,7 +69,7 @@
         <h1>Pair this computer?</h1>
         <p>A program on a computer is asking to connect to your account, <strong>{who.data.handle}</strong>.</p>
       </div>
-      <label class="field on-ivory card arrival">Device name
+      <label class="field card arrival">Device name
         <input class="input" value={label} oninput={(event) => (typed = event.currentTarget.value)} required maxlength="80" />
         <small>Shown in Settings. Use a name that tells you which computer it is.</small>
       </label>

@@ -66,7 +66,7 @@
 
 <div class="range" class:is-week={!current}>
   {#if !current}
-    <button type="button" class="range-step" onclick={() => moveWeek(1)} aria-label="Previous week">‹</button>
+    <button type="button" class="range-step" onclick={() => moveWeek(1)} aria-label="Previous week"><Icon name="back" /></button>
   {/if}
   <Popover.Root bind:open onOpenChange={opened}>
     <Popover.Trigger class="range-trigger" aria-label="Choose time range: {label}">
@@ -87,9 +87,9 @@
           <RangeCalendar.Root bind:value weekStartsOn={1} weekdayFormat="short" fixedWeeks minValue={earliest} maxValue={latest} {locale} class="calendar">
             {#snippet children({ months, weekdays })}
               <RangeCalendar.Header class="calendar-head">
-                <RangeCalendar.PrevButton class="calendar-step">‹</RangeCalendar.PrevButton>
+                <RangeCalendar.PrevButton class="calendar-step"><Icon name="back" size={16} /></RangeCalendar.PrevButton>
                 <RangeCalendar.Heading class="calendar-month" />
-                <RangeCalendar.NextButton class="calendar-step">›</RangeCalendar.NextButton>
+                <RangeCalendar.NextButton class="calendar-step"><Icon name="forward" size={16} /></RangeCalendar.NextButton>
               </RangeCalendar.Header>
               {#each months as month (month.value.month)}
                 <RangeCalendar.Grid class="calendar-grid">
@@ -134,6 +134,6 @@
     </Popover.Portal>
   </Popover.Root>
   {#if !current}
-    <button type="button" class="range-step" onclick={() => moveWeek(-1)} disabled={chosen.week === 0} aria-label="Next week">›</button>
+    <button type="button" class="range-step" onclick={() => moveWeek(-1)} disabled={chosen.week === 0} aria-label="Next week"><Icon name="forward" /></button>
   {/if}
 </div>

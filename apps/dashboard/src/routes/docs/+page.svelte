@@ -216,17 +216,17 @@ const pin = await tandem.measurements.create({
   .route-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
   .route-path { font-weight: 600; overflow-wrap: anywhere; }
   .method {
-    padding: .25rem .8rem;
-    border-radius: 100px;
+    padding: .2rem .5rem;
+    border-radius: 6px;
     font: 700 .72rem/1.4 var(--mono);
     letter-spacing: .04em;
-    background: var(--ink);
-    color: #131313;
+    background: var(--shell);
+    color: var(--ink);
   }
-  .method--get { background: var(--agent); }
-  .method--post { background: var(--mint-ink); }
-  .method--put, .method--patch { background: var(--sun-ink); }
-  .method--delete { background: var(--coral-ink); }
+  .method--get { background: var(--mint); color: var(--mint-ink); }
+  .method--post { background: light-dark(#ffe1ec, #4d2439); }
+  .method--put, .method--patch { background: var(--sun); color: var(--sun-ink); }
+  .method--delete { background: var(--coral); color: var(--coral-ink); }
   .prose { display: grid; gap: .4rem; }
   .prose p { max-width: 62rem; color: var(--muted); }
   .doc-h { font-size: .95rem; }
@@ -250,8 +250,8 @@ const pin = await tandem.measurements.create({
   .doc-type-block[open] summary { margin-block-end: .4rem; }
   .doc-nav { display: flex; flex-wrap: wrap; gap: .4rem; }
   .doc-link {
-    padding: .35rem 1rem;
-    border-radius: 100px;
+    padding: .35rem .7rem;
+    border-radius: 8px;
     background: var(--shell);
     color: var(--ink);
     font-size: .92rem;

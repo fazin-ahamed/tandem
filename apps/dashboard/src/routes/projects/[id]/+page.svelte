@@ -109,7 +109,7 @@
 
 {#snippet delegation()}
   {#if (proposal?.policy_id === 'delegated-v3' || proposal?.policy_id === 'delegated-v4') && analytics.data?.agent_wall_seconds}
-    <section class="card panel stat--solo" aria-labelledby="delegation">
+    <section class="card panel" aria-labelledby="delegation">
       <h2 id="delegation">Human + delegated work</h2>
       <p><strong>{duration(proposal.total_seconds)}</strong> in this private estimate, including <strong>{duration(proposal.delegated_seconds)}</strong> of discounted agent work. Programs and rankings still use your counted human time.</p>
       <details>
@@ -250,7 +250,7 @@
 
     {@render delegation()}
     {#if proposal && proposal.policy_id !== 'delegated-v3' && proposal.policy_id !== 'delegated-v4' && proposal.delegated_seconds + proposal.pending_runs > 0}
-      <section class="card panel stat--solo" aria-labelledby="proposal">
+      <section class="card panel" aria-labelledby="proposal">
         <h2 id="proposal">Proposed: directed agent work</h2>
         <p>Under a delegation policy still being studied, this range would count <strong>{duration(proposal.total_seconds)}</strong>, including <strong>{duration(proposal.delegated_seconds)}</strong> of agent work you directed and checked.</p>
         {#if proposal.pending_runs}<p>{proposal.pending_runs} directed {proposal.pending_runs === 1 ? 'run is' : 'runs are'} waiting for you to check the result.</p>{/if}
@@ -275,14 +275,14 @@
       </section>
     {/if}
     {#if opted && learned}
-      <section class="card panel stat--solo" aria-labelledby="model-figure">
+      <section class="card panel" aria-labelledby="model-figure">
         <h2 id="model-figure">Human + delegated estimate</h2>
         <p><strong>{duration(learned.total_milliseconds / 1000)}</strong> · You {duration(learned.human_milliseconds / 1000)} · Delegated {duration(learned.delegated_milliseconds / 1000)}</p>
         <p class="rule">{learned.synthetic_model ? 'Demo trained on synthetic or personal data.' : 'Learned from activity patterns.'} {learned.partial ? 'Partial history.' : ''} Excluded from rankings.</p>
       </section>
     {/if}
     {#if card && (opted || wanted)}
-      <section class="card panel stat--solo" aria-labelledby="experimental">
+      <section class="card panel" aria-labelledby="experimental">
         <h2 id="experimental">Rule-based estimate</h2>
         <p><strong>{duration(card.total_milliseconds / 1000)}</strong> · {duration(card.counted_milliseconds / 1000)} counted · {duration(card.quiet_milliseconds / 1000)} thinking · {duration(card.delegated_milliseconds / 1000)} delegated</p>
         {#if card.pending_milliseconds}<p>{duration(card.pending_milliseconds / 1000)} waiting for review</p>{/if}
