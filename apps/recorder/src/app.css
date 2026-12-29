@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Tandem's desktop window and tray widget, in the dashboard's colours and type. Solid time counts, hollow time doesn't:
    ivory is you, green is you with an agent, amber is a pause. */
-@font-face { font-family: Anybody; src: url('../../dashboard/src/lib/fonts/anybody.woff2') format('woff2'); font-weight: 850; font-stretch: 78% 118%; font-display: swap; }
+@font-face { font-family: Anybody; src: url('./fonts/anybody.woff2') format('woff2'); font-weight: 850; font-stretch: 78% 118%; font-display: swap; }
 
 :root {
   --ground: #131313;
