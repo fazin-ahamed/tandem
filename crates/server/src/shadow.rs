@@ -382,65 +382,83 @@ impl ShadowPass {
     /// ran, not what it says about the person's time.
     pub fn content_digest(&self) -> Vec<u8> {
         use sha2::{Digest, Sha256};
-        let spans: Vec<serde_json::Value> = self
-            .shadow
-            .spans()
-            .iter()
-            .map(|s| {
-                serde_json::json!([
-                    s.project.to_string(),
-                    s.start_ms,
-                    s.end_ms,
-                    s.weight_ppm,
-                    s.human_ppm,
-                    s.delegated_ppm,
-                    s.reason,
-                    s.release_digest,
-                ])
-            })
-            .collect();
-        let days: Vec<serde_json::Value> = self
-            .shadow
-            .daily()
-            .iter()
-            .map(|d| {
-                serde_json::json!([
-                    d.day,
-                    d.project.to_string(),
-                    d.total_ms,
-                    d.human_ms,
-                    d.delegated_ms,
-                    d.owned_ms,
-                ])
-            })
-            .collect();
-        let edges: Vec<serde_json::Value> = self
-            .graph
-            .edges
-            .iter()
-            .map(|e| {
-                serde_json::json!([
-                    e.from.to_string(),
-                    e.to.to_string(),
-                    e.basis,
-                    e.hard,
-                    e.score_pm,
-                    e.proximity_pm,
-                    e.groups,
-                ])
-            })
-            .collect();
+        // Hashed as it is written. A long history makes tens of thousands of rows, and holding them all as JSON
+        // first took hundreds of megabytes. Fields are in alphabetical order, as in every digest already stored.
+        #[derive(Serialize)]
+        struct Content<'a, S, D, E> {
+            days: D,
+            fallback: Option<&'static str>,
+            graph: (i64, &'a [u8], E),
+            release: &'a str,
+            spans: S,
+            status: &'static str,
+            totals: [i64; 4],
+        }
+        let spans = self.shadow.spans();
         let totals = self.shadow.totals();
-        let value = serde_json::json!({
-            "release": self.shadow.release_digest,
-            "fallback": self.shadow.fallback_reason.map(FallbackReason::as_str),
-            "status": self.shadow.status,
-            "spans": spans,
-            "days": days,
-            "totals": [totals.credit_ms, totals.human_ms, totals.delegated_ms, totals.owned_ms],
-            "graph": [self.graph.revision, self.graph.digest, edges],
-        });
-        Sha256::digest(value.to_string().as_bytes()).to_vec()
+        let content = Content {
+            days: self
+                .shadow
+                .daily()
+                .iter()
+                .map(|d| {
+                    (
+                        d.day,
+                        d.project,
+                        d.total_ms,
+                        d.human_ms,
+                        d.delegated_ms,
+                        d.owned_ms,
+                    )
+                })
+                .collect::<Vec<_>>(),
+            fallback: self.shadow.fallback_reason.map(FallbackReason::as_str),
+            graph: (
+                self.graph.revision,
+                &self.graph.digest,
+                self.graph
+                    .edges
+                    .iter()
+                    .map(|e| {
+                        (
+                            e.from,
+                            e.to,
+                            &e.basis,
+                            e.hard,
+                            e.score_pm,
+                            e.proximity_pm,
+                            e.groups,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            release: &self.shadow.release_digest,
+            spans: spans
+                .iter()
+                .map(|s| {
+                    (
+                        s.project,
+                        s.start_ms,
+                        s.end_ms,
+                        s.weight_ppm,
+                        s.human_ppm,
+                        s.delegated_ppm,
+                        &s.reason,
+                        &s.release_digest,
+                    )
+                })
+                .collect::<Vec<_>>(),
+            status: self.shadow.status,
+            totals: [
+                totals.credit_ms,
+                totals.human_ms,
+                totals.delegated_ms,
+                totals.owned_ms,
+            ],
+        };
+        let mut hash = Sha256::new();
+        serde_json::to_writer(&mut hash, &content).expect("hashing plain numbers and text");
+        hash.finalize().to_vec()
     }
 }
 
@@ -576,6 +594,10 @@ fn pass(
     let mut model = model.filter(|_| fallback_reason.is_none());
 
     let reach = crate::projection::reach(&trace, crate::projection::HUMAN_REACH_MS);
+    let away = crate::projection::intervals(&trace, cutoff).away;
+    // On a long history each of these is tens of megabytes, and nothing below reads them again.
+    drop(trace);
+    let graph = shadow_graph(graph, cutoff);
     // The second round only happens when a model failed: one release decides a whole ledger.
     let (estimates, limited) = loop {
         // The stored shadow policy credits human time only, like strict-v1. Delegation is its own pass under its
@@ -642,10 +664,10 @@ fn pass(
         break (estimates, limited);
     };
     let release_hex = release.fingerprint().to_string();
+    drop((segments, inputs, quiet));
 
     // A lock or sleep takes human mass; the allocator leaves delegated mass alone.
-    let mut gates: Vec<HardGate> = crate::projection::intervals(&trace, cutoff)
-        .away
+    let mut gates: Vec<HardGate> = away
         .into_iter()
         .filter_map(|(from, to)| HardGate::absence(from, to).ok())
         .collect();
@@ -694,7 +716,7 @@ fn pass(
     };
 
     Ok(ShadowPass {
-        graph: shadow_graph(&graph, cutoff),
+        graph,
         shadow: Shadow {
             conflicts: conflicts.iter().filter(|c| c.kind.blocks_credit()).count(),
             status,
@@ -800,7 +822,7 @@ fn reason_of(segment: &tandem_features::Segment, input: &SegmentInput) -> Reason
 
 /// The graph as bounded counts. Edges are ordered by their stored key and folded to one row per pair and basis,
 /// so neither the rows nor the digest can depend on how the graph happened to iterate.
-fn shadow_graph(graph: &Graph, cutoff: i64) -> ShadowGraph {
+fn shadow_graph(graph: Graph, cutoff: i64) -> ShadowGraph {
     let mut edges: Vec<ShadowEdge> = Vec::with_capacity(graph.edges.len());
     let mut seen: HashMap<(Uuid, Uuid, String), ()> = HashMap::new();
     for edge in &graph.edges {

@@ -320,6 +320,7 @@ async fn recompute_locked(
         anyhow::Ok((events, inputs, ledgers, point))
     })
     .await??;
+    let long = events.len() > 5_000;
     for ledger in ledgers {
         let published = ledger.policy_id == state.config.policy.id;
         publish(tx, user, &ledger, boundary, published, &inputs).await?;
@@ -329,6 +330,9 @@ async fn recompute_locked(
     }
     if experiments_wanted(state, tx, user).await? {
         shadow_pass(state, tx, user, events, cutoff, boundary, &inputs).await;
+    }
+    if long {
+        tokio::task::spawn_blocking(crate::memory::give_back).await?;
     }
     Ok(())
 }

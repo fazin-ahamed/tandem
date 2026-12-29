@@ -21,6 +21,7 @@ pub mod journal;
 pub mod leaderboard;
 pub mod learning;
 pub mod limits;
+pub mod memory;
 pub mod models;
 pub mod oauth;
 pub mod ops;

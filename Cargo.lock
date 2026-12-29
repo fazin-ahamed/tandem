@@ -2977,6 +2977,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac 0.12.1",
  "jsonwebtoken",
+ "libc",
  "rand 0.9.5",
  "rand_core 0.10.1",
  "reqwest",

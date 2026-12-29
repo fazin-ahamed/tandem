@@ -41,6 +41,22 @@ Reading it:
 
 Real production today is one device and one identity, far below the smallest row above.
 
+## One member with a long history
+
+The rows above use short histories, and they missed this. On 2026-12-28 the real server stopped answering for about 16
+hours. One member had 75,207 events, and each hourly full replay left its memory with the process until the service
+passed its 700 MiB soft limit and was throttled to a stop.
+
+The same size of history, made up and spread over a month, on a desktop (six or more full replays in a row):
+
+| | Kept after a replay | Highest during a replay |
+|---|---|---|
+| Before | 567 MB, growing past 1 GB | 964 MB, growing to 1,370 MB |
+| After | 47 MB, flat | 694 MB, flat |
+
+The peak still grows with the length of the history, because a full replay reads all of it. Watch it as members pass
+100,000 events.
+
 ## What is not measured
 
 - The real Nest disk, CPU sharing, and network. Do not quote these figures as Nest figures.
