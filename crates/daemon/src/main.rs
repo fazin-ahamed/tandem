@@ -13,6 +13,7 @@ mod desktop;
 mod features;
 mod front;
 mod harness;
+mod history;
 mod idle;
 mod json;
 mod local;
@@ -256,6 +257,11 @@ enum Do {
         #[arg(value_enum)]
         setting: FeaturesSetting,
     },
+    /// Connect one tool, and leave every other tool and setting as it is.
+    Connect {
+        /// The tool's name, as `tandem doctor` lists it: claude, codex, code and so on.
+        tool: String,
+    },
     /// Remove one tool's connection, and keep Tandem from connecting it by itself again.
     Disconnect {
         /// The tool's name, as `tandem doctor` lists it: claude, codex, code and so on.
@@ -280,6 +286,19 @@ enum Do {
     /// The tray widget's state, as JSON.
     #[command(hide = true)]
     Widget,
+    /// The days and sittings this computer remembers, as JSON for the desktop app.
+    #[command(hide = true)]
+    History {
+        /// How many days back, today included. The journal keeps about a month.
+        #[arg(long, default_value_t = 31, value_parser = clap::value_parser!(u64).range(1..=31))]
+        days: u64,
+    },
+    /// The leaderboard from the paired server, as JSON for the desktop app.
+    #[command(hide = true)]
+    Board {
+        #[arg(value_enum)]
+        period: upload::Period,
+    },
     /// Record a folder as a project.
     Add { folder: PathBuf },
     /// Forget a folder, delete what was recorded there, and never add it again.
@@ -821,7 +840,9 @@ fn run(cli: Cli) -> Result<bool> {
         }
         Do::Doctor { sources_json } => {
             if sources_json {
-                setup::sources_json(&context())?;
+                let context = context();
+                let running = runtime()?.block_on(setup::alive(&context));
+                setup::sources_json(&context, running)?;
                 return Ok(true);
             }
             return runtime()?.block_on(setup::doctor(&context()));
@@ -1065,6 +1086,11 @@ fn run(cli: Cli) -> Result<bool> {
                 }
             );
         }
+        Do::Connect { tool } => {
+            let mut context = context();
+            let store = open()?;
+            println!("{}", setup::connect(&mut context, &store, &tool)?);
+        }
         Do::Disconnect { tool } => {
             let mut context = context();
             let store = open()?;
@@ -1176,6 +1202,10 @@ fn run(cli: Cli) -> Result<bool> {
             let now = now_ms();
             pause::tick_for_widget(&store, now)?;
             println!("{}", widget::state(&store, now)?);
+        }
+        Do::History { days } => println!("{}", history::state(&open()?, now_ms(), days)?),
+        Do::Board { period } => {
+            println!("{}", runtime()?.block_on(upload::board(&open()?, period))?)
         }
         Do::Add { folder } => {
             let store = open()?;

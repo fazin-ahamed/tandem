@@ -2119,12 +2119,33 @@ pub fn record(store: &Store, tool: &Tool, decision: &str) -> Result<()> {
     decide(store, tool, decision)
 }
 
+fn named(name: &str) -> Result<&'static Tool> {
+    TOOLS.iter().find(|t| t.name == name).with_context(|| {
+        let known: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
+        format!("unknown tool {name}; choose from {}", known.join(", "))
+    })
+}
+
+/// Connects one tool on a computer that is already set up. Every other tool and setting is left as it is, which
+/// `setup --only` doesn't promise.
+pub fn connect(ctx: &mut Context, store: &Store, name: &str) -> Result<String> {
+    let tool = named(name)?;
+    let Some(port) = store.meta("port")?.and_then(|p| p.parse().ok()) else {
+        bail!("run `tandem setup` first");
+    };
+    ctx.port = port;
+    ctx.wakatime_key = Keys::of(store).wakatime;
+    ctx.remote = store.meta("presence_check")?.as_deref() == Some("off");
+    let note = tool.install(ctx)?;
+    decide(store, tool, "connected")?;
+    Ok(format!("Connected {}. {note}", tool.label)
+        .trim_end()
+        .to_owned())
+}
+
 /// Removes one tool's connection, and keeps Tandem from connecting it by itself again.
 pub fn disconnect(ctx: &mut Context, store: &Store, name: &str) -> Result<String> {
-    let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
-        let known: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
-        bail!("unknown tool {name}; choose from {}", known.join(", "));
-    };
+    let tool = named(name)?;
     let removed = tool.uninstall(ctx)?;
     decide(store, tool, "disconnected")?;
     Ok(if removed {
@@ -2284,7 +2305,7 @@ pub async fn uninstall(ctx: &mut Context, yes: bool, purge: bool) -> Result<bool
 
 /// Source totals are not per-integration totals. Several editors share the
 /// vscode source, and a successful local append says nothing about scoring.
-pub fn sources_json(ctx: &Context) -> Result<()> {
+pub fn sources_json(ctx: &Context, running: bool) -> Result<()> {
     use serde_json::json;
     let store = Store::open(&ctx.state, &ctx.home)?;
     let tools: Vec<_> = TOOLS
@@ -2306,7 +2327,7 @@ pub fn sources_json(ctx: &Context) -> Result<()> {
                     .iter()
                     .any(|p| read(p).ok().flatten().as_ref() == Some(&expected))
             });
-            json!({"name":tool.name, "source":tool.source, "detected":detected,
+            json!({"name":tool.name, "label":tool.label, "source":tool.source, "detected":detected,
             "configured":configured, "expected_protocol":template, "current_template":current,
             "state":match (configured,current) {
                (None,_)=>"not_detected", (Some(false),_)=>"not_configured",
@@ -2341,7 +2362,7 @@ pub fn sources_json(ctx: &Context) -> Result<()> {
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     println!(
         "{}",
-        json!({"version":1,"recorder_version":crate::release_version(),
+        json!({"version":1,"recorder_version":crate::release_version(), "running":running,
         "paused":store.paused()?, "project_activity":activity, "integrations":tools,
         "receipts":receipts, "ledger_visibility":"unknown"})
     );

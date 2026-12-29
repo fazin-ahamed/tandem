@@ -14,7 +14,7 @@ use tandem_events::{Actor, Event};
 use uuid::Uuid;
 
 /// A gap longer than this ends a sitting, as on the dashboard.
-const SITTING_GAP: i64 = 10 * 60_000;
+pub const SITTING_GAP: i64 = 10 * 60_000;
 /// An agent seen this recently is still working.
 const AGENT_RECENT: i64 = 5 * 60_000;
 
@@ -26,7 +26,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Kind::You => "you",
             Kind::WithAgent => "with_agent",
@@ -53,17 +53,8 @@ pub fn state(store: &Store, now: i64) -> Result<Value> {
     let ledger = compute(&events, &Policy::published_strict(), now);
     let totals = ledger.totals(None, day);
     let segments = segments(&ledger, day);
-    let clock = device_clock(&ledger, day);
-    let alone: i64 = clock
-        .iter()
-        .filter(|s| s.kind == Kind::AgentAlone)
-        .map(|s| s.span.len())
-        .sum();
-    let shared: i64 = clock
-        .iter()
-        .filter(|s| s.kind == Kind::WithAgent)
-        .map(|s| s.counted())
-        .sum();
+    let pieces = device_clock(&ledger, day);
+    let clock = Clock::of(&pieces);
     let current = match sitting(&segments, now) {
         Some((since, _, project)) => json!({
             "since_ms": since,
@@ -104,12 +95,12 @@ pub fn state(store: &Store, now: i64) -> Result<Value> {
             "start_ms": day.start,
             "end_ms": day.end,
             "counted_ms": totals.credit_ms,
-            "with_agent_ms": shared,
-            "you_ms": totals.credit_ms - shared,
-            "agent_alone_ms": alone,
+            "with_agent_ms": clock.with_agent,
+            "you_ms": totals.credit_ms - clock.with_agent,
+            "agent_alone_ms": clock.agent_alone,
         },
         "policy":ledger.policy_id, "ledger":ledger.digest,
-        "segments": clock.iter().map(|s| json!({
+        "segments": pieces.iter().map(|s| json!({
             "start_ms": s.span.start,
             "end_ms": s.span.end,
             "kind": s.kind.name(),
@@ -120,7 +111,7 @@ pub fn state(store: &Store, now: i64) -> Result<Value> {
 }
 
 /// Today on this computer's clock, midnight to midnight.
-fn local_day(now: i64) -> Span {
+pub fn local_day(now: i64) -> Span {
     let midnight = |date: chrono::NaiveDate| {
         date.and_hms_opt(0, 0, 0)
             .and_then(|t| Local.from_local_datetime(&t).earliest())
@@ -137,6 +128,30 @@ fn local_day(now: i64) -> Span {
             Span::new(start, start + DAY_MS)
         }
     }
+}
+
+/// One day's time by kind, on one physical clock.
+pub struct Clock {
+    pub you: i64,
+    pub with_agent: i64,
+    pub agent_alone: i64,
+}
+
+impl Clock {
+    fn of(pieces: &[Piece]) -> Self {
+        let sum = |kind, ms: fn(&Piece) -> i64| -> i64 {
+            pieces.iter().filter(|p| p.kind == kind).map(ms).sum()
+        };
+        Self {
+            you: sum(Kind::You, Piece::counted),
+            with_agent: sum(Kind::WithAgent, Piece::counted),
+            agent_alone: sum(Kind::AgentAlone, |p| p.span.len()),
+        }
+    }
+}
+
+pub fn clock(ledger: &Ledger, window: Span) -> Clock {
+    Clock::of(&device_clock(ledger, window))
 }
 
 struct Piece {

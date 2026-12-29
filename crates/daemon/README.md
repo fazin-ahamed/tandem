@@ -87,6 +87,7 @@ Setup and `tandem login` remember the server once paired. `tandem login` and `ta
 | `tandem login [--server URL]` | Pairs this computer through your browser. Without `--server`, uses the server it was last paired with, or Tandem's hosted service |
 | `tandem pair CODE [--server URL]` | Pairs with a code from Settings → Computers & editors, for a computer with no browser, such as one you reach over SSH. The server is chosen as above |
 | `tandem auto-connect on`, `tandem auto-connect off` | Connects tools installed later by themselves, about once an hour, or stops doing so. See [tools installed later](#tools-installed-later) |
+| `tandem connect TOOL` | Connects one tool and leaves every other tool and setting alone. The desktop app uses it |
 | `tandem disconnect TOOL` | Removes one tool's connection, and keeps Tandem from connecting it by itself again |
 | `tandem repo-links on`, `tandem repo-links off` | Sends or stops sending each project's repository link |
 | `tandem pause [--for 30m]`, `tandem resume [--add \| --drop]` | Stops and restarts recording. Work seen while paused stays on this computer until you add or drop it |

@@ -114,6 +114,15 @@ impl Caller {
         }
     }
 
+    /// A signed-in member, or one of their paired computers, so the desktop app can show what any member sees.
+    /// Connected apps are refused.
+    pub fn member_or_computer(&self) -> Result<Uuid> {
+        match self.credential {
+            Credential::Session | Credential::Device { .. } => Ok(self.user),
+            Credential::App(_) => self.member(),
+        }
+    }
+
     /// A signed-in member, or an app whose grant has `scope`.
     pub fn reader(&self, scope: &str) -> Result<Uuid> {
         match &self.credential {

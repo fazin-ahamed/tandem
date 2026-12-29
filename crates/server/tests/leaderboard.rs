@@ -670,7 +670,7 @@ async fn the_response_holds_only_the_fields_it_says(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn apps_devices_and_strangers_are_refused(db: PgPool) {
+async fn a_paired_computer_only_reads_and_apps_and_strangers_are_refused(db: PgPool) {
     let h = Harness::new(db);
     let owner = h.sign_in("owner-one").await;
     let (device, _) = h.pair(&owner).await;
@@ -690,7 +690,7 @@ async fn apps_devices_and_strangers_are_refused(db: PgPool) {
         h.get("/api/v1/leaderboard?period=week", &device)
             .await
             .status,
-        StatusCode::FORBIDDEN
+        StatusCode::OK
     );
     assert_eq!(
         h.get("/api/v1/leaderboard?period=week", &app).await.status,

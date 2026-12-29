@@ -75,13 +75,13 @@ pub struct Board {
 }
 
 #[utoipa::path(get, path = "/api/v1/leaderboard", tag = "leaderboard", params(Params), responses((status = 200, body = Board)),
-    security(("session" = [])))]
+    security(("session" = []), ("device" = [])))]
 pub async fn board(
     State(state): State<AppState>,
     caller: Caller,
     Query(params): Query<Params>,
 ) -> Result<Json<Board>> {
-    let viewer = caller.member()?;
+    let viewer = caller.member_or_computer()?;
     Ok(Json(
         ranked(&state, viewer, params.period, Utc::now()).await?,
     ))

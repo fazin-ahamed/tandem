@@ -288,6 +288,27 @@ fn uninstall_turns_the_setting_off_before_anything_is_removed() {
 }
 
 #[test]
+fn connecting_one_tool_leaves_the_others_and_the_settings_alone() {
+    let machine = Machine::new("auto-connect-one");
+    machine.ok(&["setup", "--yes", "--offline", "--auto-connect"]);
+    machine.ok(&["repo-links", "off"]);
+    machine.stop_recorders();
+    std::fs::create_dir_all(machine.home.join(".codex")).unwrap();
+    std::fs::create_dir_all(machine.home.join(".gemini")).unwrap();
+    machine.ok(&["disconnect", "codex"]);
+    assert!(
+        machine
+            .ok(&["connect", "codex"])
+            .contains("Connected Codex")
+    );
+    assert!(machine.codex_hooks().exists());
+    assert!(!machine.home.join(".gemini/settings.json").exists());
+    let status = machine.ok(&["status"]);
+    assert!(status.contains("auto       on"), "{status}");
+    assert!(machine.said(&["doctor"]).contains("repo links off"));
+}
+
+#[test]
 fn an_unknown_tool_is_refused_by_disconnect() {
     let machine = Machine::new("auto-unknown");
     machine.ok(&["setup", "--yes", "--offline"]);

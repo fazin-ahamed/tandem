@@ -649,6 +649,36 @@ pub(crate) fn upload_lock(path: &std::path::Path) -> Result<std::fs::File> {
     Ok(file)
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum Period {
+    Week,
+    Month,
+}
+
+/// The leaderboard as the paired member sees it. The only thing a computer reads back about anyone.
+pub async fn board(store: &Store, period: Period) -> Result<Value> {
+    let missing = "This computer isn't paired.";
+    let (url, device) = paired(store)?.context(missing)?;
+    let token = secrets::load(store)?.context(missing)?;
+    let server = Server { url, device, token };
+    let period = match period {
+        Period::Week => "week",
+        Period::Month => "month",
+    };
+    let path = format!("/api/v1/leaderboard?period={period}");
+    let response = request(&client()?, &server, Method::GET, &path)
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!(reach(&e)))?;
+    match response.status() {
+        StatusCode::OK => Ok(serde_json::from_str(&response.text().await?)?),
+        StatusCode::FORBIDDEN => {
+            bail!("This server doesn't share the leaderboard with the app yet.")
+        }
+        _ => bail!("{}", upload_detail(response).await),
+    }
+}
+
 /// Sends until the server has nothing more to take now. Returns how many events it settled, and any pause it asked
 /// for. Rounds go back to back while they make progress. A project looked up again gets up to three extra rounds.
 /// A file lock holds the whole drain, so the daemon and a `tandem sync` run never map the same project twice.

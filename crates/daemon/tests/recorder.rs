@@ -1260,6 +1260,30 @@ echo "42 %3 27 $(/bin/date +%s) 1 0 0 0 0 0 0"
 }
 
 #[test]
+fn the_desktop_app_reads_days_and_settings_and_an_unpaired_board_is_refused() {
+    let machine = Machine::new("history");
+    let state: Value = serde_json::from_str(&machine.ok(&["history", "--days", "3"])).unwrap();
+    assert_eq!(state["days"].as_array().unwrap().len(), 3);
+    assert_eq!(state["sessions"], json!([]));
+    assert_eq!(state["settings"]["repo_links"], true);
+    machine.claude("UserPromptSubmit", json!({"prompt": "x"}));
+    std::thread::sleep(Duration::from_millis(5));
+    machine.claude("Stop", json!({}));
+    let state: Value = serde_json::from_str(&machine.ok(&["history"])).unwrap();
+    let agent = &state["sessions"][0]["agents"][0];
+    assert_eq!(agent["source"], "claude");
+    assert!(agent["ran_ms"].as_i64() >= agent["with_you_ms"].as_i64());
+    assert!(agent["ran_ms"].as_i64() >= Some(5));
+    machine.ok(&["repo-links", "off"]);
+    let state: Value = serde_json::from_str(&machine.ok(&["history"])).unwrap();
+    assert_eq!(state["days"].as_array().unwrap().len(), 31);
+    assert_eq!(state["settings"]["repo_links"], false);
+    let done = machine.command(&["board", "week"]).output().unwrap();
+    assert!(!done.status.success());
+    assert!(String::from_utf8_lossy(&done.stderr).contains("isn't paired"));
+}
+
+#[test]
 fn source_health_separates_local_queue_dispositions_and_plain_configuration() {
     let machine = Machine::new("diagnostics");
     let read = || {

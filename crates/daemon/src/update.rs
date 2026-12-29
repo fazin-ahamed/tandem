@@ -37,7 +37,7 @@ fn policy(server: Option<&str>, setting: Option<&str>) -> bool {
     }
 }
 
-fn enabled(store: &Store) -> Result<bool> {
+pub fn enabled(store: &Store) -> Result<bool> {
     Ok(policy(
         store.meta("server")?.as_deref(),
         store.meta("auto_update")?.as_deref(),
