@@ -165,6 +165,17 @@ async function authorize(
   return { ...tokens, clientId };
 }
 
+/** The suite is one client address making more calls than its budget on a fast machine, so wait as the server asks. */
+const direct = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  for (let tries = 0; ; tries++) {
+    const reply = await direct(input, init);
+    if (reply.status !== 429 || tries === 5) return reply;
+    await reply.body?.cancel();
+    await new Promise((done) => setTimeout(done, Number(reply.headers.get('retry-after') ?? 1) * 1000));
+  }
+};
+
 describe('contract: SDK against tandem-server', () => {
   let s: Session;
   let clientId: string;

@@ -20,7 +20,8 @@ impl Journal {
         for name in ["a", "b"] {
             let path = folder.path().join(name);
             std::fs::create_dir(&path).unwrap();
-            store.add_project(&path).unwrap();
+            // As `tandem add` does: temporary folders are behind a link on macOS and a short name on Windows.
+            store.add_project(&path.canonicalize().unwrap()).unwrap();
         }
         Self {
             store,
@@ -228,7 +229,8 @@ fn revoke_expire_mismatch_and_clock_discontinuity_are_not_recoveries() {
             }
             "switch" => j.store.set_meta("review_epoch", Some("new")).unwrap(),
             "revoke" => {
-                j.store.ignore(&j.folder.path().join("a")).unwrap();
+                let root = j.folder.path().join("a").canonicalize().unwrap();
+                j.store.ignore(&root).unwrap();
             }
             "device" => {
                 j.store.set_meta("device", Some("other")).unwrap();
