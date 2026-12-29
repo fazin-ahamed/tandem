@@ -96,15 +96,99 @@
     "markUrl": "https://www.snowflake.com/"
   },
   {
-    "file": "visual-studio-code.svg",
-    "icon": "logos:visual-studio-code",
-    "name": "VS Code",
-    "kind": "colour",
-    "source": "gilbarbara/logos@d6960edc1b7309d392c76e40d3a320df7f9ff85c",
-    "author": "Gil Barbara",
-    "licence": "CC0-1.0",
-    "url": "https://github.com/gilbarbara/logos",
+    "file": "amp.svg",
+    "icon": "amp",
+    "name": "Amp",
+    "kind": "mono",
+    "source": "lobehub/lobe-icons@c71762f85b4eb965f369de91a1063cd5cebbd623",
+    "author": "LobeHub",
+    "licence": "MIT",
+    "url": "https://github.com/lobehub/lobe-icons",
     "trademark": true,
-    "markUrl": "https://code.visualstudio.com/"
+    "markUrl": "https://ampcode.com/"
+  },
+  {
+    "file": "antigravity.svg",
+    "icon": "antigravity",
+    "name": "Antigravity",
+    "kind": "mono",
+    "source": "lobehub/lobe-icons@c71762f85b4eb965f369de91a1063cd5cebbd623",
+    "author": "LobeHub",
+    "licence": "MIT",
+    "url": "https://github.com/lobehub/lobe-icons",
+    "trademark": true,
+    "markUrl": "https://antigravity.google/"
+  },
+  {
+    "file": "devin.svg",
+    "icon": "devin",
+    "name": "Devin",
+    "kind": "mono",
+    "source": "lobehub/lobe-icons@c71762f85b4eb965f369de91a1063cd5cebbd623",
+    "author": "LobeHub",
+    "licence": "MIT",
+    "url": "https://github.com/lobehub/lobe-icons",
+    "trademark": true,
+    "markUrl": "https://devin.ai/"
+  },
+  {
+    "file": "kimi.svg",
+    "icon": "kimi",
+    "name": "Kimi Code",
+    "kind": "mono",
+    "source": "lobehub/lobe-icons@c71762f85b4eb965f369de91a1063cd5cebbd623",
+    "author": "LobeHub",
+    "licence": "MIT",
+    "url": "https://github.com/lobehub/lobe-icons",
+    "trademark": true,
+    "markUrl": "https://www.kimi.com/"
+  },
+  {
+    "file": "opencode.svg",
+    "icon": "opencode",
+    "name": "opencode",
+    "kind": "mono",
+    "source": "lobehub/lobe-icons@c71762f85b4eb965f369de91a1063cd5cebbd623",
+    "author": "LobeHub",
+    "licence": "MIT",
+    "url": "https://github.com/lobehub/lobe-icons",
+    "trademark": true,
+    "markUrl": "https://opencode.ai/"
+  },
+  {
+    "file": "pi.svg",
+    "icon": "pi",
+    "name": "pi",
+    "kind": "mono",
+    "source": "lobehub/lobe-icons@c71762f85b4eb965f369de91a1063cd5cebbd623",
+    "author": "LobeHub",
+    "licence": "MIT",
+    "url": "https://github.com/lobehub/lobe-icons",
+    "trademark": true,
+    "markUrl": "https://github.com/badlogic/pi-mono"
+  },
+  {
+    "file": "qoder.svg",
+    "icon": "qoder",
+    "name": "Qoder",
+    "kind": "mono",
+    "source": "lobehub/lobe-icons@c71762f85b4eb965f369de91a1063cd5cebbd623",
+    "author": "LobeHub",
+    "licence": "MIT",
+    "url": "https://github.com/lobehub/lobe-icons",
+    "trademark": true,
+    "markUrl": "https://qoder.com/"
+  },
+  {
+    "file": "omp.svg",
+    "icon": "omp",
+    "name": "oh-my-pi",
+    "kind": "mono",
+    "source": "Oh My Pi, see THIRD_PARTY_NOTICES.md",
+    "author": "Can Bölük and contributors",
+    "licence": "MIT",
+    "url": "https://github.com/can1357/oh-my-pi",
+    "trademark": true,
+    "markUrl": "https://github.com/can1357/oh-my-pi"
   }
 ]
