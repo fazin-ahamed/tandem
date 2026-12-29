@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://tandem.fazin.surf"><img src="site/share.jpg" width="820" alt="Tandem: time tracking for building with AI agents"></a>
+  <a href="https://tandem.fazin.surf"><img src="site/share.jpg" width="820" alt="Tandem, a time tracker built for two"></a>
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ The recorder keeps a local journal and syncs activity metadata such as timestamp
 
 | Component | Source |
 | --- | --- |
-| Recorder and tray | [Rust daemon](crates/daemon/) · [Desktop app](apps/recorder/) · [Installers](packaging/) |
+| Recorder and tray | [Rust daemon](crates/daemon/) · [Desktop app](apps/desktop/) · [Current tray app](apps/recorder/) · [Installers](packaging/) |
 | Integrations | [VS Code](apps/vscode-extension/) · [Browser](apps/browser-extension/) · [Agent adapters](apps/adapters/) |
 | Time accounting | [Events](crates/events/) · [Engine](crates/engine/) · [Policies](policies/) · [Models](models/) |
 | Service | [Rust API](crates/server/) · [PostgreSQL migrations](migrations/) · [TypeScript SDK](sdk/typescript/) |

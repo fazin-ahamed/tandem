@@ -51,7 +51,7 @@ Each item names the code that does the work.
 - Sign-in codes are random, 256-bit, single-use, and expire after 15 minutes. Only their SHA-256 digest is stored (`crates/server/src/accounts.rs` `invite` and `login`; `crates/server/src/auth.rs` `new_secret` and `digest`).
 - Browser sessions use the cookie `tandem_session`, which is `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` on HTTPS. Sessions last 30 days, and only the digest is stored (`accounts.rs` `cookie`, `start_session`, `SESSION_DAYS`).
 - Every write made with a session cookie must send an `Origin` header that matches the server's origin exactly. That is the CSRF defence (`auth.rs` `require_same_origin`, called from `from_request_parts`).
-- Each credential is limited to its purpose. A session can do everything a member can do. A device key can only send events and list project names. An app token can only read what its grant allows (`auth.rs` `Credential`, `reader`, `member`).
+- Each credential is limited to its purpose. A session can do everything a member can do. A device key can only send events, list project names and read the leaderboard any member can see. An app token can only read what its grant allows (`auth.rs` `Credential`, `reader`, `member`, `member_or_computer`).
 
 **Device keys (your computers)**
 
