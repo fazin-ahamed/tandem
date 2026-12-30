@@ -158,6 +158,53 @@ jobs:
           if ("$said" -match "couldn't open the window") { throw 'The desktop app has no window' }
           Stop-Process -Id $app.Id
 
+      # Windows gets its title bar buttons from Tandem, so press each one and drag's double press for real.
+      - name: Press the window's own buttons (Windows, rehearsals only)
+        if: runner.os == 'Windows' && !startsWith(github.ref, 'refs/tags/v3.')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Namespace Win -Name Api -MemberDefinition @'
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+            [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr w);
+            [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
+            [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr w);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref System.Drawing.Point p);
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out System.Drawing.Rectangle r);
+          '@ -ReferencedAssemblies System.Drawing.Primitives
+          $env:TANDEM_BIN = "$pwd\target\release\tandem.exe"
+          $app = Start-Process target\release\tandem-tray.exe -PassThru
+          Start-Sleep 10
+          $app.Refresh(); $w = $app.MainWindowHandle
+          function Press($fromRight, $times = 1) {
+            $r = New-Object System.Drawing.Rectangle; [void][Win.Api]::GetClientRect($w, [ref]$r)
+            $p = New-Object System.Drawing.Point ($r.Width - $fromRight), 20
+            [void][Win.Api]::ClientToScreen($w, [ref]$p)
+            [void][Win.Api]::SetCursorPos($p.X, $p.Y); Start-Sleep -Milliseconds 400
+            1..$times | ForEach-Object {
+              [Win.Api]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40
+              [Win.Api]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 40
+            }
+            Start-Sleep 2
+          }
+          function Picture($name) {
+            $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+            [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+            $picture.Save("$env:RUNNER_TEMP\screens\$name.png")
+          }
+          Press 71;    Picture 'maximized'; $zoomed = [Win.Api]::IsZoomed($w)
+          Press 300 2; Picture 'restored';  $back = -not [Win.Api]::IsZoomed($w)
+          Press 115;   $small = [Win.Api]::IsIconic($w)
+          [void][Win.Api]::ShowWindow($w, 9); Start-Sleep 2
+          Press 27;    Picture 'closed';    $closed = -not [Win.Api]::IsWindow($w)
+          "maximize=$zoomed restore=$back minimize=$small close=$closed tray=$(-not $app.HasExited)"
+          if (-not ($zoomed -and $back -and $small -and $closed) -or $app.HasExited) { throw 'A window button does nothing' }
+          Stop-Process -Id $app.Id
+
       - name: Keep the pictures (rehearsals only)
         if: always() && !startsWith(github.ref, 'refs/tags/v3.')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

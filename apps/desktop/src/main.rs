@@ -91,6 +91,7 @@ bundled!(
     "icons/pause.svg",
     "icons/play.svg",
     "icons/previous.svg",
+    "icons/restore.svg",
     "icons/sessions.svg",
     "icons/settings.svg",
     "agents/amp.svg",
@@ -177,11 +178,11 @@ pub fn open(cx: &mut App) {
         window_min_size: Some(least),
         titlebar: Some(TitlebarOptions {
             title: Some("Tandem".into()),
-            appears_transparent: cfg!(target_os = "macos"),
+            appears_transparent: true,
             traffic_light_position: Some(gpui::point(px(18.), px(18.))),
         }),
         app_id: Some("surf.fazin.tandem.tray".to_owned()),
-        window_decorations: Some(WindowDecorations::Server),
+        window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {

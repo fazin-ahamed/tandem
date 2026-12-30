@@ -879,26 +879,34 @@ impl Render for Shell {
             .child(self.sidebar(t, window, cx))
             .child(
                 div()
-                    .id("page")
-                    .role(Role::Main)
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
+                    .children(chrome::bar(window, t))
                     .child(
                         div()
-                            .w_full()
-                            .max_w(px(1328.))
-                            .mx_auto()
-                            .px(px(if window.viewport_size().width < px(1060.) {
-                                28.
-                            } else {
-                                44.
-                            }))
-                            .pt(px(30.))
-                            .pb(px(56.))
-                            .child(page),
+                            .id("page")
+                            .role(Role::Main)
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(1328.))
+                                    .mx_auto()
+                                    .px(px(if window.viewport_size().width < px(1060.) {
+                                        28.
+                                    } else {
+                                        44.
+                                    }))
+                                    .pt(px(if chrome::height(window) > 0. { 6. } else { 30. }))
+                                    .pb(px(56.))
+                                    .child(page),
+                            ),
                     ),
             );
         chrome::frame(window, t)
@@ -914,7 +922,6 @@ impl Render for Shell {
             .line_height(px(22.))
             .text_color(t.ink)
             .bg(t.page)
-            .children(chrome::bar(window, t))
             .child(body)
             .child(self.sheet(t, window, cx))
             .children(notice.map(|said| {

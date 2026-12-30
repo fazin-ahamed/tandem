@@ -1,31 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The window's own edges. Most desktops draw a title bar and need nothing from here. macOS keeps its three buttons
-//! over the sidebar, and a Linux desktop that leaves decorations to apps gets a plain bar and edges to drag.
+//! The window's own edges. macOS keeps its three buttons over the sidebar. Everywhere else Tandem draws the buttons
+//! itself, over the page, so no title bar in another style sits on top. A desktop that insists on its own bar, or
+//! that has none at all, gets nothing from here.
 
-use crate::kit;
-use crate::theme::Theme;
+use crate::theme::{Theme, white};
 use gpui::{
-    CursorStyle, Decorations, Div, MouseButton, ResizeEdge, Window, WindowControlArea, div,
-    prelude::*, px,
+    ClickEvent, CursorStyle, Decorations, Div, MouseButton, ResizeEdge, Role, Stateful, Window,
+    WindowControlArea, div, prelude::*, px, rgb,
 };
 
+const TALL: f32 = 40.;
+
 fn ours(window: &Window) -> bool {
-    cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. })
+    cfg!(windows)
+        || cfg!(target_os = "linux")
+            && matches!(window.window_decorations(), Decorations::Client { .. })
 }
 
-/// How tall that bar is, when there is one.
+/// How tall the strip with the buttons is, when there is one.
 pub fn height(window: &Window) -> f32 {
-    if ours(window) { 38. } else { 0. }
+    if ours(window) { TALL } else { 0. }
 }
 
-pub fn above_logo(window: &Window) -> f32 {
-    if cfg!(target_os = "macos") {
-        52.
-    } else if ours(window) {
-        8.
-    } else {
-        26.
-    }
+pub fn above_logo(_: &Window) -> f32 {
+    if cfg!(target_os = "macos") { 52. } else { 26. }
 }
 
 /// A place to take hold of the window. Only does something where the system draws no title bar.
@@ -34,34 +32,92 @@ pub fn drag(window: &Window) -> Div {
     if !cfg!(target_os = "macos") && !ours(window) {
         return area;
     }
-    area.window_control_area(WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, |press, window, _| {
-            if press.click_count == 2 {
-                window.zoom_window();
-            } else {
-                window.start_window_move();
+    let area = area.window_control_area(WindowControlArea::Drag);
+    // Windows moves the window by itself, and zooms it on two presses.
+    if cfg!(windows) {
+        return area;
+    }
+    area.on_mouse_down(MouseButton::Left, |press, window, _| {
+        if press.click_count == 2 {
+            window.zoom_window();
+        } else {
+            window.start_window_move();
+        }
+    })
+}
+
+fn control(
+    icon: &'static str,
+    label: &'static str,
+    area: WindowControlArea,
+    act: fn(&mut Window),
+    t: Theme,
+) -> Stateful<Div> {
+    let closes = area == WindowControlArea::Close;
+    div()
+        .id(icon)
+        .role(Role::Button)
+        .aria_label(label)
+        .group(icon)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(42.))
+        .h(px(30.))
+        .rounded(px(9.))
+        .occlude()
+        .window_control_area(area)
+        .hover(move |s| s.bg(if closes { rgb(CLOSE).into() } else { t.card }))
+        .active(|s| s.opacity(0.7))
+        .child(
+            gpui::svg()
+                .path(format!("icons/{icon}.svg"))
+                .size(px(15.))
+                .text_color(t.ink)
+                .when(closes, |s| s.group_hover(icon, |s| s.text_color(white(1.)))),
+        )
+        // Windows acts on a press of these by itself, so here only what isn't the mouse does.
+        .on_click(move |click, window, _| {
+            if !cfg!(windows) || !matches!(click, ClickEvent::Mouse(_)) {
+                act(window);
             }
         })
 }
 
+const CLOSE: u32 = 0xd2355b;
+
+/// The strip over the page: room to drag the window by, then its buttons.
 pub fn bar(window: &Window, t: Theme) -> Option<impl IntoElement> {
+    use WindowControlArea::{Close, Max, Min};
+    let (zoom, zooms) = match window.is_maximized() {
+        true => ("restore", "Restore"),
+        false => ("maximize", "Maximize"),
+    };
     ours(window).then(|| {
-        let does = |name, label, act: fn(&mut Window)| {
-            kit::icon_button(name, name, label, true, t)
-                .size(px(30.))
-                .on_click(move |_, window, _| act(window))
-        };
         div()
             .flex()
             .flex_none()
             .items_center()
-            .h(px(height(window)))
+            .h(px(TALL))
             .pr(px(6.))
             .gap(px(2.))
             .child(drag(window).flex_1().h_full())
-            .child(does("minimize", "Minimize", |w| w.minimize_window()))
-            .child(does("maximize", "Maximize", |w| w.zoom_window()))
-            .child(does("close", "Close window", |w| w.remove_window()))
+            .child(control(
+                "minimize",
+                "Minimize",
+                Min,
+                |w| w.minimize_window(),
+                t,
+            ))
+            .child(control(zoom, zooms, Max, |w| w.zoom_window(), t))
+            .child(control(
+                "close",
+                "Close window",
+                Close,
+                |w| w.remove_window(),
+                t,
+            ))
     })
 }
 
@@ -81,7 +137,7 @@ pub fn frame(window: &Window, t: Theme) -> Div {
 
 /// Edges to resize the window by, where the system offers none. Goes on top of everything else.
 pub fn edges(window: &Window) -> Vec<Div> {
-    if !ours(window) {
+    if cfg!(windows) || !ours(window) {
         return Vec::new();
     }
     let edge = |at: ResizeEdge, cursor: CursorStyle| {
