@@ -55,7 +55,7 @@
   <div class="day-main">
     <!-- The names below do the same for the keyboard and for screen readers. -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="day-water" aria-hidden="true" style:height="{calm ? 26 : lanes.thick * 2 - lanes.overlap + lanes.top * 2}px" onpointermove={(event) => water?.touch(event)}>
+    <div class="day-water" aria-hidden="true" style:height="{calm ? 26 : lanes.thick * 2 - lanes.overlap + lanes.top * 2}px" onpointerdown={(event) => water?.touch(event)}>
       <Water bind:this={water} {dots} {cell} />
       {#each seen as s (keyOf(s))}
         <!-- svelte-ignore a11y_click_events_have_key_events -->

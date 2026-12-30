@@ -12,7 +12,7 @@ const water = window.water;
   const hero = $('.hero'), tags = $$('.tag'), words = tags.map(t => t.querySelector('span')), NAMES = ['you', 'agent'], IDLE = 6000;
   const clock = ms => { const s = ms / 1000 | 0, m = s / 60 | 0; return (m > 59 ? `${m / 60 | 0}:${String(m % 60).padStart(2, '0')}` : m) + ':' + String(s % 60).padStart(2, '0'); };
   let here = 0, all = 0, left = 0, seen = performance.now(), then = seen, awake = true, spots = [], hush = [];
-  water.heads = at => { spots = at; at.forEach(([x, y], i) => { tags[i].style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`; }); };
+  water.heads = at => { spots = at; at.forEach(([x, y], i) => { tags[i].style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`; tags[i].style.opacity = 1; }); };
   const speak = (who, line, time = 2800) => {
     words[who].textContent = line; clearTimeout(hush[who]);
     if (time) hush[who] = setTimeout(() => { words[who].textContent = NAMES[who]; }, time);
@@ -24,7 +24,7 @@ const water = window.water;
       awake = false; left = all; water.asleep = true; hero.classList.add('away');
       speak(0, 'zzz', 0); speak(1, 'not counted', 0); water.draw();
     }
-    tags[0].firstChild.textContent = clock(here); tags[1].firstChild.textContent = clock(all);
+    [here, all].forEach((ms, i) => { const text = clock(ms), b = tags[i].firstChild; if (b.textContent !== text) b.textContent = text; });
   }
   const busy = () => {
     if (document.hidden) return;
@@ -94,16 +94,22 @@ const water = window.water;
   const hm = m => `${m / 60 | 0}h\u00a0${String(m % 60).padStart(2, '0')}m`, th = n => n + (n > 3 && n < 21 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
   // Water has no corners, so each day runs into the ones beside it.
   const at = (x, soft) => { const all = [0, 0, 0]; let sum = 0; DAYS.forEach((day, i) => { const w = Math.exp(-(((x - i) / soft) ** 2)); sum += w; day.forEach((m, k) => { all[k] += m * w; }); }); return all.map(m => m / sum); };
-  let picked = -1, w = 0, h = 0, glow = 18, raf = 0, last = 0, onscreen = false;
-  function size() { const k = Math.min(devicePixelRatio || 1, 2), b = canvas.getBoundingClientRect(); w = b.width; h = b.height; canvas.width = Math.round(w * k); canvas.height = Math.round(h * k); pen.setTransform(k, 0, 0, k, 0, 0); draw(last); }
+  let picked = -1, w = 0, h = 0, glow = 18, columns = [], raf = 0, last = 0, onscreen = false;
+  function size() {
+    const k = Math.min(devicePixelRatio || 1, 2), b = canvas.getBoundingClientRect(); w = b.width; h = b.height; canvas.width = Math.round(w * k); canvas.height = Math.round(h * k); pen.setTransform(k, 0, 0, k, 0, 0);
+    // How long they worked doesn't move, so each column's is worked out once.
+    const across = Math.round(clamp(w / 28 / 11, 2, 4)) * 28;
+    columns = Array.from({ length: across }, (_, c) => { const day = c / across * 28, ends = ease(clamp((29.4 - day) / 5)); return [day, ends, ...at(day - .5, w < 700 ? 1.5 : .95).map(m => m * ends)]; });
+    draw(last);
+  }
   function draw(now) {
     if (!w) return;
-    const t = calm ? 2 : now / 1000, across = Math.round(clamp(w / 28 / 11, 2, 4)) * 28, g = w / across, tight = w < 700, scale = h * (tight ? .78 : .92) / 345, paints = [[], [], [], []];
-    for (let c = 0; c < across; c++) {
-      const day = c / across * 28, ends = ease(clamp((29.4 - day) / 5)), [you, agent, both] = at(day - .5, tight ? 1.5 : .95).map(m => m * ends), all = (you + agent - both) * scale;
-      const mid = h * .5 + h * .1 * Math.sin(day * .42 - t * .5) * ends + h * .03 * Math.sin(day * 1.1 + t * .8), top = mid - all / 2, near = clamp(1.6 - Math.abs(day + .15 - glow - .5));
+    const t = calm ? 2 : now / 1000, g = w / columns.length, scale = h * (w < 700 ? .78 : .92) / 345, paints = [[], [], [], []];
+    for (let c = 0; c < columns.length; c++) {
+      const [day, ends, you, agent, both] = columns[c], all = (you + agent - both) * scale;
+      const mid = h * .5 + h * .07 * Math.sin(day * .42 - t * .35) * ends + h * .02 * Math.sin(day * 1.1 + t * .5), top = mid - all / 2, near = clamp(1.6 - Math.abs(day + .15 - glow - .5));
       for (let y = g * (c % 2 ? .5 : 1); y < h; y += g) {
-        const d = y - top, ripple = Math.sin(day * .9 + y * .03 - t * 1.6), swell = g * (.3 + .055 * ripple);
+        const d = y - top, ripple = Math.sin(day * .9 + y * .03 - t), swell = g * (.3 + .055 * ripple);
         if (d < 0 || d > all) { const off = Math.min(Math.abs(d), Math.abs(d - all)); if (off < 70) paints[3].push([c, y, g * (.13 + .035 * ripple) * (1 - off / 70)]); continue; }
         paints[d < (you - both) * scale ? 0 : d < you * scale ? 1 : 2].push([c, y, Math.min(swell * (1 + near * .5), g * .49)]);
       }
@@ -141,8 +147,16 @@ $('.opt').addEventListener('click', e => {
   $('.choice').textContent = on ? 'Repo links go too, unless you switch them off.' : 'Repo links stay with you. The command is tandem repo-links off.';
 });
 
-/* The square one moves its mouth while it answers. */
-for (const q of $$('details')) q.addEventListener('toggle', () => { if (q.open) water.talk(); });
+/* The square one turns to the question and says its answer a word at a time. */
+for (const q of $$('.ask')) {
+  const texts = document.createTreeWalker(q.querySelector('p'), NodeFilter.SHOW_TEXT), nodes = []; let n = 0;
+  while (texts.nextNode()) nodes.push(texts.currentNode);
+  for (const node of nodes) node.replaceWith(...node.data.split(/(\s+)/).map(word => {
+    if (!word.trim()) return word;
+    const span = Object.assign(document.createElement('span'), { textContent: word }); span.style.setProperty('--n', n++); return span;
+  }));
+  q.addEventListener('toggle', () => { if (!q.open) return; const b = q.getBoundingClientRect(); water.talk({ x: b.left + scrollX + b.width / 2, y: b.top + scrollY + b.height / 2 }); });
+}
 
 /* Install tabs */
 const tabs = $$('[role=tab]'), thumb = $('.thumb');

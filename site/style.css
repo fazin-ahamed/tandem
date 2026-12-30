@@ -58,7 +58,7 @@ code{font:500 .88em var(--mono)}
 .say{position:relative;width:fit-content;padding:clamp(20px,4.4vh,54px) 0 0 var(--gut)}
 h1{font-size:clamp(46px,min(7.2vw,15vh),112px);line-height:.94;white-space:nowrap}
 .say .btn{margin-top:28px}
-.tag{position:absolute;left:0;top:0;white-space:nowrap;font-weight:600;font-size:17px;line-height:1.15;text-align:center;font-variant-numeric:tabular-nums;pointer-events:none}
+.tag{position:absolute;left:0;top:0;white-space:nowrap;font-weight:600;font-size:17px;line-height:1.15;text-align:center;font-variant-numeric:tabular-nums;pointer-events:none;opacity:0;will-change:transform;transition:opacity .5s}
 .tag b{display:block;font-weight:700;font-size:30px;letter-spacing:-.02em}
 .with{position:absolute;inset:auto 0 0;display:flex;justify-content:space-between;align-items:center;padding:60px calc(var(--gut) - 9px) 20px;background:linear-gradient(#0000,var(--bg) 60%)}
 .with a{display:grid;place-items:center;width:48px;height:48px;border-radius:12px;color:inherit;transition:background .15s}
@@ -70,9 +70,9 @@ h1{font-size:clamp(46px,min(7.2vw,15vh),112px);line-height:.94;white-space:nowra
 
 /* Pick your square, and it wears that logo and says what it tells Tandem. */
 .told>.slot{width:min(76%,400px);margin:16px auto 44px}
-.says{font-weight:600;font-size:19px;text-align:center}
+.says{width:fit-content;margin-inline:auto;font-weight:600;font-size:19px;text-align:center}
 /* The streams fade out around words instead of running through them. */
-.told>div,.also,.choice,.steps,.side ul,.side h3{background:var(--bg);box-shadow:0 0 16px 12px var(--bg)}
+.told>div,.says,.also,.choice,.steps,.side ul,.side h3{background:var(--bg);box-shadow:0 0 16px 12px var(--bg)}
 .told>div,.choice,.steps{width:fit-content;max-width:100%}
 .told h3{margin-bottom:18px}
 .tells{display:grid;grid-template-columns:auto auto;gap:10px clamp(24px,4vw,64px)}
@@ -143,12 +143,28 @@ pre{width:100%;margin:0;padding:18px 20px;border-radius:12px;background:light-da
 /* Questions, answered by the square one. */
 #faq .duo{align-items:start}
 .oracle .slot{width:min(62%,280px);margin-top:clamp(36px,4vw,60px)}
-.ask{display:flow-root}
 .ask+.ask{margin-top:10px}
-.ask summary{width:fit-content;max-width:100%;padding:14px 24px 15px;border-radius:27px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);font-weight:600;font-size:clamp(17px,1.35vw,20px);line-height:1.3;list-style:none;cursor:pointer;transition:background .2s,color .2s}
+.ask summary{display:flex;align-items:center;gap:16px;width:fit-content;max-width:100%;padding:14px 20px 15px 24px;border-radius:27px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);font-weight:600;font-size:clamp(17px,1.35vw,20px);line-height:1.3;list-style:none;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .2s var(--out),background .25s,color .25s}
 .ask summary::-webkit-details-marker{display:none}
+.ask summary:active{transform:scale(.98);transition-duration:.08s,.25s,.25s}
+/* A plus that turns into a minus. */
+.ask summary::after{content:"";flex:none;width:12px;height:12px;background:linear-gradient(currentColor 0 0) center/100% 2px no-repeat,linear-gradient(currentColor 0 0) center/2px 100% no-repeat;transition:rotate .4s var(--out),background-size .4s var(--out)}
 .ask[open] summary{background:var(--you);box-shadow:none;color:var(--dark)}
-.ask p{width:fit-content;max-width:min(44ch,90%);margin:8px 0 22px auto;padding:16px 22px 17px;border-radius:12px;background:var(--agent);color:var(--dark);font-size:clamp(17px,1.3vw,19px);line-height:1.4}
+.ask[open] summary::after{rotate:180deg;background-size:100% 2px,2px 0}
+/* Room is made first, then the answer grows out of the corner nearest the edge and is said a word at a time. */
+.ask::details-content{transition:content-visibility .3s allow-discrete}
+.answer{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s var(--out)}
+.answer>div{min-height:0;overflow:hidden}
+.answer p{width:fit-content;max-width:min(44ch,90%);margin:8px 0 22px auto;padding:16px 22px 17px;border-radius:12px;background:var(--agent);color:var(--dark);font-size:clamp(17px,1.3vw,19px);line-height:1.4;transform-origin:100% 0;opacity:0;scale:.94;transition:opacity .15s,scale .3s var(--out)}
+.answer span{opacity:0;transition:opacity .12s}
+.ask[open] .answer{grid-template-rows:1fr;transition-duration:.42s}
+.ask[open] .answer p{opacity:1;scale:1;transition:opacity .2s .06s,scale .45s .06s var(--out)}
+.ask[open] .answer span{opacity:1;transition:opacity .22s calc(.14s + var(--n)*22ms)}
+@starting-style{
+  .ask[open] .answer{grid-template-rows:0fr}
+  .ask[open] .answer p{opacity:0;scale:.94}
+  .ask[open] .answer span{opacity:0}
+}
 .ask a{color:inherit}
 @media(hover:hover) and (pointer:fine){.ask:not([open]) summary:hover{background:var(--well)}}
 
@@ -240,3 +256,5 @@ footer a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink)
   html{scroll-behavior:auto}
   *,*::before,*::after{animation:none!important;transition:none!important}
 }
+/* On its own: a browser that doesn't know this part of a fold-out skips the whole rule. */
+@media(prefers-reduced-motion:reduce){.ask::details-content{transition:none}}

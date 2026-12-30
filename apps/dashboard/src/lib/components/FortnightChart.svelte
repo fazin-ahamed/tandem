@@ -71,7 +71,7 @@
     </div>
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="fn-plot" class:ranged onpointermove={(event) => water?.touch(event)}>
+  <div class="fn-plot" class:ranged onpointerdown={(event) => water?.touch(event)}>
     <Water bind:this={water} {cell} dots={(width, height) => (stream.length ? wake(stream, width, height, cell) : [])} />
     <div class="fn-cols" style:grid-template-columns={ranged ? `repeat(${columns.length}, minmax(0,1fr))` : undefined} role="group" aria-label="Pick a day">
       {#each columns as _, index (index + start)}

@@ -57,17 +57,20 @@ if (document.querySelector('#water')) {
       c=paint(a.y,a.z,lit,Dark);c.a*=smoothstep(0.,.4,float(i.y)/G.y);
       float s=mix(.115+.13*lit,.2+.1*lit,w)*K/gl_Position.w;gl_Position.xy+=p.xy*max(s,.55)*2./Px*gl_Position.w;}`, DOT);
     // The rest of the page, from above, in page pixels. L says where the streams are at each height.
-    const near = program(`layout(location=0)in vec3 p;uniform sampler2D L;uniform vec4 View,Page;uniform vec2 Grid;uniform float T,Dark,Px;uniform vec4 Bodies[8],Drops[8];out vec2 q;out vec4 c;${TINT}
+    const near = program(`layout(location=0)in vec3 p;uniform sampler2D L;uniform vec4 View,Page;uniform vec2 Grid;uniform float T,Dark,Px;uniform vec4 Bodies[8],Drops[8];uniform int Near,Wet;out vec2 q;out vec4 c;${TINT}
       float wave(vec2 a){float h=.5*sin(a.x*.0068+T*.55+a.y*.0024)*sin(a.y*.008-T*.4)+.3*sin(a.x*.015-a.y*.0104+T*.7);
-        for(int i=0;i<8;i++){vec4 b=Bodies[i];if(b.z>0.){float d=distance(a,b.xy)-b.z*.86;h+=.75*sin(d*.075-T*2.1)*exp(-max(d,0.)/(b.z*.95+26.));}
-          vec4 r=Drops[i];if(r.w>0.){float d=distance(a,r.xy),f=d-r.z*150.;h+=r.w*sin(f*.1)*exp(-f*f/1500.)*exp(-r.z*1.9);}}return h;}
+        for(int i=0;i<Near;i++){vec4 b=Bodies[i];float d=distance(a,b.xy)-b.z*.86;h+=.5*sin(d*.075-T*1.5)*exp(-max(d,0.)/(b.z*.95+26.));}
+        for(int i=0;i<Wet;i++){vec4 r=Drops[i];if(r.w>0.){float d=distance(a,r.xy),f=d-r.z*150.;h+=r.w*sin(f*.1)*exp(-f*f/1500.)*exp(-r.z*1.9);}}return h;}
       void main(){q=p.xy;float g=View.w;vec2 i=vec2(float(gl_InstanceID%int(Grid.x)),float(gl_InstanceID/int(Grid.x))+Grid.y);
-      vec2 a=(i+vec2(mod(i.y,2.)<.5?.25:.75,.5))*g;float e=g*.8,h=wave(a),hx=wave(a+vec2(e,0.))-h,hy=wave(a+vec2(0.,e))-h;
+      vec2 a=(i+vec2(mod(i.y,2.)<.5?.25:.75,.5))*g;
       float l=clamp(a.y/Page.y,0.,1.)*1023.;vec4 s=mix(texelFetch(L,ivec2(int(l),0),0),texelFetch(L,ivec2(min(int(l)+1,1023),0),0),fract(l));
-      float sway=(16.*sin(a.y*.0085-T*.5)+7.*sin(a.y*.021+T*.8))*clamp(View.x/1100.,.3,1.);vec2 away=abs(vec2(a.x)-s.xy-vec2(sway,sway*.7+6.*sin(T*.6))),off=away/max(s.zw,vec2(1.));
-      vec2 k=(1.-smoothstep(vec2(.55),vec2(1.08),off))*step(vec2(1.),s.zw);float lit=clamp(.42+(hx-hy)*1.5,0.,1.),w=smoothstep(.04,.5,max(k.x,k.y));
-      c=paint(k.x,k.y,lit,Dark);away=max(away-s.zw,0.)+max(18.-s.zw,0.)*30.;float bank=exp(-min(away.x,away.y)/Page.w);for(int j=0;j<8;j++)if(Bodies[j].z>0.)bank=max(bank,1.-smoothstep(.9,2.5,distance(a,Bodies[j].xy)/Bodies[j].z));
-      c.a*=mix(bank,1.,w)*smoothstep(Page.z,Page.z+110.,a.y);
+      float sway=(12.*sin(a.y*.0085-T*.32)+4.*sin(a.y*.021+T*.5))*clamp(View.x/1100.,.3,1.);vec2 away=abs(vec2(a.x)-s.xy-vec2(sway,sway*.7+5.*sin(T*.4))),off=away/max(s.zw,vec2(1.));
+      vec2 k=(1.-smoothstep(vec2(.55),vec2(1.08),off))*step(vec2(1.),s.zw);float w=smoothstep(.04,.5,max(k.x,k.y));
+      away=max(away-s.zw,0.)+max(18.-s.zw,0.)*30.;float bank=exp(-min(away.x,away.y)/Page.w);for(int j=0;j<Near;j++)bank=max(bank,1.-smoothstep(.9,2.5,distance(a,Bodies[j].xy)/Bodies[j].z));
+      float seen=mix(bank,1.,w)*smoothstep(Page.z,Page.z+110.,a.y);
+      // Most dots are too far from a stream to see. They stop here, before the waves.
+      if(seen<.02){gl_Position=vec4(2.,2.,2.,1.);c=vec4(0.);return;}
+      float e=g*.8,h=wave(a),hx=wave(a+vec2(e,0.))-h,hy=wave(a+vec2(0.,e))-h,lit=clamp(.42+(hx-hy)*1.5,0.,1.);c=paint(k.x,k.y,lit,Dark);c.a*=seen;
       float r=mix(.115+.13*lit,.26+.13*lit,w)*g;vec2 v=a+vec2(hx,hy)*g*.75;v.y-=h*g*.3;
       gl_Position=c.a<.012?vec4(2.,2.,2.,1.):vec4((v.x+p.x*r)/View.x*2.-1.,1.-(v.y-View.z+p.y*r)/View.y*2.,0.,1.);}`, DOT);
     const solid = program(`layout(location=0)in vec3 p;uniform mat4 M;uniform float K,S;uniform vec3 At,Sz,C,G;out vec3 n,f;out float y;
@@ -79,7 +82,7 @@ if (document.querySelector('#water')) {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     for (const s of [far, near, solid]) { s.use(); s.unit('D', 0); s.unit('L', 1); s.unit('Logo', 2); }
 
-    let t = 0, tall, NX, NZ, N, R, H, V, P, Y, P2, Y2, W, data, two, page = {}, slots = [], bg = [1, 1, 1], dark = 0, talking = 0, worn = 0;
+    let t = 0, tall, NX, NZ, N, R, H, V, P, Y, P2, Y2, W, data, two, page = {}, slots = [], bg = [1, 1, 1], dark = 0, talking = 0, worn = 0, budget = 5e6, asked = null, warm = 0, live = false, over = false, last = 0;
     const mouse = { x: 0, y: 0, on: false, wet: false, force: 0 }, drops = [], home = [{ k: 0 }, { k: 1 }], view = {};
 
     /* The first screen: a sheet of water that remembers its height, its speed and the colour left in it. */
@@ -88,53 +91,54 @@ if (document.querySelector('#water')) {
       [H, V, P, Y, P2, Y2] = Array.from({ length: 6 }, () => new Float32Array(N)); data = new Float32Array(N * 4);
       // Sines along a row, worked out once: sin(a + b) comes from the two halves, which is most of the work saved.
       W = [.055, .085, .19].map(k => [Math.sin, Math.cos].map(f => Float32Array.from({ length: NX }, (_, x) => f(x * k))));
-      for (let i = 0; i < 190; i++) flow(1 / 20, true);
+      warm = 110;
     }
+    // The streams have to be there already in the first picture: ten seconds of them, then two of waves.
+    const heat = () => { warm--; warm < 40 ? flow(1 / 20, true) : flow(1 / 10, true, true); };
     const path = k => {
       const a = t * .42 + (k ? 1.9 : 0), x = NX / 2, z = NZ * (tall ? .6 : .62);
       return tall ? [x + (k ? 7.3 : -6.9) + 1.4 * Math.sin(a), z + (k ? -1 : -10) + 2 * Math.sin(a * 1.3)] : [x + (k ? 31.5 : 14.5) + 1.8 * Math.sin(a), z + (k ? 3 : -13) + 4.5 * Math.sin(a * .9 + .4)];
     };
     const height = (x, z) => H[clamp(Math.round(z), 0, NZ - 1) * NX + clamp(Math.round(x), 0, NX - 1)];
-    function flow(dt, early) {
+    // Every place on the sheet within `far` of a point, with how far it is.
+    const around = (px, pz, far, each) => {
+      for (let z = Math.max(1, Math.ceil(pz - far)), down = Math.min(NZ - 2, pz + far); z <= down; z++) for (let x = Math.max(1, Math.ceil(px - far)), end = Math.min(NX - 2, px + far); x <= end; x++) each(z * NX + x, x - px, z - pz, Math.hypot(x - px, z - pz));
+    };
+    // `early` is the run before the first picture, and `flat` the part of it that only needs the colour.
+    function flow(dt, early, flat) {
       if (early) t += dt;
       for (const o of two) { const [x, z] = path(o.k); o.vx = (o.x ? (x - o.x) / dt : 0) + (tall ? 1 : 9); o.vz = (o.x ? (z - o.z) / dt : 0) - (tall ? 6 : 1); o.x = x; o.z = z; o.speed = Math.hypot(o.vx, o.vz) + .01; }
-      const [A, B] = two, drive = !water.asleep || early;
-      for (let z = 1; z < NZ - 1; z++) for (let x = 1; x < NX - 1; x++) {
-        const i = z * NX + x; let f = (H[i - 1] + H[i + 1] + H[i - NX] + H[i + NX] - 4 * H[i]) * 85 - H[i] * .7;
-        for (let n = 0; n < 2; n++) {
-          const o = two[n], dx = x - o.x, dz = z - o.z; if (dx > R * 2 || dx < -R * 2 || dz > R * 2 || dz < -R * 2) continue;
-          const d = Math.sqrt(dx * dx + dz * dz), ink = ease(R * .92, R * .45, d);
-          if (o.k || drive) f += Math.exp(-((d - R) ** 2) / 9) * (dx * o.vx + dz * o.vz) / (o.speed * (d + .1)) * o.speed * 4.2;
-          f -= ease(R, R * .5, d) * (H[i] + .7) * 30;
-          // Your stream stops while you're away.
-          if (o.k) Y[i] = Math.max(Y[i], ink); else if (drive) P[i] = Math.max(P[i], ink);
-        }
-        if (mouse.wet) { const d = (x - mouse.wx) ** 2 + (z - mouse.wz) ** 2; if (d < 60) f -= Math.exp(-d / 9) * mouse.force; }
-        V[i] = (V[i] + f * dt) * .992;
-      }
-      for (let i = 0; i < N; i++) H[i] += V[i] * dt;
-      const keep = Math.exp(-dt * (tall ? .075 : .062));
-      const along = (k, a) => { const [s, c] = W[k], sa = Math.sin(a), ca = Math.cos(a); return x => s[x] * ca + c[x] * sa; };
+      const drive = !water.asleep || early, hold = early ? .94 : .992, push = dt * hold;
+      if (!flat) for (let z = 1; z < NZ - 1; z++) for (let i = z * NX + 1, end = i + NX - 2; i < end; i++) V[i] = V[i] * hold + ((H[i - 1] + H[i + 1] + H[i - NX] + H[i + NX] - 4 * H[i]) * 85 - H[i] * .7) * push;
+      for (const o of two) around(o.x, o.z, R * 2, (i, dx, dz, d) => {
+        const ink = ease(R * .92, R * .45, d);
+        if (!flat) V[i] += ((o.k || drive ? Math.exp(-((d - R) ** 2) / 9) * (dx * o.vx + dz * o.vz) / (d + .1) * 4.2 : 0) - ease(R, R * .5, d) * (H[i] + .7) * 30) * push;
+        // Your stream stops while you're away.
+        if (o.k) Y[i] = Math.max(Y[i], ink); else if (drive) P[i] = Math.max(P[i], ink);
+      });
+      if (mouse.wet && !flat) around(mouse.wx, mouse.wz, 7.7, (i, dx, dz, d) => { V[i] -= Math.exp(-d * d / 9) * mouse.force * push; });
+      if (!flat) for (let i = 0; i < N; i++) H[i] += V[i] * dt;
+      const keep = Math.exp(-dt * (tall ? .075 : .062)), [S0, C0] = W[0];
       for (let z = 1; z < NZ - 1; z++) {
-        const u = (tall ? -.4 : -9.5) + (tall ? 4.6 : 1.5) * Math.sin(z * (tall ? .12 : .07) + t * (tall ? .5 : .23)), bend = along(0, t * .33 + z * .02);
+        const u = (tall ? -.4 : -9.5) + (tall ? 4.6 : 1.5) * Math.sin(z * (tall ? .12 : .07) + t * (tall ? .5 : .23)), turn = t * .33 + z * .02, sin = Math.sin(turn), cos = Math.cos(turn), v0 = tall ? 7 : 1.1, v1 = tall ? .6 : 4.2;
         for (let x = 1; x < NX - 1; x++) {
-          const v = (tall ? 7 : 1.1) + (tall ? .6 : 4.2) * bend(x);
+          const v = v0 + v1 * (S0[x] * cos + C0[x] * sin);
           const a = clamp(x - u * dt, .5, NX - 1.6), b = clamp(z - v * dt, .5, NZ - 1.6), X = a | 0, Z = b | 0, f = a - X, g = b - Z, j = Z * NX + X, i = z * NX + x;
           const c0 = (1 - f) * (1 - g) * keep, c1 = f * (1 - g) * keep, c2 = (1 - f) * g * keep, c3 = f * g * keep;
-          P2[i] = P[j] * c0 + P[j + 1] * c1 + P[j + NX] * c2 + P[j + NX + 1] * c3;
-          Y2[i] = Y[j] * c0 + Y[j + 1] * c1 + Y[j + NX] * c2 + Y[j + NX + 1] * c3;
+          const p = P[j] * c0 + P[j + 1] * c1 + P[j + NX] * c2 + P[j + NX + 1] * c3, y = Y[j] * c0 + Y[j + 1] * c1 + Y[j + NX] * c2 + Y[j + NX + 1] * c3;
+          // Too faint to see is none at all. Numbers next to zero are slow to work with.
+          P2[i] = p < 1e-4 ? 0 : p; Y2[i] = y < 1e-4 ? 0 : y;
         }
       }
       [P, P2, Y, Y2] = [P2, P, Y2, Y];
       if (early) return;
+      const [, [S1, C1], [S2, C2]] = W;
       for (let z = 0; z < NZ; z++) {
-        const long = along(1, t * .55 + z * .03), short = along(2, t * .7 - z * .13), roll = .5 * Math.sin(z * .1 - t * .4);
-        for (let x = 0; x < NX; x++) {
-          const i = z * NX + x, o = i * 4, d = Math.sqrt(Math.min((x - A.x) ** 2 + (z - A.z) ** 2, (x - B.x) ** 2 + (z - B.z) ** 2));
-          data[o] = (d < R * 2 ? H[i] * ease(R * .9, R * 2, d) - .35 * ease(R * 1.6, R, d) : H[i]) + roll * long(x) + .28 * short(x);
-          data[o + 1] = P[i]; data[o + 2] = Y[i];
-        }
+        const a = t * .55 + z * .03, b = t * .7 - z * .13, roll = .5 * Math.sin(z * .1 - t * .4), sa = Math.sin(a) * roll, ca = Math.cos(a) * roll, sb = Math.sin(b) * .28, cb = Math.cos(b) * .28;
+        for (let x = 0; x < NX; x++) { const i = z * NX + x, o = i * 4; data[o] = H[i] + S1[x] * ca + C1[x] * sa + S2[x] * cb + C2[x] * sb; data[o + 1] = P[i]; data[o + 2] = Y[i]; }
       }
+      // The sheet dips under each of them.
+      for (const o of two) { const e = two[1 - o.k]; around(o.x, o.z, R * 2, (i, dx, dz, d) => { if (d < R * 2 && d <= Math.hypot(o.x + dx - e.x, o.z + dz - e.z)) data[i * 4] += H[i] * (ease(R * .9, R * 2, d) - 1) - .35 * ease(R * 1.6, R, d); }); }
       fill(0, NX, NZ, data);
     }
     function camera(eye, at, fov, asp, dy) {
@@ -172,7 +176,9 @@ if (document.querySelector('#water')) {
     function measure() {
       const w = doc.clientWidth, top = scrollY, rect = el => { const b = el.getBoundingClientRect(); return { x: b.left, y: b.top + top, w: b.width, h: b.height }; };
       const full = document.body.scrollHeight, head = rect(hero), lens = view.w === w && Math.abs(view.seen - innerHeight) < 140 ? view.seen : innerHeight;
-      Object.assign(view, { w, seen: lens, h: Math.min(full, Math.round(lens * 1.5)), k: Math.min(devicePixelRatio || 1, 2) });
+      Object.assign(view, { w, seen: lens, h: Math.min(full, Math.round(lens * 1.5)) });
+      // Soft round dots don't need every pixel of a very large screen.
+      view.k = Math.min(devicePixelRatio || 1, 2, Math.sqrt(budget / (w * view.h)));
       canvas.style.height = view.h + 'px';
       const pw = Math.round(w * view.k), ph = Math.round(view.h * view.k);
       if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
@@ -180,6 +186,7 @@ if (document.querySelector('#water')) {
       slots = [...document.querySelectorAll('.slot')].map((el, i) => ({ ...slots[i], ...rect(el), k: +el.classList.contains('agent'), logo: +el.classList.contains('worn'), talks: el.classList.contains('talks') }));
       const isTall = head.w / head.h < .95;
       if (isTall !== tall || !H) pool(isTall);
+      if (live) while (warm) heat();
       const bends = [], course = COURSE[w > 1000 ? 'wide' : 'tall'];
       for (const id in course) { const el = document.getElementById(id); if (!el) continue; const b = rect(el); for (const [y, ...c] of course[id]) bends.push([b.y + b.h * y, c[0] * w, c[1], c[2] * w, c[3]]); }
       if (!bends.length) bends.push([0, 0, 0, 0, 0], [full, 0, 0, 0, 0]);
@@ -205,15 +212,15 @@ if (document.querySelector('#water')) {
       if (deep < top + h) {
         gl.viewport(0, 0, canvas.width, canvas.height); gl.enable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
         const g = w > 1000 ? 12.5 : 9.5, across = Math.ceil(w / g) + 1, from = Math.floor(Math.max(top, deep) / g), rows = Math.ceil((top + h) / g) - from + 1, list = new Float32Array(32), rain = new Float32Array(32);
-        slots.filter(s => s.w && s.y < top + h + 200 && s.y + s.h > top - 200).slice(0, 8).forEach((s, i) => list.set([s.x + s.w / 2, s.y + s.h / 2, s.w / 2, 0], i * 4));
+        const near_ = slots.filter(s => s.w && s.y < top + h + 200 && s.y + s.h > top - 200).slice(0, 8); near_.forEach((s, i) => list.set([s.x + s.w / 2, s.y + s.h / 2, s.w / 2, 0], i * 4));
         drops.forEach((d, i) => { d.age += dt; rain.set([d.x, d.y, d.age, d.age < 2.4 ? d.force : 0], i * 4); });
-        near.use(); near.set('View', w, h, top, g); near.set('Page', w, page.full, deep, w > 1000 ? 120 : 34); near.set('Grid', across, from); near.set('T', t); near.set('Dark', dark); near.list('Bodies', list); near.list('Drops', rain); quad(across * rows);
+        near.use(); near.set('View', w, h, top, g); near.set('Page', w, page.full, deep, w > 1000 ? 120 : 34); near.set('Grid', across, from); near.set('T', t); near.set('Dark', dark); near.unit('Near', near_.length); near.unit('Wet', drops.length); near.list('Bodies', list); near.list('Drops', rain); quad(across * rows);
         gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST);
         for (const s of slots) {
           if (!s.w || s.y > top + h || s.y + s.h < top) continue;
-          const r = s.w / 2, x = s.x + r, y = s.y + r, D = 900, look = mouse.on ? [clamp((mouse.x - x) / 700, -1, 1), clamp((mouse.y - y) / 700, -1, 1)] : [.3 * Math.sin(t * .4 + s.k * 2), .1], ease_ = Math.min(1, dt * 5);
+          const r = s.w / 2, x = s.x + r, y = s.y + r, D = 900, gaze = mouse.on ? mouse : s.talks && talking > -2 && asked, look = gaze ? [clamp((gaze.x - x) / 700, -1, 1), clamp((gaze.y - y) / 700, -1, 1)] : [.3 * Math.sin(t * .4 + s.k * 2), .1], ease_ = Math.min(1, dt * 5);
           s.lx = mix(s.lx ?? look[0], look[0], ease_); s.ly = mix(s.ly ?? look[1], look[1], ease_);
-          const cy = y - 3 * Math.sin(t * 1.3 + s.k * 2), m = [2 / w, 0, 0, 0, 0, 2 / h, 0, 0, 0, 0, -1 / D, 0, 2 * x / w - 1, 1 - 2 * (cy - top) / h, 0, 1];
+          const cy = y - 3 * Math.sin(t * 1.3 + s.k * 2) - (s.talks ? r * .09 * Math.sin(clamp((1.1 - talking) / .45) * Math.PI) : 0), m = [2 / w, 0, 0, 0, 0, 2 / h, 0, 0, 0, 0, -1 / D, 0, 2 * x / w - 1, 1 - 2 * (cy - top) / h, 0, 1];
           body(s.k, m, [0, 0, 0], r * (s.k ? 1.04 : .96), [s.lx * (s.logo ? .32 : .6), .12 + s.ly * .3, .05 * Math.sin(t * .9 + s.k * 3)], { logo: s.logo ? worn : 0, mouth: s.talks && talking > 0 ? .5 + .5 * Math.sin(t * 22) : 0 });
         }
       }
@@ -228,11 +235,11 @@ if (document.querySelector('#water')) {
       const mx = (mouse.x - box.x) / box.w * 2 - 1, my = 1 - (mouse.y - box.y) / box.h * 2; let hit = false;
       if (mouse.on && my > -1) {
         const a = mx / cam.s * asp, b = (my - cam.dy) / cam.s, d = [0, 1, 2].map(i => cam.x[i] * a + cam.y[i] * b - cam.z[i]);
-        if (d[1] < -.03) { const far_ = -cam.eye[1] / d[1], x = cam.eye[0] + d[0] * far_ + NX / 2, z = cam.eye[2] + d[2] * far_ + NZ / 2; mouse.force = mix(mouse.force, mouse.wet && dt ? Math.min(26, Math.hypot(x - mouse.wx, z - mouse.wz) / dt * .5) : 0, .5); mouse.wx = x; mouse.wz = z; hit = true; }
+        if (d[1] < -.03) { const far_ = -cam.eye[1] / d[1], x = cam.eye[0] + d[0] * far_ + NX / 2, z = cam.eye[2] + d[2] * far_ + NZ / 2; mouse.force = mix(mouse.force, mouse.wet && dt ? Math.min(15, Math.hypot(x - mouse.wx, z - mouse.wz) / dt * .35) : 0, .5); mouse.wx = x; mouse.wz = z; hit = true; }
       }
       mouse.wet = hit;
       // The water moves 30 times a second, the characters as often as the screen does.
-      mouse.owed = (mouse.owed || 0) + dt; if (mouse.owed > .03 || !odd) { flow(clamp(mouse.owed, .008, .05)); mouse.owed = 0; odd = true; }
+      mouse.owed = (mouse.owed || 0) + dt; if ((mouse.owed > .03 && box.y + box.h > scrollY) || !odd) { flow(clamp(mouse.owed, .008, .05)); mouse.owed = 0; odd = true; }
       gl.viewport(0, Math.round((top + h - box.y - box.h) * k), canvas.width, Math.round(box.h * k)); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
       const tags = [];
       for (const o of two) {
@@ -254,31 +261,48 @@ if (document.querySelector('#water')) {
       if (water.worn !== url) return;
       gl.activeTexture(gl.TEXTURE2); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); worn = calm ? 1 : .15; if (calm) draw(0);
     };
-    water.talk = () => { talking = 1.1; };
+    // It hops, looks at what was asked and moves its mouth.
+    water.talk = at => { talking = 1.1; asked = at; };
     water.hop = (k, by = 1) => { if (!calm) two[k].hop = by; };
     water.draw = () => draw(0);
 
-    colours(); measure(); draw(0);
+    colours(); measure();
     scheme.addEventListener('change', () => { colours(); if (calm) draw(0); });
     // Turning a phone or opening an answer moves everything below it.
     let queued = false; const again = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; if (!live) return; measure(); if (calm) draw(0); }); } };
     const sizes = new ResizeObserver(again); sizes.observe(document.body); addEventListener('resize', again); document.fonts?.ready.then(again);
-    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (live) doc.classList.add('still'); live = false; });
-    let live = true, last = 0;
-    water.stop = () => { live = false; sizes.disconnect(); removeEventListener('resize', again); gl.getExtension('WEBGL_lose_context')?.loseContext(); };
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!over) doc.classList.add('still'); over = true; live = false; });
+    water.stop = () => { over = true; live = false; sizes.disconnect(); removeEventListener('resize', again); gl.getExtension('WEBGL_lose_context')?.loseContext(); };
     // A still picture, drawn again only when the page moves.
     const still = () => { calm = true; draw(0); addEventListener('scroll', () => requestAnimationFrame(() => { if (live) draw(0); }), { passive: true }); };
-    if (calm) still();
-    else {
-      let px = 0, py = 0;
+    // The words come first. The water is worked out a little at a time after them, and then fades in.
+    canvas.style.cssText += 'opacity:0;transition:opacity .5s';
+    const begin = () => {
+      if (over) return;
+      for (const end = performance.now() + 10; warm && performance.now() < end;) heat();
+      if (warm) return setTimeout(begin);
+      live = true; measure(); if (water.worn) water.wear(water.worn); draw(0); canvas.style.opacity = 1;
+      calm ? still() : move();
+    };
+    requestAnimationFrame(() => setTimeout(begin));
+    function move() {
       const aim = e => { mouse.x = e.pageX; mouse.y = e.pageY; mouse.on = e.pointerType === 'mouse'; };
       const drip = (x, y, force) => { if (drops.length > 7) drops.shift(); drops.push({ x, y, age: 0, force }); };
-      addEventListener('pointermove', e => { if (!e.clientX && !e.clientY) return; aim(e); if (e.pointerType === 'mouse' && Math.hypot(e.pageX - px, e.pageY - py) > 70) { px = e.pageX; py = e.pageY; drip(px, py, .8); } }, { passive: true });
+      addEventListener('pointermove', e => { if (e.clientX || e.clientY) aim(e); }, { passive: true });
       addEventListener('pointerdown', e => drip(e.pageX, e.pageY, 1.5), { passive: true });
       doc.addEventListener('pointerleave', () => { mouse.on = false; });
       // Twelve slow frames in a row mean this computer has no graphics chip to spare. A hidden tab's long gap isn't one.
-      let slow = 0;
-      requestAnimationFrame(function frame(now) { if (!live) return; const gap = now - last; slow = gap > 1000 ? 0 : gap > 100 ? slow + 1 : gap > 7 ? 0 : slow; if (slow > 11) return still(); if (gap > 7) { draw(clamp((now - last) / 1000, 0, .05)); last = now; } requestAnimationFrame(frame); });
+      // Before that, two dozen lagging ones make the picture coarser.
+      let slow = 0, lag = 0;
+      requestAnimationFrame(function frame(now) {
+        if (!live) return;
+        // A very fast screen gets every other frame, which looks the same here.
+        const gap = now - last; if (gap < 10) return requestAnimationFrame(frame);
+        last = now; slow = gap > 1000 ? 0 : gap > 100 ? slow + 1 : 0; lag = gap > 1000 ? 0 : gap > 28 ? lag + 1 : 0;
+        if (slow > 11) return still();
+        if (lag > 23 && budget > 2e6) { budget = 1.6e6; measure(); }
+        draw(clamp(gap / 1000, 0, .05)); requestAnimationFrame(frame);
+      });
     }
   }
   try { if (!gl) throw Error('No WebGL 2'); start(); } catch (e) { console.warn(e); doc.classList.add('still'); }

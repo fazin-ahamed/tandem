@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     A sheet of dots that fills its box. What each dot shows comes from `dots`; this draws them, and lets the pointer
-     send a ripple through. -->
+     A sheet of dots that fills its box. What each dot shows comes from `dots`; this draws them, and sends a ripple
+     through from where it is pressed. -->
 <script lang="ts">
   import { look } from '#lib/look.svelte.ts';
   import type { Dot, Shade } from '#lib/dots.ts';
@@ -11,13 +11,14 @@
   let width = $state(0);
   let height = $state(0);
   let dark = $state(false);
+  /** Nothing is worked out or drawn until it is almost on screen: a page of sessions holds a sheet for every day. */
+  let near = $state(false);
   let raf = 0;
   let drops: { x: number; y: number; at: number }[] = [];
   let born = 0;
-  let last = { x: -999, y: -999 };
   const calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const all = $derived(width && height ? dots(width, height) : []);
-  const ARRIVE = 700;
+  const all = $derived(near && width && height ? dots(width, height) : []);
+  const ARRIVE = 500;
   const RIPPLE = 1100;
   /** How far a ripple runs, and how wide its ring is to either side. */
   const RUN = 110;
@@ -30,11 +31,17 @@
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     const read = () => (dark = scheme.matches);
     const size = new ResizeObserver(() => { width = canvas.clientWidth; height = canvas.clientHeight; });
+    const seen = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      seen.disconnect();
+      born = performance.now();
+      near = true;
+    }, { rootMargin: '200px' });
     read();
     scheme.addEventListener('change', read);
     size.observe(canvas);
-    born = performance.now();
-    return () => { scheme.removeEventListener('change', read); size.disconnect(); cancelAnimationFrame(raf); raf = 0; };
+    seen.observe(canvas);
+    return () => { scheme.removeEventListener('change', read); size.disconnect(); seen.disconnect(); cancelAnimationFrame(raf); raf = 0; };
   });
   $effect(() => {
     void all; void dark; void look.value;
@@ -47,7 +54,7 @@
   function draw(now: number) {
     raf = 0;
     const pen = canvas?.getContext('2d');
-    if (!pen || !width) return;
+    if (!pen || !width || !near) return;
     const scale = Math.min(devicePixelRatio || 1, 2);
     if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) {
       canvas.width = Math.round(width * scale);
@@ -78,8 +85,8 @@
         const off = Math.hypot(dot.x - drop.x, dot.y - drop.y) - age * RUN;
         if (Math.abs(off) > RING) continue;
         const wave = Math.cos((off / RING) * (Math.PI / 2)) * (1 - age);
-        size *= 1 + 0.5 * wave;
-        y -= 3 * wave;
+        size *= 1 + 0.3 * wave;
+        y -= 2 * wave;
       }
       paths[dot.shade].moveTo(dot.x + size, y);
       paths[dot.shade].arc(dot.x, y, size, 0, Math.PI * 2);
@@ -100,12 +107,7 @@
   export function touch(event: PointerEvent) {
     if (calm) return;
     const box = canvas.getBoundingClientRect();
-    const x = event.clientX - box.left;
-    const y = event.clientY - box.top;
-    if (event.type === 'pointermove' && Math.hypot(x - last.x, y - last.y) < 46) return;
-    last = { x, y };
-    // At most five at once: an older one ends early.
-    drops = [...drops.map((drop, i) => (i < drops.length - 4 ? { ...drop, at: -RIPPLE } : drop)), { x, y, at: performance.now() }];
+    drops = [...drops, { x: event.clientX - box.left, y: event.clientY - box.top, at: performance.now() }];
     schedule();
   }
 </script>

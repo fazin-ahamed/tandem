@@ -43,7 +43,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="rib" style:--top="{LANES.top}px" style:--t="{LANES.thick}px" style:--ov="{LANES.overlap}px" onpointermove={(event) => water?.touch(event)} onpointerdown={(event) => water?.touch(event)}>
+<div class="rib" style:--top="{LANES.top}px" style:--t="{LANES.thick}px" style:--ov="{LANES.overlap}px" onpointerdown={(event) => water?.touch(event)}>
   <Water bind:this={water} {dots} {cell} />
   <div class="rib-plot" bind:clientWidth={plot}>
   {#each lanes as lane (lane.id)}
