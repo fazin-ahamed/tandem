@@ -5171,6 +5171,7 @@ name = "tandem-desktop"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "embed-resource",
  "futures-channel",
  "futures-util",
  "gpui",

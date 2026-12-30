@@ -27,9 +27,9 @@ use crate::tray::{Icon, Said, Shown, Tray};
 use futures_channel::mpsc::unbounded;
 use futures_util::StreamExt;
 use gpui::{
-    App, AssetSource, Bounds, Entity, Global, KeyBinding, QuitMode, SharedString, TitlebarOptions,
-    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowHandle, WindowKind,
-    WindowOptions, prelude::*, px, size,
+    ActivationPolicy, App, AssetSource, Bounds, Entity, Global, KeyBinding, QuitMode, SharedString,
+    TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowHandle,
+    WindowKind, WindowOptions, prelude::*, px, size,
 };
 use std::borrow::Cow;
 
@@ -157,6 +157,8 @@ pub fn open(cx: &mut App) {
         return;
     }
     cx.global_mut::<Tandem>().opening = true;
+    // A Mac shows Tandem in the Dock only while its window is open.
+    cx.set_activation_policy(ActivationPolicy::Regular);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -338,6 +340,15 @@ fn main() {
     app.run(move |cx| {
         // The tray keeps running when the windows are closed.
         cx.set_quit_mode(QuitMode::Explicit);
+        cx.set_activation_policy(ActivationPolicy::Accessory);
+        cx.on_window_closed(|cx, _| {
+            let state = cx.global::<Tandem>();
+            let shell = state.shell.map(|s| s.window_id());
+            if !state.opening && !cx.windows().iter().any(|w| Some(w.window_id()) == shell) {
+                cx.set_activation_policy(ActivationPolicy::Accessory);
+            }
+        })
+        .detach();
         if let Err(error) = cx
             .text_system()
             .add_fonts(FONTS.map(Cow::Borrowed).to_vec())

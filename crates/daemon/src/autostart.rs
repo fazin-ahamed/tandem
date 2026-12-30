@@ -50,7 +50,7 @@ pub fn set_tray(home: &Path, tray: &Path, enabled: bool) -> Result<()> {
             std::fs::create_dir_all(icon.parent().unwrap())?;
             std::fs::write(
                 &icon,
-                include_bytes!("../../../apps/recorder/src-tauri/icons/128x128.png"),
+                include_bytes!("../../../apps/desktop/assets/app/icon-128.png"),
             )?;
         } else if icon.is_file() {
             std::fs::remove_file(icon)?;

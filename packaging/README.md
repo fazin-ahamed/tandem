@@ -20,7 +20,7 @@ Windows users can run `tandem-recorder-x86_64-pc-windows-msvc-setup.exe` without
 
 Other release assets include `tandem-recorder-<target>.tar.gz` (Linux and macOS), `tandem-recorder-<target>.dmg` (the two macOS targets), `tandem-recorder-x86_64-pc-windows-msvc.zip`, `SHA256SUMS`, `install.sh` and `install.ps1`.
 
-Each archive and disk image also holds the tray widget, `tandem-tray` (built from `apps/recorder`). `tandem setup` copies it beside the recorder, starts it, and adds a sign-in entry that starts it in the tray (`tandem-tray --hidden`). It is skipped with `--remote` or where there is no desktop, and `tandem uninstall` removes it. On Linux it needs WebKitGTK 4.1 and libayatana-appindicator; on Windows, the Edge WebView2 runtime.
+Each archive and disk image also holds the desktop app and its tray icon, `tandem-tray` (built from `apps/desktop`; the file keeps its first name so older installs can update to it). `tandem setup` copies it beside the recorder, starts it, and adds a sign-in entry that starts it in the tray (`tandem-tray --hidden`). It is skipped with `--remote` or where there is no desktop, and `tandem uninstall` removes it. On Linux it needs a Vulkan or OpenGL driver and libxkbcommon. Windows and macOS need nothing extra.
 
 Linux and macOS. Download the installer from the release, read it, then run it. Don't pipe it into a shell.
 

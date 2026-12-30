@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Builds the Tandem recorder (`tandem`) and its tray widget (`tandem-tray`, apps/recorder) for
-# Linux, macOS and Windows, and on a tag drafts a GitHub release. The tray widget ships in the
+# Builds the Tandem recorder (`tandem`) and the desktop app (`tandem-tray`, apps/desktop) for
+# Linux, macOS and Windows, and on a tag drafts a GitHub release. The desktop app ships in the
 # same archive, beside `tandem`; `tandem setup` copies it and starts it at sign-in. Read packaging/README.md for how to cut a release and verify it.
 #
 # - A tag matching v3.* builds, writes SHA256SUMS, attests the files and creates a DRAFT release.
@@ -18,8 +18,8 @@
 #   A static musl build, which would also run on older systems, has not been tried. The recorder
 #   speaks Wayland in Rust and loads no system Wayland library, so nothing known rules it out.
 #   The build fails if the binary needs a newer glibc symbol or a shared library other than the
-#   C runtime. The tray widget is held to the same glibc floor, but it needs the desktop's
-#   WebKitGTK and GTK libraries, so it runs only where a desktop is installed.
+#   C runtime. The desktop app is held to the same glibc floor, but it needs the desktop's
+#   libxkbcommon and a Vulkan or OpenGL driver, so it runs only where a desktop is installed.
 # - Permissions are per job. No secret is used except the automatic GITHUB_TOKEN.
 # - Each third-party action is pinned to the full commit SHA of its tag (the tag is in the comment).
 #   Tools that are not actions are downloaded at a pinned version and checked against a SHA-256.
@@ -82,7 +82,7 @@ jobs:
           TANDEM_RELEASE_VERSION: "${{ startsWith(github.ref, 'refs/tags/v3.') && github.ref_name || '' }}"
         run: cargo build --release --locked -p tandem-recorder
 
-      - name: Install the tray widget's build libraries (Linux)
+      - name: Install the desktop app's build libraries (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -90,26 +90,20 @@ jobs:
           # Ubuntu's own mirrors only; the runner's Microsoft repository has made apt fail before.
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
+            xvfb imagemagick mesa-vulkan-drivers
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-
-      - name: Build the tray widget (locked)
+      # rust-toolchain.toml in that folder pins the Rust version gpui needs.
+      - name: Build the desktop app (locked)
         shell: bash
+        working-directory: apps/desktop
         run: |
           set -euo pipefail
-          npm install --global pnpm@11.7.0
-          pnpm --dir apps/recorder install --frozen-lockfile
-          pnpm --dir apps/recorder build
-          # custom-protocol builds the page into the program; without it the app looks for a dev server.
-          cargo build --release --locked --features tauri/custom-protocol \
-            --manifest-path apps/recorder/src-tauri/Cargo.toml
-          tray=apps/recorder/src-tauri/target/release/tandem-tray
-          [ "$RUNNER_OS" = Windows ] && tray="$tray.exe"
-          cp "$tray" target/release/
-          ls -l target/release/tandem-tray*
+          cargo build --release --locked
+          ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
+          # It keeps the name of the first tray app, so installed recorders can update to it.
+          cp "target/release/tandem-desktop$ext" "../../target/release/tandem-tray$ext"
+          ls -l ../../target/release/tandem-tray*
 
       - name: Check the binary runs
         shell: bash
@@ -118,6 +112,58 @@ jobs:
           exe=target/release/tandem
           [ "$RUNNER_OS" = Windows ] && exe=target/release/tandem.exe
           "$exe" --version
+
+      # Opens its window, keeps it open for a few seconds and takes a picture of the screen.
+      - name: Check the desktop app opens (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TANDEM_BIN: ${{ github.workspace }}/target/release/tandem
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/app-home"
+          mkdir -p "$HOME" "$RUNNER_TEMP/screens"
+          shot="$RUNNER_TEMP/screens/${{ matrix.target }}.png"
+          if [ "$RUNNER_OS" = Linux ]; then
+            Xvfb :77 -screen 0 1280x900x24 & sleep 2
+            export DISPLAY=:77
+          fi
+          target/release/tandem-tray > "$RUNNER_TEMP/app.log" 2>&1 & app=$!
+          sleep 15
+          if [ "$RUNNER_OS" = Linux ]; then import -window root "$shot"; else screencapture -x "$shot" || true; fi
+          cat "$RUNNER_TEMP/app.log"
+          kill -0 "$app" || { echo "::error::the desktop app stopped by itself"; exit 1; }
+          ! grep -q "couldn't open the window" "$RUNNER_TEMP/app.log"
+          kill "$app"
+
+      - name: Check the desktop app opens (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:TANDEM_BIN = "$pwd\target\release\tandem.exe"
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\screens" | Out-Null
+          $app = Start-Process target\release\tandem-tray.exe -PassThru -RedirectStandardError "$env:RUNNER_TEMP\app.log"
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+          $picture.Save("$env:RUNNER_TEMP\screens\${{ matrix.target }}.png")
+          $said = Get-Content -Raw "$env:RUNNER_TEMP\app.log"
+          "$said"
+          if ($app.HasExited) { throw "The desktop app stopped by itself: $($app.ExitCode)" }
+          if ("$said" -match "couldn't open the window") { throw 'The desktop app has no window' }
+          Stop-Process -Id $app.Id
+
+      - name: Keep the pictures (rehearsals only)
+        if: always() && !startsWith(github.ref, 'refs/tags/v3.')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screen-${{ matrix.target }}
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Check the glibc floor and shared libraries (Linux)
         if: runner.os == 'Linux'
@@ -174,9 +220,11 @@ jobs:
           mkdir -p "$app/Contents/MacOS"
           cp target/release/tandem "$app/Contents/MacOS/tandem"
           chmod 755 "$app/Contents/MacOS/tandem"
-          # The tray widget rides along; setup copies it from beside itself.
+          # The desktop app rides along; setup copies it from beside itself.
           cp target/release/tandem-tray "$app/Contents/MacOS/tandem-tray"
           chmod 755 "$app/Contents/MacOS/tandem-tray"
+          mkdir -p "$app/Contents/Resources"
+          cp apps/desktop/assets/app/icon.icns "$app/Contents/Resources/Tandem.icns"
           # LSUIElement: the recorder has no window. A double click runs setup, or prints status once set up.
           cat > "$app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -185,6 +233,7 @@ jobs:
           <dict>
             <key>CFBundleDevelopmentRegion</key><string>en</string>
             <key>CFBundleExecutable</key><string>tandem</string>
+            <key>CFBundleIconFile</key><string>Tandem</string>
             <key>CFBundleIdentifier</key><string>org.tandem.recorder</string>
             <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
             <key>CFBundleName</key><string>Tandem</string>
@@ -428,7 +477,7 @@ jobs:
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
           ## Tandem for desktop
 
-          Quit any running Tandem widget before updating. Choose the file for your computer from Assets. Keep the recorder and tray app together when extracting an archive.
+          Quit Tandem from its tray icon before updating. Choose the file for your computer from Assets. Keep `tandem` and `tandem-tray` together when extracting an archive.
 
           | System | File ending | First launch |
           | --- | --- | --- |
@@ -441,7 +490,7 @@ jobs:
 
           Review the integrations, approve this computer in your browser and restart open agent sessions. Setup can approve Tandem’s Codex activity hooks with your confirmation. If prompted, use `/hooks` in Codex. Run `tandem doctor` to check reporting.
 
-          Open Tandem for hourly activity and connection checks. Choose **Show widget** in the tray menu for quick pause and resume controls. Linux needs WebKitGTK 4.1 and libayatana-appindicator. Windows needs Edge WebView2. For remote machines use `tandem setup --remote`. For local recording without pairing use `tandem setup --offline`.
+          This release has the new desktop app. Open Tandem for your day, your sessions, the leaderboard and settings, or press its tray icon for today at a glance and to pause. It draws on the GPU and no longer needs a web view. For remote machines use `tandem setup --remote`. For local recording without pairing use `tandem setup --offline`.
 
           **Windows builds are unsigned and Mac builds are not notarized.** SmartScreen or Gatekeeper may warn you.
 

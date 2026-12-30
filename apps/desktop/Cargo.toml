@@ -24,6 +24,9 @@ zbus = { version = "6.9", default-features = false, features = ["default-rt", "s
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tray-icon = "0.29"
 
+[build-dependencies]
+embed-resource = "3"
+
 [features]
 default = ["x11"]
 x11 = ["gpui/x11", "gpui_platform/x11"]

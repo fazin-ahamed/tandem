@@ -32,7 +32,32 @@ jobs:
           cd build/vscode
           npx --yes @vscode/vsce@3.7.1 package --no-dependencies --allow-missing-repository --out ../../tandem-recorder.vsix
 
-  # The tray widget (apps/recorder): its own Cargo workspace, because it needs WebKitGTK to build.
+  # The desktop app (apps/desktop): its own Cargo workspace, because gpui needs a newer Rust.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-dev libwayland-dev libxcb1-dev
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  # The older tray app (apps/recorder), which releases no longer ship: it needs WebKitGTK to build.
   tray-widget:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -194,6 +219,7 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       # Advisories (RustSec), licenses, banned crates and crate sources. Policy: deny.toml.
       - run: cargo-deny --all-features --locked check
+      - run: cargo-deny --manifest-path apps/desktop/Cargo.toml --all-features --locked check --config deny.toml
 
   secrets:
     runs-on: ubuntu-24.04
