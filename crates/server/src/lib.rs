@@ -172,6 +172,9 @@ impl Config {
 #[derive(Clone)]
 pub struct AppState {
     pub db: PgPool,
+    /// Where members are recounted. A recount leaves its connection some 60 MB larger for as long as it lives, so
+    /// only these few may grow. The same as `db` unless `main` gives it its own.
+    pub recounts: PgPool,
     pub config: Arc<Config>,
     pub revisions: stream::Revisions,
     pub limiter: Arc<limits::Limiter>,
@@ -195,6 +198,7 @@ impl AppState {
             .clone()
             .map(|settings| Arc::new(hackclub::Provider::new(settings)));
         AppState {
+            recounts: db.clone(),
             db,
             config: Arc::new(config),
             revisions: stream::Revisions::new(),

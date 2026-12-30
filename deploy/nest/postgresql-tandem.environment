@@ -1,0 +1,5 @@
+# /etc/postgresql/MAJOR/main/environment
+# Without these, each connection keeps about 80 MB it has already freed after a full recount. Six of them filled the
+# slice and froze the site on 2026-12-30. The server sets the same for itself (crates/server/src/memory.rs).
+MALLOC_MMAP_THRESHOLD_ = '262144'
+MALLOC_TRIM_THRESHOLD_ = '1048576'

@@ -15,6 +15,7 @@ For a normal deployment, follow [Releasing](#releasing). Use [first setup](#firs
 | `inspect-source.sh`, `migrate-from-neon.sh`, `import-journal.sh`, `verify.sql` | The database move and its proof |
 | `proxy-echo.py`, `proxy-check.sh` | Prove Nest's proxy appends the client address and that Tandem cannot be reached directly |
 | `systemd/system-tandem.slice`, `systemd/postgresql-tandem.conf` | Resource envelope for Tandem and PostgreSQL, separate from co-hosted services |
+| `postgresql-tandem.environment` | Makes PostgreSQL give freed memory back, so its connections don't fill that envelope |
 
 ## First setup of a container
 

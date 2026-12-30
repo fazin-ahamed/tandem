@@ -54,6 +54,11 @@ if ! cmp -s "$here/postgresql-tandem.conf" "$conf/90-tandem.conf"; then
   install -m 644 "$here/postgresql-tandem.conf" "$conf/90-tandem.conf"
   pg_restart_needed=1
 fi
+pg_environment=/etc/postgresql/$PG_MAJOR/main/environment
+if ! cmp -s "$here/postgresql-tandem.environment" "$pg_environment"; then
+  install -m 644 "$here/postgresql-tandem.environment" "$pg_environment"
+  pg_restart_needed=1
+fi
 slice=/etc/systemd/system/system-tandem.slice
 if ! cmp -s "$here/systemd/system-tandem.slice" "$slice"; then
   install -m 644 "$here/systemd/system-tandem.slice" "$slice"

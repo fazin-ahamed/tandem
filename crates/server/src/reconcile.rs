@@ -131,7 +131,7 @@ pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
 // Only the continuous worker has a running outbox pump. One-shot callers
 // and catch-up on reads still notify synchronously.
 async fn run_next(state: &AppState, defer_wake: bool) -> anyhow::Result<bool> {
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.recounts.begin().await?;
     if let Some((user, seq, generation)) = claim_due(&mut tx).await? {
         if let Err(error) = finish(state, tx, user, seq, generation, defer_wake).await {
             retry_failed(&state.db, user, seq, generation).await?;
@@ -142,7 +142,7 @@ async fn run_next(state: &AppState, defer_wake: bool) -> anyhow::Result<bool> {
     tx.rollback().await?;
     // Nothing is waiting, so bring one member's experiments up to date if they have fallen behind.
     if let Some(user) = checkpoints::behind(state).await? {
-        let mut tx = state.db.begin().await?;
+        let mut tx = state.recounts.begin().await?;
         let free: bool =
             sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
                 .bind(user.to_string())
@@ -161,7 +161,16 @@ async fn run_next(state: &AppState, defer_wake: bool) -> anyhow::Result<bool> {
 /// Recalculates one member now if they have input waiting, without the debounce. Another process already doing it
 /// holds the claim, and then this read shows the figures as they were.
 pub async fn catch_up(state: &AppState, user: Uuid) -> anyhow::Result<()> {
-    let mut tx = state.db.begin().await?;
+    // Most reads find nothing waiting, and must not queue for one of the few connections that recount.
+    let waiting: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dirty_users WHERE user_id = $1)")
+            .bind(user)
+            .fetch_one(&state.db)
+            .await?;
+    if !waiting {
+        return Ok(());
+    }
+    let mut tx = state.recounts.begin().await?;
     if let Some((seq, generation)) = claim_version(&mut tx, user).await? {
         finish(state, tx, user, seq, generation, false).await?;
     }
@@ -236,7 +245,7 @@ pub async fn ensure_ledger(state: &AppState, user: Uuid) -> anyhow::Result<()> {
     .fetch_one(&state.db)
     .await?;
     if !exists {
-        let mut tx = state.db.begin().await?;
+        let mut tx = state.recounts.begin().await?;
         recompute(state, &mut tx, user).await?;
         tx.commit().await?;
     }

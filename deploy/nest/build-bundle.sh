@@ -27,7 +27,7 @@ cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$d/"
 cp "$here/Caddyfile" "$here/verify.sql" "$d/deploy/"
 cp -r "$here/bin" "$d/deploy/bin"
 cp -r "$here/systemd" "$d/deploy/systemd"
-cp "$here/bootstrap.sh" "$here/postgresql-tandem.conf" "$here/journald-tandem.conf" "$here/tandem.env.example" "$d/deploy/"
+cp "$here/bootstrap.sh" "$here/postgresql-tandem.conf" "$here/postgresql-tandem.environment" "$here/journald-tandem.conf" "$here/tandem.env.example" "$d/deploy/"
 migration_max=$(find "$repo/migrations" -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]_*.sql' -printf '%f\n' | sed 's/_.*//' | sort -V | tail -1)
 [[ $migration_max =~ ^[0-9]{4}$ ]] || { echo "could not determine the maximum database migration" >&2; exit 1; }
 commit=${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)}
