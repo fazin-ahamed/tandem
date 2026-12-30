@@ -177,7 +177,7 @@ mod system {
                     let _ = pressed.unbounded_send(at);
                 }
             }));
-            MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
                 let all = menu(false).into_iter().chain(menu(true));
                 for (_, line) in all {
                     if event.id.0 == format!("{line:?}") {
@@ -185,7 +185,7 @@ mod system {
                         return;
                     }
                 }
-            }));
+            })));
             let built = TrayIconBuilder::new()
                 .with_tooltip(&shown.tip)
                 .with_menu(Box::new(written(shown.paused)))
