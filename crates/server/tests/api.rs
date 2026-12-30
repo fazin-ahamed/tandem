@@ -2088,7 +2088,7 @@ async fn the_dashboard_is_served_beside_the_api(db: PgPool) {
 }
 
 #[test]
-fn the_openapi_document_lists_the_routes_and_no_submissions() {
+fn the_openapi_document_lists_the_routes_and_keeps_review_to_people() {
     let (_, doc) = tandem_server::api();
     let paths: Vec<&String> = doc.paths.paths.keys().collect();
     for expected in [
@@ -2103,16 +2103,17 @@ fn the_openapi_document_lists_the_routes_and_no_submissions() {
             "{expected} missing from {paths:?}"
         );
     }
-    assert!(
-        !paths
-            .iter()
-            .any(|p| p.contains("submission") || p.contains("review")),
-        "{paths:?}"
-    );
     // Only names in the path template are path parameters; the rest are query parameters.
     let json: Value = serde_json::from_str(&doc.to_json().unwrap()).unwrap();
     for (path, operations) in json["paths"].as_object().unwrap() {
         for operation in operations.as_object().unwrap().values() {
+            // Sending and answering projects takes a signed-in person, never an app's token or a computer's key.
+            if ["/programs", "/submissions", "/review"]
+                .iter()
+                .any(|part| path.contains(part))
+            {
+                assert_eq!(operation["security"], json!([{"session": []}]), "{path}");
+            }
             for parameter in operation["parameters"].as_array().into_iter().flatten() {
                 if parameter["in"] == "path" {
                     let name = parameter["name"].as_str().unwrap();

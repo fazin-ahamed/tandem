@@ -2470,6 +2470,278 @@
         ]
       }
     },
+    "/api/v1/programs": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Programs you can send to, and the ones you review for. Whoever runs this Tandem sees closed ones too.",
+        "operationId": "programs",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Program"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Starts a program. Only the people who run this Tandem can, since a program reads what makers send it.",
+        "operationId": "create_program",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewProgram"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "409": {
+            "description": "slug_taken: another program has that address."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/programs/{slug}": {
+      "patch": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "update_program",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgramPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/programs/{slug}/preview": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "What would be sent, before sending it.",
+        "operationId": "preview",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "code_url",
+            "in": "query",
+            "description": "The repository link, to also find it when it was sent from another Tandem project.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Why it can't be sent: closed, hackclub_needed, not_eligible, already_waiting, declined or nothing_new."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/programs/{slug}/team": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "team",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Teammate"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Adds someone to the team, or changes what they do.",
+        "operationId": "set_member",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Teammate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "409": {
+            "description": "last_lead"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/programs/{slug}/team/{handle}": {
+      "delete": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Takes someone off the team. The answers they gave stay.",
+        "operationId": "remove_member",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "handle",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "409": {
+            "description": "last_lead"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/projects": {
       "get": {
         "tags": [
@@ -3028,6 +3300,182 @@
         }
       }
     },
+    "/api/v1/review": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "What needs an answer in the programs you review for. Your own projects are never in it.",
+        "operationId": "queue",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Queue"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/review/{id}": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "One project, for someone who reviews for its program. Opening it is noted, and the maker can see that.",
+        "operationId": "case",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Case"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/review/{id}/answer": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Holds and releases are immediate. Ordinary decisions have a five-minute undo window.",
+        "operationId": "give_answer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "409": {
+            "description": "changed: someone else got there first. same_person: not accepting takes two people. already_shipped: this time was approved elsewhere."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/review/{id}/evidence": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "What was checked about one opened project. Never load a maker's ledger for a queue.",
+        "operationId": "evidence",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewEvidence"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/review/{id}/undo": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Takes your last answer back, before the maker is told. A proposal not to accept can go back until someone agrees.",
+        "operationId": "undo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "409": {
+            "description": "too_late"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/stream": {
       "get": {
         "tags": [
@@ -3040,6 +3488,222 @@
             "content": {
               "text/event-stream": {}
             }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/submissions": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "The projects you sent, newest first.",
+        "operationId": "sent",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Sent"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Sends a project to a program, with a copy of the official figure that no longer moves.",
+        "operationId": "send",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSubmission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionId"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Why it can't be sent. See the preview."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/submissions/{id}": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "sent_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentProject"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Takes a waiting project back. After an answer, removes only the day by day detail: the answer and the total stay.",
+        "operationId": "take_back",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "409": {
+            "description": "being_answered"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/submissions/{id}/reply": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Only the maker can add context. A reply changes the version so a reviewer cannot miss it when releasing.",
+        "operationId": "reply",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HoldReply"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/submissions/{id}/resend": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Sends a project back after fixing it. The time is counted again, so work on the fixes is in it.",
+        "operationId": "send_again",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Resend"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "409": {
+            "description": "not_asked: nobody asked for fixes."
           }
         },
         "security": [
@@ -3297,6 +3961,18 @@
           }
         }
       },
+      "Action": {
+        "type": "string",
+        "enum": [
+          "hold",
+          "release",
+          "approve",
+          "fixes",
+          "decline",
+          "agree",
+          "disagree"
+        ]
+      },
       "Agent": {
         "type": "object",
         "required": [
@@ -3366,6 +4042,85 @@
           "not_sure"
         ]
       },
+      "AnswerDetail": {
+        "type": "object",
+        "description": "What came with an answer.",
+        "required": [
+          "works",
+          "cuts",
+          "fixes"
+        ],
+        "properties": {
+          "cuts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Cut"
+            },
+            "description": "Time taken off, and why."
+          },
+          "fixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the maker is asked to change."
+          },
+          "reply": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The maker's response to a hold. Other actions never have one."
+          },
+          "works": {
+            "type": "array",
+            "items": {
+              "type": "boolean"
+            },
+            "description": "For each thing to try, whether it worked. Empty when nobody tried."
+          }
+        }
+      },
+      "Answered": {
+        "type": "object",
+        "required": [
+          "mine",
+          "action",
+          "message",
+          "detail",
+          "round",
+          "at"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who answered. Null when they have since left Tandem."
+          },
+          "detail": {
+            "$ref": "#/components/schemas/AnswerDetail"
+          },
+          "message": {
+            "type": "string"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "App": {
         "type": "object",
         "required": [
@@ -3397,6 +4152,27 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "Badge": {
+        "type": "object",
+        "required": [
+          "answered"
+        ],
+        "properties": {
+          "answered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Answers to your own projects that you haven't read."
+          },
+          "waiting": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Projects waiting for your answer. Null when you review for no program."
           }
         }
       },
@@ -3700,6 +4476,155 @@
           "stale"
         ]
       },
+      "Case": {
+        "type": "object",
+        "required": [
+          "id",
+          "program",
+          "project_name",
+          "maker",
+          "about",
+          "code_url",
+          "demo_url",
+          "features",
+          "from_ms",
+          "to_ms",
+          "total_ms",
+          "coverage",
+          "policy_id",
+          "revision",
+          "whats_new",
+          "fix_note",
+          "state",
+          "round",
+          "version",
+          "sent_at",
+          "answers",
+          "can_undo"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "answers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Answered"
+            },
+            "description": "Every answer that still stands, oldest first."
+          },
+          "can_undo": {
+            "type": "boolean",
+            "description": "You can still take your last answer back."
+          },
+          "code_url": {
+            "type": "string"
+          },
+          "counted_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "coverage": {
+            "type": "string",
+            "description": "supported, limited, inconsistent or unavailable. How well the records cover the time, never a verdict."
+          },
+          "days": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SentDay"
+            },
+            "description": "Null once the maker took the detail back."
+          },
+          "demo_url": {
+            "type": "string"
+          },
+          "earlier": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Earlier",
+                "description": "What it was approved for before. None of that time is in the total."
+              }
+            ]
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fix_note": {
+            "type": "string",
+            "description": "What the maker says they fixed."
+          },
+          "from_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maker": {
+            "type": "string",
+            "description": "The maker's handle."
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string"
+          },
+          "to_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "verified": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Hack Club verified the maker. Null when this server doesn't use Hack Club sign-in."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Send this with your answer."
+          },
+          "whats_new": {
+            "type": "string"
+          }
+        }
+      },
       "Channel": {
         "type": "object",
         "required": [
@@ -3717,6 +4642,49 @@
           }
         }
       },
+      "CheckFinding": {
+        "type": "object",
+        "required": [
+          "id",
+          "weight",
+          "title",
+          "seen"
+        ],
+        "properties": {
+          "ask": {
+            "type": "string",
+            "description": "A question to put to the maker."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The UTC dates it is about."
+          },
+          "id": {
+            "type": "string"
+          },
+          "off": {
+            "type": "boolean",
+            "description": "If it is true, the time counted on those dates isn't real."
+          },
+          "seen": {
+            "type": "string",
+            "description": "What was seen, with the numbers."
+          },
+          "title": {
+            "type": "string"
+          },
+          "usual": {
+            "type": "string",
+            "description": "What usually explains it when nothing is wrong."
+          },
+          "weight": {
+            "$ref": "#/components/schemas/Weight"
+          }
+        }
+      },
       "CheckOutcome": {
         "type": "string",
         "enum": [
@@ -3724,6 +4692,31 @@
           "fail",
           "ran"
         ]
+      },
+      "CheckRun": {
+        "type": "object",
+        "description": "How far a check got.",
+        "required": [
+          "kind",
+          "state"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "description": "activity or code."
+          },
+          "state": {
+            "type": "string",
+            "description": "waiting, done or failed."
+          }
+        }
       },
       "Choice": {
         "type": "object",
@@ -3855,6 +4848,94 @@
             "type": "integer",
             "format": "int64",
             "description": "Any simultaneous machine activity on the human interval's project."
+          }
+        }
+      },
+      "CodeDay": {
+        "type": "object",
+        "description": "One UTC day of a repository, for the picture beside the counted time.",
+        "required": [
+          "date",
+          "commits",
+          "arrived"
+        ],
+        "properties": {
+          "arrived": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Commits that reached GitHub this day, by GitHub's clock."
+          },
+          "commits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Commits dated this day by the maker's computer."
+          },
+          "date": {
+            "type": "string"
+          }
+        }
+      },
+      "CodeFacts": {
+        "type": "object",
+        "description": "What a reviewer sees of the repository.",
+        "required": [
+          "code",
+          "created_on",
+          "commits",
+          "more",
+          "before",
+          "days"
+        ],
+        "properties": {
+          "before": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Commits from before the sent time."
+          },
+          "by_others": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Of `commits`, by another GitHub account than the owner. Null for an organisation's repository."
+          },
+          "code": {
+            "type": "string",
+            "description": "Its address now, which differs from the sent one after a rename."
+          },
+          "commits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Commits inside the sent time."
+          },
+          "created_on": {
+            "type": "string"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeDay"
+            }
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The repository it was copied from on GitHub, if any."
+          },
+          "lines": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Lines added in source files inside the sent time, or about how many there are when all of it is new."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "More commits exist than were read."
           }
         }
       },
@@ -4052,6 +5133,23 @@
             "description": "The pinned range's own figure, in seconds. Null when unavailable."
           }
         }
+      },
+      "Cut": {
+        "type": "object",
+        "required": [
+          "minutes",
+          "why"
+        ],
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "Day": {
         "type": "object",
@@ -4548,6 +5646,35 @@
               "$ref": "#/components/schemas/Part"
             },
             "description": "Largest first. Reported values come before not reported, which come before detail expired."
+          }
+        }
+      },
+      "Earlier": {
+        "type": "object",
+        "description": "What the same project was approved for before.",
+        "required": [
+          "program",
+          "approved_at"
+        ],
+        "properties": {
+          "approved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "counted_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Null when Hack Club's list doesn't say."
+          },
+          "elsewhere": {
+            "type": "boolean",
+            "description": "Approved outside this Tandem, according to Hack Club's list."
+          },
+          "program": {
+            "type": "string"
           }
         }
       },
@@ -5331,6 +6458,23 @@
         },
         "additionalProperties": false
       },
+      "HoldReply": {
+        "type": "object",
+        "required": [
+          "version",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
       "Independence": {
         "type": "string",
         "enum": [
@@ -5702,6 +6846,17 @@
               "null"
             ]
           },
+          "review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Badge",
+                "description": "What programs and reviewers are waiting for, shown to the signed-in member only."
+              }
+            ]
+          },
           "share_total": {
             "type": [
               "boolean",
@@ -5922,6 +7077,34 @@
         },
         "additionalProperties": false
       },
+      "NewProgram": {
+        "type": "object",
+        "required": [
+          "name",
+          "slug",
+          "starts_on",
+          "lead"
+        ],
+        "properties": {
+          "lead": {
+            "type": "string",
+            "description": "The handle of the person who runs it."
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Lowercase letters, digits and hyphens. It names the program in addresses and never changes."
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day whose time counts, as a UTC date."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewProject": {
         "type": "object",
         "required": [
@@ -5937,6 +7120,27 @@
         },
         "additionalProperties": false
       },
+      "NewSubmission": {
+        "type": "object",
+        "required": [
+          "program",
+          "project_id",
+          "details"
+        ],
+        "properties": {
+          "details": {
+            "$ref": "#/components/schemas/ProjectDetails"
+          },
+          "program": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "NewWebhook": {
         "type": "object",
         "required": [
@@ -5948,6 +7152,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "Opened": {
+        "type": "object",
+        "required": [
+          "handle",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "handle": {
+            "type": "string"
+          }
+        }
       },
       "OpsCoverage": {
         "type": "object",
@@ -6191,6 +7411,46 @@
           }
         }
       },
+      "Preview": {
+        "type": "object",
+        "required": [
+          "from_ms",
+          "to_ms",
+          "total_ms",
+          "days"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SentDay"
+            }
+          },
+          "earlier": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Earlier",
+                "description": "Set when this goes in as an update, with only the time since then."
+              }
+            ]
+          },
+          "from_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "to_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ProblemLoop": {
         "type": "object",
         "required": [
@@ -6345,6 +7605,55 @@
         },
         "additionalProperties": false
       },
+      "Program": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name",
+          "starts_on",
+          "open"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "open": {
+            "type": "boolean",
+            "description": "Whether it takes new projects."
+          },
+          "role": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Role",
+                "description": "What you do in this program, if anything."
+              }
+            ]
+          },
+          "slug": {
+            "type": "string"
+          },
+          "starts_on": {
+            "type": "string",
+            "description": "The first day whose time counts, as a UTC date."
+          }
+        }
+      },
+      "ProgramPatch": {
+        "type": "object",
+        "required": [
+          "open"
+        ],
+        "properties": {
+          "open": {
+            "type": "boolean",
+            "description": "Whether it takes new projects. The ones already sent still get their answer."
+          }
+        },
+        "additionalProperties": false
+      },
       "Project": {
         "type": "object",
         "required": [
@@ -6487,6 +7796,44 @@
           }
         }
       },
+      "ProjectDetails": {
+        "type": "object",
+        "required": [
+          "code_url",
+          "demo_url",
+          "about",
+          "features",
+          "own_work"
+        ],
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "One sentence about the project."
+          },
+          "code_url": {
+            "type": "string"
+          },
+          "demo_url": {
+            "type": "string"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "1 to 5 things a reviewer can try."
+          },
+          "own_work": {
+            "type": "boolean",
+            "description": "The maker says it isn't school work, paid work or made for another hackathon. Must be true."
+          },
+          "whats_new": {
+            "type": "string",
+            "description": "What is new since it was last approved. Needed for an update."
+          }
+        },
+        "additionalProperties": false
+      },
       "ProjectPatch": {
         "type": "object",
         "properties": {
@@ -6583,6 +7930,119 @@
             ],
             "format": "int64",
             "description": "Whole hours over the last 365 days, only when the member shares it. Never dates or live activity."
+          }
+        }
+      },
+      "Queue": {
+        "type": "object",
+        "required": [
+          "waiting",
+          "proposed",
+          "held",
+          "answered"
+        ],
+        "properties": {
+          "answered": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueueItem"
+            },
+            "description": "The last 30 answers."
+          },
+          "held": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueueItem"
+            },
+            "description": "Paused for investigation, outside the ordinary review rotation."
+          },
+          "proposed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueueItem"
+            },
+            "description": "You would not accept these. Someone else has to agree."
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueueItem"
+            },
+            "description": "Waiting for you, the longest first."
+          }
+        }
+      },
+      "QueueItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "program_slug",
+          "program",
+          "project_name",
+          "maker",
+          "about",
+          "kind",
+          "state",
+          "total_ms",
+          "sent_at"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "counted_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "first, update, fixes, second, asked (hold) or replied (maker gave context)."
+          },
+          "maker": {
+            "type": "string",
+            "description": "The maker's handle."
+          },
+          "program": {
+            "type": "string"
+          },
+          "program_slug": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string"
+          },
+          "total_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "with_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Of the total, while an agent was running too. Null once the maker took the detail back."
           }
         }
       },
@@ -6760,6 +8220,31 @@
             "format": "int64"
           },
           "webhook_pending": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Recount": {
+        "type": "object",
+        "required": [
+          "total_ms",
+          "as_of",
+          "changed_days"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changed_days": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Changed totals on previously shared UTC dates only."
+          },
+          "total_ms": {
             "type": "integer",
             "format": "int64"
           }
@@ -7032,6 +8517,164 @@
           }
         }
       },
+      "Resend": {
+        "type": "object",
+        "required": [
+          "note",
+          "details"
+        ],
+        "properties": {
+          "details": {
+            "$ref": "#/components/schemas/ProjectDetails"
+          },
+          "note": {
+            "type": "string",
+            "description": "What was changed, for whoever looks next."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReviewAnswer": {
+        "type": "object",
+        "required": [
+          "version",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "cuts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Cut"
+            },
+            "description": "Time you take off when approving, each with its reason."
+          },
+          "fixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "1 to 8 things to change, when asking for fixes."
+          },
+          "message": {
+            "type": "string",
+            "description": "What the maker reads. For `decline`, once someone agrees. Not needed to agree."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The `version` you were looking at."
+          },
+          "works": {
+            "type": "array",
+            "items": {
+              "type": "boolean"
+            },
+            "description": "For each thing to try, whether it worked. An approval needs all of them to."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReviewEvidence": {
+        "type": "object",
+        "description": "A comparison only covers the submitted project and its original, half-open time window.",
+        "required": [
+          "version",
+          "other_makers",
+          "overlaps_approval",
+          "checks",
+          "findings"
+        ],
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckRun"
+            },
+            "description": "How far the checks that run after sending got."
+          },
+          "code": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CodeFacts"
+              }
+            ]
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewFinding"
+            },
+            "description": "What stands out, the most serious first. None of it is a verdict."
+          },
+          "other_makers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Other makers using this repository in this program. Team projects are legitimate."
+          },
+          "overlaps_approval": {
+            "type": "boolean",
+            "description": "Same maker, project or repository, with previously approved time in this window."
+          },
+          "recount": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Recount",
+                "description": "Missing when the figures cannot be compared reliably."
+              }
+            ]
+          },
+          "ships": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Ship"
+            },
+            "description": "Hack Club's approved projects with the same repository or demo, or by the same maker. Null when this Tandem\ndoesn't read the list."
+          },
+          "ships_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ReviewFinding": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CheckFinding"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "affected_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Counted time on the dates it is about, when that time wouldn't be real if the finding is."
+              }
+            }
+          }
+        ]
+      },
       "ReviewWindows": {
         "type": "object",
         "required": [
@@ -7066,6 +8709,13 @@
             "type": "string"
           }
         }
+      },
+      "Role": {
+        "type": "string",
+        "enum": [
+          "lead",
+          "reviewer"
+        ]
       },
       "Run": {
         "type": "object",
@@ -7257,6 +8907,177 @@
           "agent_alone"
         ]
       },
+      "Sent": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "project_name",
+          "program",
+          "state",
+          "total_ms",
+          "sent_at",
+          "unread"
+        ],
+        "properties": {
+          "counted_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The hours the program gave it. Null until it is approved."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "program": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "description": "waiting, held, fixes, approved or declined."
+          },
+          "total_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "An answer you haven't opened."
+          }
+        }
+      },
+      "SentDay": {
+        "type": "object",
+        "description": "One UTC day of a sent project. `you_ms` and `with_ms` add up to what counted, and `alone_ms` never counts.",
+        "required": [
+          "date",
+          "you_ms",
+          "with_ms",
+          "alone_ms"
+        ],
+        "properties": {
+          "alone_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Your agent on its own."
+          },
+          "date": {
+            "type": "string"
+          },
+          "with_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Counted while your agent was running on the project too."
+          },
+          "you_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SentProject": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Sent"
+          },
+          {
+            "type": "object",
+            "required": [
+              "version",
+              "about",
+              "code_url",
+              "demo_url",
+              "features",
+              "whats_new",
+              "from_ms",
+              "to_ms",
+              "answers",
+              "opened"
+            ],
+            "properties": {
+              "about": {
+                "type": "string"
+              },
+              "answers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Told"
+                },
+                "description": "Every answer so far, oldest first."
+              },
+              "code_url": {
+                "type": "string"
+              },
+              "days": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/components/schemas/SentDay"
+                },
+                "description": "Null after you took the day by day detail back."
+              },
+              "demo_url": {
+                "type": "string"
+              },
+              "earlier": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Earlier"
+                  }
+                ]
+              },
+              "features": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "from_ms": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "opened": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Opened"
+                },
+                "description": "Who opened it, and when they last did."
+              },
+              "to_ms": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "version": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Required to reply to the current question."
+              },
+              "whats_new": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
       "ShadowFigure": {
         "type": "object",
         "description": "The shadow figure, in its own fields so a reader cannot mistake it for the published one.",
@@ -7334,6 +9155,57 @@
           "total_seconds": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Ship": {
+        "type": "object",
+        "description": "A row of Hack Club's list that has something to do with a sent project.",
+        "required": [
+          "program",
+          "approved_at",
+          "code",
+          "whose",
+          "same_code",
+          "same_demo",
+          "shared",
+          "ours"
+        ],
+        "properties": {
+          "approved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "code": {
+            "type": "string",
+            "description": "Without https://, such as github.com/juno/kelp-radio."
+          },
+          "hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "ours": {
+            "type": "boolean",
+            "description": "Approved here first, and then added to the list."
+          },
+          "program": {
+            "type": "string"
+          },
+          "same_code": {
+            "type": "boolean"
+          },
+          "same_demo": {
+            "type": "boolean"
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Several people shipped from this repository, so a match says little."
+          },
+          "whose": {
+            "$ref": "#/components/schemas/Whose"
           }
         }
       },
@@ -7469,6 +9341,18 @@
           }
         }
       },
+      "SubmissionId": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Summary": {
         "type": "object",
         "description": "The default answer: one number and its status, exactly as pinned.",
@@ -7560,6 +9444,22 @@
             "type": "string"
           }
         }
+      },
+      "Teammate": {
+        "type": "object",
+        "required": [
+          "handle",
+          "role"
+        ],
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "additionalProperties": false
       },
       "TimeResult": {
         "type": "object",
@@ -7727,6 +9627,31 @@
         },
         "additionalProperties": false
       },
+      "Told": {
+        "type": "object",
+        "required": [
+          "action",
+          "message",
+          "detail",
+          "at"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action",
+            "description": "hold, release, fixes, approve or agree. `agree` is two people not accepting it."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "detail": {
+            "$ref": "#/components/schemas/AnswerDetail"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "ToolLimits": {
         "type": "object",
         "required": [
@@ -7804,6 +9729,24 @@
             "type": "string"
           }
         }
+      },
+      "Weight": {
+        "type": "string",
+        "description": "How much a finding means.",
+        "enum": [
+          "conflict",
+          "ask",
+          "unknown",
+          "clear"
+        ]
+      },
+      "Whose": {
+        "type": "string",
+        "enum": [
+          "maker",
+          "other",
+          "unsaid"
+        ]
       }
     },
     "securitySchemes": {

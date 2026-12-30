@@ -10,7 +10,7 @@ use tandem_server::journal::Journal;
 use tandem_server::limits::ClientAddress;
 use tandem_server::models::{Models, Source};
 use tandem_server::{
-    AppState, Config, MIGRATOR, accounts, app, hackclub, reconcile, retention, webhooks,
+    AppState, Config, MIGRATOR, accounts, app, checks, hackclub, reconcile, retention, webhooks,
 };
 
 const MODEL_REFRESH: Duration = Duration::from_secs(300);
@@ -87,8 +87,48 @@ struct Cli {
     /// trying the mechanism on this computer: ignored unless the origin is http://127.0.0.1.
     #[arg(long, env = "TANDEM_OFFICIAL_MODEL_UNAPPROVED", action = clap::ArgAction::Set, default_value_t = false)]
     official_model_unapproved: bool,
+    /// Hack Club's public list of approved projects, so one that shipped before can only be sent as an update. Read
+    /// every six hours once this server has a program. Empty leaves it unread.
+    #[arg(
+        long,
+        env = "TANDEM_SHIPS_URL",
+        default_value = "https://ships.hackclub.com/api/v1/ysws_entries"
+    )]
+    ships_url: String,
+    /// Read the public GitHub repository of a project that is sent, to compare it with the time.
+    #[arg(long, env = "TANDEM_CHECK_REPOSITORIES", action = clap::ArgAction::Set, default_value_t = true)]
+    check_repositories: bool,
+    /// A GitHub token for that, with no permissions at all. It raises GitHub's limit from 60 to 5,000 requests an
+    /// hour, which is about 6 projects against 300. Never printed, logged or sent to a browser.
+    #[arg(long, env = "TANDEM_GITHUB_TOKEN", hide_env_values = true)]
+    github_token: Option<String>,
     #[command(subcommand)]
     command: Command,
+}
+
+/// Settings of the review checks, which the server and a separate worker share.
+fn review_checks(
+    config: &mut Config,
+    ships: &str,
+    repositories: bool,
+    token: Option<&str>,
+) -> anyhow::Result<()> {
+    let ships = ships.trim();
+    if !ships.is_empty() {
+        anyhow::ensure!(
+            ships.starts_with("https://"),
+            "TANDEM_SHIPS_URL must be an https address, or empty"
+        );
+        config.ships_url = Some(ships.to_owned());
+    }
+    config.github = repositories.then(|| tandem_server::checks::github::Settings {
+        api: "https://api.github.com".to_owned(),
+        token: token
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .map(str::to_owned),
+    });
+    Ok(())
 }
 
 #[derive(Subcommand)]
@@ -328,13 +368,20 @@ async fn run() -> anyhow::Result<()> {
             config.recount_after = Duration::from_secs(cli.recount_seconds);
             config.experiments_idle_after = (cli.experiment_days > 0)
                 .then(|| Duration::from_secs(cli.experiment_days.saturating_mul(86_400)));
+            review_checks(
+                &mut config,
+                &cli.ships_url,
+                cli.check_repositories,
+                cli.github_token.as_deref(),
+            )?;
             let mut state = AppState::new(db, config);
             state.models = models;
             reconcile::queue_unpublished(&state).await?;
             let run = async {
                 tokio::select! {
                     _ = reconcile::work_with(state.clone(), cli.workers) => {}
-                    _ = webhooks::work(state) => {}
+                    _ = webhooks::work(state.clone()) => {}
+                    _ = checks::work(state) => {}
                     _ = tokio::signal::ctrl_c() => {}
                 }
             };
@@ -370,6 +417,12 @@ async fn run() -> anyhow::Result<()> {
             config.recount_after = Duration::from_secs(cli.recount_seconds);
             config.experiments_idle_after = (cli.experiment_days > 0)
                 .then(|| Duration::from_secs(cli.experiment_days.saturating_mul(86_400)));
+            review_checks(
+                &mut config,
+                &cli.ships_url,
+                cli.check_repositories,
+                cli.github_token.as_deref(),
+            )?;
             config.hackclub = hackclub::Settings::from_options(
                 &hackclub_issuer,
                 hackclub_client_id,
@@ -457,6 +510,7 @@ async fn run() -> anyhow::Result<()> {
             if !no_worker {
                 tokio::spawn(reconcile::work_with(state.clone(), cli.workers));
                 tokio::spawn(webhooks::work(state.clone()));
+                tokio::spawn(checks::work(state.clone()));
             }
             tokio::spawn(state.revisions.clone().listen(db));
             let listener = tokio::net::TcpListener::bind(&listen).await?;

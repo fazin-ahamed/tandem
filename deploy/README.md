@@ -18,4 +18,14 @@ Hack Club sign-in requires both `TANDEM_HACKCLUB_CLIENT_ID` and `TANDEM_HACKCLUB
 
 The issuer defaults to `https://auth.hackclub.com`. Set `TANDEM_SLACK_PROFILES` to an empty string to disable Slack profile lookups. With no provider credentials, use sign-in codes. Run `tandem-server invite --help` for options. When Hack Club sign-in is enabled, the code form remains available at `/login?with=code`.
 
+## Review checks
+
+Projects sent to a program are checked in the background, one at a time. All of it is on by default and needs no setup.
+
+| Setting | What it does |
+| --- | --- |
+| `TANDEM_SHIPS_URL` | Hack Club's list of approved projects, read every six hours once the server has a program. Set it to an empty string to leave it out. While the list is on, nothing can be approved with a copy older than two days. |
+| `TANDEM_CHECK_REPOSITORIES` | `false` stops reading GitHub. |
+| `TANDEM_GITHUB_TOKEN` | A GitHub token with no permissions. Without it, GitHub allows about 6 projects an hour. With it, about 300. |
+
 See `tandem-server --help`, `tandem-server serve --help` and the [model settings](../docs/model-pipeline.md#serving-it) for the remaining options.

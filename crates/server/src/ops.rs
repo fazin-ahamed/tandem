@@ -42,7 +42,7 @@ pub fn listed(state: &AppState, handle: &str) -> bool {
 }
 
 /// The handle behind a session, when that handle is on the operator list. An empty list refuses everyone.
-async fn operator(state: &AppState, caller: &Caller) -> Result<String> {
+pub(crate) async fn operator(state: &AppState, caller: &Caller) -> Result<String> {
     let member = caller.member()?;
     if state.config.operators.is_empty() {
         return Err(Problem::forbidden(

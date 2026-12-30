@@ -234,6 +234,9 @@ pub struct Me {
     /// chooses. Only a browser session is told: an app's token never runs the machine.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operator: Option<bool>,
+    /// What programs and reviewers are waiting for, shown to the signed-in member only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::review::Badge>,
     /// The linked Hack Club account. The signed-in member sees it, and so does an app they gave `identity:read`, which
     /// also learns Hack Club's ID of the account so it can match this member to the person it signed in.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -252,6 +255,10 @@ pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me
     let member = matches!(caller.credential, Credential::Session);
     let handle: String = row.get("handle");
     let operator = member.then(|| crate::ops::listed(&state, &handle));
+    let review = match member {
+        true => Some(crate::review::badge(&state.db, user).await?),
+        false => None,
+    };
     let hackclub = match &caller.credential {
         Credential::Session => hackclub::linked(&state.db, user).await?,
         // Only an app the member gave `identity:read` is told which Hack Club account this is.
@@ -270,6 +277,7 @@ pub async fn me(State(state): State<AppState>, caller: Caller) -> Result<Json<Me
         share_total: member.then(|| row.get("share_total")),
         leaderboard: member.then(|| row.get("leaderboard")),
         operator,
+        review,
         hackclub,
     }))
 }
@@ -873,11 +881,21 @@ pub async fn export(
         "measurements": one("SELECT jsonb_agg(to_jsonb(m)) FROM (SELECT id, response, created_at, expires_at FROM measurements WHERE user_id = $1) m").await?,
         "grants": one("SELECT jsonb_agg(to_jsonb(g)) FROM (SELECT g.id, a.name AS app, g.scopes, g.project_ids, g.created_at, g.revoked_at FROM grants g JOIN oauth_apps a ON a.id = g.app_id WHERE g.user_id = $1) g").await?,
         "access_log": one("SELECT jsonb_agg(to_jsonb(l)) FROM (SELECT grant_id, action, project_id, at FROM access_log WHERE user_id = $1) l").await?,
+        "program_roles": one("SELECT jsonb_agg(to_jsonb(r)) FROM (SELECT p.name AS program, m.role, m.added_at FROM program_members m JOIN programs p ON p.id = m.program_id WHERE m.user_id = $1) r").await?,
+        // An answer nobody has told the maker about yet is left out, as it is on their own page. So is what the checks
+        // found, until there is an answer.
+        "sent_projects": one("SELECT jsonb_agg(to_jsonb(s)) FROM (SELECT s.id, p.name AS program, s.project_id, s.project_name, s.code_url, s.demo_url, s.about, s.features, s.whats_new, s.fix_note, s.from_ms, s.to_ms, s.total_ms, s.days, s.policy_id, s.policy_digest, s.sent_at, s.shipped, submission_shown(s.state, s.decided_at) AS state, CASE WHEN submission_shown(s.state, s.decided_at) = 'approved' THEN s.counted_ms END AS counted_ms,
+            CASE WHEN submission_shown(s.state, s.decided_at) IN ('fixes', 'approved', 'declined') THEN
+              (SELECT jsonb_agg(jsonb_build_object('kind', c.kind, 'state', c.state, 'checked_at', c.checked_at, 'findings', c.findings, 'facts', c.facts)) FROM submission_checks c WHERE c.submission_id = s.id) END AS checks,
+            (SELECT jsonb_agg(jsonb_build_object('handle', u.handle, 'first_at', v.first_at, 'last_at', v.last_at)) FROM submission_views v JOIN users u ON u.id = v.reviewer_id WHERE v.submission_id = s.id) AS opened_by,
+            (SELECT jsonb_agg(jsonb_build_object('action', a.action, 'message', a.message, 'detail', a.detail, 'answered_at', a.answered_at) ORDER BY a.id) FROM submission_answers a WHERE a.submission_id = s.id AND a.undone_at IS NULL AND (a.action IN ('hold','release') OR (a.action IN ('fixes', 'approve', 'agree') AND a.answered_at <= now() - interval '5 minutes'))) AS answers
+            FROM submissions s JOIN programs p ON p.id = s.program_id WHERE s.user_id = $1) s").await?,
+        "answers_given": one("SELECT jsonb_agg(to_jsonb(a)) FROM (SELECT submission_id, action, message, detail - 'reply' AS detail, answered_at, undone_at FROM submission_answers WHERE reviewer_id = $1) a").await?,
         // The choice and which examples were answered. The answers themselves carry no account.
         "shared_learning": one("SELECT jsonb_agg(joined_at) FROM learning_members WHERE user_id = $1").await?,
         "time_reviews": one("SELECT jsonb_agg(to_jsonb(r)) FROM (SELECT start_ms, release_digest, predicted_ms, adjustable_ms, minutes FROM time_reviews WHERE user_id=$1) r").await?,
         "research_preferences": one("SELECT jsonb_agg(to_jsonb(r)) FROM (SELECT consent_version, participating, dismissed, answered FROM research_preferences WHERE user_id = $1) r").await?,
-        "identities": one("SELECT jsonb_agg(to_jsonb(i)) FROM (SELECT issuer, subject, verification_status, ysws_eligible, linked_at, checked_at FROM identities WHERE user_id = $1) i").await?,
+        "identities": one("SELECT jsonb_agg(to_jsonb(i)) FROM (SELECT issuer, subject, verification_status, ysws_eligible, linked_at, checked_at, encode(slack_digest, 'hex') AS slack_digest FROM identities WHERE user_id = $1) i").await?,
         // The owner-only shadow ledger is Tandem holding data about this person too, so a subject access request
         // has to hand it over. Nothing else in the API serves it (7.1, M47).
         "shadow_revisions": one("SELECT jsonb_agg(to_jsonb(r) ORDER BY r.policy_id, r.revision) FROM (SELECT policy_id, revision, engine_digest, feature_digest, model_digest, calibration_digest, policy_digest, release_digest, input_digest, cutoff_ms, frozen_before_ms, total_ms, human_ms, delegated_ms, owned_ms, status, fallback_used, fallback_reason, created_at FROM shadow_ledger_releases WHERE user_id = $1) r").await?,

@@ -2,7 +2,7 @@
 
 For a program that wants to pay out, rank or review on tracked hours (a YSWS, a hackathon, a grant). Tandem keeps
 the hours, the program asks the member for permission, and the program keeps a record it can show a reviewer.
-Beta. The API is in `apps/dashboard/openapi.json`; the TypeScript client is `sdk/typescript`.
+If you have no review site of your own, use Tandem's: see [Review inside Tandem](#review-inside-tandem). Beta. The API is in `apps/dashboard/openapi.json`; the TypeScript client is `sdk/typescript`.
 
 ## What the program gets
 
@@ -156,9 +156,98 @@ webhook addresses only against a local server. A hosted one needs https.
 4. For disputes, file an evidence request on the pin and let the member decide.
 5. Pay on the pinned figure, not on a number read later.
 
+## Review inside Tandem
+
+A member sends a project under **Sent projects**, and your team answers it under **Review**. Nothing to install.
+
+1. The person who runs the server adds your program and its first lead under **Review, Programs**. The lead adds reviewers.
+2. A sent project holds its own copy of the time, by day. Only time from your program's first day counts, and none that
+   another program already approved, in Tandem or on Hack Club's public list. An update needs a line about what is new.
+3. A reviewer tries each feature, then approves (all of it, or less with a reason), asks for fixes, or does not accept it.
+   Not accepting takes two people. Ordinary decisions have a five-minute undo window before the maker sees them.
+4. Nobody can answer their own project. Makers can see who opened theirs.
+
+The count is the same `strict-v5` figure members see. Review only decides how much of it a program accepts.
+
+### Investigating a submission
+
+Use **Time** for the daily UTC breakdown and **Investigation** to compare the saved total with the current official
+count for exactly the project and period submitted. Time with an agent counts in full. Agent-only time is excluded.
+The original total stays fixed. **Recheck** reads the latest published count. A pending recount, a different policy
+or removed detail leaves the comparison unavailable.
+
+**Investigation** also lists what three background checks found: the project's activity times, its public GitHub
+repository, and Hack Club's list of approved projects. They usually finish within a minute or two of sending. Without a
+GitHub token on the server, a busy hour takes longer. Every finding is filed one of four ways:
+
+| Group | Meaning |
+| --- | --- |
+| Doesn't add up | Two records contradict each other, or something happened that people don't do. Still ask first. |
+| Worth asking | Common in honest work too. A reason to ask, never a reason to decline. |
+| Couldn't check | Something was missing. It says nothing about the maker. |
+| Backs it up | Independent records agree. |
+
+There is no score. Each finding says what was seen and what to keep in mind, and can fill in a question for the maker. When
+it means that some counted time isn't real, one button takes exactly that time off, and you can still undo it.
+
+What the checks look for:
+
+- **Activity:** a day, or part of one, that repeats another pause for pause, also when shifted, stretched, thinned out or
+  with small changes; the same pauses in two accounts; a fixed beat; random pauses without quick bursts or long thinks;
+  days without a break; records that arrived long after the work.
+- **Repository:** missing, renamed, copied or someone else's; code older than the sent time; commits by others; no commits,
+  or none for the last hours; commits dated after GitHub received them, on the minute or evenly spaced; source files that
+  are the same as in another sent or approved project.
+- **Approved before:** the same repository or demo on Hack Club's list, by this maker or another one. The time of an update
+  starts after the last approval, and the server checks this again at the moment you approve.
+
+| Observation | What to check before deciding |
+| --- | --- |
+| Count changed | Check the dates and ask about delayed uploads or corrections. Newly synced days can change the total without changing any previously shared date. |
+| Same repository in this program | Ask which features each teammate built. A shared repository alone says nothing about duplicate hours. |
+| Prior Tandem approval | Verify the update against the previous version. The server blocks overlapping credit for that maker at approval. |
+| Limited or inconsistent records | Check what the engine already excluded. Never subtract the same time twice. |
+| Everything reconciles | Try the features and verify ownership separately. A consistent record can still be fabricated. |
+
+Use **Put on hold** when there is a concrete unresolved discrepancy. Include the observation, date and question.
+The maker sees it immediately in Sent projects and can reply once or withdraw. Ask only for relevant context, such as
+a public commit link. Keep private messages, source archives and personal information out of the exchange.
+
+**Investigations** separates held projects from ordinary decisions and marks replies. Another reviewer must record
+a resolution. Both the question and the resolution are immediate and cannot be undone. A reply invalidates an open
+decision. Resolving returns the project to normal review without changing time or deciding the outcome. Read the
+exchange under **History**. If a reviewer leaves, the lead can add a replacement.
+
+### How accurate the activity check is
+
+Measured with generated people, 300 for each kind, in `crates/server/tests/activity_benchmark.rs`:
+
+- None of 2,400 honest makers of eight kinds was told that something doesn't add up. For each kind, the real rate is at
+  most 1% with 95% confidence. People who work offline do get a question, because their records arrive late.
+- Of twelve ways to copy or script activity that it is built for, ten were noticed every time. A copied 20 minute loop was noticed 296
+  times and a copy slowed by 5% 291 times.
+- **Not noticed at all:** a copy given completely new random pauses, made-up pauses shaped like a person's, and a real
+  person typing without doing anything useful. Only the repository, the demo and a conversation can show those.
+
+These people are generated, so the real rates can differ. Treat the numbers as a starting point until a pilot confirms them.
+
+### Measuring accuracy before relying on a signal
+
+Pilot alongside an existing review team. Include a random sample of unflagged work alongside every hold, with consent.
+Have two people independently verify each sampled case against evidence outside the tracker, blind to the panel’s
+findings. Use a third reviewer for disagreements and keep inconclusive cases separate. A rejection or hold by itself
+is never a fraud label.
+
+Report confirmed issues per investigated case, missed issues in the random sample, honest makers paused per 100
+honest submissions, unresolved cases and time to resolution. Weight by sampling probability when estimating overall
+rates. Break false alarms down by teams, updates, offline work and agent use. Keep makers and repositories disjoint
+between tuning and evaluation and repeat on a later program. See the [matched benchmark](research-benchmark.md#matched-adversarial-benchmark-researchadversarialpy)
+for why consistent tracking data alone cannot establish intent.
+
 ## What is not here yet
 
-- A shared claim registry across programs.
-- A reviewer account with its own sign-in. Reviewers read what your server stores.
+- A shared claim registry across programs. Review inside Tandem stops the same time being approved twice for one member,
+  and time before a project's approval on Hack Club's public list. Hours still waiting in another program are not visible.
+- An API for apps to read what was sent to a program. Review routes answer signed-in people only.
 - Published SDKs for Python or Go. The HTTP API is plain JSON and the OpenAPI document is the contract.
 - Hack Club's own approval of a counting policy.

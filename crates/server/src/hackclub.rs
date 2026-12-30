@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Sign in with Hack Club (OpenID Connect, authorization code flow). Off unless the server has a client ID and secret.
-//! Only the subject, issuer, verification fields and times are stored; the ID token is checked and then dropped. The
+//! Only the subject, issuer, verification fields, times and a digest of the Slack ID are stored; the ID token is checked and then dropped. The
 //! Slack display name (or first name) names the member: it becomes the name shown, refreshed at each sign-in, and
 //! the handle of a new member.
 //!
@@ -973,10 +973,11 @@ async fn record(
     user: Uuid,
 ) -> sqlx::Result<bool> {
     let owner: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO identities (issuer, subject, user_id, verification_status, ysws_eligible)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO identities (issuer, subject, user_id, verification_status, ysws_eligible, slack_digest)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (issuer, subject) DO UPDATE SET verification_status = excluded.verification_status,
-           ysws_eligible = excluded.ysws_eligible, checked_at = now()
+           ysws_eligible = excluded.ysws_eligible, checked_at = now(),
+           slack_digest = coalesce(excluded.slack_digest, identities.slack_digest)
          WHERE identities.user_id = excluded.user_id
          RETURNING user_id",
     )
@@ -985,6 +986,8 @@ async fn record(
     .bind(user)
     .bind(status)
     .bind(claims.ysws_eligible)
+    // Only to recognise the member's own rows in Hack Club's public list of approved projects.
+    .bind(claims.slack_id.as_deref().map(auth::digest))
     .fetch_optional(&mut **tx)
     .await?;
     Ok(owner.is_some())

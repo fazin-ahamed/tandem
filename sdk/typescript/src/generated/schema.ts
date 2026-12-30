@@ -998,6 +998,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Programs you can send to, and the ones you review for. Whoever runs this Tandem sees closed ones too. */
+        get: operations["programs"];
+        put?: never;
+        /** Starts a program. Only the people who run this Tandem can, since a program reads what makers send it. */
+        post: operations["create_program"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/programs/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_program"];
+        trace?: never;
+    };
+    "/api/v1/programs/{slug}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What would be sent, before sending it. */
+        get: operations["preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/programs/{slug}/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["team"];
+        /** Adds someone to the team, or changes what they do. */
+        put: operations["set_member"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/programs/{slug}/team/{handle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Takes someone off the team. The answers they gave stay. */
+        delete: operations["remove_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -1184,6 +1269,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What needs an answer in the programs you review for. Your own projects are never in it. */
+        get: operations["queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One project, for someone who reviews for its program. Opening it is noted, and the maker can see that. */
+        get: operations["case"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Holds and releases are immediate. Ordinary decisions have a five-minute undo window. */
+        post: operations["give_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/{id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was checked about one opened project. Never load a maker's ledger for a queue. */
+        get: operations["evidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/{id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Takes your last answer back, before the maker is told. A proposal not to accept can go back until someone agrees. */
+        post: operations["undo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream": {
         parameters: {
             query?: never;
@@ -1194,6 +1364,75 @@ export interface paths {
         get: operations["stream"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The projects you sent, newest first. */
+        get: operations["sent"];
+        put?: never;
+        /** Sends a project to a program, with a copy of the official figure that no longer moves. */
+        post: operations["send"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/submissions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sent_one"];
+        put?: never;
+        post?: never;
+        /** Takes a waiting project back. After an answer, removes only the day by day detail: the answer and the total stay. */
+        delete: operations["take_back"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/submissions/{id}/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Only the maker can add context. A reply changes the version so a reviewer cannot miss it when releasing. */
+        post: operations["reply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/submissions/{id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends a project back after fixing it. The time is counted again, so work on the fixes is in it. */
+        post: operations["send_again"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1308,6 +1547,8 @@ export interface components {
             next?: number | null;
             reads: components["schemas"]["Read"][];
         };
+        /** @enum {string} */
+        Action: "hold" | "release" | "approve" | "fixes" | "decline" | "agree" | "disagree";
         Agent: {
             /** @description harness, model and os. Each adds up to `total_seconds`. */
             dimensions: components["schemas"]["Dimension"][];
@@ -1333,6 +1574,29 @@ export interface components {
         };
         /** @enum {string} */
         Answer: "human" | "delegated" | "both" | "insufficient" | "neither" | "not_sure";
+        /** @description What came with an answer. */
+        AnswerDetail: {
+            /** @description Time taken off, and why. */
+            cuts: components["schemas"]["Cut"][];
+            /** @description What the maker is asked to change. */
+            fixes: string[];
+            /** @description The maker's response to a hold. Other actions never have one. */
+            reply?: string | null;
+            /** @description For each thing to try, whether it worked. Empty when nobody tried. */
+            works: boolean[];
+        };
+        Answered: {
+            action: components["schemas"]["Action"];
+            /** Format: date-time */
+            at: string;
+            /** @description Who answered. Null when they have since left Tandem. */
+            by?: string | null;
+            detail: components["schemas"]["AnswerDetail"];
+            message: string;
+            mine: boolean;
+            /** Format: int32 */
+            round: number;
+        };
         App: {
             /** Format: uuid */
             client_id: string;
@@ -1341,6 +1605,18 @@ export interface components {
             confidential: boolean;
             name: string;
             redirect_uris: string[];
+        };
+        Badge: {
+            /**
+             * Format: int64
+             * @description Answers to your own projects that you haven't read.
+             */
+            answered: number;
+            /**
+             * Format: int64
+             * @description Projects waiting for your answer. Null when you review for no program.
+             */
+            waiting?: number | null;
         };
         Batch: {
             /** @description Event envelope v1 objects. */
@@ -1436,14 +1712,84 @@ export interface components {
         };
         /** @enum {string} */
         CapabilityState: "reported" | "stale";
+        Case: {
+            about: string;
+            /** @description Every answer that still stands, oldest first. */
+            answers: components["schemas"]["Answered"][];
+            /** @description You can still take your last answer back. */
+            can_undo: boolean;
+            code_url: string;
+            /** Format: int64 */
+            counted_ms?: number | null;
+            /** @description supported, limited, inconsistent or unavailable. How well the records cover the time, never a verdict. */
+            coverage: string;
+            /** @description Null once the maker took the detail back. */
+            days?: components["schemas"]["SentDay"][] | null;
+            demo_url: string;
+            earlier?: null | components["schemas"]["Earlier"];
+            features: string[];
+            /** @description What the maker says they fixed. */
+            fix_note: string;
+            /** Format: int64 */
+            from_ms: number;
+            /** Format: uuid */
+            id: string;
+            /** @description The maker's handle. */
+            maker: string;
+            policy_id: string;
+            program: string;
+            project_name: string;
+            revision: string;
+            /** Format: int32 */
+            round: number;
+            /** Format: date-time */
+            sent_at: string;
+            state: string;
+            /** Format: int64 */
+            to_ms: number;
+            /** Format: int64 */
+            total_ms: number;
+            /** @description Hack Club verified the maker. Null when this server doesn't use Hack Club sign-in. */
+            verified?: boolean | null;
+            /**
+             * Format: int32
+             * @description Send this with your answer.
+             */
+            version: number;
+            whats_new: string;
+        };
         Channel: {
             /** @description `device_key`, `wakatime_compat` or `unattributed`, which is intake that predates the provenance column. */
             channel: string;
             /** Format: int64 */
             events_last_day: number;
         };
+        CheckFinding: {
+            /** @description A question to put to the maker. */
+            ask?: string;
+            /** @description The UTC dates it is about. */
+            days?: string[];
+            id: string;
+            /** @description If it is true, the time counted on those dates isn't real. */
+            off?: boolean;
+            /** @description What was seen, with the numbers. */
+            seen: string;
+            title: string;
+            /** @description What usually explains it when nothing is wrong. */
+            usual?: string;
+            weight: components["schemas"]["Weight"];
+        };
         /** @enum {string} */
         CheckOutcome: "pass" | "fail" | "ran";
+        /** @description How far a check got. */
+        CheckRun: {
+            /** Format: date-time */
+            checked_at?: string | null;
+            /** @description activity or code. */
+            kind: string;
+            /** @description waiting, done or failed. */
+            state: string;
+        };
         Choice: {
             /**
              * Format: int32
@@ -1506,6 +1852,51 @@ export interface components {
              */
             same_project_overlap_ms: number;
         };
+        /** @description One UTC day of a repository, for the picture beside the counted time. */
+        CodeDay: {
+            /**
+             * Format: int64
+             * @description Commits that reached GitHub this day, by GitHub's clock.
+             */
+            arrived: number;
+            /**
+             * Format: int64
+             * @description Commits dated this day by the maker's computer.
+             */
+            commits: number;
+            date: string;
+        };
+        /** @description What a reviewer sees of the repository. */
+        CodeFacts: {
+            /**
+             * Format: int64
+             * @description Commits from before the sent time.
+             */
+            before: number;
+            /**
+             * Format: int64
+             * @description Of `commits`, by another GitHub account than the owner. Null for an organisation's repository.
+             */
+            by_others?: number | null;
+            /** @description Its address now, which differs from the sent one after a rename. */
+            code: string;
+            /**
+             * Format: int64
+             * @description Commits inside the sent time.
+             */
+            commits: number;
+            created_on: string;
+            days: components["schemas"]["CodeDay"][];
+            /** @description The repository it was copied from on GitHub, if any. */
+            from?: string | null;
+            /**
+             * Format: int64
+             * @description Lines added in source files inside the sent time, or about how many there are when all of it is new.
+             */
+            lines?: number | null;
+            /** @description More commits exist than were read. */
+            more: boolean;
+        };
         Consent: {
             app_name: string;
             redirect_host: string;
@@ -1567,6 +1958,11 @@ export interface components {
              * @description The pinned range's own figure, in seconds. Null when unavailable.
              */
             seconds_total?: number | null;
+        };
+        Cut: {
+            /** Format: int64 */
+            minutes: number;
+            why: string;
         };
         Day: {
             /** @description UTC date. */
@@ -1732,6 +2128,19 @@ export interface components {
             name: string;
             /** @description Largest first. Reported values come before not reported, which come before detail expired. */
             parts: components["schemas"]["Part"][];
+        };
+        /** @description What the same project was approved for before. */
+        Earlier: {
+            /** Format: date-time */
+            approved_at: string;
+            /**
+             * Format: int64
+             * @description Null when Hack Club's list doesn't say.
+             */
+            counted_ms?: number | null;
+            /** @description Approved outside this Tandem, according to Hack Club's list. */
+            elsewhere?: boolean;
+            program: string;
         };
         Entry: {
             /** @description The member's Slack picture, left out when there is none. */
@@ -1984,6 +2393,11 @@ export interface components {
              */
             hold: boolean;
         };
+        HoldReply: {
+            message: string;
+            /** Format: int32 */
+            version: number;
+        };
         /** @enum {string} */
         Independence: "unknown";
         Ingest: {
@@ -2131,6 +2545,7 @@ export interface components {
              */
             operator?: boolean | null;
             public?: boolean | null;
+            review?: null | components["schemas"]["Badge"];
             share_total?: boolean | null;
         };
         Measurement: components["schemas"]["TimeResult"] & {
@@ -2217,12 +2632,35 @@ export interface components {
              */
             required_direct_ms?: number | null;
         };
+        NewProgram: {
+            /** @description The handle of the person who runs it. */
+            lead: string;
+            name: string;
+            /** @description Lowercase letters, digits and hyphens. It names the program in addresses and never changes. */
+            slug: string;
+            /**
+             * Format: date
+             * @description The first day whose time counts, as a UTC date.
+             */
+            starts_on: string;
+        };
         NewProject: {
             name: string;
             repo_url?: string;
         };
+        NewSubmission: {
+            details: components["schemas"]["ProjectDetails"];
+            program: string;
+            /** Format: uuid */
+            project_id: string;
+        };
         NewWebhook: {
             url: string;
+        };
+        Opened: {
+            /** Format: date-time */
+            at: string;
+            handle: string;
         };
         OpsCoverage: {
             at: string;
@@ -2293,6 +2731,16 @@ export interface components {
             invite: boolean;
             participating: boolean;
         };
+        Preview: {
+            days: components["schemas"]["SentDay"][];
+            earlier?: null | components["schemas"]["Earlier"];
+            /** Format: int64 */
+            from_ms: number;
+            /** Format: int64 */
+            to_ms: number;
+            /** Format: int64 */
+            total_ms: number;
+        };
         ProblemLoop: {
             /** @description Unsolved and recent. */
             active: boolean;
@@ -2353,6 +2801,19 @@ export interface components {
         ProfileSettings: {
             public: boolean;
             share_total: boolean;
+        };
+        Program: {
+            name: string;
+            /** @description Whether it takes new projects. */
+            open: boolean;
+            role?: null | components["schemas"]["Role"];
+            slug: string;
+            /** @description The first day whose time counts, as a UTC date. */
+            starts_on: string;
+        };
+        ProgramPatch: {
+            /** @description Whether it takes new projects. The ones already sent still get their answer. */
+            open: boolean;
         };
         Project: {
             archived: boolean;
@@ -2431,6 +2892,18 @@ export interface components {
              */
             with_agent_seconds: number;
         };
+        ProjectDetails: {
+            /** @description One sentence about the project. */
+            about: string;
+            code_url: string;
+            demo_url: string;
+            /** @description 1 to 5 things a reviewer can try. */
+            features: string[];
+            /** @description The maker says it isn't school work, paid work or made for another hackathon. Must be true. */
+            own_work: boolean;
+            /** @description What is new since it was last approved. Needed for an update. */
+            whats_new?: string;
+        };
         ProjectPatch: {
             archived?: boolean | null;
             name?: string | null;
@@ -2459,6 +2932,42 @@ export interface components {
              * @description Whole hours over the last 365 days, only when the member shares it. Never dates or live activity.
              */
             total_hours?: number | null;
+        };
+        Queue: {
+            /** @description The last 30 answers. */
+            answered: components["schemas"]["QueueItem"][];
+            /** @description Paused for investigation, outside the ordinary review rotation. */
+            held: components["schemas"]["QueueItem"][];
+            /** @description You would not accept these. Someone else has to agree. */
+            proposed: components["schemas"]["QueueItem"][];
+            /** @description Waiting for you, the longest first. */
+            waiting: components["schemas"]["QueueItem"][];
+        };
+        QueueItem: {
+            about: string;
+            /** Format: int64 */
+            counted_ms?: number | null;
+            /** Format: date-time */
+            decided_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description first, update, fixes, second, asked (hold) or replied (maker gave context). */
+            kind: string;
+            /** @description The maker's handle. */
+            maker: string;
+            program: string;
+            program_slug: string;
+            project_name: string;
+            /** Format: date-time */
+            sent_at: string;
+            state: string;
+            /** Format: int64 */
+            total_ms: number;
+            /**
+             * Format: int64
+             * @description Of the total, while an agent was running too. Null once the maker took the detail back.
+             */
+            with_ms?: number | null;
         };
         Quota: {
             /** @description Cycles dispatched today, by band, against the 40/40/20 floors. */
@@ -2530,6 +3039,14 @@ export interface components {
             webhook_failed_last_day: number;
             /** Format: int64 */
             webhook_pending: number;
+        };
+        Recount: {
+            /** Format: date-time */
+            as_of: string;
+            /** @description Changed totals on previously shared UTC dates only. */
+            changed_days: string[];
+            /** Format: int64 */
+            total_ms: number;
         };
         Redirect: {
             redirect: string;
@@ -2619,6 +3136,59 @@ export interface components {
              */
             sandbox_refusals_last_day: number;
         };
+        Resend: {
+            details: components["schemas"]["ProjectDetails"];
+            /** @description What was changed, for whoever looks next. */
+            note: string;
+        };
+        ReviewAnswer: {
+            action: components["schemas"]["Action"];
+            /** @description Time you take off when approving, each with its reason. */
+            cuts?: components["schemas"]["Cut"][];
+            /** @description 1 to 8 things to change, when asking for fixes. */
+            fixes?: string[];
+            /** @description What the maker reads. For `decline`, once someone agrees. Not needed to agree. */
+            message?: string;
+            /**
+             * Format: int32
+             * @description The `version` you were looking at.
+             */
+            version: number;
+            /** @description For each thing to try, whether it worked. An approval needs all of them to. */
+            works?: boolean[];
+        };
+        /** @description A comparison only covers the submitted project and its original, half-open time window. */
+        ReviewEvidence: {
+            /** @description How far the checks that run after sending got. */
+            checks: components["schemas"]["CheckRun"][];
+            code?: null | components["schemas"]["CodeFacts"];
+            /** @description What stands out, the most serious first. None of it is a verdict. */
+            findings: components["schemas"]["ReviewFinding"][];
+            /**
+             * Format: int64
+             * @description Other makers using this repository in this program. Team projects are legitimate.
+             */
+            other_makers: number;
+            /** @description Same maker, project or repository, with previously approved time in this window. */
+            overlaps_approval: boolean;
+            recount?: null | components["schemas"]["Recount"];
+            /**
+             * @description Hack Club's approved projects with the same repository or demo, or by the same maker. Null when this Tandem
+             *     doesn't read the list.
+             */
+            ships?: components["schemas"]["Ship"][] | null;
+            /** Format: date-time */
+            ships_checked_at?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
+        ReviewFinding: components["schemas"]["CheckFinding"] & {
+            /**
+             * Format: int64
+             * @description Counted time on the dates it is about, when that time wouldn't be real if the finding is.
+             */
+            affected_ms?: number | null;
+        };
         ReviewWindows: {
             release: string;
             starts: number[];
@@ -2628,6 +3198,8 @@ export interface components {
             client_id: string;
             token: string;
         };
+        /** @enum {string} */
+        Role: "lead" | "reviewer";
         Run: {
             /** @description Whether your agent worked since the run before. */
             agent: boolean;
@@ -2710,6 +3282,66 @@ export interface components {
         };
         /** @enum {string} */
         SegmentKind: "you" | "with_agent" | "agent_alone";
+        Sent: {
+            /**
+             * Format: int64
+             * @description The hours the program gave it. Null until it is approved.
+             */
+            counted_ms?: number | null;
+            /** Format: uuid */
+            id: string;
+            program: string;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            /** Format: date-time */
+            sent_at: string;
+            /** @description waiting, held, fixes, approved or declined. */
+            state: string;
+            /** Format: int64 */
+            total_ms: number;
+            /** @description An answer you haven't opened. */
+            unread: boolean;
+        };
+        /** @description One UTC day of a sent project. `you_ms` and `with_ms` add up to what counted, and `alone_ms` never counts. */
+        SentDay: {
+            /**
+             * Format: int64
+             * @description Your agent on its own.
+             */
+            alone_ms: number;
+            date: string;
+            /**
+             * Format: int64
+             * @description Counted while your agent was running on the project too.
+             */
+            with_ms: number;
+            /** Format: int64 */
+            you_ms: number;
+        };
+        SentProject: components["schemas"]["Sent"] & {
+            about: string;
+            /** @description Every answer so far, oldest first. */
+            answers: components["schemas"]["Told"][];
+            code_url: string;
+            /** @description Null after you took the day by day detail back. */
+            days?: components["schemas"]["SentDay"][] | null;
+            demo_url: string;
+            earlier?: null | components["schemas"]["Earlier"];
+            features: string[];
+            /** Format: int64 */
+            from_ms: number;
+            /** @description Who opened it, and when they last did. */
+            opened: components["schemas"]["Opened"][];
+            /** Format: int64 */
+            to_ms: number;
+            /**
+             * Format: int32
+             * @description Required to reply to the current question.
+             */
+            version: number;
+            whats_new: string;
+        };
         /** @description The shadow figure, in its own fields so a reader cannot mistake it for the published one. */
         ShadowFigure: {
             as_of: string;
@@ -2751,6 +3383,23 @@ export interface components {
             total_milliseconds: number;
             /** Format: int64 */
             total_seconds: number;
+        };
+        /** @description A row of Hack Club's list that has something to do with a sent project. */
+        Ship: {
+            /** Format: date-time */
+            approved_at: string;
+            /** @description Without https://, such as github.com/juno/kelp-radio. */
+            code: string;
+            /** Format: int32 */
+            hours?: number | null;
+            /** @description Approved here first, and then added to the list. */
+            ours: boolean;
+            program: string;
+            same_code: boolean;
+            same_demo: boolean;
+            /** @description Several people shipped from this repository, so a match says little. */
+            shared: boolean;
+            whose: components["schemas"]["Whose"];
         };
         Source: {
             last_at: string;
@@ -2795,6 +3444,10 @@ export interface components {
             /** Format: int64 */
             seconds: number;
         };
+        SubmissionId: {
+            /** Format: uuid */
+            id: string;
+        };
         /** @description The default answer: one number and its status, exactly as pinned. */
         Summary: {
             as_of: string;
@@ -2823,6 +3476,10 @@ export interface components {
             /** @description Whether research is dispatching right now, which is either hold. */
             paused: boolean;
             updated_at: string;
+        };
+        Teammate: {
+            handle: string;
+            role: components["schemas"]["Role"];
         };
         TimeResult: {
             as_of: string;
@@ -2875,6 +3532,14 @@ export interface components {
             redirect_uri?: string | null;
             refresh_token?: string | null;
         };
+        Told: {
+            /** @description hold, release, fixes, approve or agree. `agree` is two people not accepting it. */
+            action: components["schemas"]["Action"];
+            /** Format: date-time */
+            at: string;
+            detail: components["schemas"]["AnswerDetail"];
+            message: string;
+        };
         ToolLimits: {
             tier?: string | null;
             tool: string;
@@ -2897,6 +3562,13 @@ export interface components {
             secret?: string | null;
             url: string;
         };
+        /**
+         * @description How much a finding means.
+         * @enum {string}
+         */
+        Weight: "conflict" | "ask" | "unknown" | "clear";
+        /** @enum {string} */
+        Whose: "maker" | "other" | "unsaid";
     };
     responses: never;
     parameters: never;
@@ -4525,6 +5197,186 @@ export interface operations {
             };
         };
     };
+    programs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Program"][];
+                };
+            };
+        };
+    };
+    create_program: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProgram"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description slug_taken: another program has that address. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_program: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramPatch"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query: {
+                project_id: string;
+                /** @description The repository link, to also find it when it was sent from another Tandem project. */
+                code_url?: string;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preview"];
+                };
+            };
+            /** @description Why it can't be sent: closed, hackclub_needed, not_eligible, already_waiting, declined or nothing_new. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Teammate"][];
+                };
+            };
+        };
+    };
+    set_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Teammate"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description last_lead */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                handle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description last_lead */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     projects: {
         parameters: {
             query?: never;
@@ -4836,6 +5688,123 @@ export interface operations {
             };
         };
     };
+    queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Queue"];
+                };
+            };
+        };
+    };
+    case: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Case"];
+                };
+            };
+        };
+    };
+    give_answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewAnswer"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description changed: someone else got there first. same_person: not accepting takes two people. already_shipped: this time was approved elsewhere. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    evidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewEvidence"];
+                };
+            };
+        };
+    };
+    undo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too_late */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     stream: {
         parameters: {
             query?: never;
@@ -4852,6 +5821,155 @@ export interface operations {
                 content: {
                     "text/event-stream": unknown;
                 };
+            };
+        };
+    };
+    sent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sent"][];
+                };
+            };
+        };
+    };
+    send: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSubmission"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionId"];
+                };
+            };
+            /** @description Why it can't be sent. See the preview. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sent_one: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentProject"];
+                };
+            };
+        };
+    };
+    take_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description being_answered */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoldReply"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    send_again: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Resend"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_asked: nobody asked for fixes. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

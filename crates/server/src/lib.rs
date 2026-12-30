@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Tandem's API server (PRD v3 section 16). It has no submissions, reviewers or approvals: programs read hours
-//! through OAuth and keep their own workflows.
+//! Tandem's API server (PRD v3 section 16). Programs read hours through OAuth and keep their own workflow, or review
+//! here (`review`), which reads the official count and never changes it.
 
 pub mod access_log;
 pub mod accounts;
@@ -8,6 +8,7 @@ pub mod auth;
 pub mod breakdown;
 pub mod cache;
 pub mod checkpoints;
+pub mod checks;
 pub mod compat;
 mod delegation;
 pub mod error;
@@ -31,6 +32,7 @@ mod projection;
 pub mod reconcile;
 pub mod research;
 pub mod retention;
+pub mod review;
 pub mod shadow;
 pub mod stream;
 pub mod time;
@@ -81,6 +83,10 @@ pub struct Config {
     pub dashboard: Option<std::path::PathBuf>,
     /// Sign in with Hack Club. None turns its routes off.
     pub hackclub: Option<hackclub::Settings>,
+    /// Hack Club's public list of approved projects, which reviews check against. None leaves it out.
+    pub ships_url: Option<String>,
+    /// Where repositories of sent projects are read. None leaves that check out.
+    pub github: Option<checks::github::Settings>,
     /// The handles allowed to read `/api/v1/ops/`. Empty by default, which is the same as saying nobody: a
     /// deployment has to name its operators on purpose (`TANDEM_OPERATORS`).
     pub operators: Vec<String>,
@@ -139,6 +145,8 @@ impl Config {
             recompute_on_read: false,
             dashboard: None,
             hackclub: None,
+            ships_url: None,
+            github: None,
             operators: Vec::new(),
             keep_graph_edges: false,
             experiments_idle_after: None,
@@ -179,6 +187,8 @@ pub struct AppState {
     pub journal: Option<journal::Journal>,
     /// Hack Club sign-in, with its cached discovery document and keys. None when it's off.
     pub hackclub: Option<Arc<hackclub::Provider>>,
+    /// Reads public pages for the review checks.
+    pub web: reqwest::Client,
     /// The signed model release in service, if one is configured. See `models`.
     pub models: models::Models,
     /// Experimental figures computed on request. See `cache`.
@@ -201,6 +211,7 @@ impl AppState {
             limiter: Arc::new(limiter),
             journal: None,
             hackclub,
+            web: checks::web(),
             models: models::Models::default(),
             experimental: Arc::default(),
         }
@@ -290,6 +301,20 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(webhooks::ping))
         .routes(routes!(webhooks::deliveries))
         .routes(routes!(webhooks::resend))
+        .routes(routes!(review::programs, review::create_program))
+        .routes(routes!(review::update_program))
+        .routes(routes!(review::team, review::set_member))
+        .routes(routes!(review::remove_member))
+        .routes(routes!(review::preview))
+        .routes(routes!(review::sent, review::send))
+        .routes(routes!(review::sent_one, review::take_back))
+        .routes(routes!(review::send_again))
+        .routes(routes!(review::reply))
+        .routes(routes!(review::evidence))
+        .routes(routes!(review::queue))
+        .routes(routes!(review::case))
+        .routes(routes!(review::give_answer))
+        .routes(routes!(review::undo))
         // The operator surface. Every route here checks the handle against `Config::operators` itself, so an
         // empty list - the default - is the same as the routes not existing.
         .routes(routes!(ops::health))

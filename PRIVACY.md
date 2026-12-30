@@ -131,11 +131,22 @@ Tandem keeps only:
 
 - your Hack Club account ID and the issuer it came from,
 - your verification status and eligibility flag,
-- when you linked the account and when it was last checked.
+- when you linked the account and when it was last checked,
+- a one-way digest of your Slack ID, to find your own rows in Hack Club's list of approved projects.
 
 The name Tandem shows for you is your Slack display name, or your first name if there is no Slack name, with its spacing and capitals, and without anything after a bracket or bar (so pronouns are left out). It is read again each time you sign in with Hack Club, so a change of name in Slack shows up at your next sign-in; if Slack has nothing, the name already shown stays. Your handle, the short lowercase name used in links, is made from the same name when you first sign up. To read the Slack name, the server sends your Slack ID to [Cachet](https://cachet.dunkirk.sh), a Slack profile cache run by a Hack Club member. A handle that looks like `builder-1a2b3c4d` is replaced the same way at your next sign-in. Change your handle in **Settings** at any time; it is only shown to others if you make your profile or leaderboard entry public.
 
 Hack Club also sends your full name with the `profile` permission. Tandem keeps the name it shows for you and your handle, but not your full name, email address, Slack ID or any token. The sign-in token is checked and then thrown away. Disconnect in **Settings, Profile, Disconnect Hack Club**.
+
+### Sending a project to a program
+
+Three things are checked after you send a project, so that reviewers can ask you about them:
+
+- **Your activity times.** Only when things were recorded, for that project and period. The check looks for days that repeat each other, beats no hand keeps, and records that arrived long after they happened. It reads no prompts, files or code, because Tandem never has them.
+- **Your public GitHub repository.** The server asks GitHub for its commit dates, when they reached GitHub, how much code was added and the fingerprints Git gives each file. It downloads no code, and does not keep commit messages, names or email addresses. GitHub learns which repository was looked at, but not who you are or why.
+- **Hack Club's public list of approved projects.** The server keeps its own copy of the parts it needs: program, date, hours, repository, demo and GitHub name, with Slack IDs as one-way digests. The whole list is read every few hours, so Hack Club learns nothing about you from it.
+
+What is kept is a short list of findings, the number of commits by day, and one-way numbers for short runs of pauses and for source files. Those numbers can show that two projects share the same work. Your activity and code can't be read back from them. A finding never changes your hours and never decides anything: a person does. Whatever they ask or take off, you see it with the reason.
 
 ### Dashboard
 
@@ -240,6 +251,8 @@ These are the periods the code applies today. The periods are enforced by the se
 | Webhook delivery records | 30 days after delivery | The body holds IDs and revision numbers only. |
 | Device keys | Until you remove the device, or delete your account | Revoked devices stay as rows until account deletion. Nothing expires them automatically. |
 | Projects (names and repo links) | Until you delete your account | There is no delete for one project in v3. |
+| Projects you sent to a program, review questions, your replies and the answers | Until you delete your account | You can take one back. Before an answer, reviewers can't open it any more. After an answer, the program keeps the total and its answer, and the day by day detail is deleted. |
+| What was checked about a sent project | Until you take the project back, or delete your account | It is in your data export once you have an answer. |
 | Hack Club link | Until you disconnect it, or delete your account | |
 | Deleted account | Removed from the live database in one step | Backups are not controlled by this code. See the honest limits. |
 | Deletion record (account ID only) | While the deletion journal is retained | The journal replays deletions when an older database backup is restored. |
@@ -255,6 +268,7 @@ The data export is made when you ask for it and is not stored by the server.
 | Other signed-in members | If you join the leaderboard: your displayed name, your counted time and your rank | This shows even when your profile is private. Your name links to your profile only when your profile is public. The leaderboard is off until you join. |
 | Your computers' device keys | They can send events. They can list your project names and repo links. | A device key cannot read events or hours. |
 | Apps you approve (OAuth) | Only the scopes you approve, for the projects you choose | Every read is logged in the access log. |
+| Reviewers of a program you send a project to | Your handle, what you wrote, your links, and that project's time by day: you, with an agent, and agent alone. When Hack Club is linked, whether it is verified. Reviewers can see questions, replies and resolutions. They can recheck the total for the same time window, see which submitted dates changed, and see how many other makers submitted that repository to this program. They also see what the checks found, your commits by day, and your projects on Hack Club's public list. | The comparison stops when you remove the daily detail. It shows no new dates or other makers’ names, also when two projects share work. They never see your name, email, prompts, files or other projects. You can see who opened it and when. |
 | The people who run the server | Whatever the database holds, which is the minimized data above | The code has no admin screen for member data. Whoever can open the database can still read it. |
 
 ## Turn it off, export, delete
@@ -282,6 +296,7 @@ The data export is made when you ask for it and is not stored by the server.
 | See which apps read my data | **Settings, Privacy & data, Access log**. |
 | Join or leave shared learning | **Settings → Learning**. |
 | Start or stop research help | **Settings, Privacy & data, Help improve Tandem**. |
+| Take back a project I sent to a program | **Sent projects**, open it, then **Take it back** or **Remove the day by day detail**. |
 | Disconnect Hack Club | **Settings, Profile, Disconnect Hack Club**. |
 | Download my data | **Settings, Privacy & data, Download my data**. The file is `tandem-export.json`. |
 | Look at the local journal | `tandem status` shows today's time and what is waiting. The journal is a plain SQLite file at the path above. There is no export command for it. |

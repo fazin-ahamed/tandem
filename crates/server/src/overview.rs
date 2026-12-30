@@ -513,16 +513,19 @@ async fn credit_in(
     user: Uuid,
     ledger: &Current,
     window: Span,
+    project: Option<Uuid>,
 ) -> Result<Credits> {
     let rows = sqlx::query(
         "SELECT project_id, lower(span) AS a, upper(span) AS b, weight_ppm, kind, reason FROM credit_spans
-         WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND span && int8range($4, $5) ORDER BY lower(span)",
+         WHERE user_id = $1 AND policy_id = $2 AND revision = $3 AND span && int8range($4, $5)
+           AND ($6::uuid IS NULL OR project_id = $6) ORDER BY lower(span)",
     )
     .bind(user)
     .bind(&ledger.policy_id)
     .bind(ledger.revision)
     .bind(window.start)
     .bind(window.end)
+    .bind(project)
     .fetch_all(db)
     .await?;
     let mut credit = Credits::new();
@@ -538,6 +541,30 @@ async fn credit_in(
             });
     }
     Ok(credit)
+}
+
+/// One project's days, split the way the dashboard shows them. For the copy a program keeps.
+pub(crate) async fn project_rows(
+    db: &mut sqlx::PgConnection,
+    user: Uuid,
+    ledger: &Current,
+    project: Uuid,
+    days: &[Span],
+) -> Result<Vec<ProjectDay>> {
+    let (Some(first), Some(last)) = (days.first(), days.last()) else {
+        return Ok(Vec::new());
+    };
+    let credit = credit_in(
+        db,
+        user,
+        ledger,
+        Span::new(first.start, last.end),
+        Some(project),
+    )
+    .await?;
+    let mut wall = agent_wall(ledger).unwrap_or_default();
+    wall.retain(|id, _| *id == project);
+    Ok(rows_for(Some(wall), &credit, days).0)
 }
 
 async fn is_provisional(db: &mut sqlx::PgConnection, user: Uuid) -> Result<bool> {
@@ -565,7 +592,7 @@ pub async fn timeline(
     };
     let (mut tx, ledger) = snapshot(&state, user).await?;
     crate::time::check_boundary(&mut *tx, &ledger.policy_id, window).await?;
-    let credit = credit_in(&mut tx, user, &ledger, window).await?;
+    let credit = credit_in(&mut tx, user, &ledger, window, None).await?;
     let provisional = is_provisional(&mut tx, user).await?;
     tx.commit().await?;
     let wall = agent_wall(&ledger);
@@ -605,7 +632,7 @@ pub async fn overview(
     let window = Span::new(days[0].start, days[days.len() - 1].end);
     let (mut tx, ledger) = snapshot(&state, user).await?;
     crate::time::check_boundary(&mut *tx, &ledger.policy_id, window).await?;
-    let credit = credit_in(&mut tx, user, &ledger, window).await?;
+    let credit = credit_in(&mut tx, user, &ledger, window, None).await?;
     let provisional = is_provisional(&mut tx, user).await?;
     let sources = sqlx::query(
         "SELECT source_id, max(occurred_at_ms) AS last FROM tandem_uncontested_events
@@ -725,7 +752,7 @@ mod indexed_overlap_tests {
         }
         publish.commit().await.unwrap();
         let day = Span::new(0, 2000);
-        let old = credit_in(&mut tx, user, &pin, day).await.unwrap();
+        let old = credit_in(&mut tx, user, &pin, day, None).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(
             rows_for(agent_wall(&pin), &old, &[day]).0[0].counted_ms,
@@ -734,7 +761,7 @@ mod indexed_overlap_tests {
         let (mut tx, new) = snapshot(&state, user).await.unwrap();
         assert_eq!(new.revision, 2);
         assert!(
-            credit_in(&mut tx, user, &new, day)
+            credit_in(&mut tx, user, &new, day, None)
                 .await
                 .unwrap()
                 .is_empty()
