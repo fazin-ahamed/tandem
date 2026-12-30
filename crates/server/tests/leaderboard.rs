@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tandem_engine::{DAY_MS, Policy};
 use tandem_server::leaderboard::{self, Board, Period};
-use tandem_server::{AppState, Config, MIGRATOR, accounts, app, auth, reconcile};
+use tandem_server::{AppState, Config, MIGRATOR, accounts, app, auth, reconcile, tracker_board};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -428,6 +428,57 @@ async fn ranking_clips_at_monday_and_today_midnight(db: PgPool) {
             row("wk-end", 1, 10800),
             row("after-today", 2, 3600),
             row("wk-start", 2, 3600),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_tracker_board_gets_totals_and_nobodys_name(db: PgPool) {
+    let h = Harness::new(db);
+    let (strict, shadow) = (Policy::strict().id, Policy::diminishing().id);
+    let none = h.get(tracker_board::PATH, &Auth::default()).await;
+    assert_eq!(none.status, StatusCode::OK);
+    assert_eq!(none.body["hours_total"], 0.0);
+
+    // One long before, one across the start of the week, and one still going on today.
+    let spans = [
+        (at(2026, 9, 1, 10, 0), at(2026, 9, 1, 12, 0)),
+        (at(2026, 11, 24, 23, 0), at(2026, 11, 25, 1, 0)),
+        (at(2026, 12, 1, 23, 30), at(2026, 12, 2, 5, 0)),
+    ];
+    seed(&h.state.db, "first-one", &strict, &spans).await;
+    seed(&h.state.db, "second-one", &strict, &spans[..1]).await;
+    // Neither other policies nor today alone make someone count.
+    seed(&h.state.db, "shadow-only", &shadow, &spans).await;
+    seed(
+        &h.state.db,
+        "today-only",
+        &strict,
+        &[(at(2026, 12, 2, 1, 0), at(2026, 12, 2, 2, 0))],
+    )
+    .await;
+    let now = when(at(2026, 12, 2, 13, 0));
+    let totals = tracker_board::totals(&h.state, now).await.unwrap();
+    assert_eq!(
+        (totals.hours_total, totals.hours_week, totals.users),
+        (6.5, 1.5, 2)
+    );
+    assert_eq!(totals.updated_at, "2026-12-02T13:00:00Z");
+
+    // The answer from a moment ago is still the one shown, without asking the database again.
+    let shown = h.get(tracker_board::PATH, &Auth::default()).await;
+    assert_eq!(shown.body, none.body);
+    assert_eq!(shown.headers[header::CONTENT_TYPE], "application/json");
+    let mut keys: Vec<&String> = shown.body.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "hours_total",
+            "hours_week",
+            "trackertracker",
+            "updated_at",
+            "users"
         ]
     );
 }

@@ -265,6 +265,7 @@ The data export is made when you ask for it and is not stored by the server.
 |---|---|---|
 | You | Everything about your account, through the dashboard and the export | |
 | Anyone, without signing in | Your handle and displayed name. Your total hours, if you turn on **Show total hours**. The names of projects you mark public. | The public profile is on by default, but it shows only your name and handle until you add more. Dashboard pages carry `noindex`. |
+| Anyone, without signing in | Everyone's counted hours added together, for all time and for the last seven finished days, and how many people they come from. | Published at `/.well-known/trackertracker.json` for [TrackerTracker](https://trackertracker.getclack.club/), the public board of Hack Club's AI time trackers. It names nobody. |
 | Other signed-in members | If you join the leaderboard: your displayed name, your counted time and your rank | This shows even when your profile is private. Your name links to your profile only when your profile is public. The leaderboard is off until you join. |
 | Your computers' device keys | They can send events. They can list your project names and repo links. | A device key cannot read events or hours. |
 | Apps you approve (OAuth) | Only the scopes you approve, for the projects you choose | Every read is logged in the access log. |

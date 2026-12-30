@@ -37,6 +37,7 @@ pub mod shadow;
 pub mod stream;
 pub mod time;
 pub mod time_learning;
+pub mod tracker_board;
 pub mod webhooks;
 
 use axum::Router;
@@ -193,6 +194,8 @@ pub struct AppState {
     pub models: models::Models,
     /// Experimental figures computed on request. See `cache`.
     pub experimental: Arc<shadow::ExperimentalCache>,
+    /// Everyone's hours together, as last worked out. See `tracker_board`.
+    pub tracker_board: Arc<tracker_board::Kept>,
 }
 
 impl AppState {
@@ -214,6 +217,7 @@ impl AppState {
             web: checks::web(),
             models: models::Models::default(),
             experimental: Arc::default(),
+            tracker_board: Arc::default(),
         }
     }
 }
@@ -401,6 +405,7 @@ pub fn app(state: AppState) -> Router {
         // Cloud Run's front end keeps /healthz to itself on run.app addresses, so deployments check /health.
         .route("/health", get(health))
         .route("/healthz", get(health))
+        .route(tracker_board::PATH, get(tracker_board::show))
         .layer(DefaultBodyLimit::max(1 << 20))
         .layer(middleware::from_fn_with_state(state.clone(), limits::limit))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
