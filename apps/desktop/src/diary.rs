@@ -305,8 +305,8 @@ impl Shell {
                         div()
                             .relative()
                             .h(px(thick.height()))
-                            .child(water)
                             .children(bars)
+                            .child(water)
                             .children(two),
                     )
                     .when(!visits.is_empty(), |d| {

@@ -349,14 +349,21 @@ impl Shell {
                     .id("day-chart")
                     .relative()
                     .h(px(Thick::BIG.height()))
-                    .child(water("day", sessions, &shown, Thick::BIG, AFTER, t))
+                    // What lights up under the pointer lies below the dots, so it never covers one.
                     .child(
                         div()
                             .absolute()
                             .inset_0()
                             .right(px(AFTER))
                             .child(measured)
-                            .children(bars)
+                            .children(bars),
+                    )
+                    .child(water("day", sessions, &shown, Thick::BIG, AFTER, t))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .right(px(AFTER))
                             .child(pals(part(head), Thick::BIG, 72., away))
                             .children(pointer),
                     )
@@ -448,7 +455,6 @@ impl Shell {
         let line = OVER + up as f32 * scale;
         let first = today + 1 - self.week * 7 - days.len();
         let columns = days.iter().enumerate().map(|(i, d)| {
-            let counted = d.clock.counted();
             let back = today - (first + i);
             div()
                 .id(("column", i))
@@ -464,6 +470,12 @@ impl Shell {
                 .focus_visible(kit::ring(t.ink))
                 .when(!self.shown, |b| b.tooltip(kit::tip(day_tip(d))))
                 .on_click(cx.listener(move |shell, _, _, cx| shell.show_day(back, cx)))
+        });
+        let labels = days.iter().map(|d| {
+            let counted = d.clock.counted();
+            div()
+                .relative()
+                .flex_1()
                 .child(
                     div()
                         .absolute()
@@ -499,6 +511,8 @@ impl Shell {
         });
         div()
             .relative()
+            // The column under the pointer lights up below the dots, and the words stay above them.
+            .child(div().flex().children(columns))
             .child(
                 div()
                     .absolute()
@@ -508,7 +522,7 @@ impl Shell {
                     .h(px(TALL))
                     .child(water),
             )
-            .child(div().relative().flex().children(columns))
+            .child(div().absolute().inset_0().flex().children(labels))
             .into_any_element()
     }
 
