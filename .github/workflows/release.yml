@@ -114,6 +114,8 @@ jobs:
           "$exe" --version
 
       # Opens its window, keeps it open for a few seconds and takes a picture of the screen.
+      # On Linux the picture is black: the software renderer of Ubuntu 22.04 (Mesa 23.2) can't draw to gpui's 32-bit X11
+      # window. The same build draws on newer systems.
       - name: Check the desktop app opens (Unix)
         if: runner.os != 'Windows'
         shell: bash

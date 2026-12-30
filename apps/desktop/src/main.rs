@@ -159,13 +159,22 @@ pub fn open(cx: &mut App) {
     cx.global_mut::<Tandem>().opening = true;
     // A Mac shows Tandem in the Dock only while its window is open.
     cx.set_activation_policy(ActivationPolicy::Regular);
+    let least = size(px(820.), px(560.));
+    let mut shape = size(px(1240.), px(840.));
+    let mut bounds = Bounds::centered(None, shape, cx);
+    if let Some(display) = cx.primary_display() {
+        // Smaller laptops have less room than that, and a title bar above the screen can't be reached.
+        let room = display.visible_bounds();
+        shape.width = shape.width.min(room.size.width - px(32.)).max(least.width);
+        shape.height = shape
+            .height
+            .min(room.size.height - px(64.))
+            .max(least.height);
+        bounds = Bounds::centered_at(room.center(), shape);
+    }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1240.), px(840.)),
-            cx,
-        ))),
-        window_min_size: Some(size(px(820.), px(560.))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(least),
         titlebar: Some(TitlebarOptions {
             title: Some("Tandem".into()),
             appears_transparent: cfg!(target_os = "macos"),
