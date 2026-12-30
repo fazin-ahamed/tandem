@@ -42,6 +42,13 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# Only the desktop app brings these in, unchanged. Both licenses may be combined with the AGPL.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "cbindgen" },
+    { allow = ["MPL-2.0"], crate = "dwrote" },
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+    { allow = ["CC0-1.0"], crate = "tiny-keccak" },
+]
 
 [bans]
 multiple-versions = "warn"

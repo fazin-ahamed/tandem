@@ -15,7 +15,7 @@ Tandem's own code is released under the [GNU AGPLv3](LICENSE). The files below c
 
 The dashboard also builds with these packages, each under its own license: Svelte and SvelteKit (MIT), [Bits UI](https://github.com/huntabyte/bits-ui) (MIT, Hunter Johnston), [TanStack Query](https://tanstack.com/query) (MIT), [openapi-fetch](https://github.com/openapi-ts/openapi-typescript) (MIT) and [Tailwind CSS](https://tailwindcss.com) (MIT).
 
-The desktop app in `apps/desktop/` draws its window with [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) (Apache-2.0, Zed Industries). Its tray icon uses [ksni](https://github.com/iovxw/ksni) (Unlicense) on Linux and [tray-icon](https://github.com/tauri-apps/tray-icon) (MIT or Apache-2.0) on macOS and Windows.
+The desktop app in `apps/desktop/` draws its window with [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) (Apache-2.0, Zed Industries). Its tray icon uses [ksni](https://github.com/iovxw/ksni) (Unlicense) on Linux and [tray-icon](https://github.com/tauri-apps/tray-icon) (MIT or Apache-2.0) on macOS and Windows. It also contains, unchanged, [dwrote](https://github.com/servo/dwrote-rs) on Windows and [option-ext](https://github.com/soc/option-ext) ([MPL 2.0](https://www.mozilla.org/MPL/2.0/), source at those links) and [tiny-keccak](https://github.com/debris/tiny-keccak) (CC0 1.0).
 
 The Rust recorder builds [SQLite](https://sqlite.org) (public domain) into its binary through [rusqlite](https://github.com/rusqlite/rusqlite) (MIT). On Linux it reads idle time through [wayland-rs](https://github.com/Smithay/wayland-rs) (MIT) and [x11rb](https://github.com/psychon/x11rb) (MIT or Apache-2.0).
 
