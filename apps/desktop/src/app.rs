@@ -2,10 +2,10 @@
 //! The main window: the sidebar, the page beside it, and one session in a sheet over the right edge.
 
 use crate::core::Core;
-use crate::draw::{self, Thick, Who};
+use crate::draw::{self, Stream, Thick, Who};
 use crate::kit::{self, Tone};
-use crate::recorder::{HOUR, Kind, Period, Session, agent_name};
-use crate::theme::{HEAD, TEXT, Theme, theme, white};
+use crate::recorder::{HOUR, Kind, Period, Piece, Session, agent_name};
+use crate::theme::{FONT, Theme, theme};
 use crate::{chrome, time};
 use gpui::{
     AnimationExt, AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, KeyDownEvent, Pixels,
@@ -45,7 +45,6 @@ pub enum View {
 pub enum Section {
     Computer,
     Tools,
-    Look,
 }
 
 pub struct Shell {
@@ -57,9 +56,13 @@ pub struct Shell {
     /// Blocks of seven days back, on Home's week and on Sessions.
     pub week: usize,
     pub filter: Option<Kind>,
+    /// The only project Sessions shows, if one was picked, and whether it's being picked now.
+    pub project: Option<String>,
+    pub choosing: bool,
     pub period: Period,
     pub section: Section,
-    /// The session in the sheet. It stays while the sheet slides away.
+    /// The open session: in the sheet on Home, where it stays while the sheet slides away, and under its day on
+    /// Sessions.
     pub open: Option<Session>,
     pub shown: bool,
     pub pausing: bool,
@@ -103,6 +106,8 @@ impl Shell {
             day: 0,
             week: 0,
             filter: None,
+            project: None,
+            choosing: false,
             period: Period::Week,
             section: Section::Computer,
             open: None,
@@ -125,6 +130,7 @@ impl Shell {
         self.page = page;
         self.shown = false;
         self.pausing = false;
+        self.choosing = false;
         self.unpairing = false;
         self.week = 0;
         match page {
@@ -154,8 +160,13 @@ impl Shell {
         if self.shown && self.open.as_ref().is_some_and(|o| o.key() == s.key()) {
             return self.close(window, cx);
         }
-        if !self.shown {
+        if !self.shown || self.page == Page::Sessions {
             self.back_to = window.focused(cx);
+        }
+        if self.page == Page::Sessions {
+            self.open = Some(s);
+            self.shown = true;
+            return cx.notify();
         }
         // The whole session, even when a day's page showed only its part of one that ran past midnight.
         let history = self.core.read(cx).history.clone();
@@ -172,7 +183,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = false;
         let back = self.back_to.take().unwrap_or_else(|| self.focus.clone());
         window.focus(&back, cx);
@@ -218,6 +229,7 @@ impl Shell {
         let dated = matches!(self.page, Page::Home | Page::Sessions);
         match press.keystroke.key.as_str() {
             "escape" if self.pausing => self.pausing = false,
+            "escape" if self.choosing => self.choosing = false,
             "escape" if self.shown => self.close(window, cx),
             "left" if dated => self.step(true, cx),
             "right" if dated => self.step(false, cx),
@@ -238,8 +250,6 @@ impl Shell {
             .h(px(40.))
             .rounded(px(10.))
             .bg(t.panel)
-            .border_1()
-            .border_color(t.line)
             .with_spring(
                 "nav-thumb",
                 SpringAnimation::new(kit::SPRING).to(at as f32 * 42.),
@@ -296,7 +306,7 @@ impl Shell {
                     .child(
                         svg()
                             .path("wordmark.svg")
-                            .w(px(92.))
+                            .w(px(75.))
                             .h(px(23.))
                             .text_color(t.ink),
                     ),
@@ -479,7 +489,7 @@ impl Shell {
     }
 
     fn sheet(&self, t: Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.shown;
+        let shown = self.shown && self.page != Page::Sessions;
         let content = self.open.as_ref().map(|s| self.session(s, t, cx));
         let sheet = div()
             .id("sheet")
@@ -495,7 +505,7 @@ impl Shell {
             .bg(t.panel)
             .border_1()
             .border_color(t.line)
-            .rounded(px(18.))
+            .rounded(px(24.))
             .shadow_2xl()
             .children(content);
         div()
@@ -520,7 +530,14 @@ impl Shell {
             0 => (s.clock.alone, "agent alone, not counted"),
             _ => (counted, "counted"),
         };
-        let (pieces, shown) = (s.pieces.clone(), s.at.clone());
+        let stream = Stream {
+            work: vec![s.pieces.clone()],
+            faint: Vec::new(),
+            shown: s.at.clone(),
+            thick: Thick::SHEET,
+            after: 0.,
+            ink: t.ink,
+        };
         let fact = |lead: Option<Kind>, name: String, value: String| {
             div()
                 .flex()
@@ -572,17 +589,10 @@ impl Shell {
                 div()
                     .mt(px(22.))
                     .mb(px(12.))
-                    .px(px(18.))
-                    .pt(px(20.))
-                    .pb(px(12.))
-                    .rounded(px(12.))
-                    .bg(if t.dark { t.page } else { t.hero })
                     .child(
                         canvas(
                             |_, _, _| (),
-                            move |b, _, window, _| {
-                                draw::stretch(window, b, Thick::SHEET, &pieces, &shown, 1.)
-                            },
+                            move |b, _, window, _| draw::stream(window, b, &stream, 1.),
                         )
                         .w_full()
                         .h(px(Thick::SHEET.height())),
@@ -593,7 +603,7 @@ impl Shell {
                             .justify_between()
                             .mt(px(8.))
                             .text_size(px(13.5))
-                            .text_color(t.soft)
+                            .text_color(t.mute)
                             .child(time::clock(s.at.start))
                             .child(time::clock(s.at.end)),
                     ),
@@ -765,13 +775,47 @@ pub fn held_question(core: &Entity<Core>, t: Theme, narrow: bool, cx: &App) -> O
     )
 }
 
-/// The three kinds of time side by side, on the dark card.
+/// Whether you have stepped away: nothing from you in the last ten minutes.
+pub fn asleep(pieces: &[Piece], now: i64) -> bool {
+    let yours = pieces.iter().filter(|p| p.kind != Kind::Alone);
+    yours.map(|p| p.at.end).max().unwrap_or(0) < now - HOUR / 6
+}
+
+/// The two of them, floating where the streams have got to.
+pub fn pals(part: f32, thick: Thick, side: f32, asleep: bool) -> Div {
+    let place = |left: f32, middle: f32| {
+        div()
+            .absolute()
+            .left(px(left))
+            .top(px(middle - side * 0.52))
+    };
+    let (first, second) = (
+        thick.shore + thick.half / 2.,
+        thick.shore + thick.half * 1.5 - thick.overlap,
+    );
+    div()
+        .absolute()
+        .top_0()
+        .left(relative(part))
+        .child(
+            place(side * -0.14, first)
+                .child(draw::pal(if asleep { "you-asleep" } else { "you" }, side)),
+        )
+        .child(place(side * 0.72, second).child(draw::pal("agent", side)))
+}
+
+/// The three kinds of time side by side.
 pub fn kinds(clock: crate::recorder::Clock, size: f32, gap: f32, t: Theme) -> Div {
     let one = |kind: Kind, id: &'static str, ms: i64| {
         div()
             .flex()
             .flex_col()
-            .child(draw::mark(size * 0.68, kind.into(), 0., white(0.3)))
+            .child(draw::mark(
+                size * 0.68,
+                kind.into(),
+                0.,
+                t.mute.opacity(0.6),
+            ))
             .child(
                 div()
                     .mt(px(size * 0.36))
@@ -781,7 +825,7 @@ pub fn kinds(clock: crate::recorder::Clock, size: f32, gap: f32, t: Theme) -> Di
                 div()
                     .text_size(px(14.))
                     .whitespace_nowrap()
-                    .text_color(t.soft)
+                    .text_color(t.mute)
                     .child(kind.said()),
             )
     };
@@ -823,9 +867,9 @@ impl Render for Shell {
         let t = theme(cx);
         let page: AnyElement = match self.page {
             Page::Home => self.home(t, window, cx),
-            Page::Sessions => self.sessions(t, cx),
+            Page::Sessions => self.sessions(t, window, cx),
             Page::Leaderboard => self.leaderboard(t, cx),
-            Page::Settings => self.settings(t, cx),
+            Page::Settings => self.settings(t, window, cx),
         };
         let notice = self.core.read(cx).notice.clone();
         let body = div()
@@ -865,8 +909,8 @@ impl Render for Shell {
             .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_key_down(cx.listener(Self::key))
-            .font_family(TEXT)
-            .text_size(px(15.))
+            .font_family(FONT)
+            .text_size(px(15.5))
             .line_height(px(22.))
             .text_color(t.ink)
             .bg(t.page)
@@ -901,15 +945,11 @@ impl Render for Shell {
     }
 }
 
-/// A short length or number in the display face, whose own spaces are too thin.
+/// A short length or number in the heavier type.
 pub fn number(text: String, size: f32) -> Div {
-    let words = text.split(' ').map(|w| div().child(w.to_owned()));
     div()
-        .flex()
-        .gap(px(size * 0.26))
-        .font_family(HEAD)
-        .font_weight(kit::semibold())
+        .font_weight(gpui::FontWeight::BOLD)
         .text_size(px(size))
         .whitespace_nowrap()
-        .children(words.collect::<Vec<_>>())
+        .child(text)
 }

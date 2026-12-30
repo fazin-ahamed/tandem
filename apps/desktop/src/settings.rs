@@ -1,39 +1,88 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Settings: this computer, the tools connected on it, and the look. All of it happens here, through the recorder.
+//! Settings: this computer, the look, and the tools connected on it. All of it happens here, through the recorder.
 
-use crate::app::{Section, Shell, sent};
-use crate::draw;
+use crate::app::{Section, Shell, pals, sent};
+use crate::draw::{self, Stream, Thick};
 use crate::kit::{self, Tone, line};
-use crate::pages::header;
-use crate::recorder::{Tool, agent_logo};
-use crate::theme::{self, Look, Theme, theme};
+use crate::pages::{flowing, header};
+use crate::recorder::{Kind, Piece, Tool, agent_logo};
+use crate::theme::{self, Look, Theme, YELLOW, theme};
 use crate::time;
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, Role, SpringAnimation, Window, div, img, prelude::*, px,
+    AnimationExt, AnyElement, Context, Div, Hsla, Role, SpringAnimation, Window, div, prelude::*,
+    px, rgb,
 };
 
-const SECTIONS: [(Section, &str, f32); 3] = [
+const SECTIONS: [(Section, &str, f32); 2] = [
     (Section::Computer, "This computer", 98.),
     (Section::Tools, "Tools", 37.),
-    (Section::Look, "Look", 34.),
 ];
 const BETWEEN: f32 = 26.;
+const RECORDING: &str = "Recording";
 
-fn group(t: Theme) -> Div {
-    kit::card(t).px(px(22.)).py(px(4.))
-}
-
-fn titled(title: &'static str, content: Div) -> Div {
+/// One subject: what it's about on one side, its controls on the other, and a line above to part it from the last.
+fn part(
+    title: &'static str,
+    under: impl Into<String>,
+    narrow: bool,
+    t: Theme,
+    controls: Div,
+) -> Div {
+    let under = Some(under.into()).filter(|u| !u.is_empty());
     div()
+        .flex()
+        .gap(px(if narrow { 18. } else { 56. }))
+        .when(narrow, |d| d.flex_col())
+        .pt(px(28.))
+        .pb(px(18.))
+        .border_t_1()
+        .border_color(t.line)
         .child(
             div()
-                .ml(px(2.))
-                .mb(px(10.))
-                .text_size(px(14.))
-                .font_weight(kit::semibold())
-                .child(title),
+                .when(!narrow, |d| d.w(px(240.)))
+                .flex_none()
+                .child(kit::heading(title, 19.))
+                .children(under.map(|under| {
+                    div()
+                        .mt(px(4.))
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .text_color(t.mute)
+                        .child(under)
+                })),
         )
-        .child(content)
+        .child(controls.when(!narrow, |d| d.flex_1()).min_w_0())
+}
+
+/// The two of them on their water, awake while the recorder is.
+fn pair(awake: bool, t: Theme) -> Div {
+    const THICK: Thick = Thick::SHEET;
+    let stream = Stream {
+        work: vec![vec![
+            Piece {
+                at: 4..34,
+                kind: Kind::You,
+            },
+            Piece {
+                at: 34..76,
+                kind: Kind::Tandem,
+            },
+        ]],
+        faint: Vec::new(),
+        shown: 0..100,
+        thick: THICK,
+        after: 0.,
+        ink: t.ink,
+    };
+    div()
+        .relative()
+        .flex_none()
+        .w(px(350.))
+        .h(px(THICK.height()))
+        .child(flowing("pair".to_owned(), move |window, b, grown| {
+            draw::stream(window, b, &stream, grown)
+        }))
+        .child(pals(0.56, THICK, 76., !awake))
 }
 
 /// A one-time code looks like letters and digits, perhaps in groups. Anything else on the clipboard isn't sent.
@@ -46,7 +95,8 @@ pub fn code(text: &str) -> Option<&str> {
 }
 
 impl Shell {
-    pub fn settings(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub fn settings(&mut self, t: Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let narrow = window.viewport_size().width < px(1060.);
         let at = SECTIONS
             .iter()
             .position(|s| s.0 == self.section)
@@ -94,12 +144,11 @@ impl Shell {
                 }))
         });
         let (id, body) = match self.section {
-            Section::Computer => ("section-computer", self.computer(t, cx)),
-            Section::Tools => ("section-tools", self.tools(t, cx)),
-            Section::Look => ("section-look", self.looks(t, cx)),
+            Section::Computer => ("section-computer", self.computer(narrow, t, cx)),
+            Section::Tools => ("section-tools", self.tools(narrow, t, cx)),
         };
         div()
-            .max_w(px(760.))
+            .max_w(px(1088.))
             .child(header("Settings".to_owned()))
             .child(
                 div()
@@ -108,7 +157,6 @@ impl Shell {
                     .relative()
                     .flex()
                     .gap(px(BETWEEN))
-                    .mb(px(26.))
                     .border_b_1()
                     .border_color(t.line)
                     .children(tabs)
@@ -141,28 +189,63 @@ impl Shell {
             .into_any_element()
     }
 
-    fn computer(&self, t: Theme, cx: &mut Context<Self>) -> Div {
+    fn computer(&self, narrow: bool, t: Theme, cx: &mut Context<Self>) -> Div {
         let core = self.core.read(cx);
         let running = core.tools.as_ref().is_none_or(|t| t.running);
         let set = core.history.as_ref().map(|h| h.settings);
+        let status = |light: Hsla, title: &'static str, said: String, end: Option<AnyElement>| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(30.))
+                .min_h(px(166.))
+                .pt(px(22.))
+                .pb(px(24.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(13.))
+                                .child(div().size(px(11.)).flex_none().rounded_full().bg(light))
+                                .child(kit::heading(title, 34.)),
+                        )
+                        .child(div().mt(px(8.)).text_color(t.mute).child(said))
+                        .children(end.map(|end| div().mt(px(16.)).flex().child(end))),
+                )
+                .when(!narrow, |d| d.child(pair(title == RECORDING, t)))
+        };
         let Some(now) = core.now.clone() else {
-            let said = core
-                .silent
-                .clone()
-                .unwrap_or_else(|| "Asking the recorder".to_owned());
-            return group(t).child(line(true, None, "Recorder", said, None, t));
+            return match core.silent.clone() {
+                Some(said) => status(t.red, "Not answering", said, None),
+                None => status(t.off, "Checking", "Asking the recorder.".to_owned(), None),
+            };
         };
-        let state = match (running, now.paused, &now.problem) {
-            (false, ..) => {
-                "The recorder isn't running. Run \"tandem setup\" in a terminal to start it."
-                    .to_owned()
-            }
-            (_, Some(Some(until)), _) => format!("Paused until {}", time::clock(until)),
-            (_, Some(None), _) => "Paused until you resume".to_owned(),
-            (_, _, Some(problem)) => problem.clone(),
-            _ => format!("Recording. {}.", sent(&now)),
+        let (light, title, said) = match (running, now.paused, &now.problem) {
+            (false, ..) => (
+                t.red,
+                "Not running",
+                "Run \"tandem setup\" in a terminal to start it.".to_owned(),
+            ),
+            (_, Some(until), _) => (
+                Hsla::from(rgb(YELLOW)),
+                "Paused",
+                match until {
+                    Some(at) => format!("Until {}.", time::clock(at)),
+                    None => "Until you resume.".to_owned(),
+                },
+            ),
+            (_, _, Some(problem)) => (t.red, "Needs a look", problem.clone()),
+            _ => (
+                t.good,
+                RECORDING,
+                format!("{}. {}.", now.computer, sent(&now)),
+            ),
         };
-        let icon = || Some(kit::icon("computer", 22., t.mute).into_any_element());
         let sync = now.paired.then(|| {
             self.does(
                 "Sync now",
@@ -214,7 +297,7 @@ impl Shell {
                 }
                 false => "Hours from this computer go to your account.",
             };
-            group(t).child(line(
+            div().child(line(
                 true,
                 None,
                 format!("Signed in to {place}"),
@@ -235,7 +318,7 @@ impl Shell {
             let paste = kit::button("paste-code", "Paste code", Tone::Plain, t)
                 .on_click(cx.listener(|shell, _, _, cx| shell.paste_code(cx)))
                 .into_any_element();
-            group(t)
+            div()
                 .child(line(
                     true,
                     None,
@@ -256,12 +339,14 @@ impl Shell {
                     t,
                 ))
         };
+        let online = if now.paired {
+            "Where your hours go."
+        } else {
+            "Hours stay here until you sign in."
+        };
         let mut content = div()
-            .flex()
-            .flex_col()
-            .gap(px(26.))
-            .child(group(t).child(line(true, icon(), now.computer.clone(), state, sync, t)))
-            .child(titled("Account", account));
+            .child(status(light, title, said, sync))
+            .child(part("Account", online, narrow, t, account));
         if let Some(set) = set {
             let flips = [
                 (
@@ -279,7 +364,7 @@ impl Shell {
                 (
                     "repo-links",
                     "Send repository links",
-                    "Only for GitHub, GitLab, Codeberg and Bitbucket, so one project matches across computers.",
+                    "So one project matches across computers. Only GitHub, GitLab, Codeberg and Bitbucket.",
                     set.repo_links,
                 ),
                 (
@@ -306,16 +391,20 @@ impl Shell {
                     line(i == 0, None, title, under, Some(flip), t)
                 });
             let lines: Vec<_> = lines.collect();
-            content = content.child(titled("Recording", group(t).children(lines)));
+            let recording = div().children(lines);
+            content = content.child(part("Recording", "", narrow, t, recording));
         }
-        content.child(
-            div()
-                .ml(px(2.))
-                .text_size(px(13.5))
-                .line_height(px(20.))
-                .text_color(t.mute)
-                .child(format!("Tandem {}. The app keeps about a month of hours here, and your account has the rest. Your handle, public profile and leaderboard choice belong to the account, so they're changed on the website.", now.version)),
-        )
+        let about = div().child(line(
+            true,
+            None,
+            format!("Tandem {}", now.version.trim_start_matches('v')),
+            "This app keeps about a month of hours, and your account has the rest. Your handle and public profile are on the website.",
+            None,
+            t,
+        ));
+        content
+            .child(part("Look", "", narrow, t, self.looks(t, cx).pb(px(10.))))
+            .child(part("About", "", narrow, t, about))
     }
 
     fn paste_code(&mut self, cx: &mut Context<Self>) {
@@ -334,38 +423,44 @@ impl Shell {
             });
     }
 
-    fn tools(&self, t: Theme, cx: &mut Context<Self>) -> Div {
+    fn tools(&self, narrow: bool, t: Theme, cx: &mut Context<Self>) -> Div {
+        // The first line of the page is the one under the tabs.
+        let page = div().mt(px(-1.));
         let Some(tools) = self.core.read(cx).tools.clone() else {
-            return group(t).child(line(true, None, "Looking for your tools", "", None, t));
+            let said = "Looking for your tools.";
+            return page.child(part("Connected", said, narrow, t, div()));
         };
         let now = self.core.read(cx).now.as_ref().map_or(0, |n| n.at);
         let (on, off): (Vec<Tool>, Vec<Tool>) = tools.found.into_iter().partition(|t| t.connected);
-        let none = on.is_empty() && off.is_empty();
-        let mut lines = |tools: Vec<Tool>| {
-            let lines = tools.into_iter().enumerate();
-            let lines: Vec<_> = lines
-                .map(|(i, tool)| self.tool(i == 0, tool, now, t, cx))
-                .collect();
-            group(t).children(lines)
+        if on.is_empty() && off.is_empty() {
+            let none = line(
+                true,
+                None,
+                "No coding tools found yet",
+                "Install one and it shows up here.",
+                None,
+                t,
+            );
+            return page.child(part("Tools", "", narrow, t, div().child(none)));
+        }
+        let mut lines = |title, under: String, tools: Vec<Tool>| {
+            (!tools.is_empty()).then(|| {
+                let lines = tools.into_iter().enumerate();
+                let lines: Vec<_> = lines
+                    .map(|(i, tool)| self.tool(i == 0, tool, now, t, cx))
+                    .collect();
+                part(title, under, narrow, t, div().children(lines))
+            })
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(26.))
-            .when(!on.is_empty(), |d| d.child(titled("Connected", lines(on))))
-            .when(!off.is_empty(), |d| {
-                d.child(titled("Found here", lines(off)))
-            })
-            .when(none, |d| {
-                d.child(group(t).child(line(
-                    true,
-                    None,
-                    "No coding tools found yet",
-                    "Install one and it shows up here.",
-                    None,
-                    t,
-                )))
-            })
+        let many = match on.len() {
+            1 => "1 tool".to_owned(),
+            n => format!("{n} tools"),
+        };
+        page.children(lines("Connected", many, on)).children(lines(
+            "Found here",
+            "On this computer, not connected yet.".to_owned(),
+            off,
+        ))
     }
 
     fn tool(&self, first: bool, tool: Tool, now: i64, t: Theme, cx: &mut Context<Self>) -> Div {
@@ -380,35 +475,7 @@ impl Shell {
             (true, _, None) => "Nothing from it yet".to_owned(),
             _ => note,
         };
-        let logo = agent_logo(&tool.source, &tool.name).map(|path| {
-            // This one is drawn in white.
-            let tile = match path {
-                "agents/omp.svg" => t.hero,
-                _ => gpui::white(),
-            };
-            div()
-                .size(px(34.))
-                .flex_none()
-                .p(px(7.))
-                .rounded(px(9.))
-                .bg(tile)
-                .border_1()
-                .border_color(t.line)
-                .child(img(path).size_full().object_fit(gpui::ObjectFit::Contain))
-                .into_any_element()
-        });
-        let logo = logo.unwrap_or_else(|| {
-            div()
-                .size(px(34.))
-                .flex_none()
-                .rounded(px(9.))
-                .bg(t.card)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(crate::app::number(name.chars().take(1).collect(), 14.))
-                .into_any_element()
-        });
+        let logo = kit::logo(agent_logo(&tool.source, &tool.name), &name, 36.).into_any_element();
         let (verb, doing, label, tone) = match (tool.connected, tool.outdated) {
             (true, false) => ("disconnect", "Disconnecting", "Disconnect", Tone::Plain),
             (_, true) => ("connect", "Updating", "Update", Tone::Main),
@@ -446,10 +513,10 @@ impl Shell {
                 .tab_index(0)
                 .flex_1()
                 .p(px(6.))
-                .rounded(px(14.))
+                .rounded(px(18.))
                 .bg(t.panel)
                 .border_2()
-                .border_color(if on { t.ink } else { t.line })
+                .border_color(if on { t.ink } else { t.panel })
                 .cursor_pointer()
                 .hover(move |s| s.bg(t.card))
                 .focus_visible(kit::ring(t.ink))

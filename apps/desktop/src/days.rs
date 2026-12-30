@@ -120,20 +120,16 @@ pub fn hours(day: &Range<i64>, work: impl Iterator<Item = Range<i64>>) -> (Range
     (day.start + from * HOUR..day.start + to * HOUR, step * HOUR)
 }
 
-/// The hours a week of ribbons shares: 8 to midnight, or from earlier when there was work then.
-pub fn shared_hours(days: &[Day], sessions: &[Session]) -> i64 {
-    let earliest = days
-        .iter()
-        .filter_map(|d| {
-            let of_day = sessions.iter().filter_map(|s| part(s, &d.at));
-            of_day.map(|s| (s.at.start - d.at.start) / HOUR).min()
-        })
-        .min();
-    match earliest {
-        Some(..4) => 0,
-        Some(4..8) => 4,
-        _ => 8,
-    }
+/// The hours all of these days are drawn on, counted from midnight, so an hour is in one place all the way down the
+/// page. Now is always among them.
+pub fn shared_hours(days: &[Day], sessions: &[Session], now: Option<i64>) -> (Range<i64>, i64) {
+    let work = days.iter().flat_map(|d| {
+        let of_day = sessions.iter().filter_map(|s| part(s, &d.at));
+        let ahead = now.filter(|n| d.at.contains(n)).map(|n| n..n + HOUR);
+        let all = of_day.map(|s| s.at).chain(ahead);
+        all.map(|r| r.start - d.at.start..r.end - d.at.start)
+    });
+    hours(&(0..24 * HOUR), work)
 }
 
 #[cfg(test)]
@@ -204,5 +200,26 @@ mod tests {
         assert_eq!(of(22, 24), (16, 24, 2));
         assert_eq!(of(0, 24), (0, 24, 4));
         assert_eq!(of(9, 20), (8, 23, 3));
+    }
+
+    #[test]
+    fn every_day_of_the_diary_is_drawn_on_the_same_hours() {
+        let day = |i: i64| Day {
+            at: i * 24 * HOUR..(i + 1) * 24 * HOUR,
+            clock: Clock::default(),
+        };
+        let days = [day(0), day(1)];
+        let work = [
+            session(34 * HOUR..36 * HOUR, Kind::You),
+            session(13 * HOUR..15 * HOUR, Kind::Alone),
+        ];
+        let of = |work: &[Session], now| {
+            let (shown, step) = shared_hours(&days, work, now);
+            assert_eq!(len(&shown) % step, 0);
+            (shown.start / HOUR, shown.end / HOUR)
+        };
+        assert_eq!(of(&work, None), (9, 17));
+        assert_eq!(of(&work, Some(44 * HOUR)), (9, 24));
+        assert_eq!(of(&[], None), (9, 17));
     }
 }

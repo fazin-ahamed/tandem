@@ -13,8 +13,7 @@ pub const ORANGE: u32 = 0xff6a2b;
 /// Ink on any of the three.
 pub const INK: u32 = 0x0f2a22;
 
-pub const HEAD: &str = "Parkinsans";
-pub const TEXT: &str = "Host Grotesk";
+pub const FONT: &str = "Gabarito";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Look {
@@ -36,14 +35,11 @@ pub struct Theme {
     pub card: Hsla,
     pub line: Hsla,
     pub thumb: Hsla,
-    /// The dark card behind every chart, with its own quieter text.
-    pub hero: Hsla,
-    pub soft: Hsla,
-    pub rule: Hsla,
     pub red: Hsla,
     pub off: Hsla,
     pub on: Hsla,
     pub rest: Hsla,
+    pub good: Hsla,
 }
 
 fn c(hex: u32) -> Hsla {
@@ -58,42 +54,38 @@ impl Theme {
     pub fn light() -> Theme {
         Theme {
             dark: false,
-            page: c(0xf6f8f5),
+            page: c(0xfff9ec),
             panel: c(0xffffff),
             ink: c(INK),
             on_ink: c(0xffffff),
-            mute: c(0x53695f),
-            card: c(0xf0f4f0),
-            line: c(0xe2e9e4),
+            mute: c(0x566459),
+            card: c(0xf6ecd6),
+            line: c(0xeadfc6),
             thumb: c(0xffffff),
-            hero: c(INK),
-            soft: c(0xb5cbc0),
-            rule: white(0.08),
             red: c(0xb3123a),
-            off: c(0xc3d0c8),
+            off: c(0xd9ceb4),
             on: c(INK),
-            rest: c(0xd5ded8),
+            rest: c(0xe3d7ba),
+            good: c(0x1c8a57),
         }
     }
 
     pub fn dark() -> Theme {
         Theme {
             dark: true,
-            page: c(0x0a1a15),
-            panel: c(0x10261f),
+            page: c(0x0c1f19),
+            panel: c(0x132b23),
             ink: c(0xf3faf5),
             on_ink: c(0x0c1f19),
             mute: c(0xa5bdb1),
             card: c(0x17332b),
             line: c(0x1f3b32),
             thumb: c(0x2a4a40),
-            hero: c(0x15312a),
-            soft: c(0xb5cbc0),
-            rule: white(0.08),
             red: c(0xff9db0),
             off: c(0x36564b),
             on: c(0x3fae7c),
             rest: c(0x2f4f45),
+            good: c(0x5fd39a),
         }
     }
 }

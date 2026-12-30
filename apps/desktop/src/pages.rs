@@ -1,22 +1,64 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Home, Sessions and Leaderboard.
+//! Home and Leaderboard, and what the pages share.
 
-use crate::app::{Page, Shell, View, held_question, hour_labels, kinds, number};
+use crate::app::{Page, Shell, View, asleep, held_question, hour_labels, kinds, number, pals};
 use crate::days;
-use crate::draw::{self, Thick};
+use crate::draw::{self, Stream, Thick, Wake};
 use crate::kit::{self, Tone, choice};
-use crate::recorder::{Clock, Day, HOUR, History, Kind, Period, Session, agent_name};
-use crate::theme::{INK, ORANGE, PINK, Theme, YELLOW, white};
+use crate::recorder::{Agent, Clock, Day, HOUR, History, Period, Session, agent_logo, agent_name};
+use crate::theme::{INK, PINK, Theme};
 use crate::time::{self, length};
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Div, Role, SharedString, SpringAnimation,
-    SpringConfig, Window, canvas, div, prelude::*, px, relative, rgb,
+    Animation, AnimationExt, AnyElement, Bounds, Context, Div, Pixels, Role, SharedString, Window,
+    canvas, div, prelude::*, px, relative, rgb,
 };
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-const GROW: SpringConfig = SpringConfig::new(170., 24., 1.);
+/// Room at the end of the day's stream for the two of them.
+const AFTER: f32 = 124.;
+
+/// A drawing that flows in once, when its id is new. `paint` is given how far along it is.
+pub fn flowing(
+    id: String,
+    paint: impl Fn(&mut Window, Bounds<Pixels>, f32) + 'static,
+) -> impl IntoElement {
+    let paint = Arc::new(paint);
+    div().absolute().inset_0().with_animation(
+        SharedString::from(id),
+        Animation::new(Duration::from_millis(700)),
+        move |d, grown| {
+            let paint = paint.clone();
+            d.child(
+                canvas(|_, _, _| (), move |b, _, window, _| paint(window, b, grown)).size_full(),
+            )
+        },
+    )
+}
+
+/// The water a line of time is drawn on, its streams coming in from the left.
+fn water(
+    place: &'static str,
+    sessions: &[Session],
+    shown: &Range<i64>,
+    thick: Thick,
+    after: f32,
+    t: Theme,
+) -> impl IntoElement {
+    let stream = Stream {
+        work: sessions.iter().map(|s| s.pieces.clone()).collect(),
+        faint: Vec::new(),
+        shown: shown.clone(),
+        thick,
+        after,
+        ink: t.ink,
+    };
+    flowing(
+        format!("{place}-water-{}", shown.start),
+        move |window, b, grown| draw::stream(window, b, &stream, grown),
+    )
+}
 
 /// A page's title, with its controls at the far end.
 pub fn header(title: String) -> Div {
@@ -26,15 +68,15 @@ pub fn header(title: String) -> Div {
         .gap(px(6.))
         .min_h(px(42.))
         .mb(px(22.))
-        .child(kit::heading(title, 28.).flex_1().min_w_0().truncate())
+        .child(kit::heading(title, 32.).flex_1().min_w_0().truncate())
 }
 
-fn empty(text: impl Into<SharedString>, t: Theme) -> Div {
+pub fn empty(text: impl Into<SharedString>, t: Theme) -> Div {
     div().py(px(14.)).text_color(t.mute).child(text.into())
 }
 
 impl Shell {
-    fn steps(&self, t: Theme, cx: &mut Context<Self>) -> [AnyElement; 2] {
+    pub fn steps(&self, t: Theme, cx: &mut Context<Self>) -> [AnyElement; 2] {
         let at = match (self.page, self.view) {
             (Page::Home, View::Day) => self.day,
             _ => self.week,
@@ -53,14 +95,14 @@ impl Shell {
         ]
     }
 
-    fn waiting(&self, title: &str, t: Theme, cx: &Context<Self>) -> AnyElement {
+    pub fn waiting(&self, title: &str, t: Theme, cx: &Context<Self>) -> AnyElement {
         let said = match &self.core.read(cx).silent {
             Some(said) => format!("The recorder isn't answering. {said}"),
             None => "Reading your hours".to_owned(),
         };
         div()
             .child(header(title.to_owned()))
-            .child(kit::card(t).px(px(24.)).py(px(10.)).child(empty(said, t)))
+            .child(empty(said, t))
             .into_any_element()
     }
 
@@ -120,16 +162,10 @@ impl Shell {
 
         let chart = match self.view {
             View::Day => self.day_chart(&days[0], &sessions, t, cx),
-            View::Week => self.columns(days, today, t, cx),
+            View::Week => self.week_chart(days, today, t, cx),
             View::Month => self.month(&h.days, t, cx),
         };
         let hero = div()
-            .px(px(30.))
-            .pt(px(28.))
-            .pb(px(22.))
-            .rounded(px(16.))
-            .bg(t.hero)
-            .text_color(white(1.))
             .child(
                 div()
                     .flex()
@@ -138,79 +174,61 @@ impl Shell {
                     .justify_between()
                     .gap_x(px(40.))
                     .gap_y(px(20.))
-                    .mb(px(26.))
+                    .mb(px(if self.view == View::Day { 6. } else { 26. }))
                     .child(
                         div()
-                            .child(kit::figure("figure-total", length(clock.counted()), 74.))
-                            .child(div().mt(px(6.)).text_color(t.soft).child(compared)),
+                            .child(kit::figure("figure-total", length(clock.counted()), 96.))
+                            .child(div().mt(px(6.)).text_color(t.mute).child(compared)),
                     )
-                    .child(kinds(clock, 22., 38., t)),
+                    .child(kinds(clock, 26., 38., t)),
             )
             .child(chart);
 
         let shown: Vec<Session> = sessions.iter().take(6).cloned().collect();
         let more = self.view != View::Day || sessions.len() > shown.len();
-        let list = kit::card(t)
-            .px(px(24.))
-            .py(px(18.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .min_h(px(38.))
-                    .mb(px(4.))
-                    .child(kit::heading(
-                        if self.view == View::Day {
-                            "Sessions"
-                        } else {
-                            "Latest sessions"
-                        },
-                        17.,
-                    ))
-                    .when(more, |d| {
-                        let week = match self.view {
-                            View::Day => self.day / 7,
-                            View::Week => self.week,
-                            View::Month => 0,
-                        };
-                        d.child(
-                            kit::button("all-sessions", "See all", Tone::Plain, t).on_click(
-                                cx.listener(move |shell, _, _, cx| {
-                                    shell.go(Page::Sessions, cx);
-                                    shell.week = week;
-                                }),
-                            ),
-                        )
-                    }),
-            )
-            .map(|d| match shown.is_empty() {
-                true => d.child(empty("Nothing here.", t)),
-                false => d.children(self.rows("home", shown, t, cx)),
-            });
-        let side = div()
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .child(projects(&sessions, t))
-            .child(agents(&sessions, t));
+        let title = match self.view {
+            View::Day => "Sessions",
+            _ => "Latest sessions",
+        };
+        let week = match self.view {
+            View::Day => self.day / 7,
+            View::Week => self.week,
+            View::Month => 0,
+        };
+        let all = more.then(|| {
+            kit::button("all-sessions", "See all", Tone::Plain, t)
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.go(Page::Sessions, cx);
+                    shell.week = week;
+                }))
+                .into_any_element()
+        });
+        let list = kit::open(title, all).map(|d| match shown.is_empty() {
+            true => d.child(empty("Nothing here.", t)),
+            false => d.children({
+                let most = longest(&shown);
+                self.rows("home", shown, most, 120., t, cx)
+            }),
+        });
+        let side = projects(&sessions, t);
+        let ponds = agents(&sessions, narrow, t);
         let held = held_question(&self.core, t, narrow, cx);
         let asks = held.is_some() && (self.core.read(cx).asks() || self.day == 0);
 
-        let two = div().flex().gap(px(18.)).map(|d| match narrow {
-            true => d.flex_col().child(list).child(side),
+        let two = div().flex().gap(px(56.)).map(|d| match narrow {
+            true => d.flex_col().gap(px(40.)).child(list).child(side),
             false => d
                 .items_start()
                 .child(
                     div()
-                        .flex_basis(relative(0.59))
+                        .flex_basis(relative(0.6))
                         .flex_grow_1()
                         .min_w_0()
                         .child(list),
                 )
                 .child(
                     div()
-                        .flex_basis(relative(0.41))
+                        .flex_basis(relative(0.4))
                         .flex_shrink_1()
                         .min_w_0()
                         .child(side),
@@ -222,13 +240,14 @@ impl Shell {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(18.))
+                    .gap(px(36.))
                     .children(
                         held.filter(|_| asks)
                             .map(|q| kit::enter("held", 0, div().child(q))),
                     )
                     .child(kit::enter("home-hero", 0, hero))
-                    .child(kit::enter("home-lists", 1, div().child(two))),
+                    .children(ponds.map(|p| kit::enter("home-agents", 1, p)))
+                    .child(kit::enter("home-lists", 2, div().child(two))),
             )
             .into_any_element()
     }
@@ -271,7 +290,7 @@ impl Shell {
         if sessions.is_empty() && now.is_none() {
             return div()
                 .py(px(34.))
-                .text_color(t.soft)
+                .text_color(t.mute)
                 .child("Nothing recorded. Hope it was a good one.")
                 .into_any_element();
         }
@@ -281,23 +300,11 @@ impl Shell {
         let (shown, step) = days::hours(&day.at, work.chain(ahead));
         let long = (shown.end - shown.start) as f32;
         let part = move |at: i64| ((at - shown.start) as f32 / long).clamp(0., 1.);
-        let height = Thick::BIG.height() + 36.;
-        let shown = shown.clone();
-
-        let lines = (0..=(shown.end - shown.start) / step).map(|i| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .w(px(1.))
-                .left(relative(part(shown.start + i * step)))
-                .bg(t.rule)
-        });
         let bounds = self.chart.clone();
         let measured = canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
             .absolute()
             .size_full();
-        let bars = self.bars("day", sessions, &shown, Thick::BIG, 18., cx);
+        let bars = self.bars("day", sessions, &shown, t, cx);
         let pointer = self.pointer.map(|at| {
             let ms = shown.start + (at * long) as i64;
             // Five minutes is as fine as a pointer can point.
@@ -308,11 +315,11 @@ impl Shell {
                 .bottom_0()
                 .left(relative(at))
                 .w(px(1.))
-                .bg(white(0.45))
+                .bg(t.ink.opacity(0.4))
                 .child(
                     div()
                         .absolute()
-                        .top(px(-20.))
+                        .top(px(-4.))
                         .left(px(-40.))
                         .w(px(80.))
                         .flex()
@@ -321,8 +328,8 @@ impl Shell {
                             div()
                                 .px(px(7.))
                                 .rounded(px(6.))
-                                .bg(white(1.))
-                                .text_color(rgb(INK))
+                                .bg(t.ink)
+                                .text_color(t.on_ink)
                                 .text_size(px(12.5))
                                 .line_height(px(19.))
                                 .font_weight(kit::semibold())
@@ -331,36 +338,28 @@ impl Shell {
                         ),
                 )
         });
-        let marker = now.map(|n| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(relative(part(n)))
-                .ml(px(-1.))
-                .w(px(2.))
-                .bg(white(1.))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(-4.))
-                        .top(px(-3.))
-                        .size(px(10.))
-                        .rounded_full()
-                        .bg(white(1.)),
-                )
-        });
+        // Now, or where a day that's over left off.
+        let last = sessions.iter().map(|s| s.at.end).max();
+        let head = now.or(last).unwrap_or(shown.start);
+        let pieces: Vec<_> = sessions.iter().flat_map(|s| s.pieces.clone()).collect();
+        let away = now.is_none_or(|n| asleep(&pieces, n));
         div()
             .child(
                 div()
                     .id("day-chart")
                     .relative()
-                    .h(px(height))
-                    .child(measured)
-                    .children(lines)
-                    .children(bars)
-                    .children(marker)
-                    .children(pointer)
+                    .h(px(Thick::BIG.height()))
+                    .child(water("day", sessions, &shown, Thick::BIG, AFTER, t))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .right(px(AFTER))
+                            .child(measured)
+                            .children(bars)
+                            .child(pals(part(head), Thick::BIG, 72., away))
+                            .children(pointer),
+                    )
                     .on_mouse_move(cx.listener(|shell, moved: &gpui::MouseMoveEvent, _, cx| {
                         let b = shell.chart.get();
                         if b.contains(&moved.position) {
@@ -376,18 +375,17 @@ impl Shell {
                         }
                     })),
             )
-            .child(hour_labels(shown, step, t.soft).mt(px(8.)))
+            .child(hour_labels(shown, step, t.mute).mt(px(4.)).mr(px(AFTER)))
             .into_any_element()
     }
 
     /// Sessions along one line of time. Each can be pressed, and says what it is under the pointer.
-    fn bars(
+    pub fn bars(
         &self,
         place: &'static str,
         sessions: &[Session],
         shown: &Range<i64>,
-        thick: Thick,
-        above: f32,
+        t: Theme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let long = (shown.end - shown.start).max(1) as f32;
@@ -396,8 +394,7 @@ impl Shell {
         sessions
             .iter()
             .filter(seen)
-            .enumerate()
-            .map(|(i, s)| {
+            .map(|s| {
                 let from = s.at.start.max(shown.start);
                 let to = s.at.end.min(shown.end);
                 let (left, wide) = (
@@ -405,12 +402,10 @@ impl Shell {
                     (to - from) as f32 / long,
                 );
                 let id = SharedString::from(format!("{place}-{}-{}", s.at.start, s.project));
-                let pieces: Arc<[_]> = s.pieces.as_slice().into();
-                let span = from..to;
                 let on = open.as_ref() == Some(&s.key());
-                let (chosen, height) = (s.clone(), thick.height());
+                let chosen = s.clone();
                 div()
-                    .id(id.clone())
+                    .id(id)
                     .role(Role::Button)
                     .aria_label(said(s))
                     .tab_index(0)
@@ -420,181 +415,100 @@ impl Shell {
                     .left(relative(left))
                     .w(relative(wide))
                     .min_w(px(6.))
-                    .rounded(px(if above > 0. { 12. } else { 6. }))
+                    .rounded(px(8.))
                     .cursor_pointer()
-                    .when(on, |d| d.bg(white(0.12)))
-                    .hover(|d| d.bg(white(0.08)))
-                    .focus_visible(kit::ring(white(1.)))
+                    // In the diary the other sessions fade instead, so the open one keeps its colours.
+                    .when(on && place != "diary", |d| d.bg(t.ink.opacity(0.1)))
+                    .hover(|d| d.bg(t.ink.opacity(0.06)))
+                    .focus_visible(kit::ring(t.ink))
                     .when(!self.shown, |d| d.tooltip(kit::tip(tip_lines(s))))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.show_session(chosen.clone(), window, cx)
                     }))
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(above))
-                            .left_0()
-                            .right_0()
-                            .h(px(height))
-                            .with_animation(
-                                id,
-                                Animation::new(Duration::from_millis(
-                                    520 + 45 * (i as u64).min(10),
-                                ))
-                                .with_easing(kit::out),
-                                move |d, grown| {
-                                    let (pieces, span) = (pieces.clone(), span.clone());
-                                    d.child(
-                                        canvas(
-                                            |_, _, _| (),
-                                            move |b, _, window, _| {
-                                                draw::stretch(
-                                                    window, b, thick, &pieces, &span, grown,
-                                                )
-                                            },
-                                        )
-                                        .size_full(),
-                                    )
-                                },
-                            ),
-                    )
                     .into_any_element()
             })
             .collect()
     }
 
-    /// Seven days as columns: you up from the line, your agent beside you and down below it when alone.
-    fn columns(&self, days: &[Day], today: usize, t: Theme, cx: &mut Context<Self>) -> AnyElement {
-        const TALL: f32 = 250.;
-        const HALF: f32 = 32.;
-        const OVERLAP: f32 = 15.;
-        let up = days
-            .iter()
-            .map(|d| d.clock.counted())
-            .max()
-            .unwrap_or(0)
-            .max(3 * HOUR);
-        let down = days
-            .iter()
-            .map(|d| d.clock.alone)
-            .max()
-            .unwrap_or(0)
-            .max(HOUR / 2);
-        let scale = (TALL - 26.) / (up + down) as f32;
-        let zero = down as f32 * scale;
+    /// Seven days as one stream: counted time rises above the line, and the agent's own hangs under it.
+    fn week_chart(
+        &self,
+        days: &[Day],
+        today: usize,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const TALL: f32 = 270.;
+        const OVER: f32 = 38.;
+        const UNDER: f32 = 18.;
+        let most = |of: fn(&Clock) -> i64| days.iter().map(|d| of(&d.clock)).max().unwrap_or(0);
+        let up = most(|c| c.counted()).max(3 * HOUR);
+        let down = most(|c| c.alone).max(HOUR / 2);
+        let scale = (TALL - OVER - UNDER) / (up + down) as f32;
+        let line = OVER + up as f32 * scale;
         let first = today + 1 - self.week * 7 - days.len();
         let columns = days.iter().enumerate().map(|(i, d)| {
-            let c = d.clock;
-            let (you, both, alone) = (
-                c.counted() as f32 * scale,
-                c.tandem as f32 * scale,
-                c.alone as f32 * scale,
-            );
+            let counted = d.clock.counted();
             let back = today - (first + i);
-            let grow = |name: &str, height: f32| {
-                (
-                    SharedString::from(format!("{name}-{i}")),
-                    SpringAnimation::new(GROW).to(height).from(0.),
-                )
-            };
-            let (agent_id, agent) = grow("column-agent", both + alone);
-            let (you_id, up) = grow("column-you", you);
-            let (both_id, shared) = grow("column-both", both);
-            // Where tandem fills your whole column, its corner is as round as yours.
-            let corner = (HALF / 2. - (you - both)).clamp(0., OVERLAP);
-            let pair = div()
-                .relative()
-                .w(px(HALF * 2. - OVERLAP))
-                .h(px(TALL))
-                .child(
-                    div()
-                        .absolute()
-                        .right_0()
-                        .w(px(HALF))
-                        .bottom(px(zero - alone))
-                        .rounded(px(3.))
-                        .bg(rgb(YELLOW))
-                        .with_spring(agent_id, agent, |d, h: f32| d.h(px(h.max(0.)))),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .w(px(HALF))
-                        .bottom(px(zero))
-                        .rounded_t(px((HALF / 2.).min(you)))
-                        .bg(rgb(PINK))
-                        .with_spring(you_id, up, |d, h: f32| d.h(px(h.max(0.)))),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right_0()
-                        .left(px(HALF - OVERLAP))
-                        .w(px(OVERLAP))
-                        .bottom(px(zero))
-                        .rounded_tr(px(corner))
-                        .bg(rgb(ORANGE))
-                        .with_spring(both_id, shared, |d, h: f32| d.h(px(h.max(0.)))),
-                );
             div()
                 .id(("column", i))
                 .role(Role::Button)
                 .aria_label(day_said(d))
                 .tab_index(0)
+                .relative()
                 .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(8.))
-                .rounded(px(14.))
+                .h(px(TALL + 34.))
+                .rounded(px(16.))
                 .cursor_pointer()
-                .hover(|d| d.bg(white(0.07)))
-                .focus_visible(kit::ring(white(1.)))
+                .hover(|d| d.bg(t.ink.opacity(0.06)))
+                .focus_visible(kit::ring(t.ink))
                 .when(!self.shown, |b| b.tooltip(kit::tip(day_tip(d))))
                 .on_click(cx.listener(move |shell, _, _, cx| shell.show_day(back, cx)))
                 .child(
                     div()
-                        .relative()
-                        .w_full()
-                        .h(px(TALL))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom(px(zero))
-                                .h(px(1.))
-                                .bg(white(0.25)),
-                        )
-                        .child(pair)
-                        .child(
-                            div()
-                                .absolute()
-                                .bottom(px(zero + you + 4.))
-                                .left_0()
-                                .right_0()
-                                .text_center()
-                                .text_size(px(14.))
-                                .font_weight(kit::semibold())
-                                .when(you < 1., |d| d.text_color(t.soft))
-                                .child(length(c.counted())),
-                        ),
+                        .absolute()
+                        .top(px(line - counted as f32 * scale - 30.))
+                        .left_0()
+                        .right_0()
+                        .text_center()
+                        .font_weight(kit::semibold())
+                        .when(counted < 60_000, |d| d.text_color(t.mute))
+                        .child(length(counted)),
                 )
                 .child(
                     div()
-                        .pb(px(6.))
+                        .absolute()
+                        .bottom(px(5.))
+                        .left_0()
+                        .right_0()
+                        .text_center()
                         .text_size(px(14.))
-                        .text_color(t.soft)
+                        .text_color(t.mute)
                         .child(time::short(d.at.start)),
                 )
         });
+        let stream = Wake {
+            days: days.iter().map(|d| d.clock).collect(),
+            line,
+            scale,
+            ink: t.ink,
+        };
+        let key = days.first().map_or(0, |d| d.at.start);
+        let water = flowing(format!("week-wake-{key}"), move |window, b, grown| {
+            draw::wake(window, b, &stream, grown)
+        });
         div()
-            .flex()
-            .gap(px(10.))
-            .children(columns)
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(TALL))
+                    .child(water),
+            )
+            .child(div().relative().flex().children(columns))
             .into_any_element()
     }
 
@@ -625,9 +539,9 @@ impl Shell {
                         .px(px(4.))
                         .rounded(px(10.))
                         .cursor_pointer()
-                        .hover(|d| d.bg(white(0.07)))
-                        .when(at == last, |d| d.bg(white(0.06)))
-                        .focus_visible(kit::ring(white(1.)))
+                        .hover(|d| d.bg(t.ink.opacity(0.06)))
+                        .when(at == last, |d| d.bg(t.ink.opacity(0.05)))
+                        .focus_visible(kit::ring(t.ink))
                         .when(!self.shown, |b| b.tooltip(kit::tip(day_tip(d))))
                         .child(
                             div()
@@ -636,13 +550,13 @@ impl Shell {
                                 .left(px(9.))
                                 .text_size(px(13.))
                                 .line_height(px(16.))
-                                .text_color(t.soft)
+                                .text_color(t.mute)
                                 .child(match time::day_of_month(d.at.start) {
                                     1 => time::day_month(d.at.start),
                                     n => n.to_string(),
                                 }),
                         )
-                        .child(draw::day_mark(d.clock, most).w_full().h(px(46.)))
+                        .child(draw::day_mark(d.clock, most, t.off).w_full().h(px(46.)))
                         .on_click(cx.listener(move |shell, _, _, cx| shell.show_day(last - at, cx)))
                         .into_any_element(),
                 });
@@ -665,17 +579,20 @@ impl Shell {
                     .flex_1()
                     .text_center()
                     .text_size(px(14.))
-                    .text_color(t.soft)
+                    .text_color(t.mute)
                     .child(n)
             })))
             .children(rows)
             .into_any_element()
     }
 
+    /// `most` is the time a bar as wide as its column stands for, and `wide` is that column.
     fn rows(
         &self,
         place: &'static str,
         sessions: Vec<Session>,
+        most: i64,
+        wide: f32,
         t: Theme,
         cx: &mut Context<Self>,
     ) -> Vec<impl IntoElement + use<>> {
@@ -710,7 +627,6 @@ impl Shell {
                     .when(on, |d| d.bg(t.card))
                     .hover(move |d| d.bg(t.card))
                     .focus_visible(kit::ring(t.ink))
-                    .child(draw::mark(19., s.kind().into(), 0., t.mute))
                     .child(
                         div()
                             .flex_1()
@@ -731,7 +647,15 @@ impl Shell {
                             ),
                     )
                     .child(
+                        draw::split(s.clock, most)
+                            .w(px(wide))
+                            .h(px(14.))
+                            .flex_none(),
+                    )
+                    .child(
                         div()
+                            .w(px(86.))
+                            .flex_none()
                             .flex()
                             .flex_col()
                             .items_end()
@@ -751,175 +675,10 @@ impl Shell {
             .collect()
     }
 
-    pub fn sessions(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let Some(h) = self.core.read(cx).history.clone() else {
-            return self.waiting("Sessions", t, cx);
-        };
-        let days = days::week(&h.days, self.week);
-        let Some(first) = days.first() else {
-            return self.waiting("Sessions", t, cx);
-        };
-        let start = first.at.start;
-        let all = days::sessions(&h, days);
-        let from = days::shared_hours(days, &all);
-        let newest = h.days.len() - self.week * 7;
-
-        let lines: Vec<_> = days
-            .iter()
-            .enumerate()
-            .map(|(i, d)| {
-                let back = h.days.len() - 1 - (newest - days.len() + i);
-                let shown = d.at.start + from * HOUR..d.at.end;
-                let of_day = days::sessions(&h, std::slice::from_ref(d));
-                let bars = self.bars("week", &of_day, &shown, Thick::SLIM, 0., cx);
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .py(px(9.))
-                    .when(i > 0, |d| d.border_t_1().border_color(t.rule))
-                    .child(
-                        div()
-                            .id(("week-day", i))
-                            .role(Role::Button)
-                            .aria_label(day_said(d))
-                            .tab_index(0)
-                            .w(px(62.))
-                            .flex_none()
-                            .rounded(px(6.))
-                            .text_color(t.soft)
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .hover(|d| d.text_color(white(1.)))
-                            .focus_visible(kit::ring(white(1.)))
-                            .child(time::short(d.at.start))
-                            .on_click(cx.listener(move |shell, _, _, cx| shell.show_day(back, cx))),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .h(px(Thick::SLIM.height()))
-                            .children(bars),
-                    )
-                    .child(
-                        div()
-                            .w(px(74.))
-                            .flex()
-                            .justify_end()
-                            .child(number(length(d.clock.counted()), 16.)),
-                    )
-            })
-            .collect();
-        let hero = div()
-            .px(px(30.))
-            .pt(px(18.))
-            .pb(px(18.))
-            .rounded(px(16.))
-            .bg(t.hero)
-            .text_color(white(1.))
-            .children(lines)
-            .child(div().mt(px(4.)).ml(px(78.)).mr(px(90.)).child(hour_labels(
-                start + from * HOUR..start + 24 * HOUR,
-                if from == 0 { 6 * HOUR } else { 4 * HOUR },
-                t.soft,
-            )));
-
-        let kept: Vec<Session> = all
-            .into_iter()
-            .filter(|s| self.filter.is_none_or(|k| s.kind() == k))
-            .collect();
-        let clock: Clock = kept.iter().map(|s| s.clock).sum();
-        let sum = match self.filter {
-            Some(Kind::Alone) => clock.alone,
-            _ => clock.counted(),
-        };
-        let shell = cx.weak_entity();
-        let filters = kit::segmented(
-            "filter",
-            vec![
-                choice(None, "All", 46.),
-                choice(Some(Kind::Tandem), "In tandem", 92.),
-                choice(Some(Kind::You), "Just you", 82.),
-                choice(Some(Kind::Alone), "Agent alone", 104.),
-            ],
-            self.filter,
-            t,
-            move |filter, _, cx| {
-                let _ = shell.update(cx, |shell, cx| {
-                    shell.filter = filter;
-                    shell.shown = false;
-                    cx.notify();
-                });
-            },
-        );
-        let mut list = kit::card(t).px(px(24.)).py(px(18.)).child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .mb(px(10.))
-                .child(filters)
-                .child(kit::figure("filter-total", length(sum), 20.)),
-        );
-        if kept.is_empty() {
-            list = list.child(empty("No sessions like that here.", t));
-        }
-        for d in days.iter().rev() {
-            let of_day: Vec<Session> = kept
-                .iter()
-                .filter(|s| d.at.contains(&s.at.start))
-                .cloned()
-                .collect();
-            if of_day.is_empty() {
-                continue;
-            }
-            list = list
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .pt(px(16.))
-                        .pb(px(4.))
-                        .child(
-                            div()
-                                .font_weight(kit::semibold())
-                                .child(time::date(d.at.start)),
-                        )
-                        .child(
-                            div()
-                                .text_color(t.mute)
-                                .child(format!("{} counted", length(d.clock.counted()))),
-                        ),
-                )
-                .children(self.rows("list", of_day, t, cx));
-        }
-        div()
-            .child(
-                header("Sessions".to_owned())
-                    .child(
-                        div()
-                            .mr(px(8.))
-                            .text_color(t.mute)
-                            .child(week_title(days, self.week)),
-                    )
-                    .children(self.steps(t, cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(18.))
-                    .child(kit::enter("sessions-hero", 0, hero))
-                    .child(kit::enter("sessions-list", 1, div().child(list))),
-            )
-            .into_any_element()
-    }
-
     pub fn leaderboard(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let core = self.core.read(cx);
         let paired = core.now.as_ref().is_none_or(|n| n.paired);
-        let mut card = kit::card(t).px(px(24.)).py(px(14.));
+        let mut card = div();
         if !paired {
             card =
                 card.child(
@@ -991,9 +750,6 @@ impl Shell {
                                 SharedString::from(format!("board-{place}-{i}")),
                                 r.counted as f32 / top as f32,
                                 if r.me { rgb(PINK).into() } else { t.rest },
-                                gpui::transparent_black(),
-                                10.,
-                                5.,
                             )))
                             .child(
                                 div()
@@ -1040,52 +796,79 @@ impl Shell {
     }
 }
 
+/// The longest of these sessions, with the time the agent worked alone.
+fn longest(sessions: &[Session]) -> i64 {
+    let long = |s: &Session| s.clock.counted() + s.clock.alone;
+    sessions.iter().map(long).max().unwrap_or(0)
+}
+
 fn projects(sessions: &[Session], t: Theme) -> Div {
     let all = days::projects(sessions);
     let most = all.first().map_or(1, |p| p.1).max(1);
-    let card = kit::card(t)
-        .px(px(24.))
-        .py(px(20.))
-        .child(kit::heading("Projects", 17.).mb(px(6.)));
+    let part = kit::open("Projects", None);
     if all.is_empty() {
-        return card.child(empty("No counted time yet.", t));
+        return part.child(empty("No counted time yet.", t));
     }
-    card.children(all.into_iter().take(8).map(|(name, counted)| {
+    part.children(all.into_iter().take(8).map(|(name, counted)| {
         let part = counted as f32 / most as f32;
         let id = SharedString::from(format!("project-{name}"));
-        labelled(name, length(counted), t).child(kit::meter(
-            id,
-            part,
-            rgb(PINK).into(),
-            t.card,
-            8.,
-            4.,
-        ))
+        labelled(name, length(counted), t).child(kit::meter(id, part, rgb(PINK).into()))
     }))
 }
 
-fn agents(sessions: &[Session], t: Theme) -> Div {
-    let all = days::agents(sessions);
-    let card = kit::card(t)
-        .px(px(24.))
-        .py(px(20.))
-        .child(kit::heading("Agents", 17.).mb(px(6.)));
-    if all.is_empty() {
-        return card.child(empty("No agent runs.", t));
-    }
-    card.children(all.into_iter().take(8).map(|a| {
-        let said = format!("{} of {} with you", length(a.with_you), length(a.ran));
-        let id = SharedString::from(format!("agent-{}", a.source));
-        let part = a.with_you as f32 / a.ran as f32;
-        labelled(agent_name(&a.source), said, t).child(kit::meter(
-            id,
-            part,
-            rgb(ORANGE).into(),
-            t.card,
-            8.,
-            3.,
-        ))
-    }))
+/// Each agent as a pond: the longer it ran the fuller it is, orange as far up as you were there too.
+fn agents(sessions: &[Session], narrow: bool, t: Theme) -> Option<Div> {
+    let mut all = days::agents(sessions);
+    all.truncate(8);
+    let most = all.first()?.ran;
+    let rows = all.len().div_ceil(if narrow { 3 } else { 4 });
+    let rows = all.chunks(all.len().div_ceil(rows)).map(|row| {
+        let tiles = row.iter().map(|a| pond(a, most, t));
+        div().flex().gap(px(14.)).children(tiles)
+    });
+    let rows = div().flex().flex_col().gap(px(14.)).children(rows);
+    Some(kit::open("Agents", None).child(rows))
+}
+
+fn pond(a: &Agent, most: i64, t: Theme) -> Div {
+    const TALL: f32 = 124.;
+    const TILE: f32 = 44.;
+    let full = 0.24 + 0.46 * a.ran as f32 / most.max(1) as f32;
+    let shared = a.with_you as f32 / a.ran.max(1) as f32;
+    let name = agent_name(&a.source);
+    let logo = kit::logo(agent_logo(&a.source, ""), &name, TILE);
+    let id = format!("pond-{}-{}-{}", a.source, a.ran, a.with_you);
+    kit::card(t)
+        .flex_1()
+        .min_w_0()
+        .child(
+            div()
+                .px(px(20.))
+                .pt(px(18.))
+                .child(div().truncate().font_weight(kit::semibold()).child(name))
+                .child(number(length(a.with_you), 30.).my(px(5.)))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(14.))
+                        .text_color(t.mute)
+                        .child(format!("with you, of {}", length(a.ran))),
+                ),
+        )
+        .child(
+            div()
+                .relative()
+                .h(px(TALL))
+                .child(flowing(id, move |window, b, grown| {
+                    draw::pond(window, b, full * kit::out(grown), shared, 24.)
+                }))
+                .child(
+                    logo.shadow_md()
+                        .absolute()
+                        .right(px(26.))
+                        .bottom(px(TALL * full - TILE * 0.36)),
+                ),
+        )
 }
 
 fn labelled(name: String, value: String, t: Theme) -> Div {
@@ -1106,7 +889,7 @@ fn labelled(name: String, value: String, t: Theme) -> Div {
     )
 }
 
-fn week_title(days: &[Day], back: usize) -> String {
+pub fn week_title(days: &[Day], back: usize) -> String {
     match (back, days) {
         (0, _) => "Last 7 days".to_owned(),
         (_, [only]) => time::day_month(only.at.start),
@@ -1120,7 +903,7 @@ fn week_title(days: &[Day], back: usize) -> String {
 }
 
 /// What a session is, for anyone who can't see it.
-fn said(s: &Session) -> String {
+pub fn said(s: &Session) -> String {
     let when = time::between(s.at.start, s.at.end);
     let c = s.clock;
     match c.counted() {

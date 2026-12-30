@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Buttons, switches and the other small parts.
 
-use crate::theme::{HEAD, TEXT, Theme, theme, white};
+use crate::theme::{FONT, INK, Theme, YELLOW, theme, white};
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, BoxShadow, Context, Div, ElementId,
     FontWeight, Hsla, Role, SharedString, SpringAnimation, SpringConfig, Stateful, StyleRefinement,
-    Toggled, Window, div, point, prelude::*, px, svg,
+    Toggled, Window, div, point, prelude::*, px, relative, rgb, svg,
 };
 use std::rc::Rc;
 use std::time::Duration;
@@ -23,10 +23,9 @@ pub fn semibold() -> FontWeight {
 
 pub fn heading(text: impl Into<SharedString>, size: f32) -> Div {
     div()
-        .font_family(HEAD)
-        .font_weight(semibold())
+        .font_weight(FontWeight::BOLD)
         .text_size(px(size))
-        .line_height(px((size * 1.2).round()))
+        .line_height(px((size * 1.15).round()))
         .child(text.into())
 }
 
@@ -51,8 +50,8 @@ pub fn figure(id: &'static str, text: String, size: f32) -> impl IntoElement {
         let key = SharedString::from(format!("{id}-{}-{c}", count - i));
         let cell = div()
             .relative()
-            .when(i > 0, |d| d.ml(px(size * -0.045)))
-            .when(c == ' ', |d| d.w(px(size * 0.3)))
+            .when(i > 0, |d| d.ml(px(size * -0.04)))
+            .when(c == ' ', |d| d.w(px(size * 0.26)))
             .child(SharedString::from(c.to_string()));
         cell.with_animation(
             key,
@@ -65,8 +64,7 @@ pub fn figure(id: &'static str, text: String, size: f32) -> impl IntoElement {
         .role(Role::Label)
         .aria_label(text.clone())
         .flex()
-        .font_family(HEAD)
-        .font_weight(semibold())
+        .font_weight(FontWeight::BOLD)
         .text_size(px(size))
         .line_height(px((size * 1.08).round()))
         .children(characters)
@@ -78,6 +76,26 @@ pub fn icon(name: &'static str, size: f32, color: Hsla) -> impl IntoElement {
         .size(px(size))
         .flex_none()
         .text_color(color)
+}
+
+/// An agent's logo on its yellow square, or its first letter if it has no logo.
+pub fn logo(path: Option<&'static str>, name: &str, side: f32) -> Div {
+    let tile = div()
+        .size(px(side))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(side * 0.28))
+        .bg(rgb(YELLOW))
+        .text_color(rgb(INK));
+    match path {
+        Some(path) => tile.child(svg().path(path).size(px(side * 0.54)).text_color(rgb(INK))),
+        None => tile.child(heading(
+            name.chars().take(1).collect::<String>(),
+            side * 0.44,
+        )),
+    }
 }
 
 pub fn ring(color: Hsla) -> impl Fn(StyleRefinement) -> StyleRefinement {
@@ -106,14 +124,11 @@ pub fn button(
     t: Theme,
 ) -> Stateful<Div> {
     let label = label.into();
+    let soft = if t.dark { t.line } else { t.card };
     let (back, text, over) = match tone {
         Tone::Main => (t.ink, t.on_ink, t.ink.opacity(0.86)),
-        Tone::Plain => (t.panel, t.ink, t.card),
-        Tone::Bad => (t.panel, t.red, t.card),
-    };
-    let edge = match tone {
-        Tone::Plain | Tone::Bad => t.line,
-        Tone::Main => gpui::transparent_black(),
+        Tone::Plain => (soft, t.ink, t.rest),
+        Tone::Bad => (soft, t.red, t.rest),
     };
     div()
         .id(id)
@@ -127,8 +142,6 @@ pub fn button(
         .h(px(38.))
         .px(px(14.))
         .rounded(px(10.))
-        .border_1()
-        .border_color(edge)
         .bg(back)
         .text_color(text)
         .text_size(px(14.5))
@@ -282,38 +295,35 @@ pub fn switch(id: &'static str, label: &'static str, on: bool, t: Theme) -> Stat
 }
 
 pub fn card(t: Theme) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .bg(t.panel)
-        .border_1()
-        .border_color(t.line)
-        .rounded(px(16.))
+    div().flex().flex_col().bg(t.panel).rounded(px(24.))
 }
 
-/// A bar that stretches to `part` of the whole.
-pub fn meter(
-    id: SharedString,
-    part: f32,
-    color: Hsla,
-    back: Hsla,
-    height: f32,
-    radius: f32,
-) -> Div {
-    let filled = div().h_full().rounded(px(radius)).bg(color).with_spring(
+/// A part of the page with a heading and no box around it.
+pub fn open(title: &'static str, end: Option<AnyElement>) -> Div {
+    div().child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .min_h(px(40.))
+            .mb(px(10.))
+            .child(heading(title, 25.))
+            .children(end),
+    )
+}
+
+/// A pill as long as `part` of the width.
+pub fn meter(id: SharedString, part: f32, color: Hsla) -> impl IntoElement {
+    div().relative().w_full().h(px(10.)).with_spring(
         id,
         SpringAnimation::new(SpringConfig::new(170., 24., 1.))
             .to(part.clamp(0., 1.))
             .from(0.),
-        |d, w| d.w(gpui::relative(w.clamp(0., 1.))),
-    );
-    div()
-        .w_full()
-        .h(px(height))
-        .rounded(px(radius))
-        .bg(back)
-        .overflow_hidden()
-        .child(filled)
+        move |d, part| {
+            let done = div().h_full().min_w(px(10.)).rounded_full().bg(color);
+            d.child(done.w(relative(part.max(0.))))
+        },
+    )
 }
 
 struct Tip(Vec<SharedString>);
@@ -332,7 +342,7 @@ impl Render for Tip {
             .rounded(px(10.))
             .bg(back)
             .text_color(ink)
-            .font_family(TEXT)
+            .font_family(FONT)
             .text_size(px(13.5))
             .line_height(px(19.))
             .shadow_lg()
@@ -362,9 +372,11 @@ pub fn line(
         .flex()
         .items_center()
         .gap(px(14.))
-        .min_h(px(68.))
-        .py(px(13.))
-        .when(!first, |d| d.border_t_1().border_color(t.line))
+        .py(px(15.))
+        .map(|d| match first {
+            true => d.pt_0(),
+            false => d.border_t_1().border_color(t.line),
+        })
         .children(lead)
         .child(
             div()

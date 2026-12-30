@@ -8,6 +8,7 @@ mod app;
 mod chrome;
 mod core;
 mod days;
+mod diary;
 mod draw;
 mod instance;
 mod kit;
@@ -76,8 +77,12 @@ macro_rules! bundled {
 
 bundled!(
     "wordmark.svg",
+    "pals/you.png",
+    "pals/you-asleep.png",
+    "pals/agent.png",
     "icons/close.svg",
     "icons/computer.svg",
+    "icons/down.svg",
     "icons/home.svg",
     "icons/leaderboard.svg",
     "icons/maximize.svg",
@@ -107,10 +112,10 @@ bundled!(
 );
 
 const FONTS: [&[u8]; 4] = [
-    include_bytes!("../assets/fonts/HostGrotesk-400.ttf"),
-    include_bytes!("../assets/fonts/HostGrotesk-500.ttf"),
-    include_bytes!("../assets/fonts/HostGrotesk-600.ttf"),
-    include_bytes!("../assets/fonts/Parkinsans-600.ttf"),
+    include_bytes!("../assets/fonts/Gabarito-400.ttf"),
+    include_bytes!("../assets/fonts/Gabarito-500.ttf"),
+    include_bytes!("../assets/fonts/Gabarito-600.ttf"),
+    include_bytes!("../assets/fonts/Gabarito-700.ttf"),
 ];
 
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);

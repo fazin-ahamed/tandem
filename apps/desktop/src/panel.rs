@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The small panel behind the tray icon: today at a glance, pause, and the question about held work.
 
-use crate::app::{held_question, pause_menu};
+use crate::app::{asleep, held_question, pals, pause_menu};
 use crate::core::Core;
-use crate::draw::{self, Thick};
+use crate::draw::{self, Stream, Thick};
 use crate::kit::{self, Tone};
 use crate::recorder::{HOUR, Kind, agent_name};
-use crate::theme::{TEXT, Theme, theme, white};
+use crate::theme::{FONT, Theme, theme};
 use crate::{days, time};
 use gpui::{
     Context, Div, Entity, FocusHandle, KeyDownEvent, Render, Role, Window, canvas, div, prelude::*,
@@ -17,9 +17,12 @@ use std::rc::Rc;
 
 pub const WIDTH: f32 = 372.;
 
+/// Room at the end of the stream for the two of them.
+const AFTER: f32 = 78.;
+
 /// About how tall the panel will be. Once drawn it fits the window to itself.
 pub fn height(core: &Core) -> f32 {
-    if core.holds() { 438. } else { 376. }
+    if core.holds() { 552. } else { 452. }
 }
 
 pub struct Panel {
@@ -67,44 +70,62 @@ impl Panel {
             .px(px(22.))
             .pt(px(18.))
             .pb(px(18.))
-            .bg(t.hero)
-            .text_color(white(1.));
+            .border_b_1()
+            .border_color(t.line);
         let Some(now) = core.now.as_ref() else {
             let said = core
                 .silent
                 .clone()
                 .unwrap_or_else(|| "Asking the recorder".to_owned());
-            return hero.child(div().text_color(t.soft).child(said));
+            return hero.child(div().text_color(t.mute).child(said));
         };
         let day = today(now.at);
-        let pieces = now.pieces.clone();
-        let (shown, _) = days::hours(&day, pieces.iter().map(|p| p.at.clone()));
+        let (shown, _) = days::hours(&day, now.pieces.iter().map(|p| p.at.clone()));
+        let long = (shown.end - shown.start).max(1) as f32;
+        let part = ((now.at - shown.start) as f32 / long).clamp(0., 1.);
+        let stream = Stream {
+            work: vec![now.pieces.clone()],
+            faint: Vec::new(),
+            shown: shown.clone(),
+            thick: Thick::SHEET,
+            after: AFTER,
+            ink: t.ink,
+        };
         let ends = (time::hour(shown.start), time::hour(shown.end));
         hero.child(kit::figure(
             "panel-total",
             time::length(now.clock.counted()),
             52.,
         ))
-        .child(div().mt(px(2.)).text_color(t.soft).child("counted today"))
+        .child(div().mt(px(2.)).text_color(t.mute).child("counted today"))
         .child(
-            div().mt(px(18.)).child(
-                canvas(
-                    |_, _, _| (),
-                    move |b, _, window, _| {
-                        draw::stretch(window, b, Thick::SLIM, &pieces, &shown, 1.)
-                    },
+            div()
+                .relative()
+                .mt(px(8.))
+                .h(px(Thick::SHEET.height()))
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |b, _, window, _| draw::stream(window, b, &stream, 1.),
+                    )
+                    .absolute()
+                    .size_full(),
                 )
-                .w_full()
-                .h(px(Thick::SLIM.height())),
-            ),
+                .child(div().absolute().inset_0().right(px(AFTER)).child(pals(
+                    part,
+                    Thick::SHEET,
+                    46.,
+                    asleep(&now.pieces, now.at),
+                ))),
         )
         .child(
             div()
-                .mt(px(6.))
+                .mt(px(2.))
+                .mr(px(AFTER))
                 .flex()
                 .justify_between()
                 .text_size(px(13.))
-                .text_color(t.soft)
+                .text_color(t.mute)
                 .child(ends.0)
                 .child(ends.1),
         )
@@ -252,14 +273,14 @@ impl Render for Panel {
             .flex()
             .flex_col()
             .w_full()
-            .rounded(px(18.))
+            .rounded(px(20.))
             .overflow_hidden()
             .bg(t.panel)
             .border_1()
             .border_color(t.line)
             .relative()
             .child(fit.absolute().size_full())
-            .child(self.today(t, cx).rounded_t(px(17.)))
+            .child(self.today(t, cx))
             .child(self.state(t, cx))
             .children(notice.map(|said| {
                 div()
@@ -288,7 +309,7 @@ impl Render for Panel {
             .key_context("Tandem")
             .on_action(|_: &crate::app::NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &crate::app::PreviousControl, window, cx| window.focus_prev(cx))
-            .font_family(TEXT)
+            .font_family(FONT)
             .text_size(px(15.))
             .line_height(px(21.))
             .text_color(t.ink)
