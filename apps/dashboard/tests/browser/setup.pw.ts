@@ -2,6 +2,8 @@
 import { expect, test } from '@playwright/test';
 
 test('two approvals in other tabs cannot complete a selected installation with unrelated activity', async ({context,page})=>{
+  // It waits for several polls four seconds apart, which on a busy machine comes close to the usual 30 seconds.
+  test.setTimeout(60_000);
   const at = new Date().toISOString();
   const devices = ['aaaaaaaa-0000-4000-8000-000000000001','bbbbbbbb-0000-4000-8000-000000000002']
     .map(id => ({id,platform:'linux',label:'Linux computer',created_at:at}));
