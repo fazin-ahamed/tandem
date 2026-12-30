@@ -121,7 +121,8 @@
 <svelte:head><title>Overview · Tandem</title></svelte:head>
 
 {#snippet buttons()}
-  <button type="button" class="pill only-wide" title="Agent time can overlap between projects. Do not sum those rows." onclick={exportWeek} disabled={!overview.data}><Icon name="download" size={16} />Export</button>
+  <button type="button" class="pill only-wide" data-tip="Agent time can overlap between projects. Do not sum those rows." aria-describedby="export-note" onclick={exportWeek} disabled={!overview.data}><Icon name="download" size={16} />Export</button>
+  <span id="export-note" class="sr-only">Agent time can overlap between projects. Do not sum those rows.</span>
 {/snippet}
 
 <main class="view overview-page" id="main" tabindex="-1">

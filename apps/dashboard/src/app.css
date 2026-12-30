@@ -135,6 +135,7 @@ a:hover { text-decoration-color: currentColor; }
 .hours span:last-child:not(:first-child).is-end { translate: -100% 0; }
 .tip { position: absolute; z-index: 5; bottom: calc(100% - .4rem); left: clamp(7.5rem, var(--at), 100% - 7.5rem); translate: -50% 0; width: max-content; max-width: 15rem; padding: .55rem .8rem; border-radius: 12px; background: #0f2a22; color: #f3faf5; font-size: .875rem; line-height: 1.4; box-shadow: 0 0 0 1px light-dark(#0000, #ffffff2b), 0 10px 30px -8px #04140d80; pointer-events: none; }
 .tip b { display: block; font-weight: 600; }
+.tip--loose { position: fixed; z-index: 60; bottom: auto; translate: none; }
 
 /* Shell: the mark, the pages down the side, and who is signed in. */
 .app { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100vh; }
@@ -243,7 +244,7 @@ h2 + .rule { margin-block-start: .3rem; }
 .calendar-day { display: grid; place-items: center; width: 38px; height: 34px; border-radius: 8px; font-size: .9rem; font-variant-numeric: tabular-nums; cursor: pointer; }
 .calendar-day[data-outside-month] { visibility: hidden; }
 .calendar-day[data-disabled] { opacity: .3; cursor: default; background: none; }
-.calendar-day[data-today] { box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.calendar-day[data-today]:not([data-selection-start], [data-selection-end]) { box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 .calendar-day[data-selected], .calendar-day[data-highlighted] { border-radius: 0; background: var(--shell); }
 .calendar-day[data-selection-start] { border-radius: 8px 0 0 8px; background: var(--brand); color: var(--on-light); font-weight: 600; }
 .calendar-day[data-selection-end] { border-radius: 0 8px 8px 0; background: var(--brand); color: var(--on-light); font-weight: 600; }
@@ -485,6 +486,10 @@ details[open] > summary::after { rotate: 225deg; translate: 0 .05em; }
 .reasons li span { overflow-wrap: anywhere; }
 .reasons li span + span { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .reasons strong { font-weight: 500; white-space: normal; }
+.figures > div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding-block: .6rem; border-block-start: 1px solid var(--line); }
+.figures > div:first-child { padding-block-start: 0; border-block-start: 0; }
+.figures dt { color: var(--muted); }
+.figures dd { font-weight: 600; font-variant-numeric: tabular-nums; text-align: end; }
 .stack-form { display: grid; gap: 1rem; }
 .inline-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; align-items: end; }
 .field { display: grid; gap: .4rem; font-weight: 600; }
@@ -493,6 +498,8 @@ details[open] > summary::after { rotate: 225deg; translate: 0 .05em; }
 .input::placeholder { color: var(--muted); }
 .finder .input { background: var(--card); }
 .input:focus-visible { outline: none; border-radius: 10px; box-shadow: inset 0 0 0 1.5px var(--ink); }
+/* What a browser fills in keeps the field's colours. */
+.input:autofill { -webkit-text-fill-color: var(--ink); caret-color: var(--ink); transition: background-color 0s 99999s; }
 textarea.input { min-height: 7rem; resize: vertical; }
 input[type='checkbox'], input[type='radio'] { appearance: none; flex: none; width: 1.15rem; height: 1.15rem; margin: 0; border-radius: 5px; background: var(--card); box-shadow: inset 0 0 0 1.5px var(--line-strong); cursor: pointer; }
 input[type='radio'] { border-radius: 50%; }

@@ -149,13 +149,13 @@
             <Skeleton height="3rem" width="12rem" />
           {/if}
         </div>
-        {#if time.data}<span class="badge {status[1]}" title={status[2]}>{status[0]}</span>{/if}
+        {#if time.data}<span class="badge {status[1]}" data-tip={status[2]}>{status[0]}<span class="sr-only">. {status[2]}</span></span>{/if}
       </div>
       {#if days.data}
         <figure aria-label="Counted time per day">
           <div class="bars" aria-hidden="true" style:--count={bars.length}>
             {#each bars as bar (bar.date)}
-              <span class="bar" title="{label(bar.date)}: {duration(bar.total)} counted, {duration(bar.direct)} from your input">
+              <span class="bar" data-tip="{label(bar.date)}: {duration(bar.total)} counted, {duration(bar.direct)} from your input">
                 <i style:height="{(bar.total / longest) * 100}%"><b style:height="{bar.total ? (bar.direct / bar.total) * 100 : 0}%"></b></i>
               </span>
             {/each}

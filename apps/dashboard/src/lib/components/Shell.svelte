@@ -4,6 +4,7 @@
   import { createQuery, useQueryClient } from '@tanstack/svelte-query';
   import type { Snippet } from 'svelte';
   import { me, methods, refreshCounted } from '#lib/queries.ts';
+  import Tips from '#lib/ui/Tips.svelte';
   import { toasts } from '#lib/ui/toast.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
   import Avatar from './Avatar.svelte';
@@ -80,6 +81,7 @@
 {:else}
   {@render children()}
 {/if}
+<Tips />
 <div aria-live="polite">
   {#if toasts.message}<div class="toast">{toasts.message}</div>{/if}
 </div>

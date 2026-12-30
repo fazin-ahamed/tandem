@@ -18,7 +18,7 @@
     <li class="project tone-{row.tone}">
       <span class="project-who">
         <span class="project-marker" aria-hidden="true">{row.name.slice(0, 1).toUpperCase()}</span>
-        <span class="project-name"><a href="/projects/{row.id}" title={row.name}>{row.name}</a></span>
+        <span class="project-name"><a href="/projects/{row.id}" data-tip={row.name.length > 18 ? row.name : undefined}>{row.name}</a></span>
       </span>
       <span class="cells" aria-hidden="true">
         {#each row.counted as counted, i (i)}
@@ -30,7 +30,7 @@
             class:is-solo={!counted && alone > 0}
             class:is-rest={!counted && !alone && i > 4}
             class:is-marked={i === selected}
-            title="{dayLong.format(dates[i])}: {duration(counted)} counted{alone ? `, ${duration(alone)} agent outside project credit` : ''}"
+            data-tip="{dayLong.format(dates[i])}: {duration(counted)} counted{alone ? `, ${duration(alone)} agent outside project credit` : ''}"
           >{shortDuration(counted || alone)}</span>
         {/each}
       </span>

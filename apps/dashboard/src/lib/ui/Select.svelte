@@ -37,7 +37,7 @@
     <Icon name="chevron" size={16} />
   </Select.Trigger>
   <Select.Portal>
-    <Select.Content class="pop select-pop" sideOffset={6} collisionPadding={12}>
+    <Select.Content class="pop select-pop" align="end" sideOffset={6} collisionPadding={12}>
       <Select.Viewport>
         {#each items as item (item.value)}
           <Select.Item value={item.value} label={item.label} class="option">

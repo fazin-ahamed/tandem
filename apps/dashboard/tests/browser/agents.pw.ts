@@ -249,3 +249,18 @@ test('other tools show activity only, even with a previously saved price', async
   await expect(page.locator('.plan-edit, .quota')).toHaveCount(0);
   await expect(page.getByText(/monthly fee|\$80|monthly prices/i)).toHaveCount(0);
 });
+
+test('bars are as long as their share, and hover labels are the site\'s own', async ({ page }) => {
+  await serve(page, [{ value: 'codex', seconds: H }], []);
+  await page.goto('/agents');
+  const groove = (await page.locator('.groove').first().boundingBox())!;
+  const fill = (await page.locator('.groove .fill').first().boundingBox())!;
+  expect(fill.height).toBe(groove.height);
+  expect(fill.width).toBeCloseTo(groove.width, 0);
+  expect(await page.locator('[title]').count()).toBe(0);
+  await page.evaluate(() => document.querySelector('h1')!.setAttribute('data-tip', 'Over the words'));
+  await page.locator('h1').hover();
+  await expect(page.locator('.tip')).toHaveText('Over the words');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.tip')).toHaveCount(0);
+});

@@ -58,7 +58,7 @@
             {format(row.value)}
             {#if share(row.value)}<small>{share(row.value)}</small>{/if}
           </span>
-          <span class="track" class:is-square={agent} aria-hidden="true"><span class="fill" style:--bar="{width(row.value)}%"></span></span>
+          <span class="groove" class:is-square={agent} aria-hidden="true"><span class="fill" style:--bar="{width(row.value)}%"></span></span>
         </li>
       {/each}
     </ul>
@@ -83,7 +83,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0.4rem 0.75rem;
   }
-  .track {
+  .groove {
     grid-column: 1 / -1;
     block-size: 10px;
     border-radius: 99px;
