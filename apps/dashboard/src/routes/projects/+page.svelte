@@ -7,11 +7,17 @@
   import Problem from '#lib/ui/Problem.svelte';
   import Select from '#lib/ui/Select.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
+  import { createQuery } from '@tanstack/svelte-query';
+  import { programs as programsQuery, sent as sentQuery } from '#lib/queries.ts';
   import { weekData } from '#lib/week-data.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
 
   const data = weekData();
   const { projects, overview } = data;
+  // Only worth a button once there is a program to send to, or something was sent.
+  const programs = createQuery(programsQuery);
+  const sent = createQuery(sentQuery);
+  const sending = $derived(!!sent.data?.length || !!programs.data?.some((p) => p.open));
   let find = $state('');
   let order = $state<'time' | 'name'>('time');
   const matches = (name: string, repo = '') => `${name} ${repo}`.toLowerCase().includes(find.trim().toLowerCase());
@@ -30,8 +36,10 @@
 
 <svelte:head><title>Projects · Tandem</title></svelte:head>
 
+{#snippet toSent()}<a class="pill" href="/send">Sent projects</a>{/snippet}
+
 <main class="view" id="main" tabindex="-1">
-  <WeekHead title="Projects" dates={data.dates} />
+  <WeekHead title="Projects" dates={data.dates} actions={sending ? toSent : undefined} />
   <Problem error={overview.error ?? projects.error} retry={() => overview.error ? overview.refetch() : projects.refetch()} />
 
   <div class="finder">

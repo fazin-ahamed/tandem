@@ -34,15 +34,18 @@
     overview: '<circle cx="8.5" cy="12" r="6"/><rect x="11" y="6" width="11" height="12" rx="1.5"/>',
     sessions: '<path d="M4 8h9" stroke-width="5"/><path d="M11 16h9" stroke-width="5" stroke-linecap="butt"/>',
     board: '<path d="M5 20v-6M12 20V5M19 20v-9" stroke-width="4"/>',
+    review: '<path d="m4 12.5 5 5L20 6.5" stroke-width="4"/>',
     settings: '<path d="M4 8h7M17 8h3M4 16h3M13 16h7"/><circle cx="14" cy="8" r="2.6"/><circle cx="10" cy="16" r="2.6"/>',
   } as const;
-  type Item = { icon: keyof typeof GLYPHS; href: string; label: string; active: boolean };
+  type Item = { icon: keyof typeof GLYPHS; href: string; label: string; active: boolean; count?: number };
   // Four places. Projects and tools open from Overview; computers, apps and the API live in Settings. The chosen
-  // week travels between the pages that show it.
+  // week travels between the pages that show it. People who review for a program get a fifth.
+  const reviews = $derived(member.data?.operator || typeof member.data?.review?.waiting === 'number');
   const items = $derived<Item[]>([
-    { href: `/dashboard${chosen.query}`, label: 'Overview', icon: 'overview', active: path === '/' || path === '/dashboard' || path.startsWith('/projects') || path === '/agents' },
+    { href: `/dashboard${chosen.query}`, label: 'Overview', icon: 'overview', active: path === '/' || path === '/dashboard' || path.startsWith('/projects') || path.startsWith('/send') || path === '/agents' },
     { href: `/sessions${chosen.query}`, label: 'Sessions', icon: 'sessions', active: path === '/sessions' },
     { href: '/leaderboard', label: 'Leaderboard', icon: 'board', active: path === '/leaderboard' },
+    ...(reviews ? [{ href: '/review', label: 'Review', icon: 'review' as const, active: path.startsWith('/review'), count: member.data?.review?.waiting ?? 0 }] : []),
     { href: '/settings', label: 'Settings', icon: 'settings', active: path === '/settings' || path === '/developers' || path === '/ops' },
   ]);
 </script>
@@ -50,7 +53,7 @@
 {#snippet links(items: Item[])}
   <ul>
     {#each items as item (item.label)}
-      <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html GLYPHS[item.icon]}</svg><span>{item.label}</span></a></li>
+      <li><a class="rail-link" href={item.href} aria-current={item.active ? 'page' : undefined}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html GLYPHS[item.icon]}</svg><span>{item.label}</span>{#if item.count}<b class="rail-count">{item.count}<span class="sr-only"> waiting</span></b>{/if}</a></li>
     {/each}
   </ul>
 {/snippet}
@@ -83,5 +86,5 @@
 {/if}
 <Tips />
 <div aria-live="polite">
-  {#if toasts.message}<div class="toast">{toasts.message}</div>{/if}
+  {#if toasts.message}<div class="toast">{toasts.message}{#if toasts.action}<button type="button" onclick={() => { toasts.message = ''; toasts.action?.run(); }}>{toasts.action.label}</button>{/if}</div>{/if}
 </div>

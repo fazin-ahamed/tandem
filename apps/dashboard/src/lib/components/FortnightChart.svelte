@@ -10,6 +10,8 @@
   import { dayLong, weekdayShort, duration, monthDay, spokenDuration } from '#lib/format.ts';
 
   let {
+    title = 'Coding time',
+    who = 'you',
     ranged = false,
     agentOnly = false,
     days,
@@ -17,7 +19,7 @@
     selected = -1,
     loading = false,
     onpick,
-  }: { agentOnly?:boolean; ranged?:boolean; days: DayTotals[]; dates: Date[]; selected?: number; loading?: boolean; onpick: (i: number) => void } = $props();
+  }: { title?: string; /** Whose time it is, in the line that reads a day out. */ who?: string; agentOnly?:boolean; ranged?:boolean; days: DayTotals[]; dates: Date[]; selected?: number; loading?: boolean; onpick: (i: number) => void } = $props();
 
   const phone = new MediaQuery('(max-width: 47.99rem)');
   let back = $state(0);
@@ -41,7 +43,7 @@
   function spoken(i: number) {
     const day = days[i];
     const parts = [dayLong.format(dates[i]), `${spokenDuration(day.counted)} counted`];
-    if (day.withAgent) parts.push(`${spokenDuration(day.withAgent)} of it with your agent`);
+    if (day.withAgent) parts.push(`${spokenDuration(day.withAgent)} of it with ${who === 'you' ? 'your' : 'an'} agent`);
     if (day.alone === null) parts.push('agent time unavailable');
     if (day.alone) parts.push(`${spokenDuration(day.alone)} agent outside counted work`);
     return parts.join(', ');
@@ -50,12 +52,12 @@
 
 <figure class="open fortnight" aria-labelledby="fortnight-title">
   <div class="card-head">
-    <h2 id="fortnight-title">{agentOnly ? 'Agent time by day' : 'Coding time'}<small class="rule">{ranged ? days.length === 1 ? '1 day' : days.length+' days' : phone.current ? '7 days' : 'Last 14 days'}</small></h2>
+    <h2 id="fortnight-title">{agentOnly ? 'Agent time by day' : title}<small class="rule">{ranged ? days.length === 1 ? '1 day' : days.length+' days' : phone.current ? '7 days' : 'Last 14 days'}</small></h2>
     <p class="fn-tip legend" aria-hidden="true">
       {#if !loading && tip >= start && tip < end}
         {@const day = days[tip]}
         <strong>{label(tip)}</strong>
-        {#if !agentOnly}<span class="key">{duration(day.counted - day.withAgent)} you</span>{/if}
+        {#if !agentOnly}<span class="key">{duration(day.counted - day.withAgent)} {who}</span>{/if}
         <span class="key key--tandem">{duration(day.withAgent)} with agent</span>
         <span class="key key--solo">{day.alone === null ? 'Agent time unavailable' : duration(day.alone) + ' agent outside counted work'}</span>
       {/if}

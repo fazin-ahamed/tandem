@@ -16,6 +16,9 @@ export const keys = {
   accessLog: ['access-log'] as const,
   evidenceRequests: ['evidence-requests'] as const,
   docs: ['docs'] as const,
+  programs: ['programs'] as const,
+  sent: ['sent'] as const,
+  review: ['review'] as const,
   // The operator page. `me.operator` says whether asking is worth it; the routes refuse anyone else.
   opsHealth: ['ops', 'health'] as const,
   opsCoverage: ['ops', 'coverage'] as const,
@@ -23,6 +26,11 @@ export const keys = {
 };
 
 export const me = () => ({ queryKey: keys.me, queryFn: () => unwrap(api.GET('/api/v1/me')) });
+export const programs = () => ({ queryKey: keys.programs, queryFn: () => unwrap(api.GET('/api/v1/programs')) });
+/** The projects you sent to programs. */
+export const sent = () => ({ queryKey: keys.sent, queryFn: () => unwrap(api.GET('/api/v1/submissions')) });
+/** What waits for an answer in the programs you review for. */
+export const queue = () => ({ queryKey: keys.review, queryFn: () => unwrap(api.GET('/api/v1/review')) });
 export const projects = () => ({ queryKey: keys.projects, queryFn: () => unwrap(api.GET('/api/v1/projects')) });
 /** This calendar month so far, which plan prices are spread over. The Overview's fuel tank and the Agents page share it. */
 export function monthBreakdown(now = new Date()) {

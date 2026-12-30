@@ -5,7 +5,8 @@
   import { api, unwrap, type Schemas } from '#lib/api/client.ts';
   import { duration, monthDay, sourceName, spokenDuration } from '#lib/format.ts';
   import { delegatedFigure, experimentalCard } from '#lib/experimental.ts';
-  import { keys } from '#lib/queries.ts';
+  import { keys, programs as programsQuery, sent as sentQuery } from '#lib/queries.ts';
+  import { STATE } from '#lib/review.ts';
   import Copy from '#lib/ui/Copy.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
   import Problem from '#lib/ui/Problem.svelte';
@@ -63,6 +64,11 @@
       toast('Saved');
     },
   }));
+  // Where it was sent, or a way to send it when a program is taking projects.
+  const programs = createQuery(programsQuery);
+  const sentTo = createQuery(sentQuery);
+  const latest = $derived(sentTo.data?.find((s) => s.project_id === id));
+  const canSend = $derived(!!sentTo.data && !!programs.data?.some((p) => p.open) && (!latest || ['approved', 'declined'].includes(latest.state)));
   let editing = $state(false);
   let name = $state('');
   let repo = $state('');
@@ -138,6 +144,15 @@
   </nav>
   <Problem error={project.error ?? time.error} retry={() => project.error ? project.refetch() : time.refetch()} />
 
+  {#if tab === 'overview' && (latest || canSend)}
+    <section class="card invite" aria-label="Programs">
+      {#if latest}<p><strong>{latest.program}</strong> <span class="badge {STATE[latest.state]?.[1] ?? 'is-quiet'}">{STATE[latest.state]?.[0] ?? latest.state}</span></p>{:else}<p><strong>Ready to show someone?</strong></p>{/if}
+      <div class="actions">
+        {#if latest}<a class="pill" href="/send/{latest.id}">Open</a>{/if}
+        {#if canSend}<a class="pill" href="/send/new?project={id}">{latest?.state === 'approved' ? 'Send an update' : 'Send to a program'}</a>{/if}
+      </div>
+    </section>
+  {/if}
   {#if tab === 'overview'}
     <section class="card panel" aria-label="Counted time">
       <div class="card-head">

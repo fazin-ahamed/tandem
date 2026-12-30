@@ -147,6 +147,7 @@ a:hover { text-decoration-color: currentColor; }
 .rail .brand { padding-inline: .6rem; margin-block-end: 1.4rem; }
 .beta { align-self: center; padding: .1rem .4rem; border-radius: 6px; background: var(--shell); color: var(--muted); font-size: .72rem; font-weight: 600; }
 .tabs ul { display: grid; gap: 2px; }
+.rail-count { margin-inline-start: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
 .rail-link { display: flex; align-items: center; gap: .75rem; min-height: 40px; padding-inline: .7rem; border-radius: 10px; color: var(--muted); font-weight: 500; text-decoration: none; transition: color 150ms, background-color 150ms, box-shadow 150ms; }
 .rail-link[aria-current='page'] { background: var(--card); color: var(--ink); font-weight: 600; }
 .rail-who { margin-block-start: auto; padding-block-start: .6rem; border-block-start: 1px solid var(--line); }
@@ -184,6 +185,10 @@ a:hover { text-decoration-color: currentColor; }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .75rem; min-height: 36px; margin-block-start: -.3rem; }
 .card-head + * { margin-block-start: .75rem; }
 .rule { color: var(--muted); font-size: .875rem; }
+/* A page that is read from top to bottom. */
+.view.narrow { width: 100%; max-width: 46rem; margin-inline: auto; }
+kbd { padding: .05rem .38rem; border-radius: 5px; background: color-mix(in srgb, currentColor 14%, #0000); font: inherit; font-size: .78rem; }
+@media (hover: none) { kbd { display: none; } }
 h2 + .rule { margin-block-start: .3rem; }
 .empty { padding-block: .6rem; color: var(--muted); }
 .big { font-family: var(--display); font-size: clamp(2.4rem, 5vw, 3.4rem); line-height: 1; font-weight: 700; letter-spacing: -.05em; }
@@ -540,7 +545,8 @@ input[type='search']::-webkit-search-cancel-button { appearance: none; width: .8
 .dialog p { color: var(--muted); }
 .skeleton { display: block; border-radius: 12px; background: var(--shell); }
 .spinner { display: inline-block; width: 1rem; height: 1rem; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; }
-.toast { position: fixed; z-index: 50; left: 50%; bottom: 1.5rem; translate: -50% 0; width: max-content; max-width: calc(100vw - 2rem); padding: .7rem 1.1rem; border-radius: 12px; background: #0f2a22; color: #f3faf5; font-weight: 600; box-shadow: 0 0 0 1px #ffffff1c, 0 16px 40px -12px #04140d99; }
+.toast { display: flex; align-items: center; gap: 1rem; position: fixed; z-index: 50; left: 50%; bottom: 1.5rem; translate: -50% 0; width: max-content; max-width: calc(100vw - 2rem); padding: .7rem 1.1rem; border-radius: 12px; background: #0f2a22; color: #f3faf5; font-weight: 600; box-shadow: 0 0 0 1px #ffffff1c, 0 16px 40px -12px #04140d99; }
+.toast button { min-height: 34px; margin-block: -.2rem; margin-inline-end: -.4rem; padding-inline: .8rem; border-radius: 8px; background: #ffffff1f; font-weight: 600; }
 
 /* Settings. */
 .looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
@@ -752,9 +758,10 @@ ol.route li[data-state='now'] .route-dot { background: var(--ink); color: var(--
   .who-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   /* The pages sit under the thumb. */
   .tabs { position: fixed; z-index: 30; inset: auto 0 0; padding: .3rem .5rem max(.35rem, env(safe-area-inset-bottom)); border-block-start: 1px solid var(--line); background: var(--card); }
-  .tabs ul { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 34rem; margin-inline: auto; }
-  .tabs .rail-link { flex-direction: column; justify-content: center; gap: .2rem; min-height: 50px; padding: 0; font-size: .75rem; }
+  .tabs ul { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); max-width: 34rem; margin-inline: auto; }
+  .tabs .rail-link { position: relative; flex-direction: column; justify-content: center; gap: .2rem; min-height: 50px; padding: 0; font-size: .75rem; }
   .tabs .rail-link[aria-current='page'] { background: none; box-shadow: none; }
+  .rail-count { position: absolute; top: 1px; left: calc(50% + 8px); margin: 0; padding: 0 .35rem; border-radius: 99px; background: var(--you); color: #0f2a22; font-size: .7rem; line-height: 1.1rem; }
   .app-main { padding-block: .75rem calc(6rem + env(safe-area-inset-bottom)); }
   .page { max-width: none; }
   .toast { bottom: calc(5rem + env(safe-area-inset-bottom)); }

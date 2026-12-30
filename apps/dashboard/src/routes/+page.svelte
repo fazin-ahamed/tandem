@@ -20,6 +20,7 @@
   import { frame, sessions } from '#lib/timeline.ts';
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
+  import { me as meQuery } from '#lib/queries.ts';
   import { weekData } from '#lib/week-data.svelte.ts';
   import { chosen } from '#lib/week-state.svelte.ts';
   import { edgeParam, ymd } from '#lib/week.ts';
@@ -27,6 +28,8 @@
   const data = weekData();
   const { overview, projects } = data;
 
+  const member = createQuery(meQuery);
+  const answers = $derived(member.data?.review?.answered ?? 0);
   const loading = $derived(!data.view);
   const never = $derived(Boolean(overview.data && !overview.data.first_activity_at && !overview.data.last_activity_at));
   const empty = { counted: 0, withAgent: 0, alone: 0, direct: 0, inferred: 0, delegatedMs: 0 };
@@ -128,6 +131,12 @@
 <main class="view overview-page" id="main" tabindex="-1">
   <WeekHead title="Overview" dates={data.dates} nav={!never} actions={never ? undefined : buttons} />
   <Problem error={overview.error ?? projects.error} retry={() => overview.error ? overview.refetch() : projects.refetch()} />
+  {#if answers}
+    <section class="card invite" aria-label="Sent projects">
+      <p><strong>{answers === 1 ? 'A program answered you' : `${answers} answers from programs`}</strong></p>
+      <a class="pill pill--primary" href="/send">Read {answers === 1 ? 'it' : 'them'}</a>
+    </section>
+  {/if}
   {#if never}
     <section class="card welcome" aria-labelledby="welcome-title">
       <div>

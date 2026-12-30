@@ -151,6 +151,10 @@ const TAGS: Record<string, { title: string; blurb: string }> = {
     title: 'Hours',
     blurb: 'The counted figure per project or in total, daily totals, and the breakdown by editor and language.',
   },
+  review: {
+    title: 'Review',
+    blurb: 'Programs, the projects sent to them and the answers people give. For signed-in people only: no app or computer can call these.',
+  },
   leaderboard: { title: 'Leaderboard', blurb: 'Opt-in ranking among members who joined it.' },
   research: { title: 'Research help', blurb: 'Optional answers about made-up examples. Nothing here reads anyone’s activity.' },
   measurements: {
