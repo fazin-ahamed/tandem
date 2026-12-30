@@ -12,13 +12,13 @@
 <meta property="og:url" content="https://tandem.fazin.surf/">
 <meta property="og:title" content="Tandem: time tracking for building with AI agents">
 <meta property="og:description" content="Tandem counts the time you build with Claude Code, Codex, Cursor and 16 more agents, and leaves out the runs you walk away from. Free, for Hack Club.">
-<meta property="og:image" content="https://tandem.fazin.surf/share.jpg?v=3">
+<meta property="og:image" content="https://tandem.fazin.surf/share.jpg?v=4">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Tandem, a time tracker built for two: a round pink clock and a square yellow clock that overlap, both with faces">
+<meta property="og:image:alt" content="Tandem, a time tracker built for two: a round pink character and a square yellow one floating on dotted water, each leaving a stream of its own colour">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image:alt" content="Tandem, a time tracker built for two: a round pink clock and a square yellow clock that overlap, both with faces">
+<meta name="twitter:image:alt" content="Tandem, a time tracker built for two: a round pink character and a square yellow one floating on dotted water, each leaving a stream of its own colour">
 <meta name="theme-color" content="#fff9ec" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0c1f19" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="https://tandem.fazin.surf/">
@@ -26,127 +26,118 @@
 <link rel="icon" href="assets/favicon.svg?v=2" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2">
 <link rel="manifest" href="site.webmanifest?v=2">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Tandem","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"Tandem counts the time you build with Claude Code, Codex, Cursor and 16 more agents, and leaves out the runs you walk away from. Free, for Hack Club.","url":"https://tandem.fazin.surf/","image":"https://tandem.fazin.surf/share.jpg?v=3","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","sameAs":"https://github.com/fazin-ahamed/tandem"}</script>
-<link rel="preload" href="assets/fonts/parkinsans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="assets/fonts/hostgrotesk.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=22">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Tandem","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"Tandem counts the time you build with Claude Code, Codex, Cursor and 16 more agents, and leaves out the runs you walk away from. Free, for Hack Club.","url":"https://tandem.fazin.surf/","image":"https://tandem.fazin.surf/share.jpg?v=4","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","sameAs":"https://github.com/fazin-ahamed/tandem"}</script>
+<link rel="preload" href="assets/fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css?v=25">
 </head>
 <body>
-<div class="stage" id="top">
+<!-- One canvas behind the whole page. water.js draws the water, the two streams and both characters, and puts a character in every .slot. -->
+<canvas id="water" aria-hidden="true"></canvas>
+<header class="hero" id="top">
   <nav class="top" aria-label="Main">
-    <a class="lockup" href="#top"><svg viewBox="0 0 166 100" aria-hidden="true"><circle cx="48" cy="50" r="46" fill="#ff7db4"/><rect x="70" y="4" width="92" height="92" rx="8" fill="#ffd93d"/><path d="M70 9.6A46 46 0 0 1 70 90.4Z" fill="#ff6a2b"/></svg>tandem</a>
+    <a class="lockup" href="#top"><svg viewBox="0 0 166 100" aria-hidden="true"><circle class="you" cx="48" cy="50" r="46"/><rect class="agent" x="70" y="4" width="92" height="92" rx="8"/><path class="both" d="M70 9.6A46 46 0 0 1 70 90.4Z"/></svg>tandem</a>
     <a class="wide" href="#install">Install</a>
     <a class="wide" href="#faq">FAQ</a>
     <a class="wide" href="https://github.com/fazin-ahamed/tandem">GitHub</a>
-    <a class="btn alt account" href="/login">Sign in</a>
+    <a class="account" href="/login">Sign in</a>
   </nav>
-  <!-- Two clocks. Yours only runs while you're here. page.js moves them. -->
-  <div class="hero">
-    <header class="say">
-      <h1>A time tracker <br>built for two.</h1>
-      <p><span>The round one’s you.</span> <span>The square one’s your agent.</span></p>
-      <span class="acts"><a class="btn" href="#install">Get the beta</a><a class="link" href="#faq">How it counts</a></span>
-    </header>
-    <div class="clocks">
-      <div class="pair" role="img" aria-label="A round clock for you and a square one for your agent. When you stop, yours stops too.">
-        <svg viewBox="0 0 640 400"><clipPath id="yours"><circle class="round"/></clipPath><circle class="round" fill="#ff7db4"/><rect class="square" fill="#ffd93d"/><rect class="square" fill="#ff6a2b" clip-path="url(#yours)"/><path class="mark"/><path class="mark"/><g class="mug"><g class="eye"><ellipse cx="38" cy="44" rx="8.4" ry="9.6" fill="#fff"/><circle class="pupil" cx="38" cy="44.5" r="4.9" fill="#0f2a22"/></g><g class="eye"><ellipse cx="62" cy="44" rx="8.4" ry="9.6" fill="#fff"/><circle class="pupil" cx="62" cy="44.5" r="4.9" fill="#0f2a22"/></g><path class="shut" d="M29 46q9 8 18 0M53 46q9 8 18 0"/><path class="grin" d="M41 63q9 9 18 0"/><circle class="snore" cx="50" cy="66" r="4"/></g><g class="mug"><g class="eye"><rect x="30" y="35" width="16" height="18" rx="2.5" fill="#fff"/><rect class="pupil" x="33.5" y="39" width="9" height="10" rx="1.5" fill="#0f2a22"/></g><g class="eye"><rect x="54" y="35" width="16" height="18" rx="2.5" fill="#fff"/><rect class="pupil" x="57.5" y="39" width="9" height="10" rx="1.5" fill="#0f2a22"/></g></g><text class="digits" text-anchor="middle">0:00</text></svg>
-        <p class="pen bubble"></p>
-        <p class="pen bubble"></p>
-      </div>
-      <p class="time"><b>0:00</b> counted</p>
-      <p class="time"><b>0:00</b> not counted</p>
-    </div>
+  <div class="say">
+    <h1>A time tracker <br>built for two</h1>
+    <a class="btn" href="#install">Get the beta</a>
   </div>
-</div>
+  <!-- Both of them time your visit. Yours stops when you wander off. -->
+  <div class="pair"><i class="slot you"></i><i class="slot agent"></i></div>
+  <p class="tag"><b>0:00</b><span>you</span></p>
+  <p class="tag"><b>0:00</b><span>agent</span></p>
+  <div class="with" aria-label="Agents it works with"><a href="#agents" data-seat="0" aria-label="Claude Code"><span class="flat" style="--logo: url(assets/agents/claude-code.svg)"></span></a><a href="#agents" data-seat="1" aria-label="Codex"><span class="flat" style="--logo: url(assets/agents/codex.svg)"></span></a><a href="#agents" data-seat="2" aria-label="Cursor"><span class="flat" style="--logo: url(assets/agents/cursor.svg)"></span></a><a href="#agents" data-seat="3" aria-label="Gemini CLI"><span class="flat" style="--logo: url(assets/agents/gemini.svg)"></span></a><a href="#agents" data-seat="4" aria-label="Copilot CLI"><span class="flat" style="--logo: url(assets/agents/github-copilot.svg)"></span></a><a href="#agents" data-seat="5" aria-label="opencode"><span class="flat" style="--logo: url(assets/agents/opencode.svg)"></span></a><a href="#agents" data-seat="6" aria-label="Amp"><span class="flat" style="--logo: url(assets/agents/amp.svg)"></span></a><a href="#agents" data-seat="7" aria-label="pi"><span class="flat" style="--logo: url(assets/agents/pi.svg)"></span></a><a href="#agents" data-seat="8" aria-label="oh-my-pi"><span class="flat" style="--logo: url(assets/agents/omp.svg)"></span></a><a href="#agents" data-seat="9" aria-label="Qoder"><span class="flat" style="--logo: url(assets/agents/qoder.svg)"></span></a><a href="#agents" data-seat="10" aria-label="Kimi Code"><span class="flat" style="--logo: url(assets/agents/kimi.svg)"></span></a><a href="#agents" data-seat="11" aria-label="Devin"><span class="flat" style="--logo: url(assets/agents/devin.svg)"></span></a><a href="#agents" data-seat="12" aria-label="Grok Build"><span class="flat" style="--logo: url(assets/agents/grok.svg)"></span></a><a href="#agents" data-seat="13" aria-label="DeepSeek"><span class="flat" style="--logo: url(assets/agents/deepseek.svg)"></span></a><a href="#agents" data-seat="14" aria-label="Antigravity"><span class="flat" style="--logo: url(assets/agents/antigravity.svg)"></span></a><a href="#agents" data-seat="15" aria-label="Snowflake"><span class="flat" style="--logo: url(assets/agents/snowflake.svg)"></span></a></div>
+</header>
 
+<main>
 <!-- What each agent tells Tandem, in the order of the list below: 1 yes, .5 some, 0 no. From docs/harness-matrix.md. -->
-<section class="band" id="agents">
-  <div class="in crew">
-    <div class="told">
-      <h2>Pick your square</h2>
-      <div aria-live="polite">
-        <h3><span>Claude Code</span> tells Tandem when</h3>
-        <ul class="tells">
-          <li class="yes" style="--part: 1">it runs<small></small></li>
-          <li class="yes" style="--part: 1">you prompt it<small></small></li>
-          <li class="yes" style="--part: 1">it uses a tool<small></small></li>
-          <li class="yes" style="--part: 1">you say yes or no<small></small></li>
-          <li class="yes" style="--part: 1">it changes a file<small></small></li>
-          <li class="yes" style="--part: 1">tests pass or fail<small></small></li>
-        </ul>
-        <p class="pen"></p>
-      </div>
-      <p class="also">fx, Hermes, Factory Droid, Qwen Code and Kilo work too, and so does any editor with a WakaTime plugin.</p>
+<section class="band duo" id="agents">
+  <div class="told">
+    <p class="says" aria-hidden="true"></p>
+    <i class="slot agent worn"></i>
+    <div aria-live="polite">
+      <h3><span>Claude Code</span> tells Tandem when</h3>
+      <ul class="tells">
+        <li>it runs<small></small></li>
+        <li>you prompt it<small></small></li>
+        <li>it uses a tool<small></small></li>
+        <li>you say yes or no<small></small></li>
+        <li>it changes a file<small></small></li>
+        <li>tests pass or fail<small></small></li>
+      </ul>
     </div>
-    <!-- One yellow square, sixteen agents. The circle is drawn twice: pink behind it, orange where they overlap. -->
+  </div>
+  <div class="choose">
+    <h2>Pick your square</h2>
     <div class="seats">
-      <i class="ball"></i><span class="block"><i class="ball"></i></span>
-      <button class="seat" type="button" aria-pressed="true" data-tells="1 1 1 1 1 1"><span class="flat" style="--logo: url(assets/agents/claude-code.svg)"></span><span class="name">Claude Code</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 1 1 .5"><span class="flat" style="--logo: url(assets/agents/codex.svg)"></span><span class="name">Codex</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 .5 0 1 .5"><span class="flat" style="--logo: url(assets/agents/cursor.svg)"></span><span class="name">Cursor</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/gemini.svg)"></span><span class="name">Gemini CLI</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/github-copilot.svg)"></span><span class="name">Copilot CLI</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 .5 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/opencode.svg)"></span><span class="name">opencode</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells=".5 0 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/amp.svg)"></span><span class="name">Amp</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 .5 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/pi.svg)"></span><span class="name">pi</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 .5 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/omp.svg)"></span><span class="name">oh-my-pi</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 .5 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/qoder.svg)"></span><span class="name">Qoder</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 .5 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/kimi.svg)"></span><span class="name">Kimi Code</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 .5 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/devin.svg)"></span><span class="name">Devin</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 .5 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/grok.svg)"></span><span class="name">Grok Build</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 0 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/deepseek.svg)"></span><span class="name">DeepSeek</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 .5 0 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/antigravity.svg)"></span><span class="name">Antigravity</span></button>
-      <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 .5 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/snowflake.svg)"></span><span class="name">Snowflake</span></button>
-    </div>
+        <button class="seat" type="button" aria-pressed="true" data-tells="1 1 1 1 1 1"><span class="flat" style="--logo: url(assets/agents/claude-code.svg)"></span><span class="name">Claude Code</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 1 1 .5"><span class="flat" style="--logo: url(assets/agents/codex.svg)"></span><span class="name">Codex</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 .5 0 1 .5"><span class="flat" style="--logo: url(assets/agents/cursor.svg)"></span><span class="name">Cursor</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/gemini.svg)"></span><span class="name">Gemini CLI</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/github-copilot.svg)"></span><span class="name">Copilot CLI</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 .5 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/opencode.svg)"></span><span class="name">opencode</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells=".5 0 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/amp.svg)"></span><span class="name">Amp</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 .5 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/pi.svg)"></span><span class="name">pi</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 .5 0 0 0 0"><span class="flat" style="--logo: url(assets/agents/omp.svg)"></span><span class="name">oh-my-pi</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 .5 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/qoder.svg)"></span><span class="name">Qoder</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 .5 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/kimi.svg)"></span><span class="name">Kimi Code</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 .5 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/devin.svg)"></span><span class="name">Devin</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 .5 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/grok.svg)"></span><span class="name">Grok Build</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 0 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/deepseek.svg)"></span><span class="name">DeepSeek</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 .5 0 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/antigravity.svg)"></span><span class="name">Antigravity</span></button>
+        <button class="seat" type="button" aria-pressed="false" data-tells="1 1 1 .5 1 .5" data-new><span class="flat" style="--logo: url(assets/agents/snowflake.svg)"></span><span class="name">Snowflake</span></button>
+      </div>
+    <p class="also">fx, Hermes, Factory Droid, Qwen Code and Kilo work too, and so does any editor with a WakaTime plugin.</p>
   </div>
 </section>
 
+<!-- A made-up month, drawn as the water they leave behind them. -->
 <section class="band" id="month">
-  <div class="in crew">
-    <div class="note">
-      <h2>Every day draws its own logo</h2>
-      <svg class="today" viewBox="0 0 100 58" aria-hidden="true"><rect class="s" fill="#ffd93d"/><circle class="c" fill="#ff7db4"/><clipPath id="today-lap"><circle class="c"/></clipPath><rect class="s" fill="#ff6a2b" clip-path="url(#today-lap)"/><g class="f"><g class="eye"><ellipse cx="38" cy="44" rx="8.4" ry="9.6" fill="#fff"/><circle class="pupil" cx="38" cy="44.5" r="4.9" fill="#0f2a22"/></g><g class="eye"><ellipse cx="62" cy="44" rx="8.4" ry="9.6" fill="#fff"/><circle class="pupil" cx="62" cy="44.5" r="4.9" fill="#0f2a22"/></g><path d="M41 63q9 9 18 0" stroke="#0f2a22" stroke-width="4.4" fill="none" stroke-linecap="round"/></g><g class="f"><g class="eye"><rect x="30" y="35" width="16" height="18" rx="2.5" fill="#fff"/><rect class="pupil" x="33.5" y="39" width="9" height="10" rx="1.5" fill="#0f2a22"/></g><g class="eye"><rect x="54" y="35" width="16" height="18" rx="2.5" fill="#fff"/><rect class="pupil" x="57.5" y="39" width="9" height="10" rx="1.5" fill="#0f2a22"/></g><path class="mouth" d="M41 66h18" stroke="#0f2a22" stroke-width="4.4"/></g></svg>
-      <p class="pen" aria-live="polite"></p>
-    </div>
-    <div class="month"></div>
+  <div class="row">
+    <h2>Every day leaves a wake</h2>
+    <p class="day" aria-live="polite"></p>
   </div>
+  <div class="wake" role="slider" tabindex="0" aria-label="Day of the month" aria-valuemin="1" aria-valuemax="28" aria-valuenow="19">
+    <canvas></canvas>
+    <i class="slot you"></i><i class="slot agent"></i>
+  </div>
+  <p class="key"><span>you</span><span>both at once</span><span>agent</span></p>
 </section>
 
-<!-- The agents' square turned around: yours is the big one here, and only a little goes out. -->
+<!-- Two sides, and the one thing you can move between them. -->
 <section class="band" id="privacy">
-  <div class="in crew">
-    <div class="note">
-      <h2>What leaves your computer</h2>
-      <button class="opt" type="button" role="switch" aria-checked="true"><span class="switch"></span>Send repo links</button>
-      <p class="pen">up to you</p>
+  <h2>What leaves your computer</h2>
+  <div class="sides">
+    <div class="side">
+      <i class="slot you"></i>
+      <h3>Stays with you</h3>
+      <ul>
+        <li>Code and file paths</li>
+        <li>Keystrokes</li>
+        <li>Prompts</li>
+        <li>Replies</li>
+      </ul>
     </div>
-    <div class="venn">
-      <div class="stays">
-        <h3>Stays with you</h3>
-        <ul>
-          <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Code and file paths</li>
-          <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Keystrokes</li>
-          <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Prompts</li>
-          <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Replies</li>
-          <li class="link-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Repo links</li>
-        </ul>
-      </div>
-      <div class="goes">
-        <h3>Goes to Tandem</h3>
-        <ul>
-          <li>Times and event types</li>
-          <li>Editor and language</li>
-          <li>Which agent</li>
-          <li>Project names</li>
-          <li class="link-row on">Repo links</li>
-        </ul>
-      </div>
+    <div class="side">
+      <i class="slot agent"></i>
+      <h3>Goes to Tandem</h3>
+      <ul>
+        <li>Times and event types</li>
+        <li>Editor and language</li>
+        <li>Which agent</li>
+        <li>Project names</li>
+        <li class="repo"><button class="opt" type="button" role="switch" aria-checked="true" aria-label="Send repo links"><span>Repo links</span><span class="switch"></span></button></li>
+      </ul>
     </div>
   </div>
+  <p class="choice" aria-live="polite">Repo links go too, unless you switch them off.</p>
 </section>
 
 <section class="band" id="install">
-  <div class="in split">
+  <div class="duo">
     <div>
       <h2>Set it up</h2>
       <ol class="steps">
@@ -155,7 +146,7 @@
         <li><div><b>Work like you normally do</b><p>Projects show up on their own.</p></div></li>
       </ol>
     </div>
-    <div class="box">
+    <div class="card box">
       <p id="choose-system" hidden>Open <a href="https://app.tandem.fazin.surf/setup">Tandem setup</a> on your computer, or choose a system below.</p>
       <div class="tabs" role="tablist" aria-label="Your system">
         <span class="thumb" aria-hidden="true"></span>
@@ -194,30 +185,30 @@ api_key = your Tandem key</pre>
 </section>
 
 <section class="band" id="faq">
-  <div class="in split">
+  <div class="duo">
     <div class="oracle">
       <h2>Ask the square one</h2>
-      <svg class="talker" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="8" fill="#ffd93d"/><g class="eye"><rect x="30" y="35" width="16" height="18" rx="2.5" fill="#fff"/><rect class="pupil" x="33.5" y="39" width="9" height="10" rx="1.5" fill="#0f2a22"/></g><g class="eye"><rect x="54" y="35" width="16" height="18" rx="2.5" fill="#fff"/><rect class="pupil" x="57.5" y="39" width="9" height="10" rx="1.5" fill="#0f2a22"/></g><path class="mouth" d="M41 66h18" stroke="#0f2a22" stroke-width="4.4"/></svg>
+      <i class="slot agent talks"></i>
     </div>
     <div>
-      <details name="faq" open>
-        <summary>Does my agent’s time count?<i></i></summary>
+      <details class="ask" name="faq" open>
+        <summary>Does my agent’s time count?</summary>
         <p>Your time with it does, plus up to 2 minutes reading its reply. Runs it does alone don’t.</p>
       </details>
-      <details name="faq">
-        <summary>Will the installer change my WakaTime or Hackatime setup?<i></i></summary>
+      <details class="ask" name="faq">
+        <summary>Will the installer change my WakaTime or Hackatime setup?</summary>
         <p>No. It leaves your config alone unless you ask.</p>
       </details>
-      <details name="faq">
-        <summary>Is Tandem part of Hackatime?<i></i></summary>
+      <details class="ask" name="faq">
+        <summary>Is Tandem part of Hackatime?</summary>
         <p>No. It’s a separate project, built for Hack Club’s AI time tracking bounty.</p>
       </details>
-      <details name="faq">
-        <summary>How long is my time data kept?<i></i></summary>
+      <details class="ask" name="faq">
+        <summary>How long is my time data kept?</summary>
         <p>Details for about a month. Totals until you delete your account.</p>
       </details>
-      <details name="faq">
-        <summary>Is it free?<i></i></summary>
+      <details class="ask" name="faq">
+        <summary>Is it free?</summary>
         <p>Yes. It’s in beta, so tell us what breaks <a href="https://github.com/fazin-ahamed/tandem/issues">on GitHub</a>.</p>
       </details>
     </div>
@@ -225,17 +216,16 @@ api_key = your Tandem key</pre>
 </section>
 
 <section class="end" id="end">
+  <div class="pals"><i class="slot you"></i><i class="slot agent"></i></div>
   <h2>Go build something, you two.</h2>
-  <div class="pairup">
-    <div class="agent"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M31 47q7-10 14 0" stroke="#0f2a22" stroke-width="4.6" fill="none" stroke-linecap="round"/><path d="M55 47q7-10 14 0" stroke="#0f2a22" stroke-width="4.6" fill="none" stroke-linecap="round"/><path d="M41 66h18" stroke="#0f2a22" stroke-width="4.4"/></svg></div>
-    <div class="you"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M31 47q7-10 14 0" stroke="#0f2a22" stroke-width="4.6" fill="none" stroke-linecap="round"/><path d="M55 47q7-10 14 0" stroke="#0f2a22" stroke-width="4.6" fill="none" stroke-linecap="round"/><path d="M41 63q9 9 18 0" stroke="#0f2a22" stroke-width="4.4" fill="none" stroke-linecap="round"/></svg></div>
-    <a class="btn signin" href="/login"><img src="assets/hackclub.svg" alt="">Connect with Hack Club</a>
-  </div>
+  <a class="btn signin" href="/login"><img src="assets/hackclub.svg" alt="">Connect with Hack Club</a>
 </section>
+</main>
 <footer>
   <p>Tandem is a beta. Be nice to it.</p>
   <nav aria-label="Footer"><a href="/dashboard">Dashboard</a><a href="/leaderboard">Leaderboard</a><a href="https://github.com/fazin-ahamed/tandem">GitHub</a><a href="https://hackclub.com">Hack Club</a></nav>
 </footer>
-<script src="page.js?v=24"></script>
+<script src="water.js?v=2"></script>
+<script src="page.js?v=27"></script>
 </body>
 </html>
