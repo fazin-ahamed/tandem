@@ -2005,6 +2005,11 @@ async fn the_dashboard_is_served_beside_the_api(db: PgPool) {
     let dir = std::env::temp_dir().join(format!("tandem-dash-{}", Uuid::new_v4()));
     std::fs::create_dir_all(dir.join("_app/immutable")).unwrap();
     std::fs::write(dir.join("200.html"), "<!doctype html><title>shell</title>").unwrap();
+    std::fs::write(
+        dir.join("sessions.html"),
+        "<!doctype html><title>own</title>",
+    )
+    .unwrap();
     std::fs::write(dir.join("_app/immutable/app.js"), "export {}").unwrap();
     std::fs::write(dir.join("_app/immutable/app.js.gz"), "gzipped").unwrap();
     let mut config = Config::new(ORIGIN, Policy::strict()).unwrap();
@@ -2025,6 +2030,17 @@ async fn the_dashboard_is_served_beside_the_api(db: PgPool) {
             .contains("frame-ancestors 'none'")
     );
     assert!(page.headers.contains_key(header::X_CONTENT_TYPE_OPTIONS));
+    // A page with a start file of its own gets that one, with a query too. Pages below it still get the shell.
+    for (path, title) in [
+        ("/sessions", "own"),
+        ("/sessions?day=2026-12-30", "own"),
+        ("/sessions/one", "shell"),
+    ] {
+        let page = h.get(path, &Auth::default()).await;
+        assert_eq!(page.status, 200);
+        assert!(page.body.as_str().unwrap().contains(title), "{path}");
+        assert_eq!(page.headers[header::CACHE_CONTROL], "no-cache");
+    }
     let script = h.get("/_app/immutable/app.js", &Auth::default()).await;
     assert!(
         script.headers[header::CACHE_CONTROL]

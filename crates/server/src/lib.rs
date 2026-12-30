@@ -47,6 +47,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use sqlx::PgPool;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use tandem_engine::{Approval, Policy};
@@ -361,9 +362,32 @@ fn dashboard(dir: &Path) -> Router<AppState> {
         .precompressed_br()
         .precompressed_gzip()
         .fallback(shell);
+    // Some pages have a start file of their own, such as sessions.html for /sessions.
+    let own: Arc<HashSet<String>> = Arc::new(
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|file| Some(file.file_name().to_str()?.strip_suffix(".html")?.to_owned()))
+            .collect(),
+    );
     Router::new()
         .fallback_service(files)
         .layer(middleware::from_fn(page_headers))
+        .layer(middleware::from_fn(
+            move |mut request: Request, next: Next| {
+                let own = own.clone();
+                async move {
+                    let path = request.uri().path().trim_start_matches('/');
+                    if own.contains(path)
+                        && let Ok(uri) = format!("/{path}.html").parse()
+                    {
+                        *request.uri_mut() = uri;
+                    }
+                    next.run(request).await
+                }
+            },
+        ))
 }
 
 async fn page_headers(request: Request, next: Next) -> Response {

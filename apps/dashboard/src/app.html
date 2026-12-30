@@ -8,10 +8,18 @@
     <meta name="theme-color" content="#0c1f19" media="(prefers-color-scheme: dark)" />
     <meta name="robots" content="noindex" />
     <link rel="icon" href="%sveltekit.assets%/favicon.svg" />
-    <script src="%sveltekit.assets%/look.js"></script>
     %sveltekit.head%
+    <!-- After the list of files above, so the browser asks for them while it waits for this one. -->
+    <script src="%sveltekit.assets%/look.js"></script>
   </head>
   <body data-sveltekit-preload-data="hover">
     <div style="display: contents">%sveltekit.body%</div>
+    <!-- Shown until the app draws its first element, so a slow connection never gets a blank page. -->
+    <style>
+      .opening { position: fixed; inset: 0; margin: auto; width: 84px; height: 51px; animation: opening 0.2s 0.15s both; }
+      div:has(> :not(script)) + style + .opening { display: none; }
+      @keyframes opening { from { opacity: 0; } }
+    </style>
+    <svg class="opening" viewBox="0 0 166 100" role="img" aria-label="Opening Tandem"><circle cx="48" cy="50" r="46" fill="#ff7db4" /><rect x="70" y="4" width="92" height="92" rx="8" fill="#ffd93d" /><path d="M70 9.602A46 46 0 0 1 70 90.398Z" fill="#ff6a2b" /></svg>
   </body>
 </html>

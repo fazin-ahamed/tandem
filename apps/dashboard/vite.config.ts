@@ -13,6 +13,7 @@ export default defineConfig({
     sveltekit({
       // The server sends the .br and .gz copies as they are, so nothing is compressed per request.
       adapter: adapter({ fallback: '200.html', precompress: true }),
+      prerender: { entries: ['/dashboard', '/sessions', '/leaderboard', '/settings', '/review', '/login', '/setup', '/pair', '/projects', '/agents', '/docs'] },
       csp: {
         mode: 'hash',
         directives: {
