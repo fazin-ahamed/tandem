@@ -89,7 +89,7 @@ The revised VS Code extension no longer infers hand edits from a file change pai
 
 ## Privacy
 
-The command is read on your computer, in the hook, your local recorder or, for the shell hook, a short-lived `tandem ran`. Tandem keeps the tool's name from its list, a hash that tells targets apart (made with a key only your device has), pass, fail or ran, and the time. It stores no command text or output. The server uses synced check results to show problem loops to their owner.
+The command is read on your computer, in the hook, your local recorder or, for the shell hook, a short-lived `tandem ran`. Tandem keeps the tool's name from its list, a hash that tells targets apart (made with a key only your device has), pass, fail or ran, and the time. It stores no command text or output. The server uses synced check results to work out problem loops, which only their owner can read, at `/api/v1/problem-loops`.
 
 ## What it misses
 

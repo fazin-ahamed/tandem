@@ -58,7 +58,7 @@ The extension is for VS Code (and VS Code Insiders), VSCodium, Cursor's editor, 
 There are two ways to connect a WakaTime plugin, and they behave differently:
 
 1. **Through `tandem setup` (the default path).** The plugin reports to your own computer, at 127.0.0.1. File paths stay there.
-2. **Through the dashboard** (Settings → Computers & editors, "Use a WakaTime editor plugin", "Create key"). The plugin reports straight to the server. Each heartbeat carries the file path. The server reads the request, throws the path away, and never stores it. Until then the path does travel to the server over the connection. What is kept: the last part of the project folder name, the language, the time, whether it was a write, the editor name and the category.
+2. **Through the dashboard** (Settings → Computers, "Use a WakaTime editor plugin", "Create key"). The plugin reports straight to the server. Each heartbeat carries the file path. The server reads the request, throws the path away, and never stores it. Until then the path does travel to the server over the connection. What is kept: the last part of the project folder name, the language, the time, whether it was a write, the editor name and the category.
 
 ### Browser extension
 
@@ -263,7 +263,7 @@ The data export is made when you ask for it and is not stored by the server.
 |---|---|
 | Pause all recording on this computer | `tandem pause`, or `tandem pause --for 30m`. Activity seen while paused is held on this computer and never sent unless you add it when you resume (`tandem resume --add`); `tandem resume --drop` deletes it. No text is read for features while paused. The pause itself is recorded as a presence change, and that record is sent. |
 | Pause only the browser | Click the Tandem icon, then **Pause in this browser**. |
-| Keep recording here, but stop sending | `tandem unpair`. Then remove the key in the dashboard: **Settings → Computers & editors, Remove**. |
+| Keep recording here, but stop sending | `tandem unpair`. Then remove the key in the dashboard: **Settings → Computers, Remove**. |
 | Stop sending repo links | `tandem repo-links off`. Turn back on with `tandem repo-links on`. |
 | Stop looking at which app is in front | `tandem windows off`. It is off unless you turned it on. |
 | Forget one folder | `tandem ignore <folder>`. It deletes what was recorded there on this computer. Events already sent stay on the server. |
@@ -277,7 +277,7 @@ The data export is made when you ask for it and is not stored by the server.
 | Hide your total hours | **Settings, Privacy & data, Show total hours** (off). |
 | Hide a project from your public profile | Open the project, then turn off **Show on your public profile**. |
 | Leave the leaderboard | **Leaderboard, Leave the leaderboard**, or **Settings, Privacy & data, Leaderboard** (off). |
-| Remove a computer | **Settings → Computers & editors, Remove**. Its key stops working at once. |
+| Remove a computer | **Settings → Computers, Remove**. Its key stops working at once. |
 | Remove an app's access | **Settings, Connected apps, Revoke**. |
 | See which apps read my data | **Settings, Privacy & data, Access log**. |
 | Join or leave shared learning | **Settings → Learning**. |
@@ -291,7 +291,7 @@ The data export is made when you ask for it and is not stored by the server.
 When Hack Club sign-in is enabled and you have linked your account, disconnecting it, downloading your data or deleting your account requires a sign-in within the last 10 minutes.
 | Sign out | **Sign out**, at the bottom of the side menu, or under **Settings, Developer** on a phone. |
 
-`tandem uninstall` and `tandem unpair` do not remove the device on the server. Remove it yourself under **Settings → Computers & editors**.
+`tandem uninstall` and `tandem unpair` do not remove the device on the server. Remove it yourself under **Settings → Computers**.
 
 Deleting one project from the server is not possible in v3. Deleting your account removes everything. **Archived** on a project hides it from quiet weeks, but its time still counts.
 

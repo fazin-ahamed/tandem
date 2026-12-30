@@ -85,7 +85,7 @@ Setup and `tandem login` remember the server once paired. `tandem login` and `ta
 | `tandem status` | Today's time on this computer, what's waiting and how old the oldest is, the last successful send and problem, and what the server rejected or the recorder had to drop |
 | `tandem sync` | Sends everything waiting now, and says what is still waiting and why |
 | `tandem login [--server URL]` | Pairs this computer through your browser. Without `--server`, uses the server it was last paired with, or Tandem's hosted service |
-| `tandem pair CODE [--server URL]` | Pairs with a code from Settings → Computers & editors, for a computer with no browser, such as one you reach over SSH. The server is chosen as above |
+| `tandem pair CODE [--server URL]` | Pairs with a code from Settings → Computers, for a computer with no browser, such as one you reach over SSH. The server is chosen as above |
 | `tandem auto-connect on`, `tandem auto-connect off` | Connects tools installed later by themselves, about once an hour, or stops doing so. See [tools installed later](#tools-installed-later) |
 | `tandem connect TOOL` | Connects one tool and leaves every other tool and setting alone. The desktop app uses it |
 | `tandem disconnect TOOL` | Removes one tool's connection, and keeps Tandem from connecting it by itself again |
@@ -103,7 +103,7 @@ Setup and `tandem login` remember the server once paired. `tandem login` and `ta
 Install Tandem on the host where the agent runs, under the same Unix account. The terminal on your laptop or phone can be a custom app. SSH and Mosh both carry input to tmux. A recorder installed only on your laptop cannot identify a remote project or see its agent hooks.
 
 1. On the remote host, enter the tmux session you use for work. Run `tandem setup --remote`. Add `--only claude` to limit setup to Claude Code. This also enables timing on an existing remote installation. Upgrading the binary alone leaves existing preferences unchanged.
-2. For an unpaired host, create a fresh code in the dashboard under Settings → Computers & editors. Run `tandem pair CODE` on the host, using your code. Self-hosted installations should include `--server URL`. Use `--offline` at setup to work locally.
+2. For an unpaired host, create a fresh code in the dashboard under Settings → Computers. Run `tandem pair CODE` on the host, using your code. Self-hosted installations should include `--server URL`. Use `--offline` at setup to work locally.
 3. Restart Claude Code so it loads the hooks. Run `tandem doctor` inside the attached pane. Look for `idle check on (tmux)`. Claude's session start and supported prompt hooks can restart the installed recorder after a reboot.
 
 Remote mode turns off desktop idle sampling. On Unix it samples the last client activity time once a second while attached. Only input in the same active pane as a supported prompt can contribute to its composition. Switching panes, losing the client, entering copy mode or missing samples breaks the history when observed. Reattaching starts fresh. Output scrolling by, time spent connected and idle agent execution do not create typing time. A prompt consumes the sampled input so that a second prompt cannot reuse it.
@@ -155,7 +155,7 @@ Hooks write to the local journal and never wait for the network, so recording wo
 
 ## Problem loops
 
-The dashboard's **Observed check activity** card groups failed tests, builds and lint checks with later attempts. It uses Claude Code, Codex and Cursor shell hooks, VS Code terminals and tasks, and the optional shell hook. For ambiguous exit statuses the recorder can recognize a few aggregate test reports locally. No output is stored or sent. Five seconds of editor typing between runs can count as an attempt. Each failing target has its own [problem loop](../../docs/productive-struggle.md#problem-loops). A VS Code command that finishes after more than 60 seconds without input has an unclear author.
+The server groups failed tests, builds and lint checks with later attempts. You can read yours at `/api/v1/problem-loops`; the dashboard doesn't show them. It uses Claude Code, Codex and Cursor shell hooks, VS Code terminals and tasks, and the optional shell hook. For ambiguous exit statuses the recorder can recognize a few aggregate test reports locally. No output is stored or sent. Five seconds of editor typing between runs can count as an attempt. Each failing target has its own [problem loop](../../docs/productive-struggle.md#problem-loops). A VS Code command that finishes after more than 60 seconds without input has an unclear author.
 
 ## The idle check
 

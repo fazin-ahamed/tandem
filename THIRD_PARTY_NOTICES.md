@@ -5,11 +5,9 @@ Tandem's own code is released under the [GNU AGPLv3](LICENSE). The files below c
 | Files | Source | License |
 | --- | --- | --- |
 | JetBrains Mono, in `apps/dashboard/src/lib/fonts/` | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | [SIL OFL 1.1](apps/dashboard/static/licenses/JetBrains-Mono-OFL.txt) |
-| Host Grotesk (Latin subsets and single weights), in `site/assets/fonts/`, `apps/dashboard/src/lib/fonts/` and `apps/desktop/assets/fonts/` | [Host Grotesk](https://github.com/Element-Type/HostGrotesk) | [SIL OFL 1.1](site/assets/fonts/Host-Grotesk-OFL.txt) |
-| Parkinsans (Latin subsets and a single weight), in `site/assets/fonts/`, `apps/dashboard/src/lib/fonts/` and `apps/desktop/assets/fonts/` | [Parkinsans](https://github.com/redstonedesign/parkinsans) | [SIL OFL 1.1](site/assets/fonts/Parkinsans-OFL.txt) |
 | Anybody (Latin subset), in `apps/recorder/src/fonts/` | [Anybody](https://github.com/Etcetera-Type-Co/Anybody) | [SIL OFL 1.1](apps/recorder/src/fonts/Anybody-OFL.txt) |
 | Allo, which `apps/recorder` installs as the `allo-font` package | [Allo](https://github.com/joshpuckett/allo) | [SIL OFL 1.1](https://github.com/joshpuckett/allo) |
-| Shantell Sans (subset), in `site/assets/fonts/` | [Shantell Sans](https://github.com/arrowtype/shantell-sans) | [SIL OFL 1.1](site/assets/fonts/Shantell-Sans-OFL.txt) |
+| Gabarito (Latin subsets and single weights), in `site/assets/fonts/`, `apps/dashboard/src/lib/fonts/` and `apps/desktop/assets/fonts/` | [Gabarito](https://github.com/naipefoundry/gabarito) | [SIL OFL 1.1](site/assets/fonts/Gabarito-OFL.txt) |
 | Agent logos in `site/assets/agents/` and `apps/desktop/assets/agents/` | [gilbarbara/logos](https://github.com/gilbarbara/logos), LobeHub and Oh My Pi, each listed in `credits.json` | CC0 1.0 or MIT, full text below. The marks are their makers' trademarks |
 | `site/assets/hackclub.svg` | [Hack Club](https://hackclub.com/brand/) | Hack Club's mark, shown to say Tandem is built for Hack Club |
 | `apps/dashboard/src/lib/ui/icons/`, `apps/recorder/src/lib/Kubai.svelte` | [Kubai Icons](https://github.com/kubai087/kubai-icons) line set ([icons.kubai.design](https://icons.kubai.design/)), path data from `icons-line/` | MIT, full text below |
