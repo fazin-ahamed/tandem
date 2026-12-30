@@ -56,7 +56,7 @@ pub async fn expire(state: &AppState, now_ms: i64) -> anyhow::Result<Summary> {
             .await?;
     let mut summary = Summary::default();
     for user in users {
-        let mut tx = state.recounts.begin().await?;
+        let mut tx = state.db.begin().await?;
         // Lock only rows due for retirement, before the fresh snapshot below.
         // An uploader of a conflicting variant takes KEY SHARE on the original.
         // Thus either the conflict is visible here or that writer must retry.

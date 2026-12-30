@@ -5,7 +5,7 @@ use crate::AppState;
 use crate::checkpoints;
 use crate::retention::{self, Row as SpanRow};
 use crate::webhooks;
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{Connection, Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tandem_engine::{Kind, Ledger, Policy, compute_batch};
@@ -18,6 +18,10 @@ pub const DEBOUNCE: Duration = Duration::from_secs(3);
 /// The longest history a model sets the published figure for. A pass holds about 7 KB for each event, so this keeps
 /// one under 1.5 GB; a longer history keeps the rules' figure.
 const OFFICIAL_MODEL_EVENTS: usize = 200_000;
+/// PostgreSQL keeps some 60 MB in a connection that has stored a result of 4 MB, for as long as that connection lives.
+/// Six of those filled Nest's memory limit on 2026-12-30 and the site stopped answering. So the connection that
+/// stored a result longer than this is closed, and the pool opens a new one.
+const LARGE_RESULT: usize = 500_000;
 /// How long a member whose count failed waits before another try.
 const RETRY: Duration = Duration::from_secs(60);
 
@@ -131,27 +135,39 @@ pub async fn run_one(state: &AppState) -> anyhow::Result<bool> {
 // Only the continuous worker has a running outbox pump. One-shot callers
 // and catch-up on reads still notify synchronously.
 async fn run_next(state: &AppState, defer_wake: bool) -> anyhow::Result<bool> {
-    let mut tx = state.recounts.begin().await?;
+    let mut db = state.db.acquire().await?;
+    let mut tx = db.begin().await?;
     if let Some((user, seq, generation)) = claim_due(&mut tx).await? {
-        if let Err(error) = finish(state, tx, user, seq, generation, defer_wake).await {
-            retry_failed(&state.db, user, seq, generation).await?;
-            return Err(error);
+        match finish(state, tx, user, seq, generation, defer_wake).await {
+            Ok(true) => db.close_on_drop(),
+            Ok(false) => {}
+            Err(error) => {
+                // Given back first, since a pool of one has no other to retry with.
+                drop(db);
+                retry_failed(&state.db, user, seq, generation).await?;
+                return Err(error);
+            }
         }
         return Ok(true);
     }
     tx.rollback().await?;
+    drop(db);
     // Nothing is waiting, so bring one member's experiments up to date if they have fallen behind.
     if let Some(user) = checkpoints::behind(state).await? {
-        let mut tx = state.recounts.begin().await?;
+        let mut db = state.db.acquire().await?;
+        let mut tx = db.begin().await?;
         let free: bool =
             sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
                 .bind(user.to_string())
                 .fetch_one(&mut *tx)
                 .await?;
         if free {
-            recompute(state, &mut tx, user).await?;
+            let large = recompute(state, &mut tx, user).await?;
             notify_revision(&mut tx, user).await?;
             tx.commit().await?;
+            if large {
+                db.close_on_drop();
+            }
             return Ok(true);
         }
     }
@@ -161,18 +177,12 @@ async fn run_next(state: &AppState, defer_wake: bool) -> anyhow::Result<bool> {
 /// Recalculates one member now if they have input waiting, without the debounce. Another process already doing it
 /// holds the claim, and then this read shows the figures as they were.
 pub async fn catch_up(state: &AppState, user: Uuid) -> anyhow::Result<()> {
-    // Most reads find nothing waiting, and must not queue for one of the few connections that recount.
-    let waiting: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dirty_users WHERE user_id = $1)")
-            .bind(user)
-            .fetch_one(&state.db)
-            .await?;
-    if !waiting {
-        return Ok(());
-    }
-    let mut tx = state.recounts.begin().await?;
-    if let Some((seq, generation)) = claim_version(&mut tx, user).await? {
-        finish(state, tx, user, seq, generation, false).await?;
+    let mut db = state.db.acquire().await?;
+    let mut tx = db.begin().await?;
+    if let Some((seq, generation)) = claim_version(&mut tx, user).await?
+        && finish(state, tx, user, seq, generation, false).await?
+    {
+        db.close_on_drop();
     }
     Ok(())
 }
@@ -201,7 +211,8 @@ async fn claim_version(
         .await
 }
 
-/// Recomputes a member `tx` has claimed, clears their queue row and tells open dashboards.
+/// Recomputes a member `tx` has claimed, clears their queue row and tells open dashboards. True when it stored a
+/// large result; see `LARGE_RESULT`.
 async fn finish(
     state: &AppState,
     mut tx: Transaction<'_, Postgres>,
@@ -209,8 +220,8 @@ async fn finish(
     seq: i64,
     generation: i64,
     defer_wake: bool,
-) -> anyhow::Result<()> {
-    recompute_locked(state, &mut tx, user).await?;
+) -> anyhow::Result<bool> {
+    let large = recompute_locked(state, &mut tx, user).await?;
     // Input that arrived meanwhile bumped seq, so its work stays queued.
     if defer_wake {
         crate::stream::queue_wake(&mut tx, user, seq, generation).await?;
@@ -224,7 +235,7 @@ async fn finish(
         notify_revision(&mut tx, user).await?;
     }
     tx.commit().await?;
-    Ok(())
+    Ok(large)
 }
 
 async fn notify_revision(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> sqlx::Result<()> {
@@ -245,18 +256,19 @@ pub async fn ensure_ledger(state: &AppState, user: Uuid) -> anyhow::Result<()> {
     .fetch_one(&state.db)
     .await?;
     if !exists {
-        let mut tx = state.recounts.begin().await?;
+        let mut tx = state.db.begin().await?;
         recompute(state, &mut tx, user).await?;
         tx.commit().await?;
     }
     Ok(())
 }
 
+/// Recomputes one member. True when it stored a large result; see `LARGE_RESULT`.
 pub async fn recompute(
     state: &AppState,
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     // One recompute per member at a time, whichever process runs it.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(user.to_string())
@@ -269,7 +281,7 @@ async fn recompute_locked(
     state: &AppState,
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let cutoff = chrono::Utc::now().timestamp_millis();
     let boundary = retention::boundary(tx, user).await?;
     let resumed = match state.config.policy.id == Policy::model().id {
@@ -278,8 +290,7 @@ async fn recompute_locked(
     };
     if let Some(resumed) = resumed {
         // Only the published figure. The experiments are brought up to date by the next full replay.
-        publish(tx, user, &resumed.ledger, boundary, true, &resumed.inputs).await?;
-        return Ok(());
+        return publish(tx, user, &resumed.ledger, boundary, true, &resumed.inputs).await;
     }
     // A tolerated future variant is still an identity contradiction today.
     // Withhold that whole identity until both variants enter the same cutoff.
@@ -330,9 +341,10 @@ async fn recompute_locked(
     })
     .await??;
     let long = events.len() > 5_000;
+    let mut large = false;
     for ledger in ledgers {
         let published = ledger.policy_id == state.config.policy.id;
-        publish(tx, user, &ledger, boundary, published, &inputs).await?;
+        large |= publish(tx, user, &ledger, boundary, published, &inputs).await?;
     }
     if keep_checkpoint {
         checkpoints::save(tx, user, generation, point).await?;
@@ -343,7 +355,7 @@ async fn recompute_locked(
     if long {
         tokio::task::spawn_blocking(crate::memory::give_back).await?;
     }
-    Ok(())
+    Ok(large || long)
 }
 
 /// Whether anyone is looking at this member's stored experiment. It costs far more than the count itself, so it
@@ -406,7 +418,7 @@ async fn shadow_pass(
     }
 }
 
-/// Stores a ledger as a new revision only when its result changed.
+/// Stores a ledger as a new revision only when its result changed. True when that was a large one.
 async fn publish(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
@@ -414,7 +426,7 @@ async fn publish(
     boundary: i64,
     announce: bool,
     inputs: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let kind = |k: Kind| {
         serde_json::to_value(k)
             .ok()
@@ -478,10 +490,12 @@ async fn publish(
         };
         retention::preserve_v2(tx, user, boundary, saved, &mut spans, &mut detail).await?;
     }
-    let content = {
+    let (content, large) = {
         use sha2::{Digest, Sha256};
         let value = serde_json::json!({"spans": spans, "detail": detail, "policy": ledger.policy_digest, "engine": ledger.engine_version});
-        Sha256::digest(value.to_string().as_bytes()).to_vec()
+        let text = value.to_string();
+        let large = text.len() > LARGE_RESULT;
+        (Sha256::digest(text.as_bytes()).to_vec(), large)
     };
     if let Some(row) = &current {
         if row.get::<Vec<u8>, _>("content_digest") == content {
@@ -495,7 +509,7 @@ async fn publish(
             .bind(ledger.cutoff_ms)
             .execute(&mut **tx)
             .await?;
-            return Ok(());
+            return Ok(false);
         }
     }
     // The first count under a new policy replaces its predecessor. Compare against it even for projects that lost all credit.
@@ -557,7 +571,7 @@ async fn publish(
     .execute(&mut **tx)
     .await?;
     prune_chunks(tx, user, &ledger.policy_id).await?;
-    Ok(())
+    Ok(large)
 }
 
 /// The hash that says one day's credit is the same in two revisions. It covers the same lines, in the same order, as

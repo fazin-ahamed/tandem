@@ -300,6 +300,49 @@ async fn profile_checkpoint_history(db: PgPool) {
     assert!(full_replay_agrees(&db).await);
 }
 
+/// PostgreSQL keeps the memory a long history needed for as long as the connection lives, so it must not live on.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_long_history_gives_its_connection_up_and_a_short_one_keeps_it(db: PgPool) {
+    let single = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*db.connect_options()).clone())
+        .await
+        .unwrap();
+    let h = harness(single.clone(), Duration::from_secs(3600));
+    let member = h.sign_in("ada").await;
+    let (device, device_id) = h.pair(&member).await;
+    let project = h.project(&device, "Orchard").await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut events = Events {
+        device: device_id,
+        sequence: 0,
+    };
+    let connection = || async {
+        sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
+            .fetch_one(&single)
+            .await
+            .unwrap()
+    };
+    send(
+        &h,
+        &device,
+        session(&mut events, project, now - 30 * HOUR, "run"),
+    )
+    .await;
+    let first = connection().await;
+    h.drain().await;
+    assert_eq!(connection().await, first);
+    for batch in 0..52 {
+        let older = (0..100)
+            .map(|i| events.typing(now - 70 * HOUR + (100 * batch + i) * 1_500, 1_000, project))
+            .collect();
+        send(&h, &device, older).await;
+    }
+    assert_eq!(connection().await, first);
+    h.drain().await;
+    assert_ne!(connection().await, first);
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn checkpoint_guard_survives_restart_and_refuses_uncertain_history(db: PgPool) {
     use tandem_events::Event;

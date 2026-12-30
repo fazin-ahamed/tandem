@@ -54,6 +54,10 @@ The same size of history, made up and spread over a month, on a desktop (six or 
 | Before | 567 MB, growing past 1 GB | 964 MB, growing to 1,370 MB |
 | After | 47 MB, flat | 694 MB, flat |
 
+On 2026-12-30 PostgreSQL did the same. Storing a 4 MB result leaves 60 to 70 MB in the connection that stored it, and
+six such connections with the server at 450 MB filled the 1,024 MiB limit for 20 minutes. A connection that stored a
+large result is now closed, and PostgreSQL has the same allocator settings as the server.
+
 The peak still grows with the length of the history, because a full replay reads all of it. Watch it as members pass
 100,000 events.
 

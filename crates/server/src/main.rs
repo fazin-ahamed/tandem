@@ -44,8 +44,7 @@ async fn report_model(
 struct Cli {
     #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
     database_url: Option<String>,
-    /// Database connections this process may hold, besides two for each worker that only recount. Keep every
-    /// process's total under the database's own limit.
+    /// Database connections this process may hold. Keep every process's total under the database's own limit.
     #[arg(long, env = "TANDEM_DB_CONNECTIONS", default_value_t = 20, value_parser = clap::value_parser!(u32).range(2..))]
     db_connections: u32,
     /// Store every link of the evidence graph, not only its counts and digest. For study; it multiplies storage.
@@ -249,12 +248,6 @@ async fn run() -> anyhow::Result<()> {
         .connect(&url)
         .await
         .context("could not connect to the database")?;
-    // Opened when first needed. Twice the workers, so a read that has to recount rarely waits for them.
-    let recounts = PgPoolOptions::new()
-        .max_connections(cli.workers * 2)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect_lazy(&url)
-        .context("could not read the database address")?;
     let models = cli
         .model_dir
         .clone()
@@ -336,7 +329,6 @@ async fn run() -> anyhow::Result<()> {
             config.experiments_idle_after = (cli.experiment_days > 0)
                 .then(|| Duration::from_secs(cli.experiment_days.saturating_mul(86_400)));
             let mut state = AppState::new(db, config);
-            state.recounts = recounts;
             state.models = models;
             reconcile::queue_unpublished(&state).await?;
             let run = async {
