@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Sessions lists the week's sittings by day, filters them by who was working, and picking one shows its split. The old
-// Activity address lands here.
+// Sessions is a diary: a stream for each day, filtered by who was working, and pressing a session opens it under its
+// day. The old Activity address lands here.
 import { expect, test, type Page } from '@playwright/test';
 
 const MIN = 60_000;
@@ -49,38 +49,42 @@ async function serve(page: Page) {
   return breakdowns;
 }
 
-test('the week lists its sittings, filters them, and a picked one fills the panel', async ({ page }) => {
+test('each day shows its sessions, a filter fades the rest, and a pressed one opens under its day', async ({ page }) => {
   await serve(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/sessions');
-  const list = page.getByRole('region', { name: 'Sittings' });
-  const today = list.getByRole('region', { name: 'Today' });
+  const today = page.getByRole('region', { name: 'Today' });
   await expect(today.getByRole('button')).toHaveCount(3);
   await expect(today).toContainText('2h 20m counted');
-
-  const timeline = page.getByRole('region', { name: 'Timeline' });
-  await expect(timeline.getByRole('img')).toHaveCount(2);
-  const hours = await timeline.locator('.hours span').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect()));
+  const hours = await page.locator('.ruler .hours span').evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect()));
   expect(hours.length).toBeGreaterThan(1);
   for (let i = 1; i < hours.length; i++) expect(hours[i].left).toBeGreaterThan(hours[i - 1].right);
-  await expect(timeline.locator('.seg--with_agent').first()).toBeVisible();
 
-  // The newest sitting is picked first: the agent alone, not counted.
-  const panel = page.getByRole('region', { name: 'orchard' });
-  await expect(panel).toContainText('Agent alone, not counted');
-  await expect(panel).toContainText('Claude Code');
-  await list.getByRole('button', { name: 'Agent alone 1', exact: true }).click();
-  await expect(today).toContainText('2h 20m counted that day');
-  await list.getByRole('button', { name: 'All 3', exact: true }).click();
-
-  // Pin an agent-only sitting, then hide it with a filter. Don't leave a hidden sitting in the detail panel.
+  // Nothing is open until it's pressed.
+  await expect(page.getByRole('region', { name: /^orchard,/ })).toHaveCount(0);
   await today.getByRole('button', { name: /orchard.*Only agent activity observed/ }).click();
-  await list.getByRole('button', { name: 'You only 1' }).click();
+  const opened = today.getByRole('region', { name: /^orchard,/ });
+  await expect(opened).toContainText('agent alone, not counted');
+  await expect(opened).toContainText('Claude Code');
+
+  // A filter never leaves a hidden session open, or changes what the day counted.
+  await page.getByRole('button', { name: 'Just you 1', exact: true }).click();
+  await expect(opened).toHaveCount(0);
   await expect(today.getByRole('button')).toHaveCount(1);
-  await expect(today.getByRole('button', { name: /pantry/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(panel).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'pantry' })).toContainText('Just you');
-  await expect(page.getByRole('region', { name: 'pantry' })).not.toContainText('In this time');
+  await expect(today).toContainText('2h 20m counted');
+  const pantry = today.getByRole('button', { name: /pantry/ });
+  await pantry.click();
+  await expect(pantry).toHaveAttribute('aria-expanded', 'true');
+  const mine = today.getByRole('region', { name: /^pantry,/ });
+  await expect(mine).toContainText('40m counted, just you');
+  await expect(mine).not.toContainText('Agent figures');
+  await mine.getByRole('button', { name: 'Close' }).click();
+  await expect(mine).toHaveCount(0);
+
+  // The stream opens the same sessions as the names under it.
+  await page.getByRole('button', { name: 'All 3', exact: true }).click();
+  await today.locator('.reach').nth(1).click();
+  await expect(opened).toContainText('In tandem');
 });
 
 test('the old Activity address lands on Sessions with its week', async ({ page }) => {
@@ -90,49 +94,29 @@ test('the old Activity address lands on Sessions with its week', async ({ page }
   await expect(page.getByRole('heading', { name: 'Sessions', level: 1 })).toBeVisible();
 });
 
-test('on a phone the picked sitting opens in place, and nothing scrolls sideways', async ({ page }) => {
-  await serve(page);
-  await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto('/sessions');
-  await expect(page.getByRole('region', { name: /Day at a glance/ })).toContainText('2h 20m');
-  const today = page.getByRole('region', { name: 'Sittings' }).getByRole('region', { name: 'Today' });
-  await today.getByRole('button', { name: /pantry/ }).click();
-  await expect(today.getByRole('link', { name: 'Open pantry' })).toBeVisible();
-  await expect(today.getByRole('link', { name: 'Open orchard' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'pantry' })).toBeHidden();
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(1);
-});
-
-test('resizing Sessions swaps the mounted chart at the phone breakpoint without refetching', async ({ page }) => {
+test('on a phone a session opens under its day, nothing scrolls sideways, and resizing reads nothing again', async ({ page }) => {
   await serve(page);
   let reads = 0;
   page.on('request', (request) => {
     if (new URL(request.url()).pathname === '/api/v1/timeline') reads++;
   });
-  await page.setViewportSize({ width: 767, height: 900 });
-  await page.goto('/sessions');
-  await expect(page.getByRole('region', { name: 'Today' }).getByRole('button')).toHaveCount(3);
-
-  // CSS locators count hidden DOM too: the desktop lane nodes must not just be display:none.
-  const compact = page.locator('.sessions-layout .day-squares');
-  const desktop = page.locator('.sessions-layout .timeline');
-  await expect(compact).toContainText('2h 20m');
-  await expect(desktop).toHaveCount(0);
-  const initialReads = reads;
-  expect(initialReads).toBeGreaterThan(0);
-
-  await page.setViewportSize({ width: 768, height: 900 });
-  await expect(desktop.locator('.seg')).toHaveCount(5); // Two human, two shared lane marks, one alone.
-  await expect(compact).toHaveCount(0);
   await page.setViewportSize({ width: 360, height: 800 });
-  await expect(compact).toContainText('2h 20m');
-  await expect(desktop).toHaveCount(0);
-  expect(reads).toBe(initialReads);
+  await page.goto('/sessions');
+  const today = page.getByRole('region', { name: 'Today' });
+  await expect(today).toContainText('2h 20m');
+  await today.getByRole('button', { name: /pantry/ }).click();
+  await expect(today.getByRole('region', { name: /^pantry,/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: /^orchard,/ })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  const before = reads;
+  expect(before).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(today.getByRole('region', { name: /^pantry,/ })).toBeVisible();
+  expect(reads).toBe(before);
 });
 
 for (const width of [320,390,768,1280]) {
-  test('exact sitting rows and keyboard filters at '+width+'px', async ({page}) => {
+  test('exact interval rows at '+width+'px', async ({page}) => {
     await serve(page);
     await page.route('**/api/v1/timeline?**', route => {
       const [from,to] = new URL(route.request().url()).searchParams.get('edges')!.split(',').map(Number);
@@ -150,26 +134,15 @@ for (const width of [320,390,768,1280]) {
     });
     await page.setViewportSize({width,height:900});
     await page.goto('/sessions');
-    const receipt = page.getByRole('region',{name:'Session details'});
-    await expect(receipt.locator('.totals strong')).toHaveText(['48m','49m']);
-    await expect(receipt).toContainText('40m direct · 8m estimated');
-    await expect(receipt).toContainText('21m overlapped');
-    await expect(receipt).toContainText('28m added no human time');
-    await expect(receipt).toContainText('1h 16m covered');
-    await expect(receipt.locator('summary')).toHaveCount(5);
-    if (process.env.TANDEM_TEST_SHOTS) await receipt.screenshot({path:process.env.TANDEM_TEST_SHOTS+'/receipt-'+width+'.png'});
-    for (const [label,n] of [['Counted',3],['Not counted',2],['All',5]] as const) {
-      const button = receipt.getByRole('button',{name:label,exact:true});
-      await button.focus();
-      await page.keyboard.press('Enter');
-      await expect(button).toHaveAttribute('aria-pressed','true');
-      await expect(receipt.locator('summary')).toHaveCount(n);
-      await expect(receipt.locator('.totals strong')).toHaveText(['48m','49m']);
-    }
-    const missing = receipt.locator('summary').filter({hasText:'No project evidence'});
-    await missing.focus();
-    await page.keyboard.press('Space');
-    await expect(receipt.getByRole('link',{name:'Check capture and sync'})).toBeVisible();
+    await page.getByRole('region',{name:'Today'}).getByRole('button').click();
+    const receipt = page.getByRole('region',{name:/^orchard,/});
+    await expect(receipt.locator('.sum')).toHaveText('48m counted');
+    await receipt.getByText('How this was counted').click();
+    await expect(receipt).toContainText('40m seen directly, 8m estimated.');
+    await expect(receipt).toContainText('The agent ran 49m: 21m alongside you and 28m alone, which isn’t counted.');
+    await expect(receipt.locator('.intervals li')).toHaveCount(5);
+    await expect(receipt.locator('.intervals li').nth(3)).toContainText('Nothing recorded');
+    await expect(receipt.getByRole('link',{name:'Check your computers'})).toBeVisible();
     expect(await receipt.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
   });
@@ -185,24 +158,4 @@ test('project recovery retries the failing dependency', async ({page})=>{
   await notice.getByRole('button',{name:'Try again'}).click();
   await expect(notice).toHaveCount(0);
   expect(calls).toBe(2);
-});
-
-test('two tasks starting the same check together keep separate reports', async ({ page }) => {
-  await serve(page);
-  const at = Date.now() - 5000;
-  await page.route('**/api/v1/problem-loops?**', route => route.fulfill({ json: {
-    your_seconds: 0,
-    loops: [true, false].map(solved => ({
-      project_id: 'p1', tool: 'npm test', start_ms: at, end_ms: at + 1000, solved, active: !solved,
-      your_ms: 0, agent_alone_ms: 0, attempts: 0, your_attempts: 0,
-      runs: ['fail', solved ? 'pass' : 'fail'].map((result, i) => ({
-        at_ms: at + 1000 * i, result, by: 'unclear', agent: false, prompts: 0, edits: 0,
-      })),
-    })),
-  } }));
-  await page.goto('/sessions');
-  const rows = page.getByRole('region', { name: 'Observed check activity' }).locator('.loop');
-  await expect(rows).toHaveCount(2);
-  await expect(rows.first().locator('.pip-mark')).toHaveText(['✕', '✕']);
-  await expect(rows.last().locator('.pip-mark')).toHaveText(['✕', '✓']);
 });

@@ -11,6 +11,6 @@
       <p>{page.status === 404 ? 'There’s no page at this address.' : page.error?.message}</p>
       <p><a class="pill pill--primary" href="/dashboard">Go to my week</a></p>
     </div>
-    <PairArt />
+    <PairArt asleep />
   </section>
 </main>

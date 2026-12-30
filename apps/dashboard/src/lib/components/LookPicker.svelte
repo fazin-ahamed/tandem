@@ -4,9 +4,11 @@
   import { LOOKS, look } from '#lib/look.svelte.ts';
 
   const PAPER = {
-    light: { page: '#f6f8f5', card: '#fff', line: '#e2e9e4', hero: '#0f2a22' },
-    dark: { page: '#0a1a15', card: '#10261f', line: '#1f3b32', hero: '#15312a' },
+    light: { page: '#fff9ec', line: '#eadfc6', ink: '#0f2a22' },
+    dark: { page: '#0c1f19', line: '#1f3b32', ink: '#fff' },
   } as const;
+  // Both streams, a row of dots at a time: height, where it ends, colour.
+  const ROWS = [[35, 100, '#ff7db4'], [40, 100, '#ff7db4'], [45, 116, '#ff6a2b'], [50, 116, '#ffd93d'], [55, 116, '#ffd93d']] as const;
 </script>
 
 {#snippet paper(name: 'light' | 'dark')}
@@ -14,12 +16,12 @@
   <rect width="160" height="96" fill={c.page} />
   <rect x="10" y="12" width="22" height="5" rx="2.5" fill={c.line} />
   <rect x="10" y="23" width="17" height="5" rx="2.5" fill={c.line} />
-  <rect x="42" y="12" width="106" height="42" rx="5" fill={c.hero} />
-  <rect x="78" y="33" width="38" height="10" rx="1.5" fill="#ffd93d" />
-  <rect x="56" y="26" width="36" height="12" rx="6" fill="#ff7db4" />
-  <path d="M78 33h13.9A6 6 0 0 1 86 38H78Z" fill="#ff6a2b" />
-  <rect x="42.5" y="61.500" width="63" height="40" rx="5" fill={c.card} stroke={c.line} />
-  <rect x="112.500" y="61.500" width="35" height="40" rx="5" fill={c.card} stroke={c.line} />
+  <rect x="42" y="12" width="38" height="10" rx="2.5" fill={c.ink} />
+  {#each ROWS as [y, until, colour] (y)}
+    <path d="M44 {y}H{until}" stroke={colour} stroke-width="4" stroke-linecap="round" stroke-dasharray="0 5" />
+  {/each}
+  <circle cx="106" cy="39" r="11.5" fill="#ff7db4" />
+  <rect x="118" y="39" width="21" height="21" rx="4.5" fill="#ffd93d" />
 {/snippet}
 
 <div class="looks" role="radiogroup" aria-label="Look">

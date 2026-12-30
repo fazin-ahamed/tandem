@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Settings › Computers & editors: whether anything is reporting right now, each computer and editor key with what it
+     Settings › Computers: whether anything is reporting right now, each computer and editor key with what it
      detected, and one place to add another. Read again every 15 seconds while open, so a first heartbeat shows itself. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap, type Schemas } from '#lib/api/client.ts';
+  import { material } from '#lib/agents.ts';
   import { deviceState } from '#lib/devices.ts';
   import { sourceName, when } from '#lib/format.ts';
   import { sourceLines } from '#lib/integrations.ts';
@@ -13,7 +14,9 @@
   import Problem from '#lib/ui/Problem.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
+  import AgentMark from './AgentMark.svelte';
   import Icon from './Icon.svelte';
+  import PairArt from './PairArt.svelte';
 
   const LIVE_MS = 10 * 60_000;
   const client = useQueryClient();
@@ -42,7 +45,6 @@
   const tracking = $derived(
     !devices.data || !health.data ? 'loading' : !devices.data.length ? 'none' : !latest ? 'waiting' : now - latest.at < LIVE_MS ? 'live' : 'quiet',
   );
-  const detected = $derived([...new Set((health.data ?? []).flatMap((d) => d.sources.map((s) => s.source_id)).filter((id) => id !== 'recorder'))]);
   // Minutes are what matter while checking that tracking works.
   const ago = (at: number) => {
     const minutes = Math.round((now - at) / 60_000);
@@ -85,39 +87,34 @@
   }));
 </script>
 
-<section class="card track" data-state={tracking} aria-live="polite">
-  <span class="track-light" aria-hidden="true"></span>
+<section class="track" data-state={tracking} aria-live="polite">
   <div class="track-main">
     {#if tracking === 'loading'}
-      <h2>Checking</h2>
+      <h2><span class="track-light" aria-hidden="true"></span>Checking</h2>
     {:else if tracking === 'live'}
-      <h2>Tracking</h2>
+      <h2><span class="track-light" aria-hidden="true"></span>Tracking</h2>
       <p>Last heartbeat {ago(latest!.at)} from {latest!.device}, via {sourceName(latest!.source)}.</p>
     {:else if tracking === 'quiet'}
-      <h2>Quiet</h2>
+      <h2><span class="track-light" aria-hidden="true"></span>Quiet</h2>
       <p>Last heartbeat {ago(latest!.at)} from {latest!.device}. Start working and this turns green within a minute. Still quiet? Run <span class="code">tandem doctor</span> on that computer.</p>
     {:else if tracking === 'waiting'}
-      <h2>Waiting for the first heartbeat</h2>
+      <h2><span class="track-light" aria-hidden="true"></span>Waiting for the first heartbeat</h2>
       <p>Something is paired but hasn’t sent anything yet. Open a project and type for a minute, or run <span class="code">tandem doctor</span>.</p>
     {:else}
-      <h2>Not connected yet</h2>
+      <h2><span class="track-light" aria-hidden="true"></span>Not connected yet</h2>
       <p>Add this computer and Tandem starts counting a minute after you begin.</p>
     {/if}
-    {#if detected.length}
-      <ul class="chips" aria-label="Detected">
-        {#each detected as id (id)}<li>{sourceName(id)}</li>{/each}
-      </ul>
-    {/if}
+    {#if tracking === 'none'}<a class="pill pill--primary" href="/setup">Add this computer</a>{/if}
   </div>
-  {#if tracking === 'none'}<a class="pill pill--primary" href="/setup">Add this computer</a>{/if}
+  <PairArt asleep={tracking !== 'live'} />
 </section>
 
 <Problem error={devices.error ?? health.error} retry={() => (devices.refetch(), health.refetch())} />
 
-<section class="card devices" aria-labelledby="devices-title">
-  <div class="card-head devices-head">
+<section class="set" aria-labelledby="devices-title">
+  <div>
     <h2 id="devices-title">Devices and tools</h2>
-    {#if devices.data?.length}<span class="rule">{devices.data.length} connected</span>{/if}
+    {#if devices.data?.length}<p>{devices.data.length} connected</p>{/if}
   </div>
   {#if devices.data}
     <ul>
@@ -134,9 +131,9 @@
               <p class="device-note"><a href="/setup">Update this recorder</a> once to receive automatic updates.</p>
             {/if}
             {#if report?.sources.length}
-              <ul class="chips">
+              <ul class="tool-list">
                 {#each report.sources.filter((s) => s.source_id !== 'recorder') as source (source.source_id)}
-                  <li class:is-warn={source.status === 'problem'}>{sourceName(source.source_id)}</li>
+                  <li class:is-warn={source.status === 'problem'}><span class="logo-tile" aria-hidden="true"><AgentMark material={material(source.source_id)} name={sourceName(source.source_id)} /></span>{sourceName(source.source_id)}</li>
                 {/each}
               </ul>
             {/if}
@@ -153,8 +150,9 @@
   {/if}
 </section>
 
-<section class="card panel add-way" aria-labelledby="add-title">
-  <h2 id="add-title">Add a connection</h2>
+<section class="set add-way" aria-labelledby="add-title">
+  <div><h2 id="add-title">Add a connection</h2></div>
+  <div>
   <div class="segmented" role="tablist" aria-label="How to connect">
     <button type="button" role="tab" aria-selected={way === 'computer'} onclick={() => (way = 'computer')}><Icon name="laptop" size={16} />This computer</button>
     <button type="button" role="tab" aria-selected={way === 'editor'} onclick={() => (way = 'editor')}><Icon name="key" size={16} />Editor plugin</button>
@@ -197,6 +195,7 @@
       <p class="rule">Works once, within 10 minutes.</p>
     {/if}
   {/if}
+  </div>
 </section>
 
 <Dialog bind:open={() => removing !== null, (open) => !open && (removing = null)} title="Remove {removing?.label}?" description="Its key stops working at once. Time it already sent stays.">

@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Two categories and a count in each cell, for example weekday by hour. One hue, darker means more, and the
-     number is in each cell's accessible name, so colour is never the only carrier. Ported from the owner's own
+     figure is in the line below and each cell's accessible name, so colour is never the only carrier. Ported from the owner's own
      UI library: the cells are now buttons in one roving tab stop, so the grid is readable by keyboard alone. -->
 <script lang="ts">
   import { heatLevel } from './geometry.ts';
@@ -31,8 +31,6 @@
 
   const max = $derived(rowLabels.length ? Math.max(0, ...values.flat()) : 0);
   const blank = $derived(rowLabels.length === 0 || columnLabels.length === 0);
-  /** Once there are more than a handful of columns, cells are too narrow for a figure and the readout carries it. */
-  const tight = $derived(columnLabels.length > 8);
   const peak = $derived(peakCell());
   const shown = $derived(pin ?? hot ?? peak ?? { r: 0, c: 0 });
   const at = $derived(cell(shown.r, shown.c));
@@ -94,8 +92,7 @@
 
 <ChartFrame caption={label} {summary} rows={[]} {emptyText} empty={blank}>
   <div class="heat">
-    <div class="scroll" bind:this={grid}>
-      <div class="grid" style:--cols="{columnLabels.length}">
+    <div class="grid" bind:this={grid} style:--cols="{columnLabels.length}">
         <span class="corner"></span>
         {#each columnLabels as column, c (column + c)}
           <span class="head" aria-hidden="true">{column}</span>
@@ -111,37 +108,30 @@
               class:is-none={level === 0}
               class:is-shown={is(shown, r, c)}
               class:is-pinned={is(pin ?? { r: -1, c: -1 }, r, c)}
-              class:is-deep={level >= 0.5}
               style:--level={pct(level)}
               data-r={r}
               data-c={c}
               tabindex={is(shown, r, c) ? 0 : -1}
-              aria-label="{rowLabel} {column}: {format(value)}"
+              aria-label="{rowLabel}, week of {column}: {format(value)}"
               onpointerenter={() => (hot = { r, c })}
               onfocus={() => (hot = { r, c })}
               onclick={() => (pin = is(pin ?? { r: -1, c: -1 }, r, c) ? null : { r, c })}
               onkeydown={(e) => stop(e, r, c)}
-            >{!tight && value ? format(value) : ''}</button>
+            ></button>
           {/each}
         {/each}
-      </div>
     </div>
 
-    <p class="readout" aria-hidden="true">
-      <span class="readout-key">{at.row} {at.column}</span>
-      <b>{format(at.value)}</b>
-      {#if pin}<span class="readout-note">kept</span>{/if}
-    </p>
-
-    <p class="scale" aria-hidden="true">
-      <span>quiet</span>
-      {#each [0.12, 0.35, 0.6, 0.8, 1] as level (level)}
-        <i class="swatch" style:--level={pct(level)}></i>
-      {/each}
-      <span>busy</span>
-      <span class="scale-none"></span>
-      <span>none</span>
-    </p>
+    <div class="foot" aria-hidden="true">
+      <p class="readout"><b>{format(at.value)}</b> {at.row}, week of {at.column}{pin || hot ? '' : ', your busiest day'}</p>
+      <p class="scale">
+        <span>quiet</span>
+        {#each [0.12, 0.35, 0.6, 0.8, 1] as level (level)}
+          <i class="swatch" style:--level={pct(level)}></i>
+        {/each}
+        <span>busy</span>
+      </p>
+    </div>
 
     <!-- A table ignores a 1px width, so its wrapper is what stays hidden. -->
     <div class="sr-only">
@@ -173,25 +163,15 @@
     display: grid;
     gap: 0.5rem;
   }
-  .scroll {
-    overflow-x: auto;
-    padding-block-end: 0.25rem;
-    scrollbar-width: thin;
-  }
   .grid {
     display: grid;
-    grid-template-columns: auto repeat(var(--cols, 1), minmax(1.5rem, 1fr));
+    grid-template-columns: auto repeat(var(--cols, 1), minmax(0, 1fr));
     gap: 3px;
-    min-inline-size: max-content;
   }
   .corner,
   .side {
-    position: sticky;
-    inset-inline-start: 0;
-    z-index: 1;
     display: flex;
     align-items: center;
-    background: var(--card);
     color: var(--muted);
     font-size: 0.85rem;
     font-weight: 600;
@@ -206,19 +186,9 @@
     white-space: nowrap;
   }
   .tile {
-    display: grid;
-    place-content: center;
-    block-size: 2.1rem;
+    block-size: 1.9rem;
     border-radius: 7px;
     background: color-mix(in oklab, var(--accent) var(--level, 0%), var(--shell));
-    color: var(--ink);
-    font-size: 0.85rem;
-    font-variant-numeric: tabular-nums;
-    font-weight: 600;
-  }
-  /* Past the halfway tint the figure turns light, which is where dark ink stops holding contrast. */
-  .tile.is-deep {
-    color: #0f2a22;
   }
   /* A cell with no count is hollow, so "nothing" is not just a pale colour. */
   .tile.is-none {
@@ -226,34 +196,27 @@
     box-shadow: inset 0 0 0 1px var(--line);
   }
   .tile.is-shown {
-    box-shadow: inset 0 0 0 2px var(--card), 0 0 0 2px var(--brand);
+    box-shadow: inset 0 0 0 2px var(--on), 0 0 0 2px var(--brand);
   }
   .tile.is-pinned {
-    box-shadow: inset 0 0 0 2px var(--card), 0 0 0 2px var(--line-strong);
+    box-shadow: inset 0 0 0 2px var(--on), 0 0 0 2px var(--line-strong);
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 1rem;
+    margin-block-start: 0.4rem;
   }
   .readout {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    min-block-size: 1.4rem;
     color: var(--muted);
-    font-size: 0.82rem;
+    font-size: 0.9rem;
   }
   .readout b {
     color: var(--ink);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-  }
-  .readout-key {
-    font-weight: 600;
-  }
-  .readout-note {
-    padding-inline: 0.4rem;
-    border-radius: 6px;
-    background: var(--sun);
-    color: var(--sun-ink);
-    font-size: 0.7rem;
-    font-weight: 700;
   }
   .scale {
     display: flex;
@@ -269,13 +232,11 @@
     border-radius: 0.25rem;
     background: color-mix(in oklab, var(--accent) var(--level, 0%), var(--shell));
   }
-  .scale-none {
-    margin-inline-start: 0.35rem;
-    inline-size: 1.1rem;
-    block-size: 0.75rem;
-    border-radius: 0.25rem;
-    background: none;
-    box-shadow: inset 0 0 0 1px var(--line);
+  /* Eight dates don't fit across a phone. */
+  @media (max-width: 47.99rem) {
+    .head:nth-of-type(odd) {
+      visibility: hidden;
+    }
   }
   @media (prefers-reduced-motion: no-preference) {
     .tile,

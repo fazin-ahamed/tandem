@@ -53,7 +53,7 @@
       <pre class="code">[settings]
 api_url = {location.origin}/api/compat/wakatime/v1
 api_key = YOUR_EDITOR_KEY</pre>
-      <p>Restart your editor, edit a tracked project, then check <a href="/settings?section=devices">Devices &amp; tools</a>. Keep the original settings to restore forwarding. This changes the destination of heartbeats. It cannot import a WakaTime account.</p>
+      <p>Restart your editor, edit a tracked project, then check <a href="/settings?section=devices">Settings, Computers</a>. Keep the original settings to restore forwarding. This changes the destination of heartbeats. It cannot import a WakaTime account.</p>
     </details>
     <details>
       <summary>Read a member’s authorized figure for my program</summary>

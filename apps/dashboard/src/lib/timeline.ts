@@ -99,6 +99,27 @@ export function sessions(segments: Segment[], gap = 10 * 60_000): Session[] {
   return out.sort((a, b) => b.start - a.start);
 }
 
+/** The pieces a sitting is made of. */
+export const piecesOf = (s: Session, segments: Segment[]) =>
+  segments.filter((p) => p.project_id === s.project && p.start_ms >= s.start && p.end_ms <= s.end);
+
+/** The same hours for every day, so one can be read against the next: from the earliest work to the latest, at least
+ *  ten of them. In milliseconds after each day's midnight. */
+export function sharedHours(days: { from: number; to: number; segments: Segment[] }[]): [number, number] {
+  let start = Infinity;
+  let end = -Infinity;
+  for (const { from, to, segments } of days) {
+    if (!segments.length) continue;
+    const [first, last] = frame(segments, from, to);
+    start = Math.min(start, first - from);
+    end = Math.max(end, last - from);
+  }
+  if (start > end) return [9 * HOUR, 19 * HOUR];
+  const short = Math.max(0, 10 * HOUR - (end - start));
+  end = Math.min(24 * HOUR, end + short);
+  return [Math.max(0, Math.min(start, end - 10 * HOUR)), end];
+}
+
 export type Slot = { start: number; you: boolean; agent: '' | 'with' | 'alone' };
 
 /** The frame cut into equal slots, for square lanes. A slot shows a kind once at least a third of it was that kind;

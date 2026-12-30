@@ -157,7 +157,7 @@
   {/if}
 {/snippet}
 
-<Onboard together={progress.state === 'active'} steps={route(signUpFirst, progress.state === 'waiting' ? 1 : signUpFirst.length)} children={progress.state === 'active' ? undefined : details}>
+<Onboard steps={route(signUpFirst, progress.state === 'waiting' ? 1 : signUpFirst.length)} children={progress.state === 'active' ? undefined : details}>
   {#snippet head()}
     {#if progress.state === 'active'}
       <div class="onboard-head">

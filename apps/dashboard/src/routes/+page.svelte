@@ -140,7 +140,7 @@
       <PairArt />
     </section>
   {:else}
-    <section class="hero on-dark" aria-label="Totals">
+    <section class="hero" aria-label="Totals">
       <div class="hero-top">
         <div class="stat">
           <p class="hero-big">{total}</p>
@@ -169,7 +169,7 @@
         {:else if dial.error}
           <Problem error={dial.error} retry={() => dial.refetch()} />
         {:else}
-          <Skeleton height="8.4rem" />
+          <Skeleton height="10.25rem" />
         {/if}
       {/if}
       <div class="hero-notes">
@@ -208,21 +208,17 @@
       </div>
     </section>
 
+    <FortnightChart ranged={!!data.period} days={fortnight} dates={fortnightDates} selected={chosen.day < 0 ? -1 : chosen.day + data.weekStart} {loading} onpick={pick} />
+    <AgentFuel />
     <div class="layout overview">
-      <div class="col-main">
-        <FortnightChart ranged={!!data.period} days={fortnight} dates={fortnightDates} selected={chosen.day < 0 ? -1 : chosen.day + data.weekStart} {loading} onpick={pick} />
-        <RecentSessions dates={data.period?.dates} names={data.names} href="/sessions{chosen.query}" limit={7} />
-      </div>
-      <div class="col-side">
-        <AgentFuel />
-        <section class="card panel top-projects" aria-labelledby="top-projects">
-          <div class="card-head">
-            <h2 id="top-projects">Projects</h2>
-            <a class="pill pill--small" href="/projects{chosen.query}">All projects</a>
-          </div>
-          <TopProjects rows={data.rows} selected={chosen.day} limit={5} />
-        </section>
-      </div>
+      <RecentSessions dates={data.period?.dates} names={data.names} href="/sessions{chosen.query}" limit={6} />
+      <section class="open top-projects" aria-labelledby="top-projects">
+        <div class="card-head">
+          <h2 id="top-projects">Projects</h2>
+          <a class="pill pill--small" href="/projects{chosen.query}">All projects</a>
+        </div>
+        <TopProjects rows={data.rows} selected={chosen.day} limit={5} />
+      </section>
     </div>
 
     <ResearchInvite />

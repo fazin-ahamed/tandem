@@ -1,20 +1,34 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     The way-in pages: the steps across the top, the thing to do beside the two shapes, and a band under it for the rest. -->
+     The way-in pages: the steps across the top, the thing to do over the landing page's water with the two of them on it,
+     and the rest under that. -->
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import type { Step } from '#lib/onboard.ts';
-  import PairArt from './PairArt.svelte';
   import Brand from './Brand.svelte';
+  import Pal from './Pal.svelte';
 
   let {
     steps = [],
-    together = false,
+    tall = false,
     head,
     children,
-  }: { steps?: Step[]; together?: boolean; head: Snippet; children?: Snippet } = $props();
+  }: { steps?: Step[]; /** The first screen is all there is to do, so it may fill the window. */ tall?: boolean; head: Snippet; children?: Snippet } = $props();
+
+  // The landing page's own script, which draws the canvas and a character in every .slot.
+  onMount(() => {
+    const script = document.createElement('script');
+    script.src = '/water.js?v=2';
+    document.head.append(script);
+    return () => {
+      script.remove();
+      (window as { water?: { stop(): void } }).water?.stop();
+      document.documentElement.classList.remove('still');
+    };
+  });
 </script>
 
-<div class="gate">
+<div class="gate" class:gate--tall={tall || !children}>
+  <canvas id="water" aria-hidden="true"></canvas>
   <header class="gate-bar">
     <Brand />
     {#if steps.length}
@@ -29,10 +43,11 @@
       </ol>
     {/if}
   </header>
-  <main id="main" class="gate-main" class:gate-main--solo={!children} tabindex="-1">
+  <main id="main" class="gate-main" tabindex="-1">
     <section class="gate-hero">
-      <div class="gate-copy">{@render head()}</div>
-      <div class="gate-art"><PairArt {together} /></div>
+      <div class="gate-copy say">{@render head()}</div>
+      <!-- Without WebGL, the two of them as pictures. -->
+      <div class="gate-pals" aria-hidden="true"><Pal who="you" /><Pal who="agent" /></div>
     </section>
     {#if children}<section class="gate-body"><div class="gate-column">{@render children()}</div></section>{/if}
   </main>

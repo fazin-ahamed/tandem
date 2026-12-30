@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import Avatar from '#lib/components/Avatar.svelte';
+  import PairArt from '#lib/components/PairArt.svelte';
   import { page } from '$app/state';
   import { createQuery } from '@tanstack/svelte-query';
   import { api, ApiError, unwrap } from '#lib/api/client.ts';
@@ -19,13 +20,14 @@
 
 <main class="profile" id="main" tabindex="-1">
   {#if profile.data}
-    <section class="card on-dark profile-hero">
+    <section class="profile-hero">
       <Avatar name={profile.data.display_name} url={profile.data.avatar_url} size={72} />
       <h1>{profile.data.display_name}</h1>
       {#if profile.data.display_name !== profile.data.handle}<p class="profile-handle">@{profile.data.handle}</p>{/if}
       {#if profile.data.total_hours !== undefined && profile.data.total_hours !== null}
         <p class="profile-hours"><span>{profile.data.total_hours}h</span> Counted in the last year, up to yesterday</p>
       {/if}
+      <PairArt />
     </section>
     <section class="card profile-projects" aria-labelledby="public-projects">
       <h2 id="public-projects">{profile.data.projects.length ? 'Public projects' : 'No public projects.'}</h2>
@@ -36,12 +38,13 @@
       {/if}
     </section>
   {:else if missing}
-    <section class="card on-dark profile-hero">
+    <section class="profile-hero">
       <h1>No public profile</h1>
       <p>This handle doesn’t exist, or its owner keeps it private.</p>
+      <PairArt asleep />
     </section>
   {:else if profile.error}
-    <section class="card on-dark profile-hero">
+    <section class="profile-hero">
       <h1>Couldn’t load this profile</h1>
       <p>{profile.error.message}</p>
     </section>

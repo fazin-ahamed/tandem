@@ -32,7 +32,7 @@
   });
 </script>
 
-<section class="card panel recent-weeks" aria-labelledby="recent-weeks">
+<section class="open recent-weeks" aria-labelledby="recent-weeks">
   <div class="card-head">
     <h2 id="recent-weeks">Last eight weeks</h2>
     <!-- A run that reaches back past the first day shown may be longer than what is read here. -->

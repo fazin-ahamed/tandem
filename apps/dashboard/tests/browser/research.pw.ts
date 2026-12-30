@@ -41,7 +41,7 @@ async function serve(page: Page) {
 test('an answer is sent only after agreeing, holds four fields, and reads no activity', async ({ page }) => {
   const { writes, read } = await serve(page);
   await page.setViewportSize({ width: 360, height: 700 });
-  await page.goto('/settings?section=privacy');
+  await page.goto('/settings?section=learning');
   const opener = page.getByRole('button', { name: 'See how I can help' });
   await opener.focus();
   await page.keyboard.press('Enter');
@@ -71,7 +71,7 @@ test('an answer is sent only after agreeing, holds four fields, and reads no act
 
 test('saying no sends only the refusal', async ({ page }) => {
   const { writes } = await serve(page);
-  await page.goto('/settings?section=privacy');
+  await page.goto('/settings?section=learning');
   await page.getByRole('button', { name: 'See how I can help' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'No thanks' }).click();
   await expect(page.getByRole('dialog')).toBeHidden();
@@ -85,7 +85,7 @@ test('the examples open whichever of their two files arrives first', async ({ pa
     await new Promise((done) => setTimeout(done, 500));
     await route.fulfill({ json: SCENARIOS });
   });
-  await page.goto('/settings?section=privacy');
+  await page.goto('/settings?section=learning');
   await page.getByRole('button', { name: 'See how I can help' }).click();
   await expect(page.getByRole('button', { name: 'I agree, show an example' })).toBeVisible();
 });

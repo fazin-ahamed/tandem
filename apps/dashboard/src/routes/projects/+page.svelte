@@ -39,7 +39,7 @@
     <div class="field"><span>Order</span><Select label="Order" bind:value={order} options={[{ value: 'time', label: 'Most time first' }, { value: 'name', label: 'By name' }]} /></div>
   </div>
 
-  <section class="card projects" aria-labelledby="week-projects">
+  <section class="open projects" aria-labelledby="week-projects">
     <h2 id="week-projects">{data.period?.label ?? 'Day by day'}</h2>
     {#if !data.view && !projects.error}
       <div class="mt-3 grid gap-2">{#each [0, 1, 2] as i (i)}<Skeleton height="3.1rem" index={i} />{/each}</div>

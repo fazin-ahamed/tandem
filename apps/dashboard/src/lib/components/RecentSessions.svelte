@@ -51,7 +51,7 @@
   }
 </script>
 
-<section class="card recent" aria-labelledby="recent-title">
+<section class="open recent" aria-labelledby="recent-title">
   <div class="card-head">
     <h2 id="recent-title">Recent sessions</h2>
     <a class="pill pill--small" {href}>View all</a>

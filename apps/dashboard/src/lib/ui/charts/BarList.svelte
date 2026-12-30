@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Categories compared on one zero baseline: the bar length is what the eye reads, the number is printed beside
-     it and the label sits on the bar, so there is no legend to decode and nothing rests on colour alone. Ported
+     Categories compared on one zero baseline: the bar length is what the eye reads, the number and the
+     label sit over it, so there is no legend to decode and nothing rests on colour alone. Ported
      from the owner's own UI library, rebuilt as plain HTML with Tandem's tokens. -->
 <script lang="ts">
   let {
@@ -10,6 +10,7 @@
     format,
     formatShare,
     emptyText = 'Nothing recorded yet.',
+    agent = false,
   }: {
     rows: { id: string; label: string; value: number; href?: string }[];
     /** What is being ranked, for the accessible name. */
@@ -23,6 +24,8 @@
     /** Required when `of` is given, so percent formatting stays in the page's locale helper. */
     formatShare?: (fraction: number) => string;
     emptyText?: string;
+    /** An agent's time is yellow and square, yours pink and round. */
+    agent?: boolean;
   } = $props();
 
   const full = $derived(of && of > 0 ? of : Math.max(1e-9, ...rows.map((row) => row.value)));
@@ -48,16 +51,14 @@
     <ul class="ranking" aria-label={label}>
       {#each rows as row (row.id)}
         <li class="row">
-          <span class="track">
-            <span class="fill" aria-hidden="true" style:--bar="{width(row.value)}%"></span>
-            <span class="name">
-              {#if row.href}<a href={row.href}>{row.label}</a>{:else}{row.label}{/if}
-            </span>
+          <span class="name">
+            {#if row.href}<a href={row.href}>{row.label}</a>{:else}{row.label}{/if}
           </span>
           <span class="value">
             {format(row.value)}
             {#if share(row.value)}<small>{share(row.value)}</small>{/if}
           </span>
+          <span class="track" class:is-square={agent} aria-hidden="true"><span class="fill" style:--bar="{width(row.value)}%"></span></span>
         </li>
       {/each}
     </ul>
@@ -72,51 +73,45 @@
   }
   .ranking {
     display: grid;
-    /* One value column for every row, so each track is as long as the next and bars compare honestly. */
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 0.35rem 0.6rem;
+    gap: 1.1rem;
     margin: 0;
     padding: 0;
     list-style: none;
   }
   .row {
     display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: subgrid;
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.4rem 0.75rem;
   }
   .track {
-    position: relative;
-    display: flex;
-    align-items: center;
-    min-inline-size: 0;
-    block-size: 2.1rem;
-    border-radius: 8px;
+    grid-column: 1 / -1;
+    block-size: 10px;
+    border-radius: 99px;
     background: var(--shell);
     overflow: hidden;
   }
   .fill {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-start: 0;
+    display: block;
+    block-size: 100%;
     inline-size: var(--bar, 0%);
-    background: light-dark(#ffd0e3, #6b3350);
+    border-radius: inherit;
+    background: var(--you);
+  }
+  .is-square {
+    border-radius: 3px;
+  }
+  .is-square .fill {
+    background: var(--alone);
   }
   .name {
-    position: relative;
-    padding-inline: .85rem;
     min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--ink);
-    font-size: 0.9rem;
     font-weight: 600;
   }
   .value {
     text-align: end;
-    color: var(--ink);
-    font-size: 0.9rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;

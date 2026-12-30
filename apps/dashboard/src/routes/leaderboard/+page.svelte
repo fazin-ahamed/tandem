@@ -36,7 +36,7 @@
 
 <svelte:head><title>Leaderboard · Tandem</title></svelte:head>
 
-<main class="page" id="main" tabindex="-1">
+<main class="page wide leaderboard" id="main" tabindex="-1">
   <header class="page-head">
     <div>
       <h1>Leaderboard</h1>
@@ -71,7 +71,7 @@
     <Skeleton height="10rem" />
   {:else if board.data}
     {#if board.data.entries.length}
-      <ol class="card board" aria-label="Ranked members">
+      <ol class="open board" aria-label="Ranked members">
         {#each board.data.entries as entry, i (entry.handle)}
           <li class:is-me={i === mine}>
             <span class="board-rank">{entry.rank}</span>

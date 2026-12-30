@@ -9,7 +9,6 @@
   import { installFirst, route, signUpFirst } from '#lib/onboard.ts';
   import { methods as methodsQuery, safeNext } from '#lib/queries.ts';
   import Problem from '#lib/ui/Problem.svelte';
-  import Icon from '#lib/ui/icons/Icon.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
 
   let code = $state('');
@@ -38,8 +37,16 @@
 <svelte:head><title>{joining ? 'Sign up' : 'Sign in'} · Tandem</title></svelte:head>
 
 {#snippet details()}
-  <div class="saddlebag">
+  <div class="sides" id="privacy">
+    <section aria-labelledby="never-title">
+      <i class="slot you"></i>
+      <h2 id="never-title">Never asked for</h2>
+      <ul class="bag">
+        {#each ['Email', 'Address', 'Birthday'] as item (item)}<li>{item}</li>{/each}
+      </ul>
+    </section>
     <section aria-labelledby="shares-title">
+      <i class="slot agent"></i>
       <h2 id="shares-title">What comes over from Hack Club</h2>
       <ul class="bag">
         <li>Your Slack name<small>Your link handle comes from it, and you can change that in Settings.</small></li>
@@ -47,16 +54,10 @@
         <li>Verification status</li>
       </ul>
     </section>
-    <section aria-labelledby="never-title">
-      <h2 id="never-title">Never asked for</h2>
-      <ul class="bag bag--kept">
-        {#each ['Email', 'Address', 'Birthday'] as item (item)}<li><span class="bag-lock" aria-hidden="true"><Icon name="shield-check" size={18} /></span>{item}</li>{/each}
-      </ul>
-    </section>
   </div>
 {/snippet}
 
-<Onboard {steps} together children={methods.data?.hackclub ? details : undefined}>
+<Onboard {steps} tall children={methods.data?.hackclub ? details : undefined}>
   {#snippet head()}
     <div class="onboard-head">
       <h1>{joining ? 'Sign up for Tandem' : 'Sign in to Tandem'}</h1>

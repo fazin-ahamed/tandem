@@ -81,7 +81,7 @@
 
 <svelte:head><title>Tools · Tandem</title></svelte:head>
 
-<main class="view" id="main" tabindex="-1">
+<main class="view agents-page" id="main" tabindex="-1">
   <WeekHead title="Tools" dates={data.dates} />
 
   {#if data.dates.length > 400}
@@ -158,7 +158,7 @@
               {/if}
             </dl>
             </div>
-            <div><UsageLimits snapshot={snapshot(row.id)} /></div>
+            {#if snapshot(row.id)}<div><UsageLimits snapshot={snapshot(row.id)} /></div>{/if}
             {#if editing === row.id}
               <form class="plan-form" onsubmit={(e) => (e.preventDefault(), save(row.id))}>
                 <div class="field">
@@ -205,53 +205,50 @@
     {/if}
   {/if}
 
-  <div class="layout overview agents-layout">
-    <div class="col-main">
-      {#if data.period}
-        {#if data.view}
-          <FortnightChart ranged agentOnly days={days.slice(first,last)} dates={data.dates.slice(first,last)} onpick={i=>goto('/agents?day='+ymd(data.dates[first+i]))} />
-        {/if}
-      {:else}
-        <FortnightChart ranged agentOnly {days} dates={data.dates.slice(0, 7)} selected={chosen.day} loading={!data.view} onpick={(i) => (chosen.day = chosen.day === i ? -1 : i)} />
-      {/if}
-      {#each breakdown.data?.counted.filter(d=>['editor','language'].includes(d.name)) ?? [] as dimension (dimension.name)}
-        <section class="card panel">
-          <h2>{dimension.name==='editor' ? 'Editing tools' : 'Languages'}</h2>
-          <BarList rows={dimension.parts.map(part=>({id:part.state+(part.value??''),label:partLabel(part,dimension.name),value:part.seconds}))}
-            label={dimension.name} of={breakdown.data?.total_seconds ?? 0} format={duration} formatShare={percent} emptyText="No activity reported." />
-        </section>
-      {/each}
-      {#if rows.some(row => supportsPlan(row.id))}
-        <p class="rule">Prices stay in this browser. Hourly cost divides the monthly fee by time together after one shared hour.</p>
-      {/if}
+  {#if data.period}
+    {#if data.view}
+      <FortnightChart ranged agentOnly days={days.slice(first,last)} dates={data.dates.slice(first,last)} onpick={i=>goto('/agents?day='+ymd(data.dates[first+i]))} />
+    {/if}
+  {:else}
+    <FortnightChart ranged agentOnly {days} dates={data.dates.slice(0, 7)} selected={chosen.day} loading={!data.view} onpick={(i) => (chosen.day = chosen.day === i ? -1 : i)} />
+  {/if}
 
-    </div>
-    <div class="col-side">
-      <section class="card panel" aria-labelledby="models-title">
-        <div class="card-head"><h2 id="models-title">Models</h2><span class="rule">{range}</span></div>
-        {#if models && breakdown.data}
-          <BarList
-            rows={models.parts.map((part) => ({ id: part.state + (part.value ?? ''), label: part.value ?? partLabel(part, 'model'), value: part.seconds }))}
-            label="Agent time by model"
-            of={breakdown.data.agent.total_seconds}
-            format={duration}
-            formatShare={percent}
-          />
-        {:else}
-          <p class="rule">{loading ? 'Loading' : 'No model reported'}</p>
-        {/if}
+  <div class="quarters">
+    <section class="open" aria-labelledby="models-title">
+      <div class="card-head"><h2 id="models-title">Models</h2><span class="rule">{range}</span></div>
+      {#if models && breakdown.data}
+        <BarList
+          rows={models.parts.map((part) => ({ id: part.state + (part.value ?? ''), label: part.value ?? partLabel(part, 'model'), value: part.seconds }))}
+          label="Agent time by model"
+          agent
+          of={breakdown.data.agent.total_seconds}
+          format={duration}
+          formatShare={percent}
+        />
+      {:else}
+        <p class="rule">{loading ? 'Loading' : 'No model reported'}</p>
+      {/if}
+    </section>
+    <section class="open" aria-labelledby="produced-title">
+      <div class="card-head"><h2 id="produced-title">What agents produced</h2></div>
+      {#if breakdown.data}
+        <dl class="figures">
+          {#each producedRows(breakdown.data.produced) as row (row.label)}
+            <div><dt>{row.label}</dt><dd class:is-quiet={row.missing}>{row.value}</dd></div>
+          {/each}
+        </dl>
+      {/if}
+    </section>
+    {#each breakdown.data?.counted.filter(d=>['editor','language'].includes(d.name)) ?? [] as dimension (dimension.name)}
+      <section class="open">
+        <div class="card-head"><h2>{dimension.name==='editor' ? 'Editing tools' : 'Languages'}</h2></div>
+        <BarList rows={dimension.parts.map(part=>({id:part.state+(part.value??''),label:partLabel(part,dimension.name),value:part.seconds}))}
+          label={dimension.name} of={breakdown.data?.total_seconds ?? 0} format={duration} formatShare={percent} emptyText="No activity reported." />
       </section>
-      <section class="card panel" aria-labelledby="produced-title">
-        <h2 id="produced-title">What agents produced</h2>
-        {#if breakdown.data}
-          <dl class="figures">
-            {#each producedRows(breakdown.data.produced) as row (row.label)}
-              <div><dt>{row.label}</dt><dd class:is-quiet={row.missing}>{row.value}</dd></div>
-            {/each}
-          </dl>
-        {/if}
-      </section>
-    </div>
+    {/each}
   </div>
+  {#if rows.some(row => supportsPlan(row.id))}
+    <p class="rule">Prices stay in this browser. Hourly cost divides the monthly fee by time together after one shared hour.</p>
+  {/if}
 
 </main>

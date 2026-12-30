@@ -36,7 +36,7 @@
   />
 {/snippet}
 
-<details class="card breakdown" ontoggle={(event) => (open = event.currentTarget.open)}>
+<details class="fold breakdown" ontoggle={(event) => (open = event.currentTarget.open)}>
   <summary>Tools, languages and systems</summary>
   <p class="breakdown-note">Each part adds up to your counted time for this range. “Not reported” means the recorder didn’t say, so nothing is guessed.</p>
   <Problem error={breakdown.error} retry={() => breakdown.refetch()} />

@@ -2,7 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
-test('the landing page clocks only count while you are here, and the page fits every screen', async ({ page }) => {
+test('the landing page only counts while you are here, and the page fits every screen', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -21,38 +21,45 @@ test('the landing page clocks only count while you are here, and the page fits e
   }
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  // The clocks time this visit. Yours stops when you wander off, and your agent's doesn't.
-  const clocks = page.locator('.clocks'), counted = clocks.locator('.time').first(), not = clocks.locator('.time').last();
-  const seconds = async (of: typeof counted) => { const [m, s] = (await of.locator('b').innerText()).split(':').map(Number); return m * 60 + s; };
+  // Both of them time this visit. Yours stops when you wander off, and your agent's doesn't.
+  const hero = page.locator('.hero'), you = hero.locator('.tag').first(), agent = hero.locator('.tag').last();
+  const seconds = async (of: typeof you) => { const [m, s] = (await of.locator('b').innerText()).split(':').map(Number); return m * 60 + s; };
+  await page.clock.pauseAt(Date.now() + 60_000);
   await page.mouse.move(300, 300);
-  await expect(clocks).not.toHaveClass(/away/);
+  await expect(hero).not.toHaveClass(/away/);
   await page.clock.runFor(4000);
-  await expect(clocks).not.toHaveClass(/away/);
+  await expect(hero).not.toHaveClass(/away/);
   await page.clock.runFor(30_000);
-  await expect(clocks).toHaveClass(/away/);
-  const mine = await seconds(counted), alone = await seconds(not);
-  expect(alone).toBeGreaterThan(20);
+  await expect(hero).toHaveClass(/away/);
+  await expect(agent).toContainText('not counted');
+  const mine = await seconds(you), its = await seconds(agent);
+  expect(its - mine).toBeGreaterThan(20);
   await page.clock.runFor(10_000);
-  expect(await seconds(counted)).toBe(mine);
-  expect(await seconds(not)).toBe(alone + 10);
+  expect(await seconds(you)).toBe(mine);
+  expect(await seconds(agent)).toBe(its + 10);
   await page.mouse.move(320, 300);
-  await expect(clocks).not.toHaveClass(/away/);
+  await expect(hero).not.toHaveClass(/away/);
   await page.clock.runFor(3000);
-  expect(await seconds(counted)).toBe(mine + 3);
-  await clocks.locator('.pair').click({ position: { x: 60, y: 200 } });
-  await expect(clocks.locator('.bubble').first()).toHaveText('hey!');
+  expect(await seconds(you)).toBe(mine + 3);
+  await page.clock.resume();
 
   // Picking a square, a day and the repo links switch each change what is said next to them.
   await page.getByRole('button', { name: 'Amp', exact: true }).click();
   await expect(page.locator('.told h3')).toHaveText('Amp tells Tandem when');
-  await page.getByRole('button', { name: /^The 4th/ }).click();
-  await expect(page.locator('#month .pen')).toHaveText('the 4th was a nap');
-  const sent = page.locator('.goes').getByText('Repo links'), kept = page.locator('.stays').getByText('Repo links');
-  await expect(sent).toBeVisible();
-  await expect(kept).toBeHidden();
-  await page.getByRole('switch', { name: 'Send repo links' }).click();
-  await expect(sent).toBeHidden();
-  await expect(kept).toBeVisible();
+  await expect(page.locator('.says')).toHaveText('i only say when i run');
+  const month = page.getByRole('slider', { name: 'Day of the month' });
+  await month.press('Home');
+  for (let i = 0; i < 3; i++) await month.press('ArrowRight');
+  await expect(page.locator('#month .day')).toHaveText('The 4th was a nap.');
+  await expect(month).toHaveAttribute('aria-valuetext', 'The 4th was a nap.');
+  const links = page.getByRole('switch', { name: 'Send repo links' }), choice = page.locator('#privacy .choice');
+  const stays = page.locator('.side').first(), goes = page.locator('.side').last();
+  await expect(links).toBeChecked();
+  await expect(goes).toContainText('Repo links');
+  await links.click();
+  await expect(links).not.toBeChecked();
+  await expect(stays).toContainText('Repo links');
+  await expect(choice).toContainText('Repo links stay with you');
 
   await page.getByRole('tab', { name: 'Windows' }).click();
   await expect(page.getByRole('tabpanel', { name: 'Windows' })).toBeVisible();

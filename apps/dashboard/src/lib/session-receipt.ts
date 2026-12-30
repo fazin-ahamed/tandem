@@ -15,7 +15,7 @@ export function receipt(s: Session, segments: Segment[]) {
   function gap(end: number) {
     if (end <= cursor) return;
     gaps += end - cursor;
-    rows.push({start: cursor, end, ms: 0, basis: 'gap', label: 'No project evidence', agent: false});
+    rows.push({start: cursor, end, ms: 0, basis: 'gap', label: 'Nothing recorded', agent: false});
   }
   const pieces = segments.filter(p => p.project_id === s.project && p.end_ms > s.start && p.start_ms < s.end)
     .sort((a,b) => a.start_ms - b.start_ms);
@@ -30,7 +30,7 @@ export function receipt(s: Session, segments: Segment[]) {
     const agent = kind !== 'you';
     const alone = kind === 'agent_alone';
     const basis = alone ? 'agent' : p.credit_kind === 'direct' || p.credit_kind === 'inferred' ? p.credit_kind : 'unclassified';
-    const label = alone ? 'Only agent activity observed' : reasonNames.get(p.reason ?? '') ?? 'Project work';
+    const label = alone ? 'Agent alone' : reasonNames.get(p.reason ?? '') ?? 'Project work';
     const ms = alone ? 0 : p.counted_ms;
     rows.push({start,end,ms,label,agent,basis});
     counted += ms;

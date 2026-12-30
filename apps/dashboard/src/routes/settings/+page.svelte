@@ -9,7 +9,7 @@
   import { page } from '$app/state';
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { api, unwrap, type Schemas } from '#lib/api/client.ts';
-  import { readLabel } from '#lib/access.ts';
+  import { readLabel, scopesLabel } from '#lib/access.ts';
   import { extraLabel, purposeLabel, requestBadge, requestLine } from '#lib/evidence.ts';
   import { hackClubError, verificationLabel } from '#lib/hackclub.ts';
   import { when } from '#lib/format.ts';
@@ -27,40 +27,37 @@
 
   const approvalExpiry = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const SECTIONS = [
-    ['profile', 'Profile'],
-    ['look', 'Look'],
-    ['devices', 'Devices & tools'],
-    ['privacy', 'Privacy & data'],
+    ['profile', 'You'],
+    ['devices', 'Computers'],
+    ['privacy', 'Apps & data'],
     ['learning', 'Learning'],
-    ['apps', 'Connected apps'],
-    ['developer', 'Developer'],
   ] as const;
-  // Links made before the sections existed pointed at anchors on one long page.
+  type Section = (typeof SECTIONS)[number][0];
+  // Links made when there were more sections, or one long page.
+  const MERGED: Record<string, Section> = { look: 'profile', apps: 'privacy', developer: 'privacy' };
   const MOVED: Record<string, string> = {
-    '#account': '/settings',
-    '#hackclub': '/settings',
     '#editors': '/settings?section=devices',
     '#devices': '/settings?section=devices',
     '#sources': '/settings?section=devices',
-    '#apps': '/settings?section=apps',
+    '#apps': '/settings?section=privacy',
     '#evidence': '/settings?section=privacy',
     '#access': '/settings?section=privacy',
     '#data': '/settings?section=privacy',
   };
-  const section = $derived(
-    page.url.searchParams.get('delete') === '1'
-      ? 'privacy'
-      : (SECTIONS.find(([key]) => key === page.url.searchParams.get('section'))?.[0] ?? 'profile'),
-  );
+  const section = $derived.by((): Section => {
+    if (page.url.searchParams.get('delete') === '1') return 'privacy';
+    const asked = page.url.searchParams.get('section') ?? '';
+    return MERGED[asked] ?? SECTIONS.find(([key]) => key === asked)?.[0] ?? 'profile';
+  });
   $effect(() => {
     const to = MOVED[page.url.hash];
-    if (to) goto(to, { replaceState: true });
+    if (to && section === 'profile') goto(to, { replaceState: true });
   });
 
   const client = useQueryClient();
   const member = createQuery(meQuery);
   const methods = createQuery(methodsQuery);
-  const grants = createQuery(() => ({ queryKey: keys.grants, enabled: section === 'apps', queryFn: () => unwrap(api.GET('/api/v1/grants')) }));
+  const grants = createQuery(() => ({ queryKey: keys.grants, enabled: section === 'privacy', queryFn: () => unwrap(api.GET('/api/v1/grants')) }));
   const reads = createInfiniteQuery(() => ({
     queryKey: keys.accessLog,
     enabled: section === 'privacy',
@@ -82,7 +79,7 @@
     enabled: !!requests.data?.pages.some(page => page.requests.length > 0),
   }));
 
-  const research = createQuery(() => ({ ...preferences(), enabled: section === 'privacy' }));
+  const research = createQuery(() => ({ ...preferences(), enabled: section === 'learning' }));
   let helping = $state(false);
   const stopHelping = createMutation(() => ({
     mutationFn: () => unwrap(api.PUT('/api/v1/me/research-preferences', { body: { participating: false } })),
@@ -201,12 +198,8 @@
   </div>
 {/snippet}
 
-<main class="page" id="main" tabindex="-1">
-  <div class="title-row">
-    <h1>Settings</h1>
-    <button type="button" class="pill pill--small" onclick={() => signOut.mutate()} disabled={signOut.isPending}>Sign out</button>
-  </div>
-  <Problem error={signOut.error} />
+<main class="page wide settings" id="main" tabindex="-1">
+  <div class="title-row"><h1>Settings</h1></div>
   <Problem error={member.error} />
   <nav class="tab-row" aria-label="Settings sections">
     {#each SECTIONS as [key, name] (key)}
@@ -215,13 +208,30 @@
   </nav>
 
   {#if section === 'profile'}
-  <section class="card panel" id="account" aria-labelledby="account-title">
-    <h2 id="account-title">Profile</h2>
+  <section class="self" aria-label="Your account">
     {#if member.data}
-      <div class="person">
-        <Avatar name={member.data.display_name} url={member.data.avatar_url} size={44} me />
-        <div><strong>{member.data.display_name}</strong><small>{member.data.hackclub ? 'Name and picture come from your Slack profile.' : `@${member.data.handle}`}</small></div>
+      <Avatar name={member.data.display_name} url={member.data.avatar_url} size={88} me />
+      <div>
+        <h2>{member.data.display_name}</h2>
+        <p>@{member.data.handle}</p>
       </div>
+      <div class="actions">
+        {#if member.data.public}<a class="pill" href="/u/{member.data.handle}">See your public page</a>{/if}
+        <button type="button" class="pill" onclick={() => signOut.mutate()} disabled={signOut.isPending}>Sign out</button>
+      </div>
+    {:else}
+      <Skeleton height="6rem" />
+    {/if}
+  </section>
+  <Problem error={signOut.error} />
+
+  {#if member.data}
+  <section class="set" id="account" aria-labelledby="handle-title">
+    <div>
+      <h2 id="handle-title">Handle</h2>
+      <p>Links to your old one stop working at once.</p>
+    </div>
+    <div>
       <form
         class="inline-form"
         onsubmit={(event) => {
@@ -229,54 +239,98 @@
           changeHandle.mutate();
         }}
       >
-        <label class="field">Handle<input class="input" value={newHandle()} oninput={(event) => (handleDraft = event.currentTarget.value)} required minlength="3" maxlength="32" pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]" autocomplete="off" spellcheck="false" /></label>
+        <label class="field"><span class="sr-only">Handle</span><input class="input" value={newHandle()} oninput={(event) => (handleDraft = event.currentTarget.value)} required minlength="3" maxlength="32" pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]" autocomplete="off" spellcheck="false" /></label>
         <button class="pill" type="submit" disabled={changeHandle.isPending || newHandle() === member.data.handle}>Change handle</button>
       </form>
-      <p class="text-muted">Lowercase letters, digits and hyphens. Your old handle stops working at once and isn’t kept anywhere.</p>
+      <p class="rule">Lowercase letters, digits and hyphens.</p>
       <Problem error={changeHandle.error} />
-      <p><a href="/settings?section=privacy">Choose what others can see</a></p>
-    {:else}
-      <Skeleton height="6rem" />
-    {/if}
+    </div>
   </section>
-
-  {#if methods.data?.hackclub || member.data?.hackclub}
-    <section class="card panel" id="hackclub" aria-labelledby="hackclub-title">
-      <h2 id="hackclub-title">Hack Club</h2>
-      <Problem error={linkFailure} />
-      {#if member.data?.hackclub}
-        <p>Connected. You can sign in with your Hack Club account. Verification: <strong>{verificationLabel(member.data.hackclub.verification_status)}</strong></p>
-        <p>Disconnecting keeps this account and its hours. Signing in with Hack Club again would start a new account, so to return to this one you’d need a recovery code from the Tandem team.</p>
-        <div class="actions" style="justify-content: flex-start">
-          <button type="button" class="pill pill--danger" disabled={unlink.isPending} onclick={() => unlink.mutate()}>Disconnect Hack Club</button>
-        </div>
-        {#if needsRecentSignIn(unlink.error)}{@render signAgain('/settings#hackclub')}{:else}<Problem error={unlink.error} />{/if}
-      {:else}
-        <p>Connect your Hack Club account to sign in with it. Tandem keeps the account’s ID and its verification status.</p>
-        <div class="actions" style="justify-content: flex-start">
-          <a class="pill" href="/api/v1/auth/hackclub/start?link=true">Connect Hack Club</a>
-        </div>
-      {/if}
-    </section>
   {/if}
 
-  {:else if section === 'look'}
-  <LookPicker />
-  <p class="rule">Kept in this browser.</p>
+  <section class="set" id="look" aria-labelledby="look-title">
+    <div>
+      <h2 id="look-title">Look</h2>
+      <p>Kept in this browser.</p>
+    </div>
+    <div><LookPicker /></div>
+  </section>
+
+  {#if member.data}
+  <section class="set" id="visibility" aria-labelledby="visibility-title">
+    <div><h2 id="visibility-title">What others can see</h2></div>
+    <div>
+      <Switch label="Public profile" hint="Shows your name and the projects you mark public." checked={member.data.public ?? true} disabled={profile.isPending} onchange={(value) => change({ public: value })} />
+      <Switch label="Show total hours" hint="Whole hours over the last year. Never dates or live activity." checked={member.data.share_total ?? false} disabled={profile.isPending || !member.data.public} onchange={(value) => change({ share_total: value })} />
+      <Switch label="Leaderboard" hint="Ranks your counted hours against other members who joined." checked={member.data.leaderboard ?? false} disabled={board.isPending} onchange={(value) => board.mutate(value)} />
+      <Problem error={profile.error} />
+      <Problem error={board.error} />
+    </div>
+  </section>
+  {/if}
+
+  {#if methods.data?.hackclub || member.data?.hackclub}
+    <section class="set" id="hackclub" aria-labelledby="hackclub-title">
+      <div>
+        <h2 id="hackclub-title">Hack Club</h2>
+        {#if member.data?.hackclub}<p>Verification: <strong>{verificationLabel(member.data.hackclub.verification_status)}</strong></p>{/if}
+      </div>
+      <div>
+        <Problem error={linkFailure} />
+        {#if member.data?.hackclub}
+          <p>You can sign in with it. Your name and picture come from Slack.</p>
+          <p class="rule">If you disconnect, signing in with Hack Club starts a new account. To get back into this one you’d need a recovery code from the Tandem team.</p>
+          <div class="actions"><button type="button" class="pill pill--danger" disabled={unlink.isPending} onclick={() => unlink.mutate()}>Disconnect Hack Club</button></div>
+          {#if needsRecentSignIn(unlink.error)}{@render signAgain('/settings#hackclub')}{:else}<Problem error={unlink.error} />{/if}
+        {:else}
+          <p>Connect it to sign in with it. Tandem keeps its ID and verification status.</p>
+          <div class="actions"><a class="pill" href="/api/v1/auth/hackclub/start?link=true">Connect Hack Club</a></div>
+        {/if}
+      </div>
+    </section>
+  {/if}
 
   {:else if section === 'devices'}
   <DevicesSettings />
 
-  {:else if section === 'apps'}
-  <section class="card panel" id="apps" aria-labelledby="apps-title">
-    <h2 id="apps-title">Apps with access</h2>
-    <p>Programs read your hours only after you allow them, and only what you allowed.</p>
+  {:else if section === 'learning'}
+  <SharedLearning />
+  <section class="set" id="research" aria-labelledby="research-title">
+    <div>
+      <h2 id="research-title">What would you count?</h2>
+      <p>You say what you’d count in made-up situations.</p>
+    </div>
+    <div>
+      <p>Nothing from your own work is read or sent, and it never changes your hours or rewards.</p>
+      <Problem error={research.error ?? stopHelping.error} />
+      {#if research.data}
+        <p class="rule">{research.data.participating ? 'You’re taking part.' : 'You’re not taking part.'}{research.data.answered.length ? ` Examples answered: ${research.data.answered.length}.` : ''}</p>
+        <div class="actions">
+          <button type="button" class="pill" onclick={() => (helping = true)}>{research.data.participating ? 'Answer examples' : 'See how I can help'}</button>
+          {#if research.data.participating}
+            <button type="button" class="pill" disabled={stopHelping.isPending} onclick={() => stopHelping.mutate()}>Stop taking part</button>
+          {/if}
+        </div>
+      {:else if !research.error}
+        <Skeleton height="3rem" />
+      {/if}
+    </div>
+  </section>
+  {#if helping}<ResearchHelp bind:open={helping} />{/if}
+
+  {:else}
+  <section class="set" id="apps" aria-labelledby="apps-title">
+    <div>
+      <h2 id="apps-title">Apps with access</h2>
+      <p>They read only what you allowed.</p>
+    </div>
+    <div>
     <Problem error={revokeGrant.error ?? grants.error} />
     {#if grants.data}
       <ul class="rows">
         {#each grants.data as grant (grant.id)}
           <li>
-            <span><b>{grant.app_name}</b><small>{grant.scopes.join(', ')} · {grant.project_ids ? `${grant.project_ids.length} ${grant.project_ids.length === 1 ? 'project' : 'projects'}` : 'all projects'} · last read {when(grant.last_used_at)}</small></span>
+            <span><b>{grant.app_name}</b><small>Sees {scopesLabel(grant.scopes)} · {grant.project_ids ? `${grant.project_ids.length} ${grant.project_ids.length === 1 ? 'project' : 'projects'}` : 'all projects'} · last read {when(grant.last_used_at)}</small></span>
             <span class="actions">
               {#if grant.pending_requests > 0}
                 <a class="pill pill--small" href={`/settings?section=privacy&pending_for=${grant.id}#pending-requests`}>Requests ({grant.pending_requests})</a>
@@ -290,98 +344,71 @@
     {:else if !grants.error}
       <Skeleton height="3rem" />
     {/if}
+    </div>
   </section>
 
-  {:else if section === 'learning'}
-    <SharedLearning />
-
-  {:else if section === 'privacy'}
-  <section class="card panel" id="visibility" aria-labelledby="visibility-title">
-    <h2 id="visibility-title">What others can see</h2>
-    {#if member.data}
-      <Switch label="Public profile" hint="Shows your name and the projects you mark public." checked={member.data.public ?? true} disabled={profile.isPending} onchange={(value) => change({ public: value })} />
-      <Switch label="Show total hours" hint="Whole hours over the last year, up to yesterday. Never dates or live activity." checked={member.data.share_total ?? false} disabled={profile.isPending || !member.data.public} onchange={(value) => change({ share_total: value })} />
-      <Switch label="Leaderboard" hint="Ranks your counted hours against other members who joined, for fun. Off until you turn it on. Turning it off removes you at once." checked={member.data.leaderboard ?? false} disabled={board.isPending} onchange={(value) => board.mutate(value)} />
-      {#if member.data.public}<p><a href="/u/{member.data.handle}">See your public profile</a></p>{/if}
-      <Problem error={profile.error} />
-      <Problem error={board.error} />
-    {:else}
-      <Skeleton height="6rem" />
-    {/if}
-  </section>
-
-  <section class="card panel" id="research" aria-labelledby="research-title">
-    <h2 id="research-title">Help improve Tandem</h2>
-    <p>Optional. You say what you’d count in made-up situations. Nothing from your own work is read or sent, and it never changes your hours or rewards.</p>
-    <Problem error={research.error ?? stopHelping.error} />
-    {#if research.data}
-      <p>{research.data.participating ? 'You’re taking part.' : 'You’re not taking part.'}{research.data.answered.length ? ` Examples answered: ${research.data.answered.length}.` : ''}</p>
-      <div class="actions" style="justify-content: flex-start">
-        <button type="button" class="pill" onclick={() => (helping = true)}>{research.data.participating ? 'Answer examples' : 'See how I can help'}</button>
-        {#if research.data.participating}
-          <button type="button" class="pill" disabled={stopHelping.isPending} onclick={() => stopHelping.mutate()}>Stop taking part</button>
-        {/if}
-      </div>
-    {:else if !research.error}
-      <Skeleton height="3rem" />
-    {/if}
-  </section>
-  {#if helping}<ResearchHelp bind:open={helping} />{/if}
-
-  <section class="card panel" id="evidence" aria-labelledby="evidence-title">
-    <h2 id="evidence-title">Evidence requests</h2>
+  {#if grants.data?.length || pendingFor || requests.error || requests.data?.pages[0]?.requests.length}
+  <section class="set" id="evidence" aria-labelledby="evidence-title">
+    <div>
+      <h2 id="evidence-title">Requests</h2>
+      <p>When an app wants to check your hours, it asks here.</p>
+    </div>
+    <div>
     {#if pendingFor}<p id="pending-requests">Awaiting your decision for this connection. <a href="/settings?section=privacy">Show all requests</a></p>{/if}
-    <p>An app can request a pinned figure and its status, a breakdown of what counted, and a small sample of time intervals. Extra details need your approval and expire at the time shown. Check your access log below to see when the app accessed evidence.</p>
     <Problem error={requests.error ?? answer.error} retry={() => requests.refetch()} />
     {#if requests.data}
       <ul class="rows">
         {#each requests.data.pages.flatMap((page) => page.requests) as request (request.id)}
           {@const badge = requestBadge(request)}
           {@const project = requestProjects.data?.find(p => p.id === request.project_id)?.name ?? request.project_id}
-          <li>
-            <span>
-              {#if request.status === 'awaiting_owner' && request.interval_from_ms != null && request.interval_to_ms != null}
-                <b>May {request.app_name ?? 'this app'} see the intervals for {project} from {approvalExpiry.format(request.interval_from_ms)} to {approvalExpiry.format(request.interval_to_ms)}?</b>
-                <small>Local time · {approvalExpiry.resolvedOptions().timeZone}. Only this window, for up to seven days.</small>
-              {:else}
-                <b>{request.app_name ?? 'An app'} · {project}</b>
-              {/if}
-              <small>{purposeLabel(request.purpose)} · {requestLine(request)}</small>
-              {#if request.interval_from_ms != null && request.interval_to_ms != null}
-                <small>Only intervals from {new Date(request.interval_from_ms).toISOString()} until {new Date(request.interval_to_ms).toISOString()} (end excluded). No sample from the rest of the claim. Declining leaves your hours unchanged.</small>
-              {/if}
-              {#if request.status === 'awaiting_owner' && request.interval_from_ms == null && request.required_direct_ms == null}<small>Approving opens {extraLabel(request.extra)}.</small>
-              {:else if badge.showsExpiry && request.approved_until}<small>Until {approvalExpiry.format(new Date(request.approved_until))}.</small>{/if}
-              <small>{badge.hint}</small>
-              <small>{request.summary.policy_id} · {request.summary.revision}</small>
-              <small>Pinned period from {request.summary.from} until {request.summary.to} (end excluded)</small>
-              <small>Asked {when(request.created_at)}{request.extra.includes('devices') ? ' · Device reports reflect what is still available when the app reads them.' : ''}</small>
-            </span>
-            <span class="actions">
-              <span class="badge {badge.tone}">{badge.label}</span>
-              {#if request.status === 'awaiting_owner'}
-                <button type="button" class="pill pill--small" disabled={answer.isPending} onclick={() => answer.mutate({ id: request.id, decision: 'deny' })}>Deny</button>
+          <li class="ask">
+            {#if request.status === 'awaiting_owner' && request.interval_from_ms != null && request.interval_to_ms != null}
+              <b>May {request.app_name ?? 'this app'} see the intervals for {project} from {approvalExpiry.format(request.interval_from_ms)} to {approvalExpiry.format(request.interval_to_ms)}?</b>
+              <p>Local time, {approvalExpiry.resolvedOptions().timeZone}. Only this window, for up to seven days. Declining leaves your hours unchanged.</p>
+            {:else}
+              <b>{request.app_name ?? 'An app'} {purposeLabel(request.purpose)} for {project}</b>
+            {/if}
+            <p>{requestLine(request)}</p>
+            {#if request.status === 'awaiting_owner'}
+              <div class="actions">
                 <button type="button" class="pill pill--small pill--primary" disabled={answer.isPending} onclick={() => answer.mutate({ id: request.id, decision: 'approve' })}>{request.required_direct_ms != null ? 'Share only the answer' : 'Approve for a week'}</button>
+                <button type="button" class="pill pill--small" disabled={answer.isPending} onclick={() => answer.mutate({ id: request.id, decision: 'deny' })}>Deny</button>
+              </div>
+            {:else}
+              <span class="badge {badge.tone}">{badge.label}{badge.showsExpiry && request.approved_until ? ` until ${approvalExpiry.format(new Date(request.approved_until))}` : ''}</span>
+            {/if}
+            <details class="fold">
+              <summary>What it can see</summary>
+              <p>{badge.hint}{request.extra.includes('devices') ? ' Device reports reflect what is still available when the app reads them.' : ''}</p>
+              {#if request.interval_from_ms != null && request.interval_to_ms != null}
+                <p>Only intervals from {new Date(request.interval_from_ms).toISOString()} until {new Date(request.interval_to_ms).toISOString()} (end excluded). No sample from the rest of the claim.</p>
               {/if}
-            </span>
+              <p>The figure covers {request.summary.from} until {request.summary.to} (end excluded), under {request.summary.policy_id}, {request.summary.revision}. Asked {when(request.created_at)}.</p>
+            </details>
           </li>
         {:else}
-          <li><span>{pendingFor ? 'No requests awaiting your decision for this connection.' : 'No app has asked you for evidence.'}</span></li>
+          <li><span>{pendingFor ? 'No requests awaiting your decision for this connection.' : 'No app has asked for anything.'}</span></li>
         {/each}
       </ul>
       {#if requests.hasNextPage}
-        <div class="actions" style="justify-content: flex-start">
+        <div class="actions">
           <button type="button" class="pill" disabled={requests.isFetchingNextPage} onclick={() => requests.fetchNextPage()}>Show older requests</button>
         </div>
       {/if}
     {:else if !requests.error}
       <Skeleton height="3rem" />
     {/if}
+    </div>
   </section>
+  {/if}
 
-  <section class="card panel" id="access" aria-labelledby="access-title">
-    <h2 id="access-title">Access log</h2>
-    <p>Every read by an app you allowed, newest first: which app, what it read and when. It names no content, and is kept for 90 days.</p>
+  {#if grants.data?.length || reads.error || reads.data?.pages[0]?.reads.length}
+  <section class="set" id="access" aria-labelledby="access-title">
+    <div>
+      <h2 id="access-title">Access log</h2>
+      <p>What those apps read. Kept for 90 days.</p>
+    </div>
+    <div>
     <Problem error={reads.error} retry={() => reads.refetch()} />
     {#if reads.data}
       <ul class="rows">
@@ -395,27 +422,34 @@
         {/each}
       </ul>
       {#if reads.hasNextPage}
-        <div class="actions" style="justify-content: flex-start">
+        <div class="actions">
           <button type="button" class="pill" disabled={reads.isFetchingNextPage} onclick={() => reads.fetchNextPage()}>Show older reads</button>
         </div>
       {/if}
     {:else if !reads.error}
       <Skeleton height="3rem" />
     {/if}
+    </div>
+  </section>
+  {/if}
+
+  <section class="set" id="data" aria-labelledby="data-title">
+    <div>
+      <h2 id="data-title">Your data</h2>
+      <p>Yours to take or delete.</p>
+    </div>
+    <div>
+      <p>Tandem syncs times, event types and project names, including repository links, even for private repos. Never file contents, prompts or keystrokes. Detailed events are deleted after about a month and your totals stay. <a href="https://github.com/fazin-ahamed/tandem/blob/main/PRIVACY.md">Read exactly what it collects</a>.</p>
+      <div class="actions">
+        <button type="button" class="pill" disabled={download.isPending} onclick={() => download.mutate()}>Download my data</button>
+        <button type="button" class="pill pill--danger" onclick={() => ((confirm = ''), remove.reset(), (deleting = true))}>Delete account</button>
+      </div>
+      {#if needsRecentSignIn(download.error)}{@render signAgain('/settings?section=privacy')}{:else}<Problem error={download.error} />{/if}
+    </div>
   </section>
 
-  <section class="card panel" id="data" aria-labelledby="data-title">
-    <h2 id="data-title">Your data</h2>
-    <p>Download everything Tandem holds about you, or delete your account and all of it.</p>
-    <div class="actions" style="justify-content: flex-start">
-      <button type="button" class="pill" disabled={download.isPending} onclick={() => download.mutate()}>Download my data</button>
-      <button type="button" class="pill pill--danger" onclick={() => ((confirm = ''), remove.reset(), (deleting = true))}>Delete account</button>
-    </div>
-    {#if needsRecentSignIn(download.error)}{@render signAgain('/settings?section=privacy')}{:else}<Problem error={download.error} />{/if}
-  </section>
-  {:else}
-  <section class="card panel" aria-labelledby="developer-title">
-    <h2 id="developer-title">Developer</h2>
+  <section class="set" aria-labelledby="developer-title">
+    <div><h2 id="developer-title">For developers</h2></div>
     <ul class="rows">
       <li><span><b><a href="/developers">Developer apps</a></b><small>Register a program that reads hours with its owner’s permission.</small></span></li>
       <li><span><b><a href="/docs">API</a></b><small>Every route, and what each one needs.</small></span></li>

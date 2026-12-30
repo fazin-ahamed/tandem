@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { frame, place, runs, sessions, slots, ticks, totals, type Segment } from './timeline.ts';
+import { frame, piecesOf, place, runs, sessions, sharedHours, slots, ticks, totals, type Segment } from './timeline.ts';
 
 const H = 3_600_000;
 const day = 24 * H;
@@ -12,6 +12,19 @@ describe('timeline', () => {
   it('frames the activity in whole hours, at least six of them', () => {
     expect(frame([seg('you', 9.5, 10)], 0, day)).toEqual([9 * H, 15 * H]);
     expect(frame([seg('you', 8, 9), seg('agent_alone', 17, 18.25)], 0, day)).toEqual([8 * H, 19 * H]);
+  });
+
+  it('puts every day on the same hours, at least ten of them', () => {
+    const at = (n: number, segments: Segment[]) => ({ from: n * day, to: (n + 1) * day, segments });
+    expect(sharedHours([at(0, [seg('you', 9.5, 10)]), at(1, [seg('you', 24 + 13, 24 + 21.5)]), at(2, [])])).toEqual([9 * H, 22 * H]);
+    expect(sharedHours([at(0, [seg('you', 22, 23)])])).toEqual([14 * H, day]);
+    expect(sharedHours([at(0, [])])).toEqual([9 * H, 19 * H]);
+  });
+
+  it('finds the pieces of one sitting and no other', () => {
+    const all = [seg('you', 9, 10), seg('with_agent', 10, 11), seg('you', 9, 10, 'q'), seg('you', 15, 16)];
+    const first = sessions(all).find((s) => s.project === 'p' && s.start === 9 * H)!;
+    expect(piecesOf(first, all)).toEqual(all.slice(0, 2));
   });
 
   it('stays inside the day', () => {

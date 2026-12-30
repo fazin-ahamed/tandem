@@ -7,6 +7,7 @@ test('shared learning only enrolls on request and distinguishes missing scores f
   await page.route('**/api/v1/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/v1/me') return route.fulfill({json:{id:'1', handle:'ada', display_name:'Ada'}});
+    if (path === '/api/v1/me/research-preferences') return route.fulfill({json:{answered:[], consent_version:1, dismissed:false, invite:false, participating:false}});
     if (path === '/api/v1/me/time-feedback') {
       if (route.request().method() === 'PUT') {
         expect(route.request().postDataJSON()).toEqual({start_ms:1800000, minutes:0, release:'demo'});
@@ -27,10 +28,11 @@ test('shared learning only enrolls on request and distinguishes missing scores f
   await page.goto('/settings?section=learning');
   const toggle = page.getByRole('switch', {name:'Include my activity in shared learning'});
   await expect(toggle).not.toBeChecked();
+  await page.getByText('What’s used, and what leaving does').click();
   await expect(page.getByText(/scores disappear for everyone until the next evaluation/)).toBeVisible();
-  await expect(page.getByText('Waiting for enough activity')).toBeVisible();
+  await expect(page.getByText(/waiting for enough activity/)).toBeVisible();
   await toggle.click();
-  await expect(page.getByText('0.0000')).toBeVisible();
+  await expect(page.getByText(/Latest forecast error: 0\.0000/)).toBeVisible();
   await page.getByRole('combobox',{name:'Recent activity'}).click();
   await page.getByRole('option').first().click();
   await page.getByLabel('Minutes you worked').fill('0');
@@ -38,7 +40,7 @@ test('shared learning only enrolls on request and distinguishes missing scores f
   await expect(page.getByText('Review saved.')).toBeVisible();
   expect(sent).toBe(true);
   await toggle.click();
-  await expect(page.getByText('Waiting for enough activity')).toBeVisible();
+  await expect(page.getByText(/waiting for enough activity/)).toBeVisible();
   expect(participating).toBe(false);
 });
 
