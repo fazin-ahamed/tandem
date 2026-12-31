@@ -1222,6 +1222,7 @@ fn hermes_preserves_existing_hooks_and_flow_style_settings() {
     );
     m.ok(&["disconnect", "hermes"]);
     assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
+    m.ok(&["uninstall", "--yes"]);
 }
 
 #[test]
@@ -1254,6 +1255,7 @@ fn deepseek_plugin_preserves_custom_patches_and_refuses_conflicts() {
         assert_eq!(std::fs::read_to_string(&patch).unwrap(), conflict);
         assert!(!plugin.exists());
     }
+    m.ok(&["uninstall", "--yes"]);
 }
 
 #[cfg(target_os = "linux")]
