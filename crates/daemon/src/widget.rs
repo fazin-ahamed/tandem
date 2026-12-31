@@ -45,11 +45,7 @@ pub struct Segment {
 pub fn state(store: &Store, now: i64) -> Result<Value> {
     let day = local_day(now);
     // From a day earlier, so time that began before midnight is joined up correctly.
-    let events = report::load(
-        store,
-        "SELECT seq, project, body FROM events WHERE occurred_at_ms >= ?1 ORDER BY seq",
-        [day.start - DAY_MS],
-    )?;
+    let events = report::since(store, day.start - DAY_MS)?;
     let ledger = compute(&events, &Policy::published_strict(), now);
     let totals = ledger.totals(None, day);
     let segments = segments(&ledger, day);

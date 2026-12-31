@@ -19,11 +19,7 @@ pub fn state(store: &Store, now: i64, days: u64) -> Result<Value> {
         windows.last().map_or(now, |d| d.end),
     );
     // From a day earlier, so time that began before the first midnight is joined up correctly.
-    let events = report::load(
-        store,
-        "SELECT seq, project, body FROM events WHERE occurred_at_ms >= ?1 ORDER BY seq",
-        [window.start - DAY_MS],
-    )?;
+    let events = report::since(store, window.start - DAY_MS)?;
     let ledger = compute(&events, &Policy::published_strict(), now);
     let days: Vec<Value> = windows
         .iter()

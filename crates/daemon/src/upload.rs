@@ -36,6 +36,8 @@ const REFUSED_KEY: &str =
 pub struct Sent {
     /// Events the server answered for in this round.
     pub answered: usize,
+    /// A held row no longer blocks the next batch, but isn't an acknowledgement.
+    pub deferred: bool,
     /// The server asked for a pause of this long.
     pub wait: Option<Duration>,
     /// A project was looked up again, so its events can go straight away.
@@ -52,7 +54,7 @@ struct Server {
 struct Waiting {
     seq: i64,
     project: Option<String>,
-    body: String,
+    body: Option<String>,
 }
 
 /// An event ready to send. Its text is the envelope exactly as the server will check it.
@@ -63,7 +65,7 @@ struct Outgoing {
 }
 
 enum Reply {
-    Answered(usize, bool),
+    Answered(Sent),
     /// The batch was refused as a whole, so it is halved and each half sent.
     Split,
     /// One event was refused on its own.
@@ -372,7 +374,7 @@ fn unsent(store: &Store) -> Result<Vec<Waiting>> {
         Ok(Waiting {
             seq: r.get(0)?,
             project: r.get(1)?,
-            body: r.get(2)?,
+            body: r.get_ref(2)?.as_str().ok().map(str::to_owned),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -697,7 +699,7 @@ pub async fn drain(store: &Mutex<Store>, client: &Client) -> Result<(usize, Opti
             remaps += 1;
             continue;
         }
-        if sent.answered == 0 {
+        if sent.answered == 0 && !sent.deferred {
             return Ok((total, None));
         }
     }
@@ -761,6 +763,7 @@ pub async fn once(store: &Mutex<Store>, client: &Client) -> Result<Sent> {
     }
     let mut codex = false;
     let mut claude = false;
+    let mut unreadable = Vec::new();
     let outgoing = {
         let store = lock(store);
         let known = mapped(&store)?;
@@ -775,7 +778,14 @@ pub async fn once(store: &Mutex<Store>, client: &Client) -> Result<Sent> {
                 },
                 None => None,
             };
-            let envelope = Store::envelope(&item.body, item.seq, server.device, project)?;
+            let Some(envelope) = item
+                .body
+                .as_deref()
+                .and_then(|body| Store::envelope(body, item.seq, server.device, project).ok())
+            else {
+                unreadable.push(item.seq);
+                continue;
+            };
             let text = serde_json::to_string(&envelope)?;
             if !outgoing.is_empty() && size + text.len() > MAX_BODY {
                 break;
@@ -789,12 +799,28 @@ pub async fn once(store: &Mutex<Store>, client: &Client) -> Result<Sent> {
                 text,
             });
         }
+        if !unreadable.is_empty() {
+            // This reader cannot decode the original bytes. Preserve them for
+            // retry without assigning a rejection or expiring them as sent.
+            let tx = store.db.unchecked_transaction()?;
+            let now = crate::now_ms();
+            for seq in &unreadable {
+                tx.execute(
+                    "UPDATE events SET held_ms = ?1, rejected = NULL WHERE seq = ?2 AND sent = 0",
+                    params![now, seq],
+                )?;
+            }
+            store.problem("some local events could not be read. They are kept for retry")?;
+            tx.commit()?;
+        }
         outgoing
     };
-    if outgoing.is_empty() {
-        return Ok(Sent::default());
-    }
-    let sent = send(store, client, &server, outgoing).await?;
+    let mut sent = if outgoing.is_empty() {
+        Sent::default()
+    } else {
+        send(store, client, &server, outgoing).await?
+    };
+    sent.deferred |= !unreadable.is_empty();
     // Limits are optional. Never retry an accepted event because the provider is offline.
     for (active, tool) in [(codex, "codex"), (claude, "claude-code")] {
         if !active || sent.answered == 0 || std::env::var_os("TANDEM_NO_LIMITS").is_some() {
@@ -878,9 +904,10 @@ async fn send(
     let mut parts = vec![outgoing];
     while let Some(mut part) = parts.pop() {
         match post(store, client, server, &part).await? {
-            Reply::Answered(count, remapped) => {
-                sent.answered += count;
-                sent.remapped |= remapped;
+            Reply::Answered(part) => {
+                sent.answered += part.answered;
+                sent.remapped |= part.remapped;
+                sent.deferred |= part.deferred;
             }
             Reply::Split => {
                 let second = part.split_off(part.len() / 2);
@@ -938,8 +965,7 @@ async fn post(
                     .map_err(|e| trouble(store, reach(&e)))?,
             )
             .map_err(|_| trouble(store, "the server's answer was not understood"))?;
-            let (settled, remapped) = apply(store, chunk, answers.results)?;
-            Reply::Answered(settled, remapped)
+            Reply::Answered(apply(store, chunk, answers.results)?)
         }
         StatusCode::TOO_MANY_REQUESTS => Reply::Wait(retry_after(&response)),
         StatusCode::BAD_REQUEST
@@ -955,9 +981,8 @@ async fn post(
     })
 }
 
-/// Applies the server's answers. Events it didn't answer for stay waiting. Returns how many it settled, and whether
-/// a project was looked up again.
-fn apply(store: &Mutex<Store>, chunk: &[Outgoing], results: Vec<Answer>) -> Result<(usize, bool)> {
+/// Applies the server's answers. Events it didn't answer for stay waiting.
+fn apply(store: &Mutex<Store>, chunk: &[Outgoing], results: Vec<Answer>) -> Result<Sent> {
     let store = lock(store);
     let tx = store.db.unchecked_transaction()?;
     let mut answered = 0;
@@ -1016,7 +1041,12 @@ fn apply(store: &Mutex<Store>, chunk: &[Outgoing], results: Vec<Answer>) -> Resu
             chunk.len()
         ))?;
     }
-    Ok((answered, remapped))
+    Ok(Sent {
+        answered,
+        remapped,
+        deferred: held > 0,
+        wait: None,
+    })
 }
 
 #[cfg(test)]

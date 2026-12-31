@@ -1063,6 +1063,75 @@ async fn rounds(store: &Mutex<Store>, server: &Standin) -> (usize, usize) {
 }
 
 #[tokio::test]
+async fn unreadable_local_rows_do_not_block_the_next_batch_or_count_as_sent() {
+    let folder = Folder::new("local-hold");
+    let server = Standin::start();
+    let store = folder.open();
+    paired(&store, &server.url);
+    let client = client().unwrap();
+    let now = crate::now_ms();
+    {
+        let s = lock(&store);
+        for _ in 0..BATCH {
+            quiet(&s, now);
+        }
+        s.db.execute("UPDATE events SET body = '['", []).unwrap();
+    }
+    assert_eq!(drain(&store, &client).await.unwrap(), (0, None));
+    assert!(lock(&store).meta("sent_ms").unwrap().is_none());
+    assert!(server.book.lock().unwrap().stored.is_empty());
+    {
+        let s = lock(&store);
+        s.db.execute("UPDATE events SET held_ms = 0", []).unwrap();
+        quiet(&s, now);
+    }
+    assert_eq!(drain(&store, &client).await.unwrap(), (1, None));
+    assert_eq!(server.book.lock().unwrap().stored.len(), 1);
+    assert_eq!(waiting(&store), BATCH);
+    let s = lock(&store);
+    let saved: i64 = s.db.query_row(
+        "SELECT count(*) FROM events WHERE sent=0 AND held_ms>0 AND rejected IS NULL AND body='['",
+        [], |r| r.get(0)
+    ).unwrap();
+    assert_eq!(saved, BATCH);
+    assert_eq!(crate::report::since(&s, now).unwrap().len(), 1);
+    let widget = crate::widget::state(&s, now).unwrap();
+    assert!(widget["problem"].as_str().unwrap().contains("local events"));
+}
+
+#[tokio::test]
+async fn a_full_batch_held_by_the_server_does_not_block_later_events() {
+    let folder = Folder::new("remote-hold");
+    let server = Standin::start();
+    let store = folder.open();
+    paired(&store, &server.url);
+    let client = client().unwrap();
+    {
+        let s = lock(&store);
+        let project = add_project(&s, &folder.home().join("code/app"));
+        for _ in 0..BATCH {
+            focus(&s, &project, crate::now_ms());
+        }
+        quiet(&s, crate::now_ms());
+    }
+    let ids = event_ids(&store);
+    server.book.lock().unwrap().unreadable = Some("focus.sample".into());
+    assert_eq!(drain(&store, &client).await.unwrap(), (1, None));
+    assert_eq!(waiting(&store), BATCH);
+    stored_once(&server, &ids[BATCH as usize..]);
+    server.book.lock().unwrap().unreadable = None;
+    lock(&store)
+        .db
+        .execute("UPDATE events SET held_ms=0 WHERE sent=0", [])
+        .unwrap();
+    assert_eq!(
+        drain(&store, &client).await.unwrap(),
+        (BATCH as usize, None)
+    );
+    stored_once(&server, &ids);
+}
+
+#[tokio::test]
 async fn events_an_older_server_cannot_read_are_held_visibly_and_sent_after_it_is_upgraded() {
     let folder = Folder::new("older-server");
     let server = Standin::start();

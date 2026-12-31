@@ -3022,7 +3022,7 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
         "enabled, waiting for an input history"
     } else if store.db.query_row(
         "SELECT EXISTS(SELECT 1 FROM events WHERE event_type='human.prompt.submit'
-         AND occurred_at_ms BETWEEN ?1 AND ?2 AND json_extract(body,'$.actor')='human'
+         AND occurred_at_ms BETWEEN ?1 AND ?2 AND json_valid(body) AND json_extract(body,'$.actor')='human'
          AND json_extract(body,'$.payload.typed_ms') IS NOT NULL)",
         [now - 7 * crate::store::DAY_MS, now],
         |r| r.get::<_, bool>(0),

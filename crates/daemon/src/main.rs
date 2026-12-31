@@ -461,6 +461,28 @@ const BACKFILL_DAYS: i64 = 30;
 /// From this age on, `tandem status` warns that the waiting events are close to the server's limit.
 const WARN_DAYS: i64 = 23;
 
+fn print_held(store: &Store) -> Result<()> {
+    // Only a server refusal carries a rejection reason. A local decode
+    // failure has never reached the server.
+    let (local, remote): (i64, i64) = store.db.query_row(
+        "SELECT count(*) - count(rejected), count(rejected)
+         FROM events WHERE sent = 0 AND held_ms IS NOT NULL",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if local > 0 {
+        println!(
+            "  held       {local} events this recorder could not read. Kept locally for retry."
+        );
+    }
+    if remote > 0 {
+        println!(
+            "  held       {remote} events the server could not read. Kept for retry after a server upgrade."
+        );
+    }
+    Ok(())
+}
+
 pub fn print_status(store: &Store) -> Result<()> {
     let now = now_ms();
     let totals = report::today(store, now)?;
@@ -503,16 +525,7 @@ pub fn print_status(store: &Store) -> Result<()> {
             }
         }
     }
-    let held: i64 = store.db.query_row(
-        "SELECT count(*) FROM events WHERE sent = 0 AND held_ms IS NOT NULL",
-        [],
-        |r| r.get(0),
-    )?;
-    if held > 0 {
-        println!(
-            "  held       {held} events the server could not read. It is older than this recorder. They are kept and sent once it is upgraded"
-        );
-    }
+    print_held(store)?;
     if let Some(problem) = store.meta("problem")? {
         let when: i64 = store
             .meta("problem_ms")?
@@ -526,7 +539,7 @@ pub fn print_status(store: &Store) -> Result<()> {
         println!("  problem    {problem} ({}{note})", report::ago(when, now));
     }
     let mut reasons = store.db.prepare(
-        "SELECT rejected, count(*) FROM events WHERE rejected IS NOT NULL
+        "SELECT rejected, count(*) FROM events WHERE sent = 1 AND rejected IS NOT NULL
          GROUP BY rejected ORDER BY count(*) DESC, rejected LIMIT 5",
     )?;
     let reasons: Vec<(String, i64)> = reasons
@@ -1067,9 +1080,9 @@ fn run(cli: Cli) -> Result<bool> {
             if open()?.meta("server")?.is_none() {
                 bail!("this computer isn't paired. Run `tandem login` first");
             }
-            // Asking for a sync is asking again: events an older server could not read are tried now, not in half an hour.
+            // Make held rows due now without dropping their status before the retry succeeds.
             open()?.db.execute(
-                "UPDATE events SET held_ms = NULL WHERE sent = 0 AND held_ms IS NOT NULL",
+                "UPDATE events SET held_ms = 0 WHERE sent = 0 AND held_ms IS NOT NULL",
                 [],
             )?;
             let sent = runtime()?.block_on(async {
@@ -1095,17 +1108,7 @@ fn run(cli: Cli) -> Result<bool> {
                         r.get(0)
                     })?;
             println!("Sent {sent} events.");
-            let held: i64 = open()?.db.query_row(
-                "SELECT count(*) FROM events WHERE sent = 0 AND held_ms IS NOT NULL",
-                [],
-                |r| r.get(0),
-            )?;
-            if held > 0 {
-                println!(
-                    "{held} events were held: the server is older than this recorder and could not read them. \
-                     They are kept and sent once it is upgraded."
-                );
-            }
+            print_held(&open()?)?;
             if waiting > 0 {
                 println!("{waiting} are still waiting. `tandem status` says why.");
             }

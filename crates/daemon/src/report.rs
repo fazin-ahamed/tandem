@@ -20,7 +20,7 @@ pub fn prompt_coverage(store: &Store, now: i64) -> Result<Vec<String>> {
                 count(*) FILTER (WHERE prompt_limit = 'length_capped'),
                 count(*) FILTER (WHERE prompt_limit IS NULL AND json_extract(body,'$.payload.typed_ms') IS NOT NULL)
          FROM events WHERE event_type='human.prompt.submit' AND occurred_at_ms BETWEEN ?1 AND ?2
-           AND json_extract(body,'$.actor')='human'
+           AND json_valid(body) AND json_extract(body,'$.actor')='human'
          GROUP BY source ORDER BY source",
     )?;
     let rows = stmt.query_map([now - 7 * DAY_MS, now], |row| {
@@ -294,17 +294,32 @@ pub fn handoff(
 pub fn today(store: &Store, now: i64) -> Result<Totals> {
     let start = now.div_euclid(DAY_MS) * DAY_MS;
     // A day earlier too, so time that began before midnight is joined up correctly.
-    let events = load(
-        store,
-        "SELECT seq, project, body FROM events WHERE occurred_at_ms >= ?1 ORDER BY seq",
-        [start - DAY_MS],
-    )?;
+    let events = since(store, start - DAY_MS)?;
     let ledger = compute(&events, &Policy::published_strict(), now);
     let day = Span::new(start, start + DAY_MS);
     Ok(Totals {
         agent_wall_ms: tandem_engine::span::measure(&ledger.agent_union(day)),
         ..ledger.totals(None, day)
     })
+}
+
+/// Keep local reports usable while unreadable rows are held for retry.
+/// A held event that we can still interpret locally counts as before.
+pub fn since(store: &Store, start: i64) -> Result<Vec<Event>> {
+    let mut statement = store.db.prepare(
+        "SELECT seq, project, body, held_ms IS NOT NULL FROM events
+         WHERE occurred_at_ms >= ?1 ORDER BY seq",
+    )?;
+    let mut rows = statement.query([start])?;
+    let mut events = Vec::new();
+    while let Some(row) = rows.next()? {
+        match read_event(row) {
+            Ok(event) => events.push(event),
+            Err(_) if row.get::<_, bool>(3)? => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(events)
 }
 
 /// Reads stored events with a query that returns `seq, project, body`.
@@ -321,26 +336,30 @@ pub fn load_from(
     let mut rows = statement.query(params)?;
     let mut events = Vec::new();
     while let Some(row) = rows.next()? {
-        let seq = row.get(0)?;
-        // Borrow the SQLite strings until this row advances. The old typed reads are the
-        // exceptional path, so malformed column types/UTF-8 keep their column diagnostics.
-        let project = match row.get_ref(1)?.as_str_or_null() {
-            Ok(project) => project.map(Cow::Borrowed),
-            Err(_) => row.get::<_, Option<String>>(1)?.map(Cow::Owned),
-        };
-        let project = project.as_deref().and_then(|p| Uuid::parse_str(p).ok());
-        let body = match row.get_ref(2)?.as_str() {
-            Ok(body) => Cow::Borrowed(body),
-            Err(_) => Cow::Owned(row.get::<_, String>(2)?),
-        };
-        events.push(Event::check(Store::envelope(
-            &body,
-            seq,
-            Uuid::nil(),
-            project,
-        )?)?);
+        events.push(read_event(row)?);
     }
     Ok(events)
+}
+
+fn read_event(row: &rusqlite::Row<'_>) -> Result<Event> {
+    let seq = row.get(0)?;
+    // Borrow the SQLite strings until this row advances. The old typed reads are the
+    // exceptional path, so malformed column types/UTF-8 keep their column diagnostics.
+    let project = match row.get_ref(1)?.as_str_or_null() {
+        Ok(project) => project.map(Cow::Borrowed),
+        Err(_) => row.get::<_, Option<String>>(1)?.map(Cow::Owned),
+    };
+    let project = project.as_deref().and_then(|p| Uuid::parse_str(p).ok());
+    let body = match row.get_ref(2)?.as_str() {
+        Ok(body) => Cow::Borrowed(body),
+        Err(_) => Cow::Owned(row.get::<_, String>(2)?),
+    };
+    Ok(Event::check(Store::envelope(
+        &body,
+        seq,
+        Uuid::nil(),
+        project,
+    )?)?)
 }
 
 /// A project's name on this computer.
