@@ -86,6 +86,15 @@ cp "$stage/LICENSE" "$stage/THIRD_PARTY_NOTICES.md" "$stage/README.md" "$work/br
 pack "$work/broken" "$serve/badrun/$asset"
 printf '%s  %s\n' "$(sha256_of "$serve/badrun/$asset")" "$asset" >"$serve/badrun/SHA256SUMS"
 
+# Both packages have the right checksum, but neither is safe to install.
+mkdir "$serve/incomplete" "$serve/mismatch"
+COPYFILE_DISABLE=1 tar -C "$stage" -czf "$serve/incomplete/$asset" tandem LICENSE THIRD_PARTY_NOTICES.md
+printf '#!/bin/sh\necho "tandem v3.0.0-beta.1"\n' >"$work/broken/tandem"
+pack "$work/broken" "$serve/mismatch/$asset"
+for dir in incomplete mismatch; do
+  printf '%s  %s\n' "$(sha256_of "$serve/$dir/$asset")" "$asset" >"$serve/$dir/SHA256SUMS"
+done
+
 # Fake uname for unsupported systems and CPUs, and a fake curl that only records its arguments.
 mkdir -p "$work/fake-os" "$work/fake-cpu" "$work/fake-curl"
 # The fake programs' $1 is their own argument, so it stays literal.
@@ -182,6 +191,8 @@ MSG='could not download' run_case missing-archive fail "TANDEM_RELEASE_BASE=$bas
 MSG='could not download' run_case missing-checksums fail "TANDEM_RELEASE_BASE=$base/nosums"
 MSG='unexpected entry' run_case unexpected-entry fail "TANDEM_RELEASE_BASE=$base/badentry"
 MSG='does not run' run_case program-does-not-run fail "TANDEM_RELEASE_BASE=$base/badrun"
+MSG='incomplete release' run_case missing-readme fail "TANDEM_RELEASE_BASE=$base/incomplete"
+MSG='does not match' run_case wrong-pinned-version fail TANDEM_VERSION=v3.0.0-beta.2 "TANDEM_RELEASE_BASE=$base/mismatch"
 
 MSG='unsupported system' NOREQ=1 run_case unknown-system fail "PATH=$work/fake-os:$PATH" "TANDEM_RELEASE_BASE=$base/good"
 MSG='unsupported CPU' NOREQ=1 run_case unknown-cpu fail "PATH=$work/fake-cpu:$PATH" "TANDEM_RELEASE_BASE=$base/good"

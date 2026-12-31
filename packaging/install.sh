@@ -102,8 +102,9 @@ main() {
   work=$(mktemp -d "${TMPDIR:-/tmp}/tandem-install.XXXXXX")
   bin_dir="$HOME/.local/bin"
   doc_dir="$HOME/.local/share/doc/tandem-recorder"
-  staging="$bin_dir/.tandem.$$"
-  trap 'rm -rf "$work"; rm -f "$staging"' EXIT
+  bin_stage=
+  doc_stage=
+  trap 'rm -rf "$work" "$bin_stage" "$doc_stage"' EXIT
 
   printf 'Downloading the Tandem recorder for %s from %s\n' "$target" "$base"
   fetch "$base/SHA256SUMS" "$work/SHA256SUMS"
@@ -130,26 +131,45 @@ main() {
 
   mkdir "$work/unpack"
   tar -xzf "$work/$asset" -C "$work/unpack"
+  programs=tandem
+  if grep -qx tandem-tray "$work/listing"; then
+    programs="tandem tandem-tray"
+  fi
+  documents="LICENSE THIRD_PARTY_NOTICES.md README.md"
+  for file in $programs $documents; do
+    if [ ! -f "$work/unpack/$file" ] || [ -L "$work/unpack/$file" ]; then
+      fail "incomplete release: expected a regular $file. Nothing was installed."
+    fi
+  done
   chmod 755 "$work/unpack/tandem"
   if ! version_line=$("$work/unpack/tandem" --version 2>/dev/null); then
     fail "the downloaded tandem does not run on this system. Nothing was installed."
   fi
+  if [ "$version" != latest ] && [ "$version_line" != "tandem $version" ]; then
+    fail "the downloaded recorder does not match $version. Nothing was installed."
+  fi
 
+  # Finish every copy on its destination filesystem before replacing any file.
   mkdir -p "$bin_dir" "$doc_dir"
+  bin_stage=$(mktemp -d "$bin_dir/.tandem.XXXXXX")
+  doc_stage=$(mktemp -d "$doc_dir/.tandem.XXXXXX")
+  for file in $programs; do
+    [ ! -d "$bin_dir/$file" ] || fail "cannot replace directory $bin_dir/$file"
+    cp "$work/unpack/$file" "$bin_stage/$file"
+    chmod 755 "$bin_stage/$file"
+  done
+  for file in $documents; do
+    [ ! -d "$doc_dir/$file" ] || fail "cannot replace directory $doc_dir/$file"
+    cp "$work/unpack/$file" "$doc_stage/$file"
+  done
   if [ -e "$bin_dir/tandem" ]; then
     printf 'Replacing the existing %s\n' "$bin_dir/tandem"
   fi
-  cp "$work/unpack/tandem" "$staging"
-  chmod 755 "$staging"
-  mv -f "$staging" "$bin_dir/tandem"
-  # The tray widget, which `tandem setup` starts at sign-in on a computer with a desktop.
-  if grep -qx tandem-tray "$work/listing"; then
-    cp "$work/unpack/tandem-tray" "$staging"
-    chmod 755 "$staging"
-    mv -f "$staging" "$bin_dir/tandem-tray"
-  fi
-  for file in LICENSE THIRD_PARTY_NOTICES.md README.md; do
-    cp "$work/unpack/$file" "$doc_dir/$file"
+  for file in $documents; do
+    mv -f "$doc_stage/$file" "$doc_dir/$file"
+  done
+  for file in $programs; do
+    mv -f "$bin_stage/$file" "$bin_dir/$file"
   done
 
   printf '\nInstalled %s to %s\n' "$version_line" "$bin_dir/tandem"
