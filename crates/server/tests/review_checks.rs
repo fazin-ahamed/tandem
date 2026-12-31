@@ -680,7 +680,10 @@ async fn a_day_played_back_is_found_in_one_account_and_across_two(db: PgPool) {
     let d = desk(db).await;
     d.read_ships().await;
     let mut juno = Maker::new(&d, "juno").await;
-    let real = sitting(recent(0) - 6 * DAY, 120, 1);
+    // Replay is grouped by UTC date. Keep the full sitting and each shifted
+    // copy inside a single day regardless of the time the test runs.
+    let start = (recent(0).div_euclid(DAY) - 6) * DAY + DAY / 3;
+    let real = sitting(start, 120, 1);
     juno.type_at(&d, &real).await;
     let again: Vec<i64> = real
         .iter()
@@ -711,8 +714,7 @@ async fn a_day_played_back_is_found_in_one_account_and_across_two(db: PgPool) {
     wren.type_at(&d, &taken).await;
     let theirs = id_of(&wren.send(&d, "https://github.com/wren/moss").await);
     let mut lio = Maker::new(&d, "lio").await;
-    lio.type_at(&d, &sitting(recent(0) - 3 * DAY, 200, 77))
-        .await;
+    lio.type_at(&d, &sitting(start + 3 * DAY, 200, 77)).await;
     let honest = id_of(&lio.send(&d, "https://github.com/lio/orchard").await);
     d.check().await;
     assert_eq!(
