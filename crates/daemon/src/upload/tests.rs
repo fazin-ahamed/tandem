@@ -172,6 +172,39 @@ async fn events_wait_out_every_kind_of_failure_and_arrive_once() {
 }
 
 #[tokio::test]
+async fn widget_shows_only_unresolved_upload_problems() {
+    let folder = Folder::new("widget-sync");
+    let server = Standin::start();
+    let store = folder.open();
+    paired(&store, &server.url);
+    let client = client().unwrap();
+    let widget = || crate::widget::state(&lock(&store), crate::now_ms()).unwrap();
+    let now = crate::now_ms();
+    quiet(&lock(&store), now - 500);
+    quiet(&lock(&store), now - 400);
+    server.book.lock().unwrap().faults = VecDeque::from([Fault::Down, Fault::Partial(1)]);
+
+    assert!(once(&store, &client).await.is_err());
+    assert!(widget()["problem"].is_string());
+    assert_eq!(once(&store, &client).await.unwrap().answered, 1);
+    // Even a partial batch can advance sent_ms. One event is still waiting.
+    lock(&store)
+        .set_meta("problem_ms", Some(&(now - 100).to_string()))
+        .unwrap();
+    assert!(widget()["problem"].is_string());
+    assert_eq!(once(&store, &client).await.unwrap().answered, 1);
+    assert!(widget()["problem"].is_null());
+    assert!(lock(&store).meta("problem").unwrap().is_some());
+
+    // Fresh activity between syncs must not bring the old warning back.
+    quiet(&lock(&store), crate::now_ms() + 1);
+    assert!(widget()["problem"].is_null());
+    server.book.lock().unwrap().faults.push_back(Fault::Down);
+    assert!(once(&store, &client).await.is_err());
+    assert!(widget()["problem"].is_string());
+}
+
+#[tokio::test]
 async fn an_event_the_server_refuses_is_settled_alone_and_the_rest_arrive() {
     let folder = Folder::new("refused");
     let server = Standin::start();
@@ -1062,6 +1095,10 @@ async fn events_an_older_server_cannot_read_are_held_visibly_and_sent_after_it_i
     assert_eq!(waiting(&store), 2, "held events still count as waiting");
     let note = lock(&store).meta("problem").unwrap().unwrap();
     assert!(note.contains("older than this recorder"), "{note}");
+    // A newer send must not hide the held events in the desktop app.
+    lock(&store).set_meta("problem_ms", Some("1")).unwrap();
+    let widget = || crate::widget::state(&lock(&store), crate::now_ms()).unwrap();
+    assert_eq!(widget()["problem"], note);
     // They are not hammered at the server on every round.
     let (settled, again) = rounds(&store, &server).await;
     assert_eq!((settled, again), (0, batches));
@@ -1078,6 +1115,7 @@ async fn events_an_older_server_cannot_read_are_held_visibly_and_sent_after_it_i
     let (settled, _) = rounds(&store, &server).await;
     assert_eq!(settled, 2);
     assert_eq!(waiting(&store), 0);
+    assert!(widget()["problem"].is_null());
     stored_once(&server, &event_ids(&store));
 }
 

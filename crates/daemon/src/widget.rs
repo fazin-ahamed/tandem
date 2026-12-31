@@ -80,6 +80,24 @@ pub fn state(store: &Store, now: i64) -> Result<Value> {
         None => Value::Null,
     };
     let server = store.meta("server")?;
+    let sent = store.meta("sent_ms")?.and_then(|v| v.parse::<i64>().ok());
+    let mut problem = store.meta("problem")?;
+    // The CLI keeps the last failure for diagnostics. A later send resolves
+    // it for the app unless part of that backlog is still waiting or held.
+    if problem.is_some()
+        && let Some(failed) = store
+            .meta("problem_ms")?
+            .and_then(|v| v.parse::<i64>().ok())
+        && sent.is_some_and(|at| at > failed)
+        && !store.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE sent = 0
+             AND (held_ms IS NOT NULL OR occurred_at_ms <= ?1))",
+            [failed],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        problem = None;
+    }
     Ok(json!({
         "v": 1,
         "now_ms": now,
@@ -87,8 +105,8 @@ pub fn state(store: &Store, now: i64) -> Result<Value> {
         "computer": computer_name(),
         "paired": server.is_some(),
         "dashboard": server.unwrap_or_else(|| crate::upload::default_server()),
-        "sent_ms": store.meta("sent_ms")?.and_then(|v| v.parse::<i64>().ok()),
-        "problem": store.meta("problem")?,
+        "sent_ms": sent,
+        "problem": problem,
         "paused": paused,
         "held": held,
         "day": {
