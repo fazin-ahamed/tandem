@@ -559,7 +559,13 @@ fn an_exact_repeat_is_one_observation_and_a_conflicting_id_is_dropped() {
             .field("turn_id", json!("other-turn"))
             .build(),
     );
+    conflicted.push(events[1].clone());
+    conflicted.reverse();
     let checked = Trace::new(&conflicted);
+    assert_eq!(
+        checked.duplicates, 1,
+        "repeats still count inside a conflict"
+    );
     assert_eq!(checked.conflicted, vec![list[1].event_id()]);
     assert_eq!(
         checked.observations.len(),

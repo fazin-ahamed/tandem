@@ -7,11 +7,12 @@
 
 use crate::AppState;
 use sha2::{Digest, Sha256};
+use sqlx::types::Json;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::{BTreeSet, HashMap};
 use tandem_engine::checkpoint::{Checkpoint, checkpoint};
 use tandem_engine::{ENGINE_VERSION, Ledger, Policy};
-use tandem_events::Event;
+use tandem_events::{Envelope, Event};
 use uuid::Uuid;
 
 /// An event's identity as the table holds it.
@@ -46,6 +47,7 @@ fn kept(identities: &[(Identity, i64)], cutoff: i64) -> Vec<[u8; 32]> {
 pub struct Resumed {
     pub ledger: Ledger,
     pub inputs: String,
+    pub event_count: usize,
 }
 
 /// The published ledger from the checkpoint, or None when everything has to be replayed.
@@ -76,8 +78,17 @@ pub async fn resume(
     else {
         return Ok(None);
     };
-    let point: Checkpoint = serde_json::from_value(row.get("checkpoint"))?;
-    let packed = row.get::<Vec<u8>, _>("prefix_digests");
+    // Decoding a multi-megabyte checkpoint must not monopolise a request thread.
+    // Decode directly into the target type and release the row before reading the suffix.
+    let (point, packed, prefix_hash, stale) = tokio::task::spawn_blocking(move || {
+        Ok::<_, sqlx::Error>((
+            row.try_get::<Json<Checkpoint>, _>("checkpoint")?.0,
+            row.try_get::<Vec<u8>, _>("prefix_digests")?,
+            row.try_get::<Vec<u8>, _>("prefix_hash")?,
+            row.try_get::<bool, _>("stale")?,
+        ))
+    })
+    .await??;
     if point.cut_ms > cutoff || !packed.len().is_multiple_of(32) {
         return Ok(None);
     }
@@ -96,7 +107,7 @@ pub async fn resume(
     )
     .bind(user)
     .bind(point.cut_ms)
-    .bind(guard(point.cut_ms, row.get("prefix_hash"), &packed))
+    .bind(guard(point.cut_ms, &prefix_hash, &packed))
     .fetch_all(&mut **tx)
     .await?;
     if rows.is_empty() {
@@ -107,7 +118,7 @@ pub async fn resume(
     let suffix_rows = rows.len();
     let found = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Resumed>> {
         let mut identities = Vec::with_capacity(rows.len());
-        let mut later = Vec::new();
+        let mut later = Vec::with_capacity(rows.len());
         for row in rows {
             // A future variant can contradict a current suffix or a stored
             // prefix. Only full replay excludes its entire identity.
@@ -118,11 +129,11 @@ pub async fn resume(
             {
                 return Ok(None);
             }
-            if let Some(envelope) = row.get::<Option<serde_json::Value>, _>("envelope") {
+            if let Some(Json(envelope)) = row.try_get::<Option<Json<Envelope>>, _>("envelope")? {
                 let digest: [u8; 32] = row.get::<Vec<u8>, _>("digest").as_slice().try_into()?;
                 let identity: Identity = (row.get("device_id"), row.get("event_id"), digest);
                 identities.push((identity, row.get::<i64, _>("occurred_at_ms")));
-                later.push(Event::parse(&envelope)?);
+                later.push(Event::check(envelope)?);
             }
         }
         if !point.accepts(&later) {
@@ -140,13 +151,17 @@ pub async fn resume(
                     .map(|((_, _, digest), _)| *digest),
             ),
         );
-        Ok(Some(Resumed { ledger, inputs }))
+        Ok(Some(Resumed {
+            ledger,
+            inputs,
+            event_count: prefix_count + later.len(),
+        }))
     })
     .await??;
     tracing::debug!(target: "tandem_checkpoint_profile", prefix_count, suffix_rows, resumed=found.is_some(),
         fetch_us=(processing-reading).as_micros() as u64, process_us=processing.elapsed().as_micros() as u64,
         "checkpoint");
-    if found.is_some() && !row.get::<bool, _>("stale") {
+    if found.is_some() && !stale {
         sqlx::query("UPDATE reconcile_checkpoints SET stale = true WHERE user_id = $1")
             .bind(user)
             .execute(&mut **tx)
@@ -247,7 +262,7 @@ pub async fn save(
     .bind(ENGINE_VERSION)
     .bind(&point.prefix.policy_digest)
     .bind(prefix_hash)
-    .bind(serde_json::to_value(&point)?)
+    .bind(Json(&point))
     .bind(packed)
     .execute(&mut **tx)
     .await?;

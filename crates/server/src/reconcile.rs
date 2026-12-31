@@ -290,7 +290,12 @@ async fn recompute_locked(
     };
     if let Some(resumed) = resumed {
         // Only the published figure. The experiments are brought up to date by the next full replay.
-        return publish(tx, user, &resumed.ledger, boundary, true, &resumed.inputs).await;
+        let large = publish(tx, user, &resumed.ledger, boundary, true, &resumed.inputs).await?;
+        if resumed.event_count > 5_000 {
+            drop(resumed);
+            tokio::task::spawn_blocking(crate::memory::give_back).await?;
+        }
+        return Ok(large);
     }
     // A tolerated future variant is still an identity contradiction today.
     // Withhold that whole identity until both variants enter the same cutoff.
@@ -326,7 +331,7 @@ async fn recompute_locked(
             .into_iter()
             .map(|(row, _)| Event::check(row.0))
             .collect::<Result<_, _>>()?;
-        events.sort_by_key(|e| {
+        events.sort_unstable_by_key(|e| {
             let env = &e.envelope;
             (env.occurred_at_ms, env.device_id, env.event_id)
         });
@@ -351,6 +356,8 @@ async fn recompute_locked(
     }
     if experiments_wanted(state, tx, user).await? {
         shadow_pass(state, tx, user, events, cutoff, boundary, &inputs).await;
+    } else {
+        drop(events);
     }
     if long {
         tokio::task::spawn_blocking(crate::memory::give_back).await?;

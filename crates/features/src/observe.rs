@@ -346,40 +346,22 @@ pub struct Trace {
 
 impl Trace {
     pub fn new(events: &[Event]) -> Self {
-        let mut trace = Trace::default();
-        let mut by_id: std::collections::BTreeMap<Uuid, Vec<Observation>> = Default::default();
-        let mut seen: std::collections::BTreeSet<[u8; 32]> = Default::default();
-        for event in events {
-            let observation = Observation::from_event(event);
-            if !seen.insert(observation.digest) {
-                trace.duplicates += 1;
-            }
-            by_id
-                .entry(observation.event_id)
-                .or_default()
-                .push(observation);
-        }
-        let mut observations: Vec<Observation> =
-            Vec::with_capacity(events.len() - trace.duplicates);
-        for (_, mut group) in by_id {
-            group.sort_by(|a, b| {
-                (a.source_id.as_str(), a.sequence, a.digest).cmp(&(
-                    b.source_id.as_str(),
-                    b.sequence,
-                    b.digest,
-                ))
-            });
-            let distinct: std::collections::BTreeSet<[u8; 32]> =
-                group.iter().map(|o| o.digest).collect();
-            if distinct.len() > 1 {
-                // One id, more than one set of contents: nobody gets the benefit of the doubt.
-                trace.conflicted.push(group[0].event_id);
-                continue;
-            }
-            observations.push(group.into_iter().next().expect("a group has one member"));
+        // The digest covers the id. Group in place so that a long history of unique
+        // events needs one observation each, without a separate Vec per id.
+        let mut observations: Vec<_> = events.iter().map(Observation::from_event).collect();
+        observations.sort_unstable_by_key(|o| (o.event_id, o.digest));
+        observations.dedup_by_key(|o| (o.event_id, o.digest));
+        let duplicates = events.len() - observations.len();
+        let conflicted: Vec<_> = observations
+            .chunk_by(|a, b| a.event_id == b.event_id)
+            .filter(|group| group.len() > 1)
+            .map(|group| group[0].event_id)
+            .collect();
+        if !conflicted.is_empty() {
+            observations.retain(|o| conflicted.binary_search(&o.event_id).is_err());
         }
         // Effective time, then a stable source order, then the event id. Same input set, same order.
-        observations.sort_by(|a, b| {
+        observations.sort_unstable_by(|a, b| {
             (
                 a.occurred_at_ms,
                 a.end_ms,
@@ -395,9 +377,11 @@ impl Trace {
                     b.event_id,
                 ))
         });
-        trace.observations = observations;
-        trace.conflicted.sort();
-        trace
+        Trace {
+            observations,
+            conflicted,
+            duplicates,
+        }
     }
 
     /// A trace from observations that were not read from envelopes, already in canonical order.

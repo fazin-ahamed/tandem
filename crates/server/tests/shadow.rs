@@ -666,6 +666,8 @@ fn shuffled_arrival_gives_the_same_shadow_ledger() {
         .map(|e| Event::parse(e).expect("a well formed envelope"))
         .collect();
     let forward = shadow::compute(user, &parsed, cutoff, None).unwrap();
+    let stored = shadow::compute_owned(user, parsed.clone(), cutoff, None).unwrap();
+    assert_eq!(stored.content_digest(), forward.content_digest());
     let forward_spans = forward.shadow.spans();
 
     // A rotation, then a reversal: two different arrival orders of one set.
@@ -1234,4 +1236,49 @@ async fn a_legacy_ledger_converted_at_full_weight_reads_the_same(db: PgPool) {
         time.body["total_milliseconds"].as_i64().unwrap(),
         strict.credit_ms
     );
+}
+
+/// Run this test alone under /usr/bin/time -v to measure peak memory on a tool-heavy history.
+#[test]
+#[ignore = "large history memory benchmark"]
+fn profile_tool_history() {
+    let user = Uuid::from_u128(1);
+    let project = Uuid::from_u128(2);
+    let mut recorder = fixture();
+    let mut events = Vec::with_capacity(100_000);
+    for run in 0..1_000 {
+        let run_id = format!("run-{run}");
+        for step in 0..100 {
+            let at = BASE + (run * 100 + step) * 3_000;
+            let op = format!("op-{run}-{}", step / 2);
+            let (kind, actor, payload) = match step {
+                0 => ("human.prompt.submit", "human", json!({"turn_id":run_id})),
+                1 => ("agent.run.start", "agent", json!({"harness":"codex"})),
+                98 => ("agent.run.end", "agent", json!({"status":"completed"})),
+                99 => (
+                    "editor.heartbeat",
+                    "unknown",
+                    json!({"editor":"vscode","write":true}),
+                ),
+                n if n % 2 == 0 => (
+                    "agent.tool.start",
+                    "agent",
+                    json!({"tool":"shell","operation_id":op}),
+                ),
+                _ => (
+                    "agent.tool.end",
+                    "agent",
+                    json!({"tool":"shell","operation_id":op,"result":"ok"}),
+                ),
+            };
+            let mut event = recorder.event(at, kind, actor, Some(project), payload);
+            event["root_task_id"] = json!(run_id);
+            if actor == "agent" {
+                event["run_id"] = json!(run_id);
+            }
+            events.push(Event::parse(&event).expect(kind));
+        }
+    }
+    let pass = shadow::compute_owned(user, events, BASE + 4 * DAY, None).unwrap();
+    assert!(pass.graph.node_count > 0);
 }

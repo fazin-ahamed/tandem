@@ -58,8 +58,20 @@ On 2026-12-30 PostgreSQL did the same. Storing a 4 MB result leaves 60 to 70 MB 
 six such connections with the server at 450 MB filled the 1,024 MiB limit for 20 minutes. A connection that stored a
 large result is now closed, and PostgreSQL has the same allocator settings as the server.
 
-The peak still grows with the length of the history, because a full replay reads all of it. Watch it as members pass
-100,000 events.
+On 2026-12-31 a tool-heavy replay exposed another peak. The stored shadow pass now groups observations in place
+and releases the original events, except for feature records, before building the graph. Checkpoint reads decode
+directly into the stored type. The service still checks PostgreSQL on every health request.
+
+In an isolated Linux debug test with 100,000 synthetic events (1,000 runs, 48 tool calls per run), peak RSS
+for the shadow pass fell from 580.6 MiB to 307.4 MiB. This measures the test process, including the input events.
+PostgreSQL, HTTP requests and simultaneous workloads are outside that measurement. Full replay memory still grows
+with history. To repeat it, run the test binary printed by Cargo under GNU time with the server allocator settings. Set `SHADOW_TEST` to that executable path.
+
+```sh
+cargo test --locked -p tandem-server --test shadow --no-run
+MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=1048576 MALLOC_MMAP_THRESHOLD_=262144 \
+  /usr/bin/time -v "$SHADOW_TEST" --ignored --exact profile_tool_history
+```
 
 ## What is not measured
 

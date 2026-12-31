@@ -27,6 +27,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::types::Json as DbJson;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -35,7 +36,7 @@ use tandem_engine::weighted::{
     WeightedSpan, WeightedTotals,
 };
 use tandem_engine::{DAY_MS, Reason, Span, allocate};
-use tandem_events::{Actor, Event};
+use tandem_events::{Actor, Envelope, Event, Payload};
 use tandem_features::{Graph, GraphOptions, SegmentOptions, Trace};
 use tandem_inference::segment::{FeatureSchema, FeatureValue};
 use tandem_inference::{
@@ -472,7 +473,23 @@ pub fn compute(
     cutoff: i64,
     model: Option<&dyn InferenceModel>,
 ) -> anyhow::Result<ShadowPass> {
-    pass(user, events, cutoff, model, None)
+    pass(user, compiled(events, cutoff, None), cutoff, model)
+}
+
+/// The stored strict pass owns the history. After observation extraction only feature
+/// records need the original payload. Free the rest before building the graph.
+pub fn compute_owned(
+    user: Uuid,
+    mut events: Vec<Event>,
+    cutoff: i64,
+    model: Option<&dyn InferenceModel>,
+) -> anyhow::Result<ShadowPass> {
+    let trace = Trace::new(&events);
+    events.retain(|e| matches!(e.payload, Payload::FeatureRecord(_)));
+    events.shrink_to_fit();
+    let inputs = compile_trace(trace, &events, cutoff, None, None);
+    drop(events);
+    pass(user, inputs, cutoff, model)
 }
 
 /// The same pass under the delegation-inclusive experiment: an agent's observed execution on a linked, directed
@@ -485,7 +502,12 @@ pub fn compute_delegated(
     model: &dyn InferenceModel,
     rules: &tandem_engine::Policy,
 ) -> anyhow::Result<ShadowPass> {
-    pass(user, events, cutoff, Some(model), Some(rules))
+    pass(
+        user,
+        compiled(events, cutoff, Some(rules)),
+        cutoff,
+        Some(model),
+    )
 }
 
 /// What a pass reads from the events: the one place they become model inputs. Training export and serving both
@@ -509,7 +531,23 @@ pub fn compiled(
     cutoff: i64,
     delegation: Option<&tandem_engine::Policy>,
 ) -> Compiled {
-    let mut trace = Trace::new(events);
+    let reconstructed = delegation.map(|rules| tandem_engine::compute(events, rules, cutoff));
+    compile_trace(
+        Trace::new(events),
+        events,
+        cutoff,
+        delegation,
+        reconstructed,
+    )
+}
+
+fn compile_trace(
+    mut trace: Trace,
+    records: &[Event],
+    cutoff: i64,
+    delegation: Option<&tandem_engine::Policy>,
+    reconstructed: Option<tandem_engine::Ledger>,
+) -> Compiled {
     // A repeated ping can shift segment boundaries. Execution still uses the raw log.
     static STRICT: std::sync::LazyLock<tandem_engine::Policy> =
         std::sync::LazyLock::new(tandem_engine::Policy::strict);
@@ -539,11 +577,10 @@ pub fn compiled(
         }
         true
     });
-    let reconstructed = delegation.map(|rules| tandem_engine::compute(events, rules, cutoff));
     let runs = reconstructed.as_ref().map_or(&[][..], |l| &l.runs);
     let segments = tandem_features::segment_finalized(&trace, &SegmentOptions::default());
     let graph = tandem_features::build_graph(&trace, &GraphOptions::default(), None);
-    let projection = Projection::new(events, &trace, &graph, cutoff, runs);
+    let projection = Projection::new(records, &trace, &graph, cutoff, runs);
     let inputs = segments
         .iter()
         .enumerate()
@@ -567,10 +604,9 @@ pub fn compiled(
 
 fn pass(
     user: Uuid,
-    events: &[Event],
+    compiled: Compiled,
     cutoff: i64,
     model: Option<&dyn InferenceModel>,
-    delegation: Option<&tandem_engine::Policy>,
 ) -> anyhow::Result<ShadowPass> {
     let Compiled {
         trace,
@@ -580,7 +616,7 @@ fn pass(
         inputs,
         quiet,
         execution,
-    } = compiled(events, cutoff, delegation);
+    } = compiled;
     let ran = |input: &SegmentInput| -> &[(i64, i64)] {
         input
             .task_link
@@ -603,7 +639,7 @@ fn pass(
         // The stored shadow policy credits human time only, like strict-v1. Delegation is its own pass under its
         // own policy id (7.1).
         let config = EstimatorConfig {
-            policy: if delegation.is_some() {
+            policy: if reconstructed.is_some() {
                 PolicyMode::DelegationInclusive
             } else {
                 PolicyMode::Strict
@@ -691,7 +727,7 @@ fn pass(
     } = allocate(
         user,
         cutoff,
-        if delegation.is_some() {
+        if reconstructed.is_some() {
             LanePolicy::DelegationInclusive
         } else {
             LanePolicy::Strict
@@ -880,15 +916,15 @@ fn shadow_graph(graph: Graph, cutoff: i64) -> ShadowGraph {
 ///
 /// `boundary` is the retention boundary the published pass carried credit across. The shadow ledger carries its
 /// own pre-boundary spans forward, so retention removes detail rather than history.
-pub async fn write(
+async fn write(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
     pass: &ShadowPass,
+    content: Vec<u8>,
     boundary: i64,
     inputs: &str,
     keep_edges: bool,
 ) -> anyhow::Result<i64> {
-    let content = pass.content_digest();
     let current = sqlx::query(
         "SELECT r.revision, r.content_digest FROM shadow_ledger_current c
          JOIN shadow_ledger_releases r USING (user_id, policy_id, revision)
@@ -1234,7 +1270,7 @@ pub async fn record(
     inputs: &str,
 ) -> anyhow::Result<i64> {
     let releases = state.models.releases(user);
-    let pass = tokio::task::spawn_blocking(move || -> anyhow::Result<ShadowPass> {
+    let (pass, content) = tokio::task::spawn_blocking(move || {
         let bundle = releases.and_then(|r| {
             r.agent_only
                 .filter(|_| agent_only(&events, cutoff))
@@ -1243,14 +1279,16 @@ pub async fn record(
         let model = bundle
             .as_ref()
             .map(|b| b.model.as_ref() as &dyn InferenceModel);
-        let mut pass = compute(user, &events, cutoff, model)?;
+        let mut pass = compute_owned(user, events, cutoff, model)?;
         pass.shadow.synthetic =
             !pass.shadow.fallback_used && bundle.as_ref().is_some_and(|b| !b.representative());
-        Ok(pass)
+        // Hashing hundreds of thousands of graph edges must stay off the API threads too.
+        let content = pass.content_digest();
+        anyhow::Ok((pass, content))
     })
     .await??;
     let keep_edges = state.config.keep_graph_edges;
-    write(tx, user, &pass, boundary, inputs, keep_edges).await
+    write(tx, user, &pass, content, boundary, inputs, keep_edges).await
 }
 
 /// The revision an owner's read resolves to, with its spans rebuilt into a ledger so a range answer comes from
@@ -1499,8 +1537,8 @@ const EXPERIMENTAL_EVENTS: i64 = 50_000;
 
 /// The newest events, and whether older ones were left out. One statement, so they are one snapshot; it is never
 /// older than the stamp asked for, and anything newer moves the revision.
-async fn retained(state: &AppState, user: Uuid) -> anyhow::Result<(Vec<serde_json::Value>, bool)> {
-    let mut rows: Vec<serde_json::Value> = sqlx::query_scalar(
+async fn retained(state: &AppState, user: Uuid) -> anyhow::Result<(Vec<DbJson<Envelope>>, bool)> {
+    let mut rows: Vec<DbJson<Envelope>> = sqlx::query_scalar(
         "SELECT envelope FROM tandem_uncontested_events WHERE user_id = $1 ORDER BY occurred_at_ms DESC LIMIT $2",
     )
     .bind(user)
@@ -1512,8 +1550,11 @@ async fn retained(state: &AppState, user: Uuid) -> anyhow::Result<(Vec<serde_jso
     Ok((rows, partial))
 }
 
-fn parse(rows: &[serde_json::Value]) -> anyhow::Result<Vec<Event>> {
-    Ok(rows.iter().map(Event::parse).collect::<Result<_, _>>()?)
+fn parse(rows: Vec<DbJson<Envelope>>) -> anyhow::Result<Vec<Event>> {
+    Ok(rows
+        .into_iter()
+        .map(|DbJson(row)| Event::check(row))
+        .collect::<Result<_, _>>()?)
 }
 
 /// A prior estimate kept for later range reads.
@@ -1583,7 +1624,7 @@ async fn delegated(
         .get(user, stamp, || async move {
             let (rows, partial) = retained(state, user).await?;
             tokio::task::spawn_blocking(move || -> anyhow::Result<Delegated> {
-                let events = parse(&rows)?;
+                let events = parse(rows)?;
                 let covered_from_ms = events
                     .iter()
                     .map(|e| e.envelope.occurred_at_ms)
@@ -1648,7 +1689,7 @@ async fn estimate(
                 Ok(Prior {
                     estimate: tandem_engine::prior::estimate(
                         user,
-                        &parse(&rows)?,
+                        &parse(rows)?,
                         &published,
                         cutoff,
                     )?,
