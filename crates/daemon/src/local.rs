@@ -298,6 +298,13 @@ async fn editor(
         return Ok(StatusCode::OK);
     }
     let body: Value = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if route == "roo" {
+        journal(&app, move |store| {
+            observe::hook(store, "roo", &body, None, now_ms())
+        })
+        .await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     // Read before waiting for the journal, so it describes this moment.
     let reading = match route.as_str() {
         "hand-edit" => None,
@@ -512,7 +519,28 @@ async fn background(app: Arc<App>, context: setup::Context) -> Result<()> {
     let mut upload_at = Instant::now();
     let mut backoff = UPLOAD_EVERY;
     let mut prune_at = Instant::now();
+    let mut scanner = crate::feeds::Scanner::default();
     loop {
+        let scan_ctx = context.clone();
+        let scan_app = app.clone();
+        scanner = tokio::task::spawn_blocking(move || {
+            let epoch = {
+                let store = lock(&scan_app.store);
+                if store.paused().unwrap_or(true) {
+                    None
+                } else {
+                    store.meta("review_epoch").ok().flatten()
+                }
+            };
+            scanner.scan(&scan_ctx, epoch, now_ms());
+            if scanner.has_reports() {
+                let store = lock(&scan_app.store);
+                let _ = crate::atomically(&store, || scanner.save(&scan_ctx, &store, now_ms()));
+            }
+            scanner
+        })
+        .await
+        .unwrap_or_default();
         tokio::time::sleep(Duration::from_secs(5)).await;
         let (before, slept_for) = (wall, awake.elapsed());
         wall = SystemTime::now();

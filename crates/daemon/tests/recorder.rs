@@ -1133,6 +1133,7 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
     let kimi = "model = \"k2\"\n\n[providers.a]\nurl = \"x\"\n";
     for folder in [
         ".qoder",
+        ".copilot",
         ".kimi-code",
         ".gemini/antigravity",
         ".config/devin",
@@ -1146,9 +1147,19 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
     std::fs::write(machine.home.join(".kimi-code/config.toml"), kimi).unwrap();
     let qoder = "{\n  \"model\": \"x\"\n}\n";
     std::fs::write(machine.home.join(".qoder/settings.json"), qoder).unwrap();
-    let only = "qoder,kimi,antigravity-agent,devin,grok,fx,dsh,coco";
+    let only = "qoder,kimi,antigravity-agent,devin,grok,fx,dsh,coco,copilot";
     let report = machine.ok(&["setup", "--yes", "--offline", "--only", only]);
     assert!(report.contains("dsh-hooks-claude-code"), "{report}");
+    // The older Copilot manifest ended with SessionEnd. Only the exact
+    // managed file may be upgraded to include post-tool observations.
+    let manifest = machine.home.join(".copilot/hooks/tandem.json");
+    let current = std::fs::read_to_string(&manifest).unwrap();
+    let (prefix, _) = current.split_once(",\n    \"PostToolUse\"").unwrap();
+    std::fs::write(&manifest, prefix.to_owned() + "\n  }\n}\n").unwrap();
+    machine.ok(&["connect", "copilot"]);
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), current);
+    assert!(current.contains("PostToolUseFailure"));
+    assert!(!current.contains("PreToolUse"));
     for (file, needle) in [
         (".qoder/settings.json", "hook qoder --managed"),
         (".kimi-code/config.toml", "hook kimi --managed"),
@@ -1172,6 +1183,7 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
     for gone in [
         ".gemini/config/hooks.json",
         ".grok/hooks/tandem.json",
+        ".copilot/hooks/tandem.json",
         ".fx/hooks.json",
         ".snowflake/cortex/hooks.json",
     ] {
@@ -1315,6 +1327,43 @@ fn source_health_separates_local_queue_dispositions_and_plain_configuration() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn setup_and_desktop_agree_on_detected_versions_and_aliases() {
+    let m = Machine::new("host-versions");
+    let bin = m.root.join("bin");
+    std::fs::write(bin.join("opencode"), "").unwrap();
+    std::fs::write(bin.join("freebuff"), "").unwrap();
+    std::fs::write(
+        bin.join("package.json"),
+        r#"{"name":"opencode-ai","version":"2.1.0"}"#,
+    )
+    .unwrap();
+    let preview = m.ok(&["setup", "--offline", "--dry-run", "--skip", "codebuff"]);
+    assert!(preview.contains("OpenCode v2") && !preview.contains("OpenChamber"));
+    assert!(!preview.contains("Freebuff"));
+    let report: Value = serde_json::from_str(&m.ok(&["doctor", "--sources-json"])).unwrap();
+    let detected = |name: &str| {
+        report["integrations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == name && t["detected"] == true)
+    };
+    assert!(detected("opencode2") && !detected("opencode"));
+    assert!(detected("freebuff"));
+    std::fs::write(bin.join("cline"), "").unwrap();
+    std::fs::write(
+        bin.join("package.json"),
+        r#"{"name":"cline","version":"2.0.0"}"#,
+    )
+    .unwrap();
+    assert!(
+        !m.ok(&["setup", "--offline", "--dry-run"])
+            .contains("Cline 3")
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn opencode_v2_requires_explicit_choice_and_supports_the_shared_executable() {
     let _alone = setup_runs_alone();
     let m = Machine::new("opencode2");
@@ -1341,11 +1390,494 @@ fn opencode_v2_requires_explicit_choice_and_supports_the_shared_executable() {
             .clone()
     };
     assert_eq!(report()["current_template"], true);
+    assert!(!m.run(&["connect", "openchamber"]).status.success());
+    assert!(!plugins.join("tandem.js").exists());
     std::fs::write(
         &installed,
         "// Managed by tandem setup. Edited by the owner",
     )
     .unwrap();
     assert_eq!(report()["state"], "different_template");
+    let refusal = m.command(&["uninstall", "--yes"]).output().unwrap();
+    assert!(!refusal.status.success());
+    assert_eq!(
+        std::fs::read_to_string(installed).unwrap(),
+        "// Managed by tandem setup. Edited by the owner"
+    );
+}
+
+#[test]
+fn additional_tool_hooks_pair_without_copying_payloads() {
+    for source in ["gemini", "qwen", "droid", "copilot"] {
+        let machine = Machine::new(source);
+        let phases: &[&str] = match source {
+            "gemini" => &["BeforeAgent", "BeforeTool", "AfterTool", "AfterAgent"],
+            "copilot" => &["UserPromptSubmit", "PostToolUseFailure", "Stop"],
+            "qwen" => &[
+                "UserPromptSubmit",
+                "PreToolUse",
+                "PostToolUseFailure",
+                "StopFailure",
+            ],
+            _ => &["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"],
+        };
+        for phase in phases {
+            let payload = json!({"hook_event_name":phase, "session_id":"canary-session", "cwd":machine.project,
+                "tool_name":"Read","tool_use_id":"canary-tool","tool_input":{"path":"canary-file"},
+                "tool_response":{"error":"canary-result"},"prompt":"canary-prompt"});
+            assert!(machine.hook(source, payload).status.success());
+        }
+        let events = machine.events();
+        assert!(!format!("{events:?}").contains("canary"), "{source}");
+        let calls: Vec<_> = events
+            .iter()
+            .filter(|e| e["event_type"].as_str().unwrap().starts_with("agent.tool."))
+            .collect();
+        assert_eq!(calls.len(), 2, "{source} {events:?}");
+        assert_eq!(
+            calls[0]["payload"]["operation_id"],
+            calls[1]["payload"]["operation_id"]
+        );
+        if source != "droid" {
+            assert_eq!(calls[1]["payload"]["result"], "error", "{source}");
+        }
+        if source == "qwen" {
+            assert_eq!(events.last().unwrap()["payload"]["status"], "failed");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn acp_forwards_the_original_protocol_and_only_records_closed_machine_intervals() {
+    use std::io::{BufRead, BufReader};
+    for version in [1, 2] {
+        let machine = Machine::new("acp");
+        machine.ok(&["add", machine.project.to_str().unwrap()]);
+        // The peer echoes each request before returning one response line.
+        let mut child = machine.command(&["acp","--","/bin/sh","-c",
+            r#"while IFS= read -r q && IFS= read -r r; do printf '%s\n%s\n' "$q" "$r"; done; exit 17"#])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut exchange = |mut request: Value, mut response: Value| {
+            request["jsonrpc"] = json!("2.0");
+            response["jsonrpc"] = json!("2.0");
+            writeln!(input, "{request}\n{response}").unwrap();
+            for expected in [request, response] {
+                let mut line = String::new();
+                out.read_line(&mut line).unwrap();
+                assert_eq!(line, format!("{expected}\n"));
+            }
+            std::thread::sleep(Duration::from_millis(12));
+        };
+        exchange(
+            json!({"id":1,"method":"initialize"}),
+            json!({"id":1,"result":{"protocolVersion":version}}),
+        );
+        exchange(
+            json!({"id":2,"method":"session/new","params":{"cwd":machine.project}}),
+            json!({"id":2,"result":{"sessionId":"canary"}}),
+        );
+        let prompt = |id| json!({"id":id,"method":"session/prompt","params":{"sessionId":"canary","prompt":[{"text":"canary-prompt"}]}});
+        let noop = json!({"method":"unrelated"});
+        if version == 1 {
+            exchange(prompt(3), noop.clone());
+            exchange(
+                json!({"method":"session/cancel"}),
+                json!({"id":3,"result":{"stopReason":"cancelled"}}),
+            );
+            exchange(prompt(4), noop.clone());
+        } else {
+            exchange(prompt(3), json!({"id":3,"result":{"messageId":"canary"}}));
+            for state in [
+                "running",
+                "running",
+                "requires_action",
+                "running",
+                "idle",
+                "running",
+            ] {
+                exchange(
+                    noop.clone(),
+                    json!({"method":"session/update","params":{"sessionId":"canary","update":{"sessionUpdate":"state_update","state":state}}}),
+                );
+            }
+        }
+        exchange(
+            json!({"id":5,"method":"session/load","params":{"sessionId":"canary","cwd":machine.project,"additionalDirectories":[machine.home]}}),
+            json!({"id":5,"result":{}}),
+        );
+        exchange(prompt(6), noop.clone());
+        exchange(
+            noop.clone(),
+            json!({"id":6,"result":{"stopReason":"end_turn"}}),
+        );
+        exchange(
+            noop,
+            json!({"method":"session/update","params":{"sessionId":"canary","update":{"sessionUpdate":"state_update","state":"idle"}}}),
+        );
+        drop(input);
+        assert_eq!(child.wait().unwrap().code(), Some(17));
+        let events = machine.events();
+        assert_eq!(events.len(), version * 2);
+        assert!(!format!("{events:?}").contains("canary"));
+        assert!(
+            events
+                .iter()
+                .all(|e| e["actor"] == "agent" && e["source_id"] == format!("acp-v{version}"))
+        );
+        for pair in events.as_chunks::<2>().0 {
+            assert_eq!(pair[0]["run_id"], pair[1]["run_id"]);
+            assert_eq!(pair[0]["event_type"], "agent.run.start");
+            assert_eq!(pair[1]["event_type"], "agent.run.end");
+        }
+        if version == 1 {
+            assert_eq!(events[1]["payload"]["status"], "interrupted");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_agent_installers_execute_and_remove_only_their_entries() {
+    let _alone = setup_runs_alone();
+    let m = Machine::new("native-agents");
+    let cases = [
+        (
+            "junie",
+            ".junie/config.json",
+            "UserPromptSubmit",
+            "StopFailure",
+        ),
+        ("trae-agent", ".trae/hooks.json", "UserPromptSubmit", "Stop"),
+        (
+            "cascade",
+            ".codeium/windsurf/hooks.json",
+            "pre_user_prompt",
+            "post_cascade_response",
+        ),
+        ("augment", ".augment/settings.json", "PreToolUse", "Stop"),
+        (
+            "commandcode",
+            ".commandcode/settings.json",
+            "PreToolUse",
+            "Stop",
+        ),
+        ("crush", ".config/crush/crush.json", "TurnStart", "TurnEnd"),
+        (
+            "kiro-agent",
+            ".kiro/hooks/tandem.json",
+            "UserPromptSubmit",
+            "Stop",
+        ),
+        ("vibe", ".vibe/hooks.toml", "pre_agent", "notification"),
+    ];
+    let original = json!({"theme":"light","hooks":{"Stop":[{"command":"keep me"}]}});
+    for (agent, file, _, _) in cases {
+        let path = m.home.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if !matches!(agent, "vibe" | "kiro-agent") {
+            std::fs::write(&path, original.to_string()).unwrap();
+        }
+    }
+    std::fs::write(m.root.join("bin/cline"), "").unwrap();
+    let _stop = Stop(&m);
+    let report = m.ok(&["setup", "--offline", "--yes"]);
+    assert!(
+        m.home.join(".cline/plugins/tandem.js").is_file(),
+        "{report}"
+    );
+    for (name, file, start, end) in cases {
+        let path = m.home.join(file);
+        let installed =
+            std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{name}: {report}"));
+        m.ok(&["connect", name]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), installed);
+        let command = |event: &str| -> String {
+            if name == "vibe" {
+                return installed
+                    .split("[[hooks]]")
+                    .find(|t| t.contains(&format!("type = \"{event}\"")))
+                    .unwrap()
+                    .lines()
+                    .find_map(|s| s.strip_prefix("command = "))
+                    .map(|s| serde_json::from_str(s).unwrap())
+                    .unwrap();
+            }
+            let config: Value = serde_json::from_str(&installed).unwrap();
+            if name == "kiro-agent" {
+                return config["hooks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v["trigger"] == event)
+                    .unwrap()["action"]["command"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+            }
+            let last = config["hooks"][event].as_array().unwrap().last().unwrap();
+            last["command"]
+                .as_str()
+                .or_else(|| last["hooks"][0]["command"].as_str())
+                .unwrap()
+                .to_owned()
+        };
+        for event in [start, end, end] {
+            let mut body = json!({"session_id":"session-canary","cwd":m.project,"hook_event_name":event,"prompt":"private-canary","last_assistant_message":"reply-canary"});
+            match name {
+                "vibe" => {
+                    body["agent_name"] = json!("default");
+                    body["parent_session_id"] = Value::Null;
+                    body["notification_type"] = json!("turn_completed");
+                }
+                "augment" => {
+                    body = json!({"conversation_id":"session-canary","workspace_roots":[m.project],"hook_event_name":event,"agent_stop_cause":"end_turn"})
+                }
+                "crush" => {
+                    body = json!({"session_id":"session-canary","cwd":m.project,"event":event})
+                }
+                "cascade" => {
+                    body = json!({"trajectory_id":"session-canary","agent_action_name":event})
+                }
+                _ => {}
+            }
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", &command(event)])
+                .current_dir(&m.project)
+                .env_clear()
+                .env("HOME", &m.home)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(body.to_string().as_bytes())
+                .unwrap();
+            assert!(child.wait().unwrap().success());
+        }
+        let events: Vec<_> = m
+            .events()
+            .into_iter()
+            .filter(|v| v["source_id"] == name)
+            .collect();
+        assert_eq!(events.len(), 2, "{name}: {events:?}");
+        assert_eq!(events[0]["event_type"], "agent.run.start");
+        assert_eq!(events[1]["event_type"], "agent.run.end");
+        assert_eq!(events[0]["run_id"], events[1]["run_id"]);
+        assert!(events.iter().all(|v| v["actor"] == "agent"));
+        assert!(!format!("{events:?}").contains("canary"));
+        if name == "vibe" {
+            let edited = installed.replace("timeout = 3.0", "timeout = 4.0");
+            std::fs::write(&path, &edited).unwrap();
+            for action in ["connect", "disconnect"] {
+                assert!(!m.run(&[action, name]).status.success());
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+            }
+            std::fs::write(&path, &installed).unwrap();
+        }
+        m.ok(&["disconnect", name]);
+        if !matches!(name, "kiro-agent" | "vibe") {
+            let data: Value =
+                serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            assert_eq!(data["theme"], "light");
+            assert_eq!(data["hooks"], original["hooks"]);
+        }
+    }
+    assert!(
+        !m.home
+            .join(".local/share/tandem/bin/tandem-augment.sh")
+            .exists()
+    );
+    m.ok(&["uninstall", "--yes"]);
+}
+
+#[test]
+fn machine_callbacks_never_borrow_ambiguous_roots_or_other_projects() {
+    let m = Machine::new("machine-edges");
+    let elsewhere = m.home.join("other");
+    std::fs::create_dir_all(elsewhere.join(".git")).unwrap();
+    m.hook("augment",json!({"conversation_id":"x","workspace_roots":[m.project,elsewhere],"hook_event_name":"PreToolUse"}));
+    for source in ["capy", "pi-durable", "roo"] {
+        let send = |event: &str, cwd: &Path, parent: Option<&str>| {
+            m.hook(source,json!({"session_id":"private","hook_event_name":event,"cwd":cwd,"parent_session_id":parent}));
+        };
+        send("start", &m.project, Some("parent"));
+        send("start", &m.project, None);
+        send("stop", &elsewhere, None);
+        send("stop", &m.project, None);
+        send("stop", &m.project, None);
+        if source == "roo" {
+            m.ok(&["disconnect", "roo-code"]);
+            send("start", &m.project, None);
+            send("stop", &m.project, None);
+        }
+    }
+    assert_eq!(m.types(), ["agent.run.start", "agent.run.end"].repeat(3));
+}
+
+#[cfg(unix)]
+#[test]
+fn aider_propagates_status_and_discards_local_log() {
+    use std::os::unix::fs::PermissionsExt;
+    let m = Machine::new("aider");
+    m.ok(&["add", m.project.to_str().unwrap()]);
+    let file = m.root.join("bin/aider");
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    std::fs::write(&file,format!(r#"#!/bin/sh
+echo "$AIDER_ANALYTICS_LOG" > log-path
+echo '{{"event":"message_send_starting","properties":{{"key":"canary"}},"time":{}}}' >> "$AIDER_ANALYTICS_LOG"
+echo '{{"event":"message_send","time":{now}}}' >> "$AIDER_ANALYTICS_LOG"
+exit 7
+"#,now-2)).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let result = m
+        .command(&["aider", "--", "--model", "test"])
+        .current_dir(&m.project)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(7), "{result:?}");
+    let path = std::fs::read_to_string(m.project.join("log-path")).unwrap();
+    assert!(!Path::new(path.trim()).exists());
+    assert_eq!(m.types(), ["agent.run.start", "agent.run.end"]);
+    assert!(!format!("{:?}", m.events()).contains("canary"));
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_is_transparent_and_pairs_concurrent_calls_by_id() {
+    use std::io::{BufRead, BufReader};
+    let m = Machine::new("mcp");
+    let project = m.project.to_str().unwrap();
+    m.ok(&["add", project]);
+    let mut child = m
+        .command(&[
+            "mcp",
+            "--project",
+            project,
+            "--",
+            "/bin/sh",
+            "-c",
+            r#"while IFS= read -r q; do printf '%s\n' "$q"; done; exit 19"#,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut send = |mut msg: Value| {
+        msg["jsonrpc"] = json!("2.0");
+        writeln!(input, "{msg}").unwrap();
+        let mut reply = String::new();
+        out.read_line(&mut reply).unwrap();
+        assert_eq!(reply, format!("{msg}\n"));
+    };
+    send(
+        json!({"id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"sampling":{}}}}),
+    );
+    send(json!({"id":1,"result":{"protocolVersion":"2025-11-25"}}));
+    for id in [2, 3, 4] {
+        send(
+            json!({"id":id,"method":"tools/call","params":{"name":"secret","arguments":{"token":"canary"}}}),
+        );
+    }
+    // The echo server initiates sampling with the same ID as an open tool.
+    // The response below travels once in each direction, closing both.
+    send(
+        json!({"id":2,"method":"sampling/createMessage","params":{"messages":[{"content":{"type":"text","text":"canary"}}],"maxTokens":100}}),
+    );
+    std::thread::sleep(Duration::from_millis(25));
+    send(json!({"id":3,"result":{"isError":true,"content":[{"text":"canary"}]}}));
+    send(json!({"id":2,"result":{"content":[]}}));
+    send(json!({"id":2,"error":{"message":"canary"}}));
+    drop(input);
+    assert_eq!(child.wait().unwrap().code(), Some(19));
+    let events = m.events();
+    assert_eq!(events.len(), 6);
+    assert_eq!(events[1]["payload"]["status"], "failed");
+    assert_eq!(events[3]["payload"]["status"], "completed");
+    assert_eq!(events[5]["payload"]["status"], "completed");
+    assert_ne!(events[3]["run_id"], events[5]["run_id"]);
+    assert!(
+        events
+            .iter()
+            .all(|v| v["source_id"] == "mcp" && v["actor"] == "agent")
+    );
+    assert!(!format!("{events:?}").contains("canary"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_detects_new_metadata_sources_and_zed_requires_its_own_opt_in() {
+    let _alone = setup_runs_alone();
+    let m = Machine::new("metadata");
+    let work = m.home.join(".config/manicode/projects/p/chats/chat");
+    std::fs::create_dir_all(&work).unwrap();
+    let t3 = m.home.join(".t3/userdata");
+    std::fs::create_dir_all(&t3).unwrap();
+    let db = Connection::open(t3.join("statev2.sqlite")).unwrap();
+    db.execute_batch("CREATE TABLE orchestration_v2_projection_runs (run_id,thread_id,provider,status,requested_at,completed_at);
+        CREATE TABLE orchestration_v2_projection_threads (thread_id,project_id,payload_json,deleted_at,archived_at);
+        CREATE TABLE projection_projects (project_id,workspace_root,deleted_at,archived_at);
+        INSERT INTO orchestration_v2_projection_threads VALUES('t',1,'{\"worktreePath\":null}',NULL,NULL);").unwrap();
+    db.execute(
+        "INSERT INTO projection_projects VALUES(1,?1,NULL,NULL)",
+        [m.project.to_str()],
+    )
+    .unwrap();
+    let zed = m.home.join(".config/zed/settings.json");
+    std::fs::create_dir_all(zed.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(m.home.join(".local/share/zed")).unwrap();
+    let original = "{\n // keep this\n \"log\":{\"project\":\"warn\",},\n \"font_size\":15,\n}";
+    std::fs::write(&zed, original).unwrap();
+    let _stop = Stop(&m);
+    m.ok(&["add", m.project.to_str().unwrap()]);
+    let report = m.ok(&["setup", "--offline", "--yes", "--skip", "wakatime"]);
+    assert!(
+        report.contains("Freebuff") && report.contains("T3 Code"),
+        "{report}"
+    );
+    assert_eq!(std::fs::read_to_string(&zed).unwrap(), original);
+    m.ok(&["connect", "zed-agent"]);
+    let configured = std::fs::read_to_string(&zed).unwrap();
+    assert!(configured.contains("trace") && configured.contains("// keep this"));
+    m.ok(&["disconnect", "zed-agent"]);
+    let after = std::fs::read_to_string(&zed).unwrap();
+    assert!(!after.contains("trace") && after.contains("// keep this") && after.contains("warn"));
+    let start = chrono::Utc::now();
+    std::thread::sleep(Duration::from_millis(50));
+    let end = chrono::Utc::now();
+    db.execute("INSERT INTO orchestration_v2_projection_runs VALUES('canary','t','codex','completed',?1,?2)",
+        [start.to_rfc3339(),end.to_rfc3339()]).unwrap();
+    std::fs::write(
+        work.join("run-state.json"),
+        json!({"sessionState":{"fileContext":{"projectRoot":m.project},
+        "mainAgentState":{"lastActivityAt":end.timestamp_millis()}}})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(work.join("chat-messages.json"),json!([{"variant":"user","id":format!("user-{}",start.timestamp_millis()),"content":"canary"},
+        {"id":format!("ai-{}-abc",start.timestamp_millis()),"variant":"ai","isComplete":true}]).to_string()).unwrap();
+    let runs = || {
+        m.events()
+            .into_iter()
+            .filter(|v| matches!(v["source_id"].as_str(), Some("freebuff" | "t3code")))
+            .collect::<Vec<_>>()
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(12);
+    while runs().len() < 4 && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(runs().len(), 4, "{report} {:?}", runs());
+    assert!(!format!("{:?}", runs()).contains("canary"));
+    m.ok(&["disconnect", "codebuff"]);
+    m.ok(&["disconnect", "t3code"]);
     m.ok(&["uninstall", "--yes"]);
 }

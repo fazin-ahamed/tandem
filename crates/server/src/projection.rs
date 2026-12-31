@@ -34,7 +34,7 @@ pub struct Projection<'a> {
     objective_of: HashMap<Uuid, usize>,
     objectives: Vec<Objective>,
     /// What the person did on each native task, from events that name it themselves.
-    tasks: HashMap<Opaque, Objective>,
+    tasks: HashMap<(Uuid, Opaque), Objective>,
     /// Merged intervals in which a device said its user left and no other device said they were there.
     away: Vec<(i64, i64)>,
     /// Merged, sorted window focus per project. Empty when no source reports focus.
@@ -65,6 +65,7 @@ pub(crate) type Execution = HashMap<(Uuid, String), Vec<(i64, i64)>>;
 /// What the evidence graph says about one reconstructed objective.
 #[derive(Default)]
 struct Objective {
+    project: Option<Uuid>,
     /// The native task ids a harness or provider named. Soft links alone are not a task.
     tasks: Vec<Opaque>,
     /// When the person directed it, sorted.
@@ -97,11 +98,11 @@ impl<'a> Projection<'a> {
             })
             .collect();
         // The files an agent changed, so a person changing one of them again is looking at its work.
-        let agent_files: BTreeSet<&Opaque> = trace
+        let agent_files: BTreeSet<_> = trace
             .observations
             .iter()
             .filter(|o| o.kind == ObsKind::Artifact && o.actor == Actor::Agent)
-            .filter_map(|o| o.resource.as_ref())
+            .filter_map(|o| Some((o.project_id?, o.resource.as_ref()?)))
             .collect();
         // A person's act directs work. Some acts also look at its result.
         let note = |summary: &mut Objective, o: &Observation| {
@@ -118,7 +119,9 @@ impl<'a> Projection<'a> {
                 ObsKind::Check | ObsKind::Surface | ObsKind::Intervention | ObsKind::GitRef
             ) || (o.kind == ObsKind::HumanSpan && o.root_task_id.is_some())
                 || (o.kind == ObsKind::Artifact
-                    && o.resource.as_ref().is_some_and(|f| agent_files.contains(f)))
+                    && o.project_id
+                        .zip(o.resource.as_ref())
+                        .is_some_and(|key| agent_files.contains(&key)))
                 || records.get(&o.event_id).is_some_and(|r| {
                     r.features.references_feedback || !r.features.evaluation.is_empty()
                 });
@@ -133,6 +136,7 @@ impl<'a> Projection<'a> {
             .enumerate()
             .map(|(index, objective)| {
                 let mut summary = Objective {
+                    project: objective.project_id,
                     tasks: objective.tasks.clone(),
                     ..Objective::default()
                 };
@@ -147,10 +151,10 @@ impl<'a> Projection<'a> {
                 summary
             })
             .collect();
-        let mut tasks: HashMap<Opaque, Objective> = HashMap::new();
+        let mut tasks: HashMap<(Uuid, Opaque), Objective> = HashMap::new();
         for o in &trace.observations {
-            if let Some(task) = &o.root_task_id {
-                note(tasks.entry(task.clone()).or_default(), o);
+            if let (Some(project), Some(task)) = (o.project_id, &o.root_task_id) {
+                note(tasks.entry((project, task.clone())).or_default(), o);
             }
         }
         for summary in objectives.iter_mut().chain(tasks.values_mut()) {
@@ -420,7 +424,9 @@ impl<'a> Projection<'a> {
             .events
             .iter()
             .filter_map(|id| self.objective_of.get(id).copied())
-            .filter(|&i| !self.objectives[i].tasks.is_empty())
+            .filter(|&i| {
+                self.objectives[i].project == Some(*project) && !self.objectives[i].tasks.is_empty()
+            })
             .collect();
         let named: BTreeSet<&Opaque> = members
             .iter()
@@ -450,7 +456,12 @@ impl<'a> Projection<'a> {
             let own: Vec<&Objective> = linked
                 .iter()
                 .map(|&i| &self.objectives[i])
-                .chain(input.task_link.as_ref().and_then(|t| self.tasks.get(t)))
+                .chain(
+                    input
+                        .task_link
+                        .as_ref()
+                        .and_then(|t| self.tasks.get(&(*project, t.clone()))),
+                )
                 .collect();
             let directed: usize = own
                 .iter()
@@ -985,11 +996,108 @@ fn source_kind(source: &str) -> Option<SourceKind> {
         "browser" | "chrome" | "firefox" | "safari" | "edge" => SourceKind::Browser,
         "claude" | "codex" | "opencode" | "copilot" | "gemini" | "kilo" | "aider" | "pi"
         | "omp" | "qoder" | "kimi" | "grok" | "devin" | "antigravity" | "fx" | "dsh" | "coco"
-        | "vscode-copilot" | "droid" | "qwen" | "hermes" | "amp" => SourceKind::AgentNative,
-        "harness" => SourceKind::Harness,
+        | "vscode-copilot" | "droid" | "qwen" | "hermes" | "amp" | "cline" | "kiro-agent"
+        | "junie" | "trae-agent" | "cascade" | "crush" | "vibe" | "commandcode" | "augment"
+        | "roo" | "t3code" | "freebuff" | "warp" | "zed-agent" | "capy" | "pi-durable" => {
+            SourceKind::AgentNative
+        }
+        "harness" | "acp-v1" | "acp-v2" | "mcp" => SourceKind::Harness,
         "focus" | "window" => SourceKind::WindowFocus,
         "recorder" | "wakatime" | "daemon" | "cli" => SourceKind::Device,
-        "remote" | "ssh" => SourceKind::RemoteSession,
+        "remote" | "ssh" | "amp-orb" | "claude-cloud" | "copilot-cloud" | "cursor-cloud"
+        | "codex-cloud" | "capy-cloud" => SourceKind::RemoteSession,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod project_scope_regressions {
+    use super::*;
+    use serde_json::json;
+    use tandem_engine::{Policy, compute};
+    use tandem_features::{GraphOptions, SegmentOptions, build_graph, segment_finalized};
+
+    #[test]
+    fn independent_projects_reusing_turn_names_do_not_borrow_review_in_shadow() {
+        let a = Uuid::from_u128(100);
+        let b = Uuid::from_u128(200);
+        let t = 1_795_000_000_000i64;
+        let make = |i: u128,
+                    off: i64,
+                    p: Uuid,
+                    kind: &str,
+                    actor: &str,
+                    payload: serde_json::Value| {
+            Event::parse(&json!({"schema_version":1,"event_id":Uuid::from_u128(900+i),"sequence":i as u64,
+             "device_id":Uuid::from_u128(1),"boot_id":Uuid::from_u128(2),"source_id":"fixture.scope","source_version":"unit",
+             "event_type":kind,"actor":actor,"actor_basis":if actor=="agent" {"native_agent_event"}else{"observed_interaction"},
+             "project_basis":"workspace","project_id":p,"occurred_at_ms":t+off,"root_task_id":"coincident-id","run_id":"r","payload":payload})).unwrap()
+        };
+        for (review_project, expected) in [(a, 1.), (b, 0.)] {
+            let events = vec![
+                make(
+                    1,
+                    0,
+                    a,
+                    "agent.run.start",
+                    "agent",
+                    json!({"harness":"claude"}),
+                ),
+                make(
+                    2,
+                    15_000,
+                    a,
+                    "agent.tool.start",
+                    "agent",
+                    json!({"operation_id":"o","tool":"test"}),
+                ),
+                make(
+                    3,
+                    16_000,
+                    a,
+                    "agent.tool.end",
+                    "agent",
+                    json!({"operation_id":"o","tool":"test","result":"ok"}),
+                ),
+                make(
+                    4,
+                    60_000,
+                    a,
+                    "agent.run.end",
+                    "agent",
+                    json!({"status":"completed"}),
+                ),
+                make(
+                    5,
+                    160_000,
+                    review_project,
+                    "test.result",
+                    "human",
+                    json!({"outcome":"pass","target":"check"}),
+                ),
+            ];
+            let limit = t + 200000;
+            let trace = Trace::from(events.iter().map(Observation::from_event).collect());
+            let graph = build_graph(&trace, &GraphOptions::default(), None);
+            let runs = compute(&events, &Policy::strict_v5(), limit).runs;
+
+            let scoped = Projection::new(&events, &trace, &graph, limit, &runs);
+            let segments = segment_finalized(&trace, &SegmentOptions::default());
+            let mut checked = 0;
+            for (i, s) in segments
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.projects.as_slice() == [a] && s.start_ms < t + 60_000)
+            {
+                let next = segments.get(i + 1).map_or(limit, |s| s.start_ms);
+                let Some(y) = scoped.input(s, next, limit) else {
+                    continue;
+                };
+
+                assert_eq!(y.features.value(Feature::TaskEvaluated), Some(expected));
+                checked += 1;
+            }
+            assert!(checked > 0);
+        }
+    }
 }

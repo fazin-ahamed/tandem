@@ -482,10 +482,26 @@ async fn v4_delegation_is_private_and_survives_a_frozen_prefix(db: PgPool) {
     h.drain().await;
     let path = format!("/api/v1/projects/{project}/analytics?{}", window());
     let before = h.get(&path, &member).await.body;
-    assert_eq!(before["proposal"]["policy_id"], "delegated-v3", "{before}");
-    assert_eq!(before["proposal"]["delegated_seconds"], 5, "{before}");
-    assert_eq!(before["proposal"]["total_seconds"], 25);
+    assert_eq!(before["proposal"]["policy_id"], "delegated-v5", "{before}");
+    assert_eq!(before["proposal"]["delegated_seconds"], 0, "{before}");
+    assert_eq!(before["proposal"]["total_seconds"], 20);
     assert_eq!(before["proposal"]["pending_runs"], 0);
+
+    // Only a credited action naming this run unlocks the private estimate.
+    let mut edit = events.typing(start + 5 * M + 1000, 10_000, project);
+    edit["run_id"] = json!("run");
+    edit["root_task_id"] = json!("task");
+    assert_eq!(
+        h.post("/api/v1/events/batch", &device, json!({"events":[edit]}))
+            .await
+            .status,
+        202
+    );
+    h.drain().await;
+    let before = h.get(&path, &member).await.body;
+    let extra = before["proposal"]["delegated_seconds"].as_i64().unwrap();
+    assert!((1..10).contains(&extra), "{before}");
+    assert_eq!(before["proposal"]["total_seconds"], 30 + extra);
     let overview = format!(
         "/api/v1/overview?edges={},{},{}",
         start - M,
@@ -525,7 +541,7 @@ async fn v4_delegation_is_private_and_survives_a_frozen_prefix(db: PgPool) {
             &member,
         )
         .await;
-    assert_eq!(published.body["total_seconds"], 20);
+    assert_eq!(published.body["total_seconds"], 30);
     // Cover both an older freeze and one crossing the long operation.
     for boundary in [start - 2 * M, start + 2 * M] {
         sqlx::query("INSERT INTO retention (user_id,frozen_before_ms) SELECT id,$1 FROM users ON CONFLICT (user_id) DO UPDATE SET frozen_before_ms=$1")

@@ -149,7 +149,7 @@ unattended agent time, which is a policy choice the curve makes visible and does
 
 Stable product releases do not wait for real labels, and research results do not ship as official accounting. A beta can
 go out for installation reliability, onboarding, dashboard usability, workflow coverage and program integration on
-its own schedule. Cline, Roo and Freebuff stay unconnected until a hook format can be verified. Learned official
+its own schedule. The [agent matrix](harness-matrix.md#connecting-local-agents) tracks the separate evidence for Cline, Roo and Freebuff. Learned official
 accounting stays off.
 
 ## Next, in order

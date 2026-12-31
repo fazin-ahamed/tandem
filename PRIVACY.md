@@ -2,7 +2,7 @@
 
 Tandem counts how much time you spend building on each project. This page says what it collects, what leaves your computer, what it keeps and for how long, who can see it, and how to turn things off.
 
-> **Status.** Tandem is in beta. The hosted service at tandem.fazin.surf runs this version.
+> **Status.** Tandem is in beta. This page describes the code in this checkout. The hosted service may run an earlier release.
 
 ## The short version
 
@@ -16,9 +16,7 @@ Tandem counts how much time you spend building on each project. This page says w
 
 ### Agent tools
 
-`tandem setup` adds hooks or plugins to these tools: Claude Code, Codex, Cursor agent, Gemini CLI, GitHub Copilot CLI, opencode, pi, oh-my-pi, Hermes Agent, Amp, Kilo, Qwen Code and Factory Droid. The setup output marks Amp, Kilo, Qwen Code and Factory Droid as untested.
-
-When one of these tools reports something, Tandem records:
+`tandem setup` lists detected [agent connections](docs/harness-matrix.md#connecting-local-agents). Use `tandem setup --dry-run` to preview, `--skip NAME` to omit a connection or `tandem disconnect NAME` to remove it. The fields available depend on the host.
 
 - That a run started and ended, the tool's name, and the model name if the tool reports one.
 - The category of each tool use (edit, read, search, shell, test, build, web, subagent or other), whether it worked, and a keyed hash of its arguments. The hash is made on your computer, so the server cannot read the arguments from it.
@@ -30,6 +28,24 @@ When one of these tools reports something, Tandem records:
 - For test, build and lint commands: the tool name (such as `cargo test`) and pass or fail. Never the command text.
 
 Session and task IDs are hashed on your computer before anything is saved.
+
+### Local agent metadata
+
+Setup can enable three read-only connections for detected agents. Background discovery never turns them on. T3 Code uses run ID, provider, start and end times, status, workspace and worktree from the local v2 database. It does not query messages. This is independent of the optional T3 Desktop trial. Warp uses exchange ID, working directory, query timestamp and status. Freebuff opens recently updated local chat and run-state files, which can contain conversations and code. Its parser skips content and uses message types, IDs, completion or error state, project directory and last activity. Only fresh machine observations in tracked projects enter the journal. Use `tandem disconnect t3code`, `tandem disconnect warp` or `tandem disconnect freebuff` to stop them.
+
+`tandem connect zed-agent` explicitly enables Zed's **client trace logging**. This can put unrelated diagnostic information in Zed's local log. Tandem scans its recent tail for native agent event times and session IDs and matches them to a single workspace in Zed's thread database. `tandem disconnect zed-agent` removes the trace setting if Tandem added it and it is unchanged. Existing Zed logs remain on disk.
+
+Roo Code task IDs and workspace paths pass through the authenticated local editor connection. Use `tandem disconnect roo` to stop recording Roo tasks while keeping the editor extension. Cline 3 CLI, Capy devices and Pi Durable report through local plugins. These connections do not report prompt text or grant human time.
+
+`tandem aider --` assigns its child a private temporary analytics log. Aider can write diagnostic data including errors to it. Tandem uses event names and timestamps in the launch checkout, deletes the file on normal exit and leaves Aider's remote analytics preference unchanged. A crash can leave the temporary file behind.
+
+### Optional cloud, ACP and MCP connections
+
+[Cloud connections](docs/cloud-agents.md) use a separate key for one owner, project and provider. Cloud jobs send agent timing, random run IDs, status and coarse tool outcomes directly to Tandem. They cannot submit human time. Anyone with access to the job environment could submit machine activity using its secret. Only enable this in an environment dedicated to you. Pausing the local recorder does not stop cloud reporting. Revoke the key in Settings → Computers to stop it.
+
+Command hooks read the host event in memory. They keep a temporary record of the random ID, provider, times and tool categories and outcomes under a hashed identifier in the remote environment. A crash can leave that record until the environment cleans up. The managed Codex hook service receives the checkout path, session and turn IDs and tool metadata to match events. Those identifiers and paths stay out of the report to Tandem. Configure the proxy to discard request logs.
+
+The local ACP and MCP relays pass the original protocol stream between client and server. They retain request and session matching information in memory. The journal receives machine intervals with fresh IDs. Tool arguments, results and chat text are excluded. Capy keeps a random ID and time in its cloud plugin data directory under a hash of the project and thread until stop. A missed stop can leave this record behind.
 
 ### Prompt and patch labels (off by default)
 

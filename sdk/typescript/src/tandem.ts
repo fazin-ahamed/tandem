@@ -137,7 +137,7 @@ export class Tandem {
   constructor(options: TandemOptions) {
     this.#accessToken = options.accessToken;
     const { accessToken: _ignored, ...transportOptions } = options;
-    this.#transport = new Transport(transportOptions, () => this.#accessToken);
+    this.#transport = new Transport(transportOptions, () => this.#accessToken, () => this.#grantEpoch);
     this.oauth = new OAuth(this.#transport);
 
     // GETs are safe to retry. Each route's response type is checked against the OpenAPI document by the caller's types.

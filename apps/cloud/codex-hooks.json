@@ -1,0 +1,78 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "tandem",
+            "tool": "record_agent_event",
+            "timeout": 5,
+            "input": {
+              "event": "UserPromptSubmit",
+              "session": "${session_id}",
+              "turn": "${turn_id}",
+              "cwd": "${cwd}"
+            }
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "tandem",
+            "tool": "record_agent_event",
+            "timeout": 5,
+            "input": {
+              "event": "PostToolUse",
+              "session": "${session_id}",
+              "turn": "${turn_id}",
+              "cwd": "${cwd}",
+              "tool": "${tool_name}",
+              "call": "${tool_use_id}"
+            }
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "tandem",
+            "tool": "record_agent_event",
+            "timeout": 5,
+            "input": {
+              "event": "Stop",
+              "session": "${session_id}",
+              "turn": "${turn_id}",
+              "cwd": "${cwd}"
+            }
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "tandem",
+            "tool": "record_agent_event",
+            "timeout": 5,
+            "input": {
+              "event": "Interrupt",
+              "session": "${session_id}",
+              "turn": "${turn_id}",
+              "cwd": "${cwd}"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

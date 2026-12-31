@@ -2,15 +2,18 @@
 //! `tandem`: the recorder. Agent hooks write straight to a local journal; a small daemon takes reports from
 //! editors and uploads to the server you pair with.
 
+mod acp;
 mod attribution;
 mod autostart;
 mod browser;
 mod checks;
+mod cloud;
 mod codex;
 mod composing;
 mod continuity;
 mod desktop;
 mod features;
+mod feeds;
 mod front;
 mod harness;
 mod history;
@@ -77,6 +80,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Do {
+    /// Run Aider in this tracked checkout. Pass normal Aider options after --.
+    Aider {
+        #[arg(last = true)]
+        args: Vec<OsString>,
+    },
+    /// Relay one project's stdio MCP server and report completed tool and sampling calls.
+    Mcp {
+        #[arg(long)]
+        project: PathBuf,
+        #[arg(last=true,required=true,num_args=1..)]
+        command: Vec<OsString>,
+    },
+    /// Run a local ACP command and observe machine turns for registered projects.
+    Acp {
+        #[arg(last=true, required=true, num_args=1..)]
+        command: Vec<OsString>,
+    },
+    /// Install repository hooks for a cloud agent, or remove them.
+    Cloud {
+        #[arg(value_enum)]
+        provider: cloud::Host,
+        #[arg(long)]
+        remove: bool,
+    },
     /// Connect every supported editor and agent found here, and start the recorder.
     Setup {
         /// Don't ask before changing anything.
@@ -578,7 +605,7 @@ fn hook(state: Option<PathBuf>, source: &str) -> ExitCode {
             bail!("too large");
         }
         let payload: Value = serde_json::from_slice(&raw)?;
-        receipt = matches!(source, "pi" | "omp" | "opencode" | "kilo" | "amp")
+        receipt = matches!(source, "pi" | "omp" | "opencode" | "kilo" | "amp" | "cline")
             && payload.get("tandem_receipt").is_some();
         cursor_prompt = payload["hook_event_name"] == "beforeSubmitPrompt";
         ended = payload["hookEventName"] == "Stop";
@@ -796,6 +823,26 @@ fn run(cli: Cli) -> Result<bool> {
     let open = || Store::open(&state, &home);
     let context = || setup::Context::new(home.clone(), data.clone(), state.clone());
     match cli.command {
+        Do::Aider { args } => {
+            let status = feeds::aider(context(), &args)?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        Do::Mcp { project, command } => {
+            let folder = project.canonicalize()?.to_string_lossy().into_owned();
+            anyhow::ensure!(
+                open()?.checkout(&folder)?.is_some(),
+                "Choose a tracked MCP project."
+            );
+            let status = acp::run(context(), &command, Some(folder))?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        Do::Acp { command } => {
+            let status = acp::run(context(), &command, None)?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        Do::Cloud { provider, remove } => {
+            cloud::configure(&mut context(), &std::env::current_dir()?, provider, remove)?;
+        }
         Do::Setup {
             yes,
             approve_codex_hooks,
@@ -1085,6 +1132,16 @@ fn run(cli: Cli) -> Result<bool> {
                     "Tools installed later are left alone. Connected tools stay connected."
                 }
             );
+        }
+        Do::Connect { ref tool } | Do::Disconnect { ref tool }
+            if matches!(tool.as_str(), "capy" | "pi-durable") =>
+        {
+            cloud::bundle(
+                &mut context(),
+                &std::env::current_dir()?,
+                tool,
+                matches!(cli.command, Do::Disconnect { .. }),
+            )?;
         }
         Do::Connect { tool } => {
             let mut context = context();

@@ -264,3 +264,48 @@ test('bars are as long as their share, and hover labels are the site\'s own', as
   await page.keyboard.press('Escape');
   await expect(page.locator('.tip')).toHaveCount(0);
 });
+
+test('a project can issue a scoped cloud key and hide it', async ({page}) => {
+  await serve(page, [], []);
+  await page.route('**/api/v1/projects/p1', route => route.fulfill({json: {
+    id:'p1', name:'Cloud test', archived:false, public:false, repo_url:'',
+  }}));
+  await page.route('**/api/v1/devices/agent-keys', route => {
+    expect(route.request().postDataJSON()).toEqual({project_id:'p1',provider:'amp-orb'});
+    return route.fulfill({status:201,json:{api_key:'tdm_example',api_url:'https://tandem.test/api/v1/agent-runs',device_id:'example'}});
+  });
+  await page.goto('/projects/p1?tab=manage');
+  const select = page.getByRole('combobox', { name: 'Provider' });
+  await select.selectOption('codex-cloud');
+  await expect(page.getByText(/Personal Codex Cloud/)).toBeVisible();
+  await select.selectOption('amp-orb');
+  await expect(page.getByText('tandem cloud amp')).toBeVisible();
+  await page.getByRole('button', {name:'Create cloud key'}).click();
+  await expect(page.getByText(/TANDEM_AGENT_KEY=tdm_example/)).toBeVisible();
+  await expect(select).toBeDisabled();
+  await page.getByRole('button', {name:'Hide key'}).click();
+  await expect(page.getByText(/tdm_example/)).toHaveCount(0);
+});
+
+test('a cloud receipt cannot imply local tracking and its key can be revoked', async ({ page }) => {
+  await serve(page, [], []);
+  const now = new Date().toISOString();
+  const device = { id: 'orb', label: 'Amp on Sample', platform: 'amp-orb', last_seen_at: now };
+  const report = { ...device, kind: 'agent_key', last_reported_at: now,
+    sources: [{ source_id: 'amp-orb', last_reported_at: now, status: 'unknown' }] };
+  let removed = false;
+  await page.route('**/api/v1/devices', route => route.fulfill({ json: removed ? [] : [device] }));
+  await page.route('**/api/v1/integrations', route => route.fulfill({ json: removed ? [] : [report] }));
+  await page.route('**/api/v1/devices/orb', route => {
+    expect(route.request().method()).toBe('DELETE');
+    removed = true;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/settings?section=devices');
+  await expect(page.getByRole('heading', { name: 'Cloud agents only' })).toBeVisible();
+  await expect(page.getByText(/Cloud agent key, last sent/)).toBeVisible();
+  await page.getByRole('button', { name: 'Remove Amp on Sample' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('heading', { name: 'Not connected yet' })).toBeVisible();
+  expect(removed).toBe(true);
+});

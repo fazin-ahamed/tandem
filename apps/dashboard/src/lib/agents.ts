@@ -8,6 +8,9 @@ import { sourceName } from './format.ts';
 export type Material = 'claude' | 'codex' | 'cursor' | 'gemini' | 'plain';
 
 const ALIASES: Record<string, Material> = {
+  'claude-cloud': 'claude',
+  'codex-cloud': 'codex',
+  'cursor-cloud': 'cursor',
   claude: 'claude',
   'claude-code': 'claude',
   codex: 'codex',

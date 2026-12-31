@@ -20,11 +20,13 @@ base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
 hmac.workspace = true
+jsonc-parser = { version = "0.35", features = ["cst"] }
 keyring-core = "1"
 reqwest.workspace = true
 ring = "0.17"
 semver = "1"
 tempfile = "3"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustls.workspace = true
 serde.workspace = true

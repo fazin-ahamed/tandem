@@ -487,3 +487,37 @@ test("a return requires the exact check, draft, document, consent and local bind
   await panel.webview.submit(msg());
   assert.equal(messages.length, 1);
 });
+
+test("Roo reports only root task execution and disposes all listeners", async () => {
+  const api = new EventEmitter();
+  const vscode = {
+    extensions: { getExtension: () => ({ isActive: true, exports: api }) },
+    workspace: { isTrusted: true, workspaceFolders: [{uri:{scheme:"file",fsPath:"/repo"}}] },
+  };
+  const sent = [];
+  const ctx = { module: {}, require: name => name === "vscode" ? vscode : require(name), setInterval, clearInterval };
+  runInNewContext(extension + "\nmodule.exports = watchRoo;", ctx);
+  ctx.localRequest = (_, body, __, route) => sent.push([route, JSON.parse(body)]);
+  api.getCurrentTaskStack = () => [];
+  const handle = ctx.module.exports(() => ({ authorization: "local" }));
+  try {
+    api.getCurrentTaskStack = () => ["private-task"];
+    api.emit("taskStarted", "private-task");
+    api.emit("taskActive", "private-task");
+    api.emit("taskInteractive", "private-task");
+    api.emit("taskActive", "private-task");
+    api.emit("taskCompleted", "private-task", {content:"sensitive"});
+    api.getCurrentTaskStack = () => ["parent", "child"];
+    api.emit("taskActive", "child");
+    vscode.workspace.workspaceFolders.push({uri:{scheme:"file",fsPath:"/other"}});
+    api.getCurrentTaskStack = () => ["child"];
+    api.emit("taskActive", "child");
+    await new Promise(setImmediate);
+    assert.deepEqual(sent.map(([path,b]) => path + "/" + b.hook_event_name),
+      ["/v1/roo/start", "/v1/roo/unknown", "/v1/roo/start", "/v1/roo/stop"]);
+    assert.equal(sent[0][1].session_id, sent[1][1].session_id);
+    assert.notEqual(sent[0][1].session_id, sent[2][1].session_id);
+    assert.doesNotMatch(JSON.stringify(sent), /sensitive|private-task/);
+  } finally { handle.dispose(); }
+  assert.equal(api.listenerCount("taskActive"), 0);
+});

@@ -7,6 +7,7 @@
   import { delegatedFigure, experimentalCard } from '#lib/experimental.ts';
   import { keys, programs as programsQuery, sent as sentQuery } from '#lib/queries.ts';
   import { STATE } from '#lib/review.ts';
+  import CloudConnection from '#lib/components/CloudConnection.svelte';
   import Copy from '#lib/ui/Copy.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
   import Problem from '#lib/ui/Problem.svelte';
@@ -43,6 +44,7 @@
   const evidence = createQuery(() => ({ queryKey: ['evidence', id, window], enabled: tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/evidence', { params })) }));
   const analytics = createQuery(() => ({ queryKey: ['analytics', id, window], enabled: tab === 'overview' || tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/projects/{id}/analytics', { params })) }));
   const proposal = $derived(analytics.data?.proposal);
+  const automatic = $derived(['delegated-v3', 'delegated-v4', 'delegated-v5'].includes(proposal?.policy_id ?? ''));
   // Session-only, and a refusal is the normal answer for a member with no shadow pass yet, so a failure hides the
   // card instead of reporting a problem about a figure nobody asked for.
   const experimental = createQuery(() => ({ queryKey: ['experimental', id, window], retry: false, enabled: (wanted || opted) && tab === 'measurement', queryFn: () => unwrap(api.GET('/api/v1/experimental/time', { params: { query: { ...window, project: id } } })) }));
@@ -114,13 +116,13 @@
 </script>
 
 {#snippet delegation()}
-  {#if (proposal?.policy_id === 'delegated-v3' || proposal?.policy_id === 'delegated-v4') && analytics.data?.agent_wall_seconds}
+  {#if proposal && automatic && analytics.data?.agent_wall_seconds}
     <section class="card panel" aria-labelledby="delegation">
       <h2 id="delegation">Human + delegated work</h2>
       <p><strong>{duration(proposal.total_seconds)}</strong> in this private estimate, including <strong>{duration(proposal.delegated_seconds)}</strong> of discounted agent work. Programs and rankings still use your counted human time.</p>
       <details>
         <summary>How the estimate works</summary>
-        <p>Tandem links a prompt to one run with project activity. A related follow-up, edit or test can strengthen the estimate automatically. You don’t need to confirm anything.</p>
+        <p>A prompt alone adds no agent time. Tandem looks for reading followed by another prompt on the same task, or an edit or test linked to that run. The shorter of your initial effort and your follow-up limits the estimate.</p>
         <p>Long runs add less over time. Parallel agents share one clock across projects. Time already counted for you takes priority.</p>
         <p>Only recent runs with retained evidence qualify. Estimates can change as records expire.</p>
       </details>
@@ -264,7 +266,7 @@
     </section>
 
     {@render delegation()}
-    {#if proposal && proposal.policy_id !== 'delegated-v3' && proposal.policy_id !== 'delegated-v4' && proposal.delegated_seconds + proposal.pending_runs > 0}
+    {#if proposal && !automatic && proposal.delegated_seconds + proposal.pending_runs > 0}
       <section class="card panel" aria-labelledby="proposal">
         <h2 id="proposal">Proposed: directed agent work</h2>
         <p>Under a delegation policy still being studied, this range would count <strong>{duration(proposal.total_seconds)}</strong>, including <strong>{duration(proposal.delegated_seconds)}</strong> of agent work you directed and checked.</p>
@@ -328,6 +330,9 @@
       {/if}
       {#if !editing}<Problem error={update.error} />{/if}
     </section>
+    {#if project.data && !project.data.archived}
+      {#key id}<CloudConnection project={id} />{/key}
+    {/if}
   {/if}
 </main>
 

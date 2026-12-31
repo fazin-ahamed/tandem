@@ -73,8 +73,8 @@ function parseRetryAfter(value: string | null): number | undefined {
 }
 
 function isRetryable(error: TandemError): boolean {
-  if (error.code === 'network' || error.code === 'timeout') return true;
-  return error.status !== undefined && RETRY_STATUS.has(error.status);
+  // After HTTP headers, status governs retryability, not a server-chosen problem code.
+  return error.status !== undefined ? RETRY_STATUS.has(error.status) : error.code === 'network' || error.code === 'timeout';
 }
 
 function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
@@ -105,8 +105,9 @@ export class Transport {
   readonly #maxRetryAfterMs: number;
   readonly #userAgent: string;
   readonly #token: () => string | undefined;
+  readonly #epoch: () => number;
 
-  constructor(options: TransportOptions, token: () => string | undefined) {
+  constructor(options: TransportOptions, token: () => string | undefined, epoch: () => number = () => 0) {
     this.#origin = parseBaseUrl(options.baseUrl);
     this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
     this.#timeoutMs = options.timeoutMs ?? 10_000;
@@ -115,6 +116,7 @@ export class Transport {
     this.#maxRetryAfterMs = options.maxRetryAfterMs ?? 30_000;
     this.#userAgent = options.userAgent ?? 'tandem-sdk/0.1.0';
     this.#token = token;
+    this.#epoch = epoch;
   }
 
   get origin(): string {
@@ -123,11 +125,21 @@ export class Transport {
 
   async send(spec: RequestSpec, call: CallOptions = {}): Promise<unknown> {
     const attempts = spec.retryable ? 1 + this.#retries : 1;
-    for (let attempt = 1; ; attempt++) {
+    const epoch = this.#epoch(), token = this.#token();
+    const assertCurrent = () => {
+      if (spec.bearer !== false && (epoch !== this.#epoch() || token !== this.#token())) {
+        throw new TandemError({ code: 'authorization_changed', message: 'The access token changed. Start a new request.' });
+      }
       spec.assertSameGrant?.();
+    };
+    for (let attempt = 1; ; attempt++) {
+      assertCurrent();
       try {
-        return await this.#once(spec, call);
+        const result = await this.#once(spec, call);
+        assertCurrent();
+        return result;
       } catch (error) {
+        assertCurrent();
         if (!(error instanceof TandemError) || attempt >= attempts || !isRetryable(error)) throw error;
         const waitMs =
           error.retryAfterSeconds !== undefined
@@ -164,14 +176,17 @@ export class Transport {
     const timeout = AbortSignal.timeout(call.timeoutMs ?? this.#timeoutMs);
     const signal = call.signal ? AbortSignal.any([call.signal, timeout]) : timeout;
 
+    const transferError = (cause: unknown) => {
+      if (call.signal?.aborted) return new TandemError({ code: 'aborted', message: 'Request aborted.', cause });
+      if (timeout.aborted) return new TandemError({ code: 'timeout', message: `No response within ${call.timeoutMs ?? this.#timeoutMs} ms.`, cause });
+      return new TandemError({ code: 'network', message: 'Could not complete the transfer from the Tandem server.', cause });
+    };
     let response: Response;
     try {
       response = await this.#fetch(url, { method: spec.method, headers, body, redirect: 'manual', signal,
         ...(spec.assertSameGrant ? {cache: 'no-store' as const, credentials: 'omit' as const} : {}) });
     } catch (cause) {
-      if (call.signal?.aborted) throw new TandemError({ code: 'aborted', message: 'Request aborted.', cause });
-      if (timeout.aborted) throw new TandemError({ code: 'timeout', message: `No response within ${call.timeoutMs ?? this.#timeoutMs} ms.`, cause });
-      throw new TandemError({ code: 'network', message: 'Could not reach the Tandem server.', cause });
+      throw transferError(cause);
     }
 
     // Browsers report a refused redirect as an opaque response with status 0. Either way, nothing is followed.
@@ -181,13 +196,25 @@ export class Transport {
     }
 
     const requestId = response.headers.get('x-request-id') ?? undefined;
+    // Fetch resolves after headers; the attempt deadline still covers the body.
+    const readText = async () => {
+      try { return await response.text(); }
+      catch (cause) { throw transferError(cause); }
+    };
     if (!response.ok) {
-      const text = await response.text();
-      let parsed: Record<string, unknown> | undefined;
+      const retryAfterSeconds = parseRetryAfter(response.headers.get('retry-after'));
+      let text: string | undefined;
       try {
-        parsed = JSON.parse(text) as Record<string, unknown>;
-      } catch {
-        parsed = undefined;
+        text = await response.text();
+      } catch (cause) {
+        // A caller cancellation is terminal. Otherwise we already know the HTTP
+        // outcome: a missing diagnostic body cannot invalidate its status or backoff.
+        if (call.signal?.aborted) throw transferError(cause);
+      }
+      let parsed: Record<string, unknown> | undefined;
+      if (text !== undefined) {
+        try { parsed = JSON.parse(text) as Record<string, unknown>; }
+        catch { /* Fall through to the bounded, header-only HTTP error. */ }
       }
       const code =
         typeof parsed?.['code'] === 'string' ? parsed['code'] : typeof parsed?.['error'] === 'string' ? parsed['error'] : response.status === 429 ? 'rate_limited' : 'http_error';
@@ -197,7 +224,7 @@ export class Transport {
         status: response.status,
         message: detail,
         requestId,
-        retryAfterSeconds: parseRetryAfter(response.headers.get('retry-after')),
+        retryAfterSeconds,
       });
     }
 
@@ -208,8 +235,9 @@ export class Transport {
     if (!(response.headers.get('content-type') ?? '').includes('json')) {
       throw new TandemError({ code: 'invalid_response', status: response.status, requestId, message: 'Expected a JSON response.' });
     }
+    const text = await readText();
     try {
-      return JSON.parse(await response.text()) as unknown;
+      return JSON.parse(text) as unknown;
     } catch (cause) {
       throw new TandemError({ code: 'invalid_response', status: response.status, requestId, message: 'The response was not valid JSON.', cause });
     }

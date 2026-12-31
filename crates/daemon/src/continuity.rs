@@ -119,7 +119,7 @@ pub fn replay(state: &Path, window: Span) -> Result<String> {
             timed += usize::from(p.typed_ms.is_some() || p.composition_ms.is_some());
             legacy += usize::from(matches!(
                 env.source_id.as_str(),
-                "pi" | "omp" | "amp" | "opencode" | "kilo"
+                "pi" | "omp" | "amp" | "opencode" | "kilo" | "cline"
             ));
         }
     }

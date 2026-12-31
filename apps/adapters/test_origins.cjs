@@ -12,6 +12,7 @@ function host(file, exit = 0, argv = []) {
   const plugin = runInNewContext(source, {
     process: { argv }, crypto:require("node:crypto").webcrypto,
     __TANDEM_COMMAND__: ["tandem"], setTimeout, clearTimeout, AbortSignal, AbortController, createHash:require("node:crypto").createHash,
+    fileURLToPath:require("node:url").fileURLToPath, isAbsolute:require("node:path").isAbsolute,
     spawn: () => ({
       on(event, f) { if (event === "exit") Promise.resolve().then(() => f(Array.isArray(exit) ? exit.shift() : exit)); }, unref() {},
       stdin: { on() {}, end(value, done) { sent.push(JSON.parse(value)); done?.(); } },
@@ -33,7 +34,7 @@ test("headless, RPC and extension input never become human prompts, runs survive
     await h.handlers[event]({}, { ...ctx, mode: "print" });
   }
   await h.handlers.input({ source: "interactive", text: "secret" }, { ...ctx, mode: "tui" });
-  assert.deepEqual(h.sent.map(({tandem_receipt,tandem_at_ms,tandem_turn,...payload})=>payload), ["start", "stop", "prompt"].map(event => ({ event, session_id: "one", cwd: "/p", ...(event === "prompt" ? {word_count:1} : {}) })));
+  assert.deepEqual(h.sent.map(({tandem_receipt,tandem_at_ms,tandem_turn,...payload})=>payload), ["start", "stop", "prompt"].map(event => ({ event, session_id: "root:"+require("node:crypto").createHash("sha256").update(JSON.stringify(["/p","one"])).digest("hex"), cwd: "/p", ...(event === "prompt" ? {word_count:1} : {}) })));
 });
 
 test("OpenCode retries uncertain parents and suppresses child and synthetic inputs", async () => {
@@ -75,7 +76,7 @@ test("Amp starts are never prompts and unknown parentage fails closed", async ()
   const h = host("amp.ts");
   h.plugin(h);
   const e = { thread: { id: "one" } };
-  for (const parentThreadID of [undefined, () => { throw Error(); }, () => "parent", () => null]) {
+  for (const parentThreadID of [undefined, () => undefined, () => { throw Error(); }, () => "parent", () => null]) {
     await h.handlers["agent.start"](e, { thread: { parentThreadID } });
     await h.handlers["agent.end"](e);
   }
@@ -200,4 +201,23 @@ test("OpenCode v2 never borrows a project, parent or generation from another exe
   assert.deepEqual((await openCodeTwo([start,{...stop,created:777}])).map(x=>x.event),["start"]);
   assert.deepEqual((await openCodeTwo([start,event("execution.started",4),stop,event("execution.succeeded",5)]))
     .map(x=>x.tandem_at_ms), [1001,1004,1005]);
+});
+
+test("Amp URI, turn identity, deduplicated tool results and no message content", async () => {
+  const h = host("amp.ts");
+  h.system.workspaceRoot = { toString: () => "file:///work/two%20words" };
+  h.plugin(h);
+  const thread = { id: "thread" };
+  const start = { thread, id: "turn", message: "secret" };
+  await h.handlers["agent.start"](start, { thread: { parentThreadID: () => null } });
+  await h.handlers["agent.end"]({thread, id: "old"});
+  for (let i = 0; i < 2; i++) h.handlers["tool.result"]({
+    thread, tool: "shell_command", toolUseID: "secret", status: "error", output: "secret",
+  });
+  await h.handlers["agent.end"]({...start, status: "error"});
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.sent[0].cwd, "/work/two words");
+  assert.deepEqual(h.sent[1].tandem_summary, {version:1, outcome:"failed",
+    tools:[{category:"shell", result:"failed", count:1}]});
+  assert.ok(!JSON.stringify(h.sent).includes("secret"));
 });

@@ -68,7 +68,9 @@ pub fn machine_summary(
     now: i64,
 ) {
     let summary = &payload["tandem_summary"];
-    if !matches!(source, "pi" | "omp" | "opencode" | "kilo") || summary["version"] != 1 {
+    if !matches!(source, "pi" | "omp" | "opencode" | "kilo" | "cline" | "amp")
+        || summary["version"] != 1
+    {
         return;
     }
     let Some(epoch) = machine_epoch(store, now) else {

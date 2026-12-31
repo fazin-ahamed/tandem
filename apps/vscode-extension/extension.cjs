@@ -266,10 +266,62 @@ function privateChecks(bind, disconnected) {
   return { open, outcome, clear, close, changed: doc => { if (active?.editor.document === doc) close(); } };
 }
 
+// Observe only an already active Roo API. Never activate another extension, read
+// its messages, or guess an editor folder in a multi-root or remote window.
+function watchRoo(connected) {
+  let bound, active, queue = Promise.resolve();
+  const detach = () => {
+    if (bound) for (const [name, listener] of bound.events) bound.api.off(name, listener);
+    bound = active = undefined;
+  };
+  const send = (connection, event, task) => {
+    const body = JSON.stringify({ cwd: task.cwd, session_id: task.key, hook_event_name: event });
+    queue = queue.then(() => {
+      if (connected()?.authorization === connection.authorization && vscode.workspace.isTrusted)
+        return localRequest(connection, body, undefined, "/v1/roo");
+    }).catch(() => {});
+  };
+  function attach() {
+    const ext = vscode.extensions.getExtension("RooVeterinaryInc.roo-cline");
+    const api = ext?.isActive && ext.exports;
+    if (api === bound?.api) return;
+    detach();
+    if (!api?.on || !api.off || !api.getCurrentTaskStack) return;
+    const start = id => {
+      try {
+        if (!vscode.workspace.isTrusted || vscode.env?.remoteName || !id || active?.id === id) return;
+        const folders = vscode.workspace.workspaceFolders;
+        if (folders?.length !== 1 || folders[0].uri.scheme !== "file") return;
+        const stack = api.getCurrentTaskStack();
+        const connection = connected();
+        if (stack.length !== 1 || stack[0] !== id || !connection) return;
+        active = { id, cwd: folders[0].uri.fsPath, key: randomBytes(16).toString("hex") };
+        send(connection, "start", active);
+      } catch { /* A host closing its task stack can drop a notification. */ }
+    };
+    const end = event => id => {
+      if (!active || active.id !== id) return;
+      const task = active;
+      active = undefined;
+      const connection = connected();
+      if (connection) send(connection, event, task);
+    };
+    const events = [["taskStarted", start], ["taskActive", start], ["taskCompleted", end("stop")],
+      ...["taskInteractive", "taskIdle", "taskAborted", "taskPaused", "taskResumable"]
+        .map(name => [name, end("unknown")])];
+    bound = { api, events };
+    for (const [name, listener] of events) api.on(name, listener);
+  }
+  attach();
+  const timer = setInterval(attach, 1000);
+  return { dispose() { clearInterval(timer); detach(); } };
+}
+
 async function activate(context) {
   // "off" means you chose Disconnect. A pasted code wins over the local file.
   let saved = await context.secrets.get(secretName).catch(() => undefined);
   const connected = () => saved === "off" ? undefined : parseConnection(saved) || localRecorder();
+  if (vscode.extensions) context.subscriptions.push(watchRoo(connected));
   const review = reviewProbe(connected, () => saved === "off");
   const checks = privateChecks(review.bind, () => saved === "off");
   let connection;

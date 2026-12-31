@@ -492,6 +492,35 @@
         ]
       }
     },
+    "/api/v1/agent-runs": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Accept one finished cloud run. Exact retries are idempotent.",
+        "operationId": "agent_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Recorded or already received"
+          }
+        },
+        "security": [
+          {
+            "agent": []
+          }
+        ]
+      }
+    },
     "/api/v1/apps": {
       "get": {
         "tags": [
@@ -960,6 +989,42 @@
                   "items": {
                     "$ref": "#/components/schemas/Device"
                   }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/devices/agent-keys": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Create a revocable, write-only key for one project and provider.",
+        "operationId": "agent_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentKey"
                 }
               }
             }
@@ -3994,6 +4059,108 @@
           }
         }
       },
+      "AgentKey": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "api_key",
+          "api_url"
+        ],
+        "properties": {
+          "api_key": {
+            "type": "string"
+          },
+          "api_url": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AgentKeyRequest": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "provider"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/Provider"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AgentOperation": {
+        "type": "object",
+        "required": [
+          "started_ms",
+          "ended_ms",
+          "tool",
+          "result"
+        ],
+        "properties": {
+          "ended_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "result": {
+            "type": "string"
+          },
+          "started_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AgentRun": {
+        "type": "object",
+        "required": [
+          "provider",
+          "run_id",
+          "started_ms",
+          "ended_ms",
+          "status",
+          "tools"
+        ],
+        "properties": {
+          "ended_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/Provider"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "started_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentOperation"
+            },
+            "description": "At most 99 observed calls. No arguments, output or paths."
+          }
+        },
+        "additionalProperties": false
+      },
       "Analytics": {
         "type": "object",
         "required": [
@@ -4667,7 +4834,7 @@
           },
           "off": {
             "type": "boolean",
-            "description": "If it is true, the time counted on those dates isn't real."
+            "description": "Legacy hint; never infer a deduction from timestamps alone."
           },
           "seen": {
             "type": "string",
@@ -5595,7 +5762,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`editor_key` for a WakaTime key, `computer` for the recorder."
+            "description": "`editor_key` for a WakaTime key, `agent_key` for a cloud connection, `computer` for the recorder."
           },
           "label": {
             "type": "string"
@@ -7895,6 +8062,17 @@
           }
         }
       },
+      "Provider": {
+        "type": "string",
+        "enum": [
+          "amp-orb",
+          "capy-cloud",
+          "claude-cloud",
+          "codex-cloud",
+          "copilot-cloud",
+          "cursor-cloud"
+        ]
+      },
       "PublicProfile": {
         "type": "object",
         "required": [
@@ -8669,7 +8847,15 @@
                   "null"
                 ],
                 "format": "int64",
-                "description": "Counted time on the dates it is about, when that time wouldn't be real if the finding is."
+                "description": "Proven invalid duration only. Timing similarity cannot establish any amount; null is not zero."
+              },
+              "context_day_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Counted time on the indicated UTC dates for context only. Never a suggested deduction."
               }
             }
           }
@@ -9750,6 +9936,10 @@
       }
     },
     "securitySchemes": {
+      "agent": {
+        "type": "http",
+        "scheme": "bearer"
+      },
       "device": {
         "type": "http",
         "scheme": "bearer"

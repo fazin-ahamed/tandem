@@ -211,6 +211,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept one finished cloud run. Exact retries are idempotent. */
+        post: operations["agent_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/apps": {
         parameters: {
             query?: never;
@@ -404,6 +421,23 @@ export interface paths {
         get: operations["devices"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/agent-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a revocable, write-only key for one project and provider. */
+        post: operations["agent_key"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1558,6 +1592,37 @@ export interface components {
              */
             total_seconds: number;
         };
+        AgentKey: {
+            api_key: string;
+            api_url: string;
+            /** Format: uuid */
+            device_id: string;
+        };
+        AgentKeyRequest: {
+            /** Format: uuid */
+            project_id: string;
+            provider: components["schemas"]["Provider"];
+        };
+        AgentOperation: {
+            /** Format: int64 */
+            ended_ms: number;
+            result: string;
+            /** Format: int64 */
+            started_ms: number;
+            tool: string;
+        };
+        AgentRun: {
+            /** Format: int64 */
+            ended_ms: number;
+            provider: components["schemas"]["Provider"];
+            /** Format: uuid */
+            run_id: string;
+            /** Format: int64 */
+            started_ms: number;
+            status: string;
+            /** @description At most 99 observed calls. No arguments, output or paths. */
+            tools: components["schemas"]["AgentOperation"][];
+        };
         Analytics: {
             /**
              * Format: int64
@@ -1770,7 +1835,7 @@ export interface components {
             /** @description The UTC dates it is about. */
             days?: string[];
             id: string;
-            /** @description If it is true, the time counted on those dates isn't real. */
+            /** @description Legacy hint; never infer a deduction from timestamps alone. */
             off?: boolean;
             /** @description What was seen, with the numbers. */
             seen: string;
@@ -2109,7 +2174,7 @@ export interface components {
         DeviceHealth: {
             /** Format: uuid */
             id: string;
-            /** @description `editor_key` for a WakaTime key, `computer` for the recorder. */
+            /** @description `editor_key` for a WakaTime key, `agent_key` for a cloud connection, `computer` for the recorder. */
             kind: string;
             label: string;
             /**
@@ -2920,6 +2985,8 @@ export interface components {
             /** Format: int64 */
             total_seconds: number;
         };
+        /** @enum {string} */
+        Provider: "amp-orb" | "capy-cloud" | "claude-cloud" | "codex-cloud" | "copilot-cloud" | "cursor-cloud";
         PublicProfile: {
             /** @description The member's Slack picture, left out when there is none. */
             avatar_url?: string | null;
@@ -3185,9 +3252,14 @@ export interface components {
         ReviewFinding: components["schemas"]["CheckFinding"] & {
             /**
              * Format: int64
-             * @description Counted time on the dates it is about, when that time wouldn't be real if the finding is.
+             * @description Proven invalid duration only. Timing similarity cannot establish any amount; null is not zero.
              */
             affected_ms?: number | null;
+            /**
+             * Format: int64
+             * @description Counted time on the indicated UTC dates for context only. Never a suggested deduction.
+             */
+            context_day_ms?: number | null;
         };
         ReviewWindows: {
             release: string;
@@ -3865,6 +3937,28 @@ export interface operations {
             };
         };
     };
+    agent_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentRun"];
+            };
+        };
+        responses: {
+            /** @description Recorded or already received */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     apps: {
         parameters: {
             query?: never;
@@ -4194,6 +4288,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Device"][];
+                };
+            };
+        };
+    };
+    agent_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentKeyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentKey"];
                 };
             };
         };
