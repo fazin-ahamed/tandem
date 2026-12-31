@@ -273,10 +273,10 @@ async function activate(context) {
   const review = reviewProbe(connected, () => saved === "off");
   const checks = privateChecks(review.bind, () => saved === "off");
   let connection;
+  // Each request times out after 900 ms, well inside the five-second throttle.
+  // A previous focus period's response must never gate samples in the next one.
   let lastSent = Number.NEGATIVE_INFINITY;
-  let pending = false;
   let lastViewport = Number.NEGATIVE_INFINITY;
-  let viewportPending = false;
   let presencePending = false;
   let changing = false;
   let secretRevision = 0;
@@ -335,14 +335,12 @@ async function activate(context) {
     }),
     vscode.window.onDidChangeTextEditorVisibleRanges(({ textEditor }) => {
       if (!projectSignals() || !vscode.window.state.focused || textEditor !== vscode.window.activeTextEditor ||
-          !updateWorkspace(textEditor) || viewportPending) return;
+          !updateWorkspace(textEditor)) return;
       const now = performance.now();
       if (now - lastViewport < 5_000 || !(connection = connected())) return;
       lastViewport = now;
-      viewportPending = true;
       focus ??= randomBytes(16).toString("hex");
-      void localRequest(connection, JSON.stringify({ file: textEditor.document.uri.fsPath }), focus, "/v1/viewport")
-        .finally(() => { viewportPending = false; });
+      void localRequest(connection, JSON.stringify({ file: textEditor.document.uri.fsPath }), focus, "/v1/viewport");
     }),
     vscode.tasks.onDidEndTaskProcess(({ execution, exitCode }) => {
       void checks.outcome({ execution, exitCode });
@@ -441,13 +439,12 @@ async function activate(context) {
       // A keyboard or mouse selection supports interaction only. VS Code document
       // changes carry no actor: an external write plus navigation is indistinguishable
       // from typing, even in the same file, position, and instant. Do not emit hand edits.
-      if (pending || now - lastSent < 5_000 || !(connection = connected())) return;
+      if (now - lastSent < 5_000 || !(connection = connected())) return;
       lastSent = now;
-      pending = true;
       focus ??= randomBytes(16).toString("hex");
       const file = event.textEditor.document.uri.fsPath;
       const body = event.kind === Mouse ? { file, mouse: true } : { file };
-      void localRequest(connection, JSON.stringify(body), focus).finally(() => { pending = false; });
+      void localRequest(connection, JSON.stringify(body), focus);
     }),
     { dispose: () => { review.clear(); checks.clear(); clearInterval(presenceTimer); } },
   );

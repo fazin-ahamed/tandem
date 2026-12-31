@@ -7,7 +7,9 @@ const { runInNewContext } = require("node:vm");
 
 const extension = readFileSync(require.resolve("./extension.cjs"), "utf8");
 
-test("workspace switches break capture and focused polls report presence", async () => {
+test("workspace switches break capture and focused polls report presence", async t => {
+  const delayed = [];
+  let delayResponses = false;
   let activeChanged, selectionChanged, windowChanged, viewportChanged, settingsChanged, taskEnded, presencePoll, now = 0;
   let enabled = false, review = false, status = 200, binding = "c".repeat(32);
   const messages = [], commands = {};
@@ -45,7 +47,8 @@ test("workspace switches break capture and focused polls report presence", async
           response.headers = { "x-tandem-binding": binding };
           response.resume = () => {};
           receive(response);
-          response.emit("end");
+          if (delayResponses) delayed.push(response);
+          else response.emit("end");
         };
         return request;
       },
@@ -195,6 +198,35 @@ test("workspace switches break capture and focused polls report presence", async
   settingsChanged({ affectsConfiguration: key => key === "tandem.reviewCapture" });
   await health(/disabled/);
 
+  await t.test("slow requests cannot suppress a new workspace or refocused window", async () => {
+    delayResponses = true;
+    const start = posts.length;
+    async function interact(editor, time) {
+      await select(editor, time);
+      await viewport(time, editor);
+    }
+    await interact(a, 40_000);
+    await interact(sibling, 40_050);
+    await interact(b, 40_100);
+    window.state.focused = false;
+    windowChanged(window.state);
+    window.state.focused = true;
+    windowChanged(window.state);
+    await interact(b, 40_200);
+    assert.equal(posts.length - start, 6);
+    for (const response of delayed.reverse()) response.emit("end");
+    await new Promise(setImmediate);
+    await interact(b, 40_300);
+
+    const samples = posts.slice(start);
+    assert.deepEqual(samples.map(p => [p.path, p.body.file]),
+      [a, b, b].flatMap(editor => ["/v1/editor-activity", "/v1/viewport"]
+        .map(path => [path, editor.document.uri.fsPath])));
+    assert.equal(new Set(samples.map(p => p.focus)).size, 3);
+    for (let i = 0; i < samples.length; i += 2) {
+      assert.equal(samples[i].focus, samples[i + 1].focus);
+    }
+  });
 });
 
 test("connects to the local recorder without a pasted code, and stays off after disconnect", async () => {
