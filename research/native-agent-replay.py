@@ -4,7 +4,9 @@ Usage: python3 research/native-agent-replay.py target/debug/tandem <agent> /path
 OpenCode v1 needs npm access for its matching plugin library. DSH requires a
 compatible Node on PATH. For Pi Durable pass the path to node and set
 PI_DURABLE_MODULES to the directory containing @earendil-works/pi-durable.
+For acp pass OpenCode v1. For mcp pass mcp-server-filesystem.
 """
+import asyncio
 import json
 import os
 import shutil
@@ -99,6 +101,61 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
+async def relay(tandem, agent, program, project, env):
+    """Drive one real stdio peer through the recorder without installing a native plugin."""
+    if agent == "acp":
+        command = [tandem, "acp", "--", program, "acp"]
+    else:
+        sample = project / "sample.txt"
+        sample.write_text("reply-canary")
+        command = [tandem, "mcp", "--project", project, "--", program, project]
+    proc = await asyncio.create_subprocess_exec(*command, cwd=project, env=env,
+                                                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    replies = []
+
+    async def call(seq, method, **params):
+        msg = dict(jsonrpc="2.0", method=method, params=params)
+        if seq is not None:
+            msg["id"] = seq
+        proc.stdin.write((json.dumps(msg) + "\n").encode())
+        await proc.stdin.drain()
+        if seq is None:
+            return
+        while True:
+            line = await proc.stdout.readline()
+            assert line, f"Peer closed during {method}"
+            reply = json.loads(line)
+            replies.append(reply)
+            if reply.get("id") == seq and "method" not in reply:
+                assert "result" in reply, reply
+                return reply["result"]
+
+    try:
+        if agent == "acp":
+            init = await call(1, "initialize", protocolVersion=1, clientCapabilities={})
+            assert init["protocolVersion"] == 1
+            session = await call(2, "session/new", cwd=str(project), mcpServers=[])
+            result = await call(3, "session/prompt", sessionId=session["sessionId"],
+                                prompt=[dict(type="text", text="prompt-canary")])
+            assert result["stopReason"] == "end_turn"
+        else:
+            await call(1, "initialize", protocolVersion="2025-11-25", capabilities={},
+                       clientInfo=dict(name="test", version="1.0.0"))
+            await call(None, "notifications/initialized")
+            tools = await call(2, "tools/list")
+            assert any(tool["name"] == "read_text_file" for tool in tools["tools"])
+            result = await call(3, "tools/call", name="read_text_file", arguments=dict(path=str(sample)))
+            assert not result.get("isError")
+        return json.dumps(replies)
+    finally:
+        proc.stdin.close()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=8)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+
+
 def replay(home, tandem, agent, program, endpoint):
     project = home / "repo"
     project.mkdir()
@@ -188,7 +245,7 @@ max_context_length = 64000
                           context_window=64000, default_max_tokens=1200)])))
         (home / ".config/crush/crush.json").write_text(json.dumps(config))
         command = [program, "run", "--quiet", prompt]
-    elif agent in ("opencode", "opencode2", "kilo"):
+    elif agent in ("opencode", "opencode2", "kilo", "acp"):
         env.update(OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_DISABLE_MODELS_FETCH="1",
                    OPENCODE_DISABLE_DEFAULT_PLUGINS="1", KILO_DISABLE_AUTOUPDATE="1",
                    KILO_DISABLE_MODELS_FETCH="1", KILO_DISABLE_DEFAULT_PLUGINS="1")
@@ -205,7 +262,8 @@ max_context_length = 64000
             config(".config/opencode/opencode.json", dict(providers=dict(loopback=provider)))
         else:
             provider = dict(npm="@ai-sdk/openai-compatible", name="local", options=options, models=models)
-            config(f".config/{agent}/{agent}.json", dict(enabled_providers=["loopback"], model="loopback/test",
+            name = "opencode" if agent == "acp" else agent
+            config(f".config/{name}/{name}.json", dict(enabled_providers=["loopback"], model="loopback/test",
                    small_model="loopback/test", provider=dict(loopback=provider)))
         command = [program, "run", "--model", "loopback/test", prompt]
     elif agent == "aider":
@@ -215,20 +273,24 @@ max_context_length = 64000
         command = [tandem, "aider", "--", "--no-check-update", "--no-show-release-notes",
                    "--no-auto-commits", "--model", "openai/gpt-4o-mini", "--message", prompt,
                    "--no-stream", "--yes", "--no-git"]
-    else:
+    elif agent != "mcp":
         raise ValueError(f"No fixture for {agent}")
+    setup = agent not in ("acp", "mcp", "aider", "pi-durable")
     try:
         if agent == "pi-durable":
             run(tandem, "connect", agent)
-        elif agent != "aider":
+        elif setup:
             run(tandem, "setup", "--offline", "--yes", "--only", agent, "--no-auto-connect")
         run(tandem, "add", project)
         if agent == "fx":
             run(program, "hook", "trust", stdin="yes\ny\n")
-        output = run(*command)
+        if agent in ("acp", "mcp"):
+            output = asyncio.run(asyncio.wait_for(relay(tandem, agent, program, project, env), timeout=60))
+        else:
+            output = run(*command)
         assert "reply-canary" in output, "The local model did not answer"
         time.sleep(.8)
-        source = "opencode" if agent == "opencode2" else agent
+        source = {"opencode2": "opencode", "acp": "acp-v1"}.get(agent, agent)
         with sqlite3.connect(home / "td/state/recorder.sqlite3") as db:
             events = [json.loads(r[0]) for r in db.execute(
                 "SELECT body FROM events WHERE source != 'recorder' ORDER BY rowid")]
@@ -247,7 +309,7 @@ max_context_length = 64000
     finally:
         if agent == "pi-durable":
             run(tandem, "disconnect", agent)
-        elif agent != "aider":
+        elif setup:
             run(tandem, "uninstall", "--yes")
 
 

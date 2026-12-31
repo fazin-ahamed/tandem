@@ -10,6 +10,7 @@ checks={}
 def check(k,x):checks[k]=bool(x);return bool(x)
 class Local(BaseHTTPRequestHandler):
  n=0
+ plain_reply=False
  def log_message(self,*a):pass
  def do_GET(self):
   self.send_response(200);self.end_headers();self.wfile.write(b'{"data":[{"id":"fixture"}]}')
@@ -21,6 +22,10 @@ class Local(BaseHTTPRequestHandler):
   args={"files":[{"path":"sample.txt"}]} if tool=="read_files" else {"summary":"Fixture run completed.", "verified":True}
   self.send_response(200);self.send_header('Content-type','text/event-stream');self.end_headers()
   for delta,stop in [({'role':'assistant','tool_calls':[{'index':0,'id':"call"+str(n),'type':'function','function':{'name':tool,'arguments':json.dumps(args)}}]},None),({},'tool_calls')]:
+   # 3.0.61 aborts on the submit tool in this fixture. Test a plain final
+   # answer there and require that no extra tool result was inferred.
+   if self.plain_reply and tool=="submit_and_exit":
+    delta,stop=({},'stop') if stop else ({'role':'assistant','content':'Fixture run completed.'},None)
    chunk={'id':"fx"+str(n),'object':'chat.completion.chunk','model':'fixture','created':int(time.time()),'choices':[{'index':0,'delta':delta,'finish_reason':stop}]}
    self.wfile.write(('data: '+json.dumps(chunk)+'\n\n').encode());self.wfile.flush()
   self.wfile.write(b'data: [DONE]\n\n')
@@ -36,7 +41,10 @@ def run():
    c=sqlite3.connect(state/'recorder.sqlite3');r=c.execute(q).fetchall();c.close();return r
   def runcli():
    code,s=cmd(C,'-P','openai-compatible','-m','fixture','--retries','1','--timeout','25','--json','--cwd',a,prompt);return code,[x.get("finishReason") for l in s.splitlines() if l.startswith("{") for x in [json.loads(l)] if x.get("type")=="run_result"]
-  check('actual_cline_version', '3.0.77' in cmd(C,'--version')[1]);check('setup',cmd(T,'setup','--offline','--yes','--only','cline','--no-auto-connect','--no-repo-links')[0]==0 and plugin.is_file())
+  version=cmd(C,'--version')[1].strip()
+  check('actual_cline_version',version in {'3.0.61','3.0.77'})
+  Local.plain_reply=version=='3.0.61'
+  check('setup',cmd(T,'setup','--offline','--yes','--only','cline','--no-auto-connect','--no-repo-links')[0]==0 and plugin.is_file())
   original=plugin.read_bytes();check('idempotent_connect',cmd(T,'connect','cline')[0]==0 and plugin.read_bytes()==original)
   check('typed_companion_untouched',not (home/'.cline/hooks').exists())
   cmd(T,'recovery','--enable','--machine');cmd(T,'add',a);cmd(T,'add',b)
@@ -49,7 +57,10 @@ def run():
   check('success_real_host',positive==(0,['completed']));check('missing_file_tool_host_finishes',missing==(0,['completed']))
   check('provider_failure_handled','failed' in [s for _,s in ev]);check('two_successes_one_failure',ev==[('agent.run.start',None),('agent.run.end','completed'),('agent.run.start',None),('agent.run.end','completed'),('agent.run.start',None),('agent.run.end','failed')])
   check('matched_cline_receipts',dict(read("select disposition,count(*) from adapter_outcomes where source='cline' group by 1"))=={'queued':6});check('typed_tool_pass',agg.get('cline read tool completed')==1);check('typed_tool_fail',agg.get('cline read tool failed')==1)
-  check('opaque_submit_not_labeled_success',agg.get('cline other tool unknown')==2)
+  if Local.plain_reply:
+   check('plain_reply_has_no_extra_tool',not any(k.startswith('cline other tool ') for k in agg))
+  else:
+   check('opaque_submit_not_labeled_success',agg.get('cline other tool unknown')==2)
   check('zero_human',not read("select 1 from events where source='cline' and event_type like 'human.%'"));check('no_private_canaries',not any(safe in v or prompt in v for v, in read("select body from events")))
   # generic recorder compares true project AND physical checkout, while stop alone cannot certify completion.
   c=home/'acopy';cmd('git','-C',a,'worktree','add','--detach',c,'HEAD'); gen=[]
@@ -71,6 +82,6 @@ def run():
   check('symlink_preserved_on_disconnect',cmd(T,'disconnect','cline')[0]!=0 and plugin.is_symlink() and target.read_bytes()==original)
   plugin.unlink();cmd(T,'connect','cline');cmd(T,'uninstall','--yes')
   check('uninstall_removes_only_managed',not plugin.exists() and target.read_bytes()==original)
-  return {"version":"3.0.77","evidence":"native Cline official Linux CLI -> offline Tandem setup plugin -> actual recorder -> SQLite; synthetic loopback model, no provider account","native_runs":{"success":positive,"missing_file":missing,"unavailable_provider":lost},"native_events":ev,"private_aggregates":agg,"generic_project_events":gt,"checks":checks}
+  return {"version":version,"evidence":"native Cline official Linux CLI -> offline Tandem setup plugin -> actual recorder -> SQLite; synthetic loopback model, no provider account","native_runs":{"success":positive,"missing_file":missing,"unavailable_provider":lost},"native_events":ev,"private_aggregates":agg,"generic_project_events":gt,"checks":checks}
 if __name__=='__main__':
  result=run();out.write_text(json.dumps(result,indent=2));print(json.dumps({"ok":sum(checks.values()),"n":len(checks),"fail":[k for k,v in checks.items() if not v],"aggregates":result["private_aggregates"]}));sys.exit(not all(checks.values()))

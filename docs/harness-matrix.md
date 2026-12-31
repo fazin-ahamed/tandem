@@ -47,7 +47,7 @@ These Linux x86-64 checks use disposable homes, test projects and a local model 
 | Evidence | Hosts |
 | --- | --- |
 | Successful run with a prompt submission event | Claude Code, Codex, Gemini CLI, Kimi Code, Qwen Code, GitHub Copilot CLI 1.0.129, Factory Droid 1.44.1, Grok Build 1.0.77, fx 0.0.20 |
-| Successful run with machine events only | [Cline 3.0.77](../research/cline-native-replay.py), [Aider 0.86.2, Crush 1.2.1, Mistral Vibe 3.2.10 and OpenCode 1.19.0](../research/native-agent-replay.py), OpenCode 2.7.0, Kilo CLI 7.11.3, Hermes 0.21.3, headless Pi and Oh My Pi, Pi Durable 1.12.0 |
+| Successful run with machine events only | [Cline 3.0.61 and 3.0.77](../research/cline-native-replay.py), [Aider 0.86.2, Crush 1.2.1, Mistral Vibe 3.2.10 and OpenCode 1.19.0](../research/native-agent-replay.py), OpenCode 2.7.0, Kilo CLI 7.11.3, Hermes 0.21.3, headless Pi and Oh My Pi, Pi Durable 1.12.0 |
 | Successful run after fixes to project selection or setup | JetBrains Junie 3110.7 (global hooks use `project_path`), DeepSeek Harness 0.2.2-rc.5 and 0.4.0-rc.2 (native plugin). Both record agent events only. |
 | Host using a shared adapter | OpenChamber 2.12.1 created and sent a session through its managed OpenCode 2.7.0 server. The journal showed one completed OpenCode run. |
 | Review boundary | Roo Code 3.54.0 on VS Code 1.110.0 returned a model answer. Tandem closed the run as unknown on `taskIdle` while Roo awaited review. VS Code Insiders 1.147.0 emitted a start but Roo could not find ripgrep. |
@@ -57,7 +57,9 @@ These Linux x86-64 checks use disposable homes, test projects and a local model 
 
 [Run a native check](../research/native-agent-replay.py) with `python3 research/native-agent-replay.py /path/to/tandem droid /path/to/droid`. The same runner covers `aider`, `crush`, `vibe`, `opencode`, `opencode2`, `kilo`, `copilot`, `grok`, `fx`, `hermes`, `junie`, `dsh` and `pi-durable`. Use the real binary, including the standalone Copilot CLI. An editor launcher with the same name can require a separate install. The runner checks source, run ID, outcome, duplicate events and leakage of test message content.
 
-The six cloud adapters sent 14 test deliveries through a local receiver. Replaying those reports through the API and PostgreSQL produced eight distinct runs with zero human credit. Amp Orb, Capy Cloud, Claude Code on the web, Cursor Cloud, GitHub Copilot cloud agent and managed Codex Cloud still need provisioned workspaces with the proper keys and permissions for live verification. ACP and MCP use local protocol peers in tests.
+The packaged Linux beta.27 recorder also completed two native stdio checks. OpenCode 1.19.0 answered an ACP v1 prompt and the official MCP filesystem server 1.0.0 read a test file. Each produced exactly one completed machine run. Pass `acp` with the OpenCode v1 executable or `mcp` with `mcp-server-filesystem` to the same runner. ACP v2 and MCP sampling still use simulated peers.
+
+The six cloud adapters sent 14 test deliveries through a local receiver. Replaying those reports through the API and PostgreSQL produced eight distinct runs with zero human credit. Amp Orb, Capy Cloud, Claude Code on the web, Cursor Cloud, GitHub Copilot cloud agent and managed Codex Cloud still need provisioned workspaces with the proper keys and permissions for live verification.
 
 ## Checking Codex locally
 
@@ -212,7 +214,8 @@ Only `model` is kept, as a label on the run's start, and only when it fits 48 ch
   must match the active message. Amp and Cline can contribute daily tool outcome counts to the opt-in local
   [recovery report](recovery.md). These summaries do not establish human input.
 - Setup detects Cline 3 CLI. Use `tandem connect cline` to refresh it. [The Linux replay](../research/cline-native-replay.py)
-  exercised Cline 3.0.77 with a local test provider. It covers successful and failed reads and a provider error.
+  covers successful and failed reads and a provider error. Cline 3.0.77 finished via `submit_and_exit`.
+  Cline 3.0.61 aborted on that tool in the test, which the recorder marked unknown. It completed with a plain reply.
 - The generic adapter binds both edges to the same checkout, project, source and session. It reports machine
   boundaries only. A missing or ambiguous end cannot transfer a run to a different checkout.
 
