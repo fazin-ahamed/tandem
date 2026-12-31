@@ -1195,6 +1195,36 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
 }
 
 #[test]
+fn hermes_preserves_existing_hooks_and_flow_style_settings() {
+    let _alone = setup_runs_alone();
+    let m = Machine::new("hermes");
+    let dir = m.home.join(".hermes");
+    std::fs::create_dir(&dir).unwrap();
+    let config = dir.join("config.yaml");
+    m.ok(&["setup", "--yes", "--offline", "--only", "hermes"]);
+    let _stop = Stop(&m);
+    for original in [
+        r#"{"model":"custom"}"#,
+        "# existing\n\"hooks\": {}\n",
+        "model: local\n...\n",
+    ] {
+        std::fs::write(&config, original).unwrap();
+        assert!(!m.run(&["connect", "hermes"]).status.success());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
+    }
+    let original = "model:\n  provider: custom\n";
+    std::fs::write(&config, original).unwrap();
+    m.ok(&["connect", "hermes"]);
+    assert!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .contains("pre_llm_call")
+    );
+    m.ok(&["disconnect", "hermes"]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
+}
+
+#[test]
 fn deepseek_plugin_preserves_custom_patches_and_refuses_conflicts() {
     let _alone = setup_runs_alone();
     let m = Machine::new("dsh");

@@ -1671,12 +1671,24 @@ impl Tool {
     fn install_hermes(&self, ctx: &mut Context) -> Result<String> {
         let path = self.files(ctx).remove(0);
         let mut text = remove_blocks(&read(&path)?.unwrap_or_default());
-        if text.lines().any(|l| {
-            l.strip_prefix("hooks")
-                .is_some_and(|r| r.trim_start().starts_with(':'))
-        }) {
+        // A block mapping cannot be appended to a complete flow-style
+        // document. A second hooks key can silently shadow the user's hooks.
+        let mut lines = text
+            .lines()
+            .map(str::trim_start)
+            .filter(|line| !line.is_empty() && !line.starts_with('#') && *line != "---")
+            .peekable();
+        if lines.peek().is_some_and(|l| l.starts_with(['{', '[']))
+            || lines.any(|l| {
+                l == "..."
+                    || ["hooks", "'hooks'", "\"hooks\""].iter().any(|key| {
+                        l.strip_prefix(key)
+                            .is_some_and(|r| r.trim_start().starts_with(':'))
+                    })
+            })
+        {
             return manual(format!(
-                "{} already has a hooks section; add these under it:\n{}",
+                "Cannot append a hooks block safely to {}. Merge the following into your YAML settings:\n{}",
                 ctx.short(&path),
                 self.hermes_block(ctx)
             ));
