@@ -9,8 +9,8 @@
 
 main() (
   set -eu
-  version=v3.0.0-beta.27
-  expected=6d8ee0de0f3369435cc7a11cfbf7a3e7d12c00cd25179017b65955199d0c0d2d
+  version=v3.0.0-beta.28
+  expected=6a88e992f9ae1dbc9e9f52d8b88603a52a51813064a677db1afa882ff92bfa52
   umask 077
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
