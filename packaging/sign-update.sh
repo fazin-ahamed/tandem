@@ -11,6 +11,14 @@ trap 'rm -rf "$tmp"' EXIT
 gh release download "$tag" --repo "$repo" --pattern SHA256SUMS --dir "$tmp"
 gh attestation verify "$tmp/SHA256SUMS" --repo "$repo" --source-ref "refs/tags/$tag" \
   --signer-workflow "$repo/.github/workflows/release.yml" --deny-self-hosted-runners
+for file in install.sh install.ps1; do
+  expected=$(awk -v name="$file" '$2 == name { print $1 }' "$tmp/SHA256SUMS")
+  actual=$(openssl dgst -sha256 -r "packaging/$file" | awk '{ print $1 }')
+  if [ -z "$actual" ] || [ "$actual" != "$expected" ]; then
+    echo "packaging/$file does not match the attested $tag installer." >&2
+    exit 1
+  fi
+done
 openssl pkey -in "$key" -pubout -outform DER -out "$tmp/key.der"
 public=$(tail -c 32 "$tmp/key.der" | openssl base64 -A)
 grep -Fq "const KEY: &str = \"$public\";" crates/daemon/src/update.rs || {

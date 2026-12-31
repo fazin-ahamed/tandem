@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,12 +28,12 @@ describe('setup', () => {
       const [hash, file] = line.split('  ');
       return [file,hash] as const;
     }));
-    for (const [name, bootstrap] of [['install.sh',shell],['install.ps1',windows]]) {
-      const file = readFileSync(new URL('../../../../packaging/'+name, import.meta.url));
-      const digest = createHash('sha256').update(file).digest('hex');
-      expect(hashes.get(name)).toBe(digest);
-      expect(bootstrap).toContain(digest);
-    }
+    // The site serves the signed release while packaging/ prepares the next one.
+    // sign-update.sh checks both installer files before signing the new feed.
+    expect(hashes.get('install.sh')).toMatch(/^[a-f0-9]{64}$/);
+    expect(hashes.get('install.ps1')).toMatch(/^[a-f0-9]{64}$/);
+    expect(shell).toContain(`expected=${hashes.get('install.sh')}\n`);
+    expect(windows).toContain(`-ne '${hashes.get('install.ps1')}'`);
     const landing = readFileSync(new URL('../../../../site/index.html', import.meta.url), 'utf8');
     const links = [...landing.matchAll(/releases\/download\/([^/]+)\/(tandem-recorder-[^"]+)/g)];
     expect(links.length).toBeGreaterThanOrEqual(5);
