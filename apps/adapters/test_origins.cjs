@@ -8,13 +8,14 @@ const { runInNewContext } = require("node:vm");
 function host(file, exit = 0, argv = []) {
   const sent = [], handlers = {};
   const source = readFileSync(require.resolve("./" + file), "utf8")
+    .replace(/export const name = .*$/m, "").replace("export function apply", "plugin = function apply")
     .replace(/^import .*$/gm, "").replace(/export (default|const TandemPlugin =)/, "plugin =");
   const plugin = runInNewContext(source, {
     process: { argv }, crypto:require("node:crypto").webcrypto,
     __TANDEM_COMMAND__: ["tandem"], setTimeout, clearTimeout, AbortSignal, AbortController, createHash:require("node:crypto").createHash,
     fileURLToPath:require("node:url").fileURLToPath, isAbsolute:require("node:path").isAbsolute,
     spawn: () => ({
-      on(event, f) { if (event === "exit") Promise.resolve().then(() => f(Array.isArray(exit) ? exit.shift() : exit)); }, unref() {},
+      on(event, f) { if (event === "exit" || event === "close") Promise.resolve().then(() => f(Array.isArray(exit) ? exit.shift() : exit)); }, unref() {},
       stdin: { on() {}, end(value, done) { sent.push(JSON.parse(value)); done?.(); } },
     }),
   });
@@ -220,4 +221,23 @@ test("Amp URI, turn identity, deduplicated tool results and no message content",
   assert.deepEqual(h.sent[1].tandem_summary, {version:1, outcome:"failed",
     tools:[{category:"shell", result:"failed", count:1}]});
   assert.ok(!JSON.stringify(h.sent).includes("secret"));
+});
+
+test("DSH observes only top-level turns and omits message content", async () => {
+  const h = host("dsh.mjs");
+  h.plugin(h);
+  const session = { header: { id: "s", cwd: "/p" } };
+  const emit = (s, type, kind) => h.handlers["session/event"](s, {
+    type, data: { turn: 1, reason: { kind }, text: "private" },
+  });
+  for (const fields of [{ parentSession: "p" }, { origin: "subagent" }, { isSeeded: true }, { cwd: "relative" }]) {
+    emit({ header: { ...session.header, ...fields } }, "turn/start");
+  }
+  emit(session, "user/message");
+  emit(session, "turn/start");
+  emit(session, "turn/end", "error");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.sent, ["start", "failed"].map(hook_event_name => ({
+    hook_event_name, cwd: "/p", session_id: "s/1",
+  })));
 });

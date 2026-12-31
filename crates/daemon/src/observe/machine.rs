@@ -9,6 +9,7 @@ use std::path::Path;
 pub const SOURCES: &[&str] = &[
     "kiro-agent",
     "junie",
+    "dsh",
     "trae-agent",
     "cascade",
     "crush",
@@ -34,10 +35,10 @@ fn edge(source: &str, body: &Value) -> Option<Edge> {
         _ => text(body, "hook_event_name"),
     }?;
     Some(match (source, name) {
-        ("kiro-agent" | "junie" | "trae-agent", "UserPromptSubmit")
+        ("dsh" | "kiro-agent" | "junie" | "trae-agent", "UserPromptSubmit")
         | ("cascade", "pre_user_prompt")
         | ("crush", "TurnStart")
-        | ("pi-durable" | "capy" | "roo", "start") => Start,
+        | ("dsh" | "pi-durable" | "capy" | "roo", "start") => Start,
         // Vibe's "main" matcher selects the root, but 3.2 sends the
         // active profile name (e.g. "default") in the event itself.
         ("vibe", "pre_agent")
@@ -57,14 +58,16 @@ fn edge(source: &str, body: &Value) -> Option<Edge> {
             Some("end_turn") => "completed",
             _ => "unknown",
         }),
-        ("commandcode" | "junie" | "kiro-agent" | "trae-agent", "Stop")
+        ("dsh" | "commandcode" | "junie" | "kiro-agent" | "trae-agent", "Stop")
         | ("cascade", "post_cascade_response")
         | ("crush", "TurnEnd")
-        | ("pi-durable" | "capy" | "roo", "stop") => End("completed"),
-        ("crush" | "junie", "StopFailure") | ("pi-durable" | "roo", "failed") => End("failed"),
+        | ("dsh" | "pi-durable" | "capy" | "roo", "stop") => End("completed"),
+        ("crush" | "junie", "StopFailure") | ("dsh" | "pi-durable" | "roo", "failed") => {
+            End("failed")
+        }
         ("crush", "Interrupt")
-        | ("pi-durable" | "roo", "unknown")
-        | ("junie" | "crush" | "augment", "SessionEnd")
+        | ("dsh" | "pi-durable" | "roo", "unknown")
+        | ("dsh" | "junie" | "crush" | "augment", "SessionEnd")
         | ("vibe", "session_end") => End("unknown"),
         _ => return None,
     })
@@ -89,6 +92,11 @@ pub fn record(store: &Store, source: &str, body: &Value, now: i64) -> Result<()>
         return Ok(());
     };
     let folder = match source {
+        // Global Junie hooks run in ~/.junie. The checkout is separate.
+        // Only older payloads without project_path may use cwd.
+        "junie" if body.get("project_path").is_some() => {
+            text(body, "project_path").map(str::to_owned)
+        }
         // Cascade runs user hooks in the workspace root and sends no cwd.
         "cascade" => std::env::current_dir()
             .ok()

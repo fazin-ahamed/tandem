@@ -1085,7 +1085,7 @@ fn each_harness_is_counted_under_its_own_name() {
         .iter()
         .filter(|t| *t == "human.prompt.submit")
         .count();
-    assert_eq!(prompts, 10, "one prompt for each run");
+    assert_eq!(prompts, 9, "DSH cannot prove a human submitted the turn");
     assert!(machine.types().contains(&"agent.tool.end".to_owned()));
 }
 
@@ -1149,7 +1149,7 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
     std::fs::write(machine.home.join(".qoder/settings.json"), qoder).unwrap();
     let only = "qoder,kimi,antigravity-agent,devin,grok,fx,dsh,coco,copilot";
     let report = machine.ok(&["setup", "--yes", "--offline", "--only", only]);
-    assert!(report.contains("dsh-hooks-claude-code"), "{report}");
+    assert!(report.contains("DeepSeek Harness"), "{report}");
     // The older Copilot manifest ended with SessionEnd. Only the exact
     // managed file may be upgraded to include post-tool observations.
     let manifest = machine.home.join(".copilot/hooks/tandem.json");
@@ -1167,7 +1167,8 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
         (".config/devin/config.json", "hook devin --managed"),
         (".grok/hooks/tandem.json", "hook grok --managed"),
         (".fx/hooks.json", "hook fx --managed"),
-        (".dsh/tandem-hooks.json", "hook dsh --managed"),
+        (".dsh/tandem.mjs", "session/event"),
+        (".dsh/cordis.patch.yml", "name: ./tandem.mjs"),
         (".snowflake/cortex/hooks.json", "hook coco --managed"),
     ] {
         let text = std::fs::read_to_string(machine.home.join(file)).unwrap();
@@ -1185,9 +1186,43 @@ fn the_new_harnesses_are_connected_and_disconnected_cleanly() {
         ".grok/hooks/tandem.json",
         ".copilot/hooks/tandem.json",
         ".fx/hooks.json",
+        ".dsh/tandem.mjs",
+        ".dsh/cordis.patch.yml",
         ".snowflake/cortex/hooks.json",
     ] {
         assert!(!machine.home.join(gone).exists(), "{gone}");
+    }
+}
+
+#[test]
+fn deepseek_plugin_preserves_custom_patches_and_refuses_conflicts() {
+    let _alone = setup_runs_alone();
+    let m = Machine::new("dsh");
+    let dir = m.home.join(".dsh");
+    std::fs::create_dir(&dir).unwrap();
+    let patch = dir.join("cordis.patch.yml");
+    let plugin = dir.join("tandem.mjs");
+    let _stop = Stop(&m);
+    m.ok(&["setup", "--yes", "--offline", "--only", "dsh"]);
+    m.ok(&["disconnect", "dsh"]);
+    for original in [
+        "# disabled\n[]\n",
+        "- id: custom\n  config:\n    nested:\n      []\n",
+    ] {
+        std::fs::write(&patch, original).unwrap();
+        m.ok(&["connect", "dsh"]);
+        m.ok(&["connect", "dsh"]);
+        let text = std::fs::read_to_string(&patch).unwrap();
+        assert_eq!(text.matches("name: ./tandem.mjs").count(), 1);
+        m.ok(&["disconnect", "dsh"]);
+        assert_eq!(std::fs::read_to_string(&patch).unwrap(), original);
+        assert!(!plugin.exists());
+    }
+    for conflict in ["[ {id: private} ]", "- insert:\n    - name: ./tandem.mjs\n"] {
+        std::fs::write(&patch, conflict).unwrap();
+        assert!(!m.run(&["connect", "dsh"]).status.success());
+        assert_eq!(std::fs::read_to_string(&patch).unwrap(), conflict);
+        assert!(!plugin.exists());
     }
 }
 
@@ -1627,6 +1662,10 @@ fn native_agent_installers_execute_and_remove_only_their_entries() {
         for event in [start, end, end] {
             let mut body = json!({"session_id":"session-canary","cwd":m.project,"hook_event_name":event,"prompt":"private-canary","last_assistant_message":"reply-canary"});
             match name {
+                "junie" => {
+                    body["cwd"] = json!(m.home.join(".junie"));
+                    body["project_path"] = json!(m.project);
+                }
                 "vibe" => {
                     body["agent_name"] = json!("default");
                     body["parent_session_id"] = Value::Null;
@@ -1670,6 +1709,9 @@ fn native_agent_installers_execute_and_remove_only_their_entries() {
         assert_eq!(events[0]["run_id"], events[1]["run_id"]);
         assert!(events.iter().all(|v| v["actor"] == "agent"));
         assert!(!format!("{events:?}").contains("canary"));
+        if name == "junie" {
+            assert_eq!(events[1]["payload"]["status"], "failed");
+        }
         if name == "vibe" {
             let edited = installed.replace("timeout = 3.0", "timeout = 4.0");
             std::fs::write(&path, &edited).unwrap();
@@ -1701,7 +1743,8 @@ fn machine_callbacks_never_borrow_ambiguous_roots_or_other_projects() {
     let elsewhere = m.home.join("other");
     std::fs::create_dir_all(elsewhere.join(".git")).unwrap();
     m.hook("augment",json!({"conversation_id":"x","workspace_roots":[m.project,elsewhere],"hook_event_name":"PreToolUse"}));
-    for source in ["capy", "pi-durable", "roo"] {
+    m.hook("junie",json!({"session_id":"x","cwd":m.project,"project_path":"relative","hook_event_name":"UserPromptSubmit"}));
+    for source in ["capy", "pi-durable", "roo", "dsh"] {
         let send = |event: &str, cwd: &Path, parent: Option<&str>| {
             m.hook(source,json!({"session_id":"private","hook_event_name":event,"cwd":cwd,"parent_session_id":parent}));
         };
@@ -1716,7 +1759,7 @@ fn machine_callbacks_never_borrow_ambiguous_roots_or_other_projects() {
             send("stop", &m.project, None);
         }
     }
-    assert_eq!(m.types(), ["agent.run.start", "agent.run.end"].repeat(3));
+    assert_eq!(m.types(), ["agent.run.start", "agent.run.end"].repeat(4));
 }
 
 #[cfg(unix)]

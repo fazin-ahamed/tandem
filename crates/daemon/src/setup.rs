@@ -34,6 +34,8 @@ const OPENCODE_PLUGIN: &str = include_str!("../../../apps/adapters/opencode.js")
 const OPENCODE_V2: &str = include_str!("../../../apps/adapters/opencode-v2.js");
 const CLINE_PLUGIN: &str = include_str!("../../../apps/adapters/cline.js");
 const AMP_PLUGIN: &str = include_str!("../../../apps/adapters/amp.ts");
+const DSH_PATCH: &str = "# tandem setup (begin)\n- insert:\n    - id: tandem-recorder\n      name: ./tandem.mjs\n# tandem setup (end)\n";
+const DSH_EMPTY: &str = "# tandem setup (replaces [])\n";
 const CLAUDE_TURNS: [&str; 3] = ["UserPromptSubmit", "Stop", "SessionEnd"];
 /// Reported in the background, so the agent never waits for Tandem.
 const CLAUDE_TOOLS: [&str; 4] = [
@@ -305,6 +307,7 @@ enum Kind {
     /// A plugin or hook file that is Tandem's alone.
     Plugin,
     Hermes,
+    Dsh,
     /// `[[hooks]]` tables appended to Kimi Code's TOML.
     Kimi,
     /// A named set of hooks in Antigravity's `hooks.json`.
@@ -404,7 +407,7 @@ pub static TOOLS: [Tool; 48] = [
     ),
     tool("grok", "Grok Build", Kind::Hooks(Style::Claude)),
     tool("fx", "fx", Kind::Hooks(Style::Claude)),
-    tool("dsh", "DeepSeek Harness", Kind::Hooks(Style::Claude)),
+    tool("dsh", "DeepSeek Harness", Kind::Dsh),
     tool(
         "coco",
         "Snowflake Cortex Code (CoCo)",
@@ -412,13 +415,9 @@ pub static TOOLS: [Tool; 48] = [
     ),
     tool("cursor", "Cursor agent", Kind::Hooks(Style::Cursor)),
     tool("gemini", "Gemini CLI", Kind::Hooks(Style::Gemini)),
-    tool(
-        "droid",
-        "Factory Droid (untested)",
-        Kind::Hooks(Style::Claude),
-    ),
-    tool("qwen", "Qwen Code (untested)", Kind::Hooks(Style::Claude)),
-    tool("kilo", "Kilo CLI (untested)", Kind::Plugin),
+    tool("droid", "Factory Droid", Kind::Hooks(Style::Claude)),
+    tool("qwen", "Qwen Code", Kind::Hooks(Style::Claude)),
+    tool("kilo", "Kilo CLI", Kind::Plugin),
     tool("cline", "Cline 3 CLI (JS plugins)", Kind::Plugin),
     tool("amp", "Amp (untested)", Kind::Plugin),
     tool("hermes", "Hermes Agent", Kind::Hermes),
@@ -701,10 +700,10 @@ impl Tool {
             "fx" => vec![ctx.home.join(".fx/hooks.json")],
             // The global file CoCo loads at start-up, apart from the settings it shares with Claude Code.
             "coco" => vec![ctx.coco_folder().join("hooks.json")],
-            "dsh" => vec![
-                ctx.folder(Some("DSH_HOME"), ".dsh")
-                    .join("tandem-hooks.json"),
-            ],
+            "dsh" => {
+                let home = ctx.folder(Some("DSH_HOME"), ".dsh");
+                vec![home.join("tandem.mjs"), home.join("cordis.patch.yml")]
+            }
             "gemini" => vec![ctx.home.join(".gemini/settings.json")],
             "droid" => vec![ctx.home.join(".factory/settings.json")],
             "qwen" => vec![ctx.home.join(".qwen/settings.json")],
@@ -774,7 +773,7 @@ impl Tool {
                 "read new agent metadata under {} for tracked projects",
                 ctx.short(&feeds::path(ctx, self.name))
             ),
-            Kind::Plugin => format!("add {}", names()),
+            Kind::Plugin | Kind::Dsh => format!("add {}", names()),
             Kind::VsCode => "install the Tandem extension, which connects by itself".into(),
             Kind::Browser => {
                 let found: Vec<&str> = browser::BROWSERS
@@ -822,6 +821,15 @@ impl Tool {
             Kind::Hooks(_) => contains(&marker(self.source)),
             Kind::Feed => feeds::enrolled(ctx, self.name).is_some(),
             Kind::Plugin => contains(OURS),
+            Kind::Dsh => {
+                let files = self.files(ctx);
+                !files.iter().any(|p| p.is_symlink())
+                    && read(&files[0]).ok().flatten() == Some(self.plugin(ctx))
+                    && read(&files[1])
+                        .ok()
+                        .flatten()
+                        .is_some_and(|s| s.contains(DSH_PATCH))
+            }
             Kind::Browser => browser::BROWSERS.iter().any(|b| {
                 read(&browser::manifest_path(&ctx.home, b))
                     .ok()
@@ -933,6 +941,10 @@ impl Tool {
                     String::new()
                 })
             }
+            Kind::Dsh => {
+                self.configure_dsh(ctx, false)?;
+                Ok("Restart DeepSeek Harness to load the Tandem plugin.".into())
+            }
             Kind::Hermes => self.install_hermes(ctx),
             Kind::Kimi => self.install_kimi(ctx),
             Kind::Antigravity => self.install_antigravity(ctx),
@@ -1025,6 +1037,7 @@ impl Tool {
             "opencode2" => OPENCODE_V2,
             "cline" => CLINE_PLUGIN,
             "amp" => AMP_PLUGIN,
+            "dsh" => include_str!("../../../apps/adapters/dsh.mjs"),
             _ => PI_PLUGIN,
         };
         let argv = serde_json::to_string(&ctx.hook_argv(self.source)).expect("strings serialize");
@@ -1362,7 +1375,6 @@ impl Tool {
                     "PermissionRequest",
                 ],
             ),
-            "dsh" => (&[], &["PreToolUse", "PostToolUse"]),
             "coco" => (&[], &["PreToolUse", "PostToolUse", "PermissionRequest"]),
             _ => (&[], &[]),
         };
@@ -1411,15 +1423,105 @@ impl Tool {
             "coco" => "Restart CoCo sessions so they pick up the hooks. Run /hooks inside CoCo to check them.".into(),
             "devin" => "Restart Devin sessions so they pick up the hooks.".into(),
             "grok" => "Grok runs your own hooks only in folders you trust. In a new folder, run /hooks-trust.".into(),
-            "fx" => "Restart fx sessions so they pick up the hooks.".into(),
-            "dsh" => format!(
-                "One step left: DeepSeek Harness runs hooks only through its bridge. Add this to {}:\n\
-                 - name: '@deepseek-ai/dsh-hooks-claude-code'\n  config:\n    configPath: {}",
-                ctx.short(&ctx.folder(Some("DSH_HOME"), ".dsh").join("cordis.patch.yml")),
-                path.display()
-            ),
+            "fx" => "Review the Tandem entries with `fx hook list`, then approve them with `fx hook trust` and restart fx.".into(),
             _ => String::new(),
         })
+    }
+
+    // DSH accepts local plugin paths relative to the patch. Restrict edits to
+    // top-level block sequences and our own exact entry. An empty document
+    // breaks DSH startup, so restore an empty list when the last row goes.
+    fn configure_dsh(&self, ctx: &mut Context, remove: bool) -> Result<bool> {
+        let files = self.files(ctx);
+        let (plugin, patch) = (&files[0], &files[1]);
+        let code = self.plugin(ctx);
+        let old = read(plugin)?;
+        let original = read(patch)?;
+        let text = original.as_deref().unwrap_or_default();
+        let ours = text.contains(DSH_PATCH);
+        if remove && !ours && old.is_none() {
+            return Ok(false);
+        }
+        let empty_patch = format!("{DSH_EMPTY}{DSH_PATCH}");
+        let rest = if text.contains(&empty_patch) {
+            text.replacen(&empty_patch, "[]\n", 1)
+        } else {
+            text.replacen(DSH_PATCH, "", 1)
+        };
+        if plugin.is_symlink()
+            || patch.is_symlink()
+            || old.as_ref().is_some_and(|s| s != &code)
+            || ["tandem.mjs", "tandem-recorder", BEGIN, END, DSH_EMPTY]
+                .iter()
+                .any(|v| rest.contains(v))
+        {
+            return manual(format!(
+                "Check {} and {}. Linked or edited files were left alone.",
+                ctx.short(plugin),
+                ctx.short(patch)
+            ));
+        }
+        if remove {
+            if ours {
+                if rest.is_empty() {
+                    std::fs::remove_file(patch)?;
+                } else if rest
+                    .lines()
+                    .all(|line| line.trim().is_empty() || line.trim_start().starts_with('#'))
+                {
+                    write(ctx, patch, &format!("{rest}[]\n"))?;
+                } else {
+                    write(ctx, patch, &rest)?;
+                }
+            }
+            if old.is_some() {
+                std::fs::remove_file(plugin)?;
+            }
+            return Ok(true);
+        }
+        if rest.contains("tandem-hooks.json") {
+            return manual(
+                "Remove the old Tandem bridge entry from cordis.patch.yml first.".into(),
+            );
+        }
+        // Prepend to a block list without reformatting existing YAML or touching nested lists.
+        let mut lines = rest
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
+        let updated = match lines.next() {
+            None => format!("{DSH_PATCH}{rest}"),
+            Some("[]") if lines.next().is_none() => rest
+                .split_inclusive('\n')
+                .map(|line| {
+                    if line.trim_end() == "[]" {
+                        empty_patch.as_str()
+                    } else {
+                        line
+                    }
+                })
+                .collect(),
+            Some(first)
+                if first.starts_with("- ") && lines.all(|line| line.starts_with([' ', '-'])) =>
+            {
+                format!("{DSH_PATCH}{rest}")
+            }
+            _ => {
+                return manual(format!(
+                    "{} needs a YAML block list. The file was left alone.",
+                    ctx.short(patch)
+                ));
+            }
+        };
+        if old.is_none() {
+            write(ctx, plugin, &code)?;
+        }
+        if !ours && let Err(error) = write(ctx, patch, &updated) {
+            if old.is_none() {
+                let _ = std::fs::remove_file(plugin);
+            }
+            return Err(error);
+        }
+        Ok(true)
     }
 
     fn hermes_block(&self, ctx: &Context) -> String {
@@ -1600,17 +1702,25 @@ impl Tool {
                 std::fs::remove_file(feeds::marker(ctx, self.name))?;
                 Ok(true)
             }
-            Kind::Hooks(_) => {
-                let path = self.files(ctx).remove(0);
+            Kind::Dsh | Kind::Hooks(_) => {
+                let dsh = matches!(self.kind, Kind::Dsh);
+                let removed = dsh && self.configure_dsh(ctx, true)?;
+                // Also retire the beta.26 bridge manifest, preserving unrelated hooks.
+                let path = if dsh {
+                    ctx.folder(Some("DSH_HOME"), ".dsh")
+                        .join("tandem-hooks.json")
+                } else {
+                    self.files(ctx).remove(0)
+                };
                 let (mut data, previous) = match self.load(ctx, &path) {
                     Ok(found) => found,
                     Err(error) => {
                         let ours = read(&path)?.is_some_and(|t| t.contains(&marker(self.source)));
-                        return if ours { Err(error) } else { Ok(false) };
+                        return if ours { Err(error) } else { Ok(removed) };
                     }
                 };
                 if !self.strip(&mut data, ctx) {
-                    return Ok(false);
+                    return Ok(removed);
                 }
                 let nothing_left =
                     matches!(&data, Json::Object(f) if f.iter().all(|f| f.0 == "version"));

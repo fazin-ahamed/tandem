@@ -66,7 +66,7 @@ const DECIDED_BY_YOU: [&str; 2] = ["default", "acceptEdits"];
 const CHECK_OUTPUT_BYTES: usize = 1 << 20;
 
 /// Harnesses that report through hooks, with their own names for "your prompt" and "the agent finished".
-const HOOKED: [&str; 17] = [
+const HOOKED: [&str; 16] = [
     "claude",
     "codex",
     "copilot",
@@ -81,7 +81,6 @@ const HOOKED: [&str; 17] = [
     "devin",
     "antigravity",
     "fx",
-    "dsh",
     "coco",
     "vscode-copilot",
 ];
@@ -124,7 +123,6 @@ fn phase(source: &str, name: &str) -> Option<Phase> {
             | "devin"
             | "antigravity"
             | "fx"
-            | "dsh"
             | "coco"
     );
 

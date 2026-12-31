@@ -31,6 +31,7 @@ Use `tandem connect NAME` or `tandem disconnect NAME` for an individual connecti
 | Zed Agent | `tandem connect zed-agent` | Separate opt-in for [client trace logging](../PRIVACY.md#local-agent-metadata). Pairs native message and completion records with a single stored workspace. |
 | Kiro CLI v3, JetBrains Junie, Trae and Trae CN | `kiro-agent`, `junie`, `trae-agent`, `trae-cn` | Prompt-to-stop boundaries with a session and working directory. Approve new hooks in the host when prompted. |
 | Windsurf Cascade | `cascade` | Prompt and response events by trajectory, with the hook's working directory as the workspace. |
+| DeepSeek Harness | `dsh` | The local plugin watches top-level session turn starts and ends. No bridge package is required. Restart DSH after setup. Child and seeded sessions are skipped. |
 | [Mistral Vibe](https://docs.mistral.ai/vibe/code/cli/hooks), Crush | `vibe`, `crush` | Main-agent notifications or turn hooks. An interrupt or session exit can close a turn without declaring success. |
 | [Augment / Auggie](https://docs.augmentcode.com/cli/v0/hooks), [Command Code](https://commandcode.ai/docs/hooks) | `augment`, `commandcode` | First tool through stop. A tool-free reply has no measurable start. Auggie requires one workspace root. |
 | Aider | `tandem aider --` with normal Aider arguments | Launch in a tracked checkout. A private local analytics log provides send and result times to the second. Run plain `aider` to stop using the connection. |
@@ -39,13 +40,22 @@ Use `tandem connect NAME` or `tandem disconnect NAME` for an individual connecti
 
 A machine interval alone earns zero human time.
 
-### What was verified for beta.26
+### Native verification
 
-The packaged Linux x86-64 recorder ran with 12 real CLIs and a loopback model in disposable home directories. [Cline 3.0.77](../research/cline-native-replay.py) passed 24 checks. [Aider 0.86.2, Crush 1.2.1, Vibe 3.2.10 and OpenCode 1.19.0](../research/native-agent-replay.py) each reported a matching run start and end. OpenCode needed its matching npm plugin library. Claude Code, Codex, Gemini CLI, Kimi Code and Qwen Code also recorded a prompt submission event without its text. Headless Pi and Oh My Pi recorded only the agent run.
+These Linux x86-64 checks use disposable homes, test projects and a local model endpoint. Each successful run had a matching start and end in the recorder journal. The model provider and billing were outside the test. Only a recent report in `tandem doctor` confirms delivery from your installation.
 
-The six cloud adapters sent 14 test deliveries through a local receiver. Replaying those reports through the API and PostgreSQL produced eight distinct runs with zero human credit. Hosted accounts and their permissions were outside this test.
+| Evidence | Hosts |
+| --- | --- |
+| Successful run with a prompt submission event | Claude Code, Codex, Gemini CLI, Kimi Code, Qwen Code, GitHub Copilot CLI 1.0.129, Factory Droid 1.44.1, Grok Build 1.0.77, fx 0.0.20 |
+| Successful run with machine events only | [Cline 3.0.77](../research/cline-native-replay.py), [Aider 0.86.2, Crush 1.2.1, Mistral Vibe 3.2.10 and OpenCode 1.19.0](../research/native-agent-replay.py), OpenCode 2.7.0, Kilo CLI 7.11.3, Hermes 0.21.3, headless Pi and Oh My Pi, Pi Durable 1.12.0 |
+| Successful run after fixes to project selection or setup | JetBrains Junie 3110.7 (global hooks use `project_path`), DeepSeek Harness 0.2.2-rc.5 and 0.4.0-rc.2 (native plugin). Both record agent events only. |
+| Host using a shared adapter | OpenChamber 2.12.1 created and sent a session through its managed OpenCode 2.7.0 server. The journal showed one completed OpenCode run. |
+| Review boundary | Roo Code 3.54.0 on VS Code 1.110.0 returned a model answer. Tandem closed the run as unknown on `taskIdle` while Roo awaited review. VS Code Insiders 1.147.0 emitted a start but Roo could not find ripgrep. |
+| Failed run only | Snowflake Cortex Code emitted start and end on a connection failure. A successful authenticated turn remains unverified. |
+| Schema or fixture evidence | T3 Code and Freebuff Desktop matched installed database schemas. Isolated stores exercise completed turns, Freebuff / Codebuff CLI, Warp and Zed Agent. Warp exposes a query time only. |
+| Still need a successful native turn | Amp, Cursor, Copilot in VS Code, Qoder, Antigravity, Auggie v0, Kiro CLI v3, Trae, Trae CN, Windsurf Cascade, Devin CLI and Desktop, Command Code, Capy on a paired device. |
 
-T3 Code and Freebuff Desktop queries were checked against installed database schemas. The desktop store had no completed turn, so the lifecycle test used an isolated store. Command Code 1.93.5 required sign-in before a live turn. Pi Durable 1.12.0 loaded the extension in its real registry with simulated generation callbacks. Other connections use fixture payloads, isolated stores or simulated callbacks. A host update can change a hook or storage format. Check for a recent report before relying on a connection.
+The six cloud adapters sent 14 test deliveries through a local receiver. Replaying those reports through the API and PostgreSQL produced eight distinct runs with zero human credit. Amp Orb, Capy Cloud, Claude Code on the web, Cursor Cloud, GitHub Copilot cloud agent and managed Codex Cloud still need provisioned workspaces with the proper keys and permissions for live verification. ACP and MCP use local protocol peers in tests.
 
 ## Checking Codex locally
 
@@ -95,17 +105,14 @@ Codex to reject the whole file.
 | Amp (Tandem plugin) | part | no | no | no | no | no | no | no | no | n/a | yes | no |
 | Qoder, Kimi Code, Devin, fx, Grok Build, Snowflake Cortex Code (CoCo) | yes | yes | yes | part | no | yes | part | no | no | n/a | yes | no |
 | Antigravity agent | yes | yes | part | no | no | yes | part | no | no | n/a | yes | no |
-| DeepSeek Harness (through its Claude Code bridge) | yes | yes | yes | no | no | yes | part | no | no | n/a | yes | no |
+| DeepSeek Harness (native plugin) | yes | no | no | no | no | no | no | no | no | n/a | yes | no |
 | Anything else, through the generic adapter | part | no | no | no | no | no | no | no | no | n/a | yes | no |
 
 The feature extractor reads prompt and patch text only for Claude Code, Codex and Cursor, and only after
 `tandem features on`. Other harnesses can report boundaries or counts without contributing feature text.
 See [Privacy](#privacy).
 
-The Qoder, Kimi Code, Devin, fx, Grok Build, Antigravity, DeepSeek Harness and Snowflake Cortex Code rows were built in December 2026 from
-their published hook documentation (and, for fx and DeepSeek Harness, their source). The tests send payloads shaped
-that way to the real hook. **None of those eight has been run live**, so read their rows as what should arrive, not
-what has been seen to. Token counts aren't read for them.
+Capability columns describe the adapter. See [native verification](#native-verification) for the specific hosts, versions and outcomes seen in tests. A completed model turn does not establish that every tool hook fires.
 
 Snowflake Cortex Code also loads Claude Code's user settings, so a hook installed for Claude Code runs inside it too;
 the recorder tells those apart by the project variable CoCo sets, and counts them as CoCo.
