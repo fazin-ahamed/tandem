@@ -37,7 +37,15 @@ Use `tandem connect NAME` or `tandem disconnect NAME` for an individual connecti
 | Capy, Pi Durable | `tandem connect capy`, `tandem connect pi-durable` | Run in the Git root. The [host must load the generated plugin](cloud-agents.md#capy-and-pi-durable). |
 | ACP and MCP | [Launch commands](cloud-agents.md#local-agents-using-acp) | Local ACP turns or MCP tool and sampling calls over stdio. |
 
-A machine interval alone earns zero human time. The Linux checks ran [Cline 3.0.77](../research/cline-native-replay.py) and [Aider 0.86.2, Crush 1.2.1, Vibe 3.2.10 and OpenCode 1.19.0](../research/native-agent-replay.py) with local test providers. OpenCode needed its matching npm plugin library. Command Code 1.93.5 required sign-in before a live turn. Pi Durable 1.12.0 loaded the extension in its real registry with simulated generation callbacks. Tests for the other connections use fixture payloads, isolated host stores or simulated callbacks. A host update can change a hook or storage format. Check for a recent report before relying on a connection.
+A machine interval alone earns zero human time.
+
+### What was verified for beta.26
+
+The packaged Linux x86-64 recorder ran with 12 real CLIs and a loopback model in disposable home directories. [Cline 3.0.77](../research/cline-native-replay.py) passed 24 checks. [Aider 0.86.2, Crush 1.2.1, Vibe 3.2.10 and OpenCode 1.19.0](../research/native-agent-replay.py) each reported a matching run start and end. OpenCode needed its matching npm plugin library. Claude Code, Codex, Gemini CLI, Kimi Code and Qwen Code also recorded a prompt submission event without its text. Headless Pi and Oh My Pi recorded only the agent run.
+
+The six cloud adapters sent 14 test deliveries through a local receiver. Replaying those reports through the API and PostgreSQL produced eight distinct runs with zero human credit. Hosted accounts and their permissions were outside this test.
+
+T3 Code and Freebuff Desktop queries were checked against installed database schemas. The desktop store had no completed turn, so the lifecycle test used an isolated store. Command Code 1.93.5 required sign-in before a live turn. Pi Durable 1.12.0 loaded the extension in its real registry with simulated generation callbacks. Other connections use fixture payloads, isolated stores or simulated callbacks. A host update can change a hook or storage format. Check for a recent report before relying on a connection.
 
 ## Checking Codex locally
 

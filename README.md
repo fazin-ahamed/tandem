@@ -20,11 +20,11 @@ Imagine if: two agents run for about 10 minutes as you edit some stuff in a sepe
 
 After you [Sign in with Hack Club Auth](https://tandem.fazin.surf/login), pick the installer for your OS or use case and run it. It shows you what it's going to change within your agent configs and opens your browser to pair your account with your device.
 
-[Download Tandem for Windows, macOS or Linux](https://github.com/fazin-ahamed/tandem/releases/tag/v3.0.0-beta.16). If you're on Windows, just run the x64 setup .exe and pick the option to connect your tools. If you're on macOS, just open Tandem.app from the disk image, and if you're on Linux, unpack the archive and run `./tandem setup` from that folder.
+[Download Tandem for Windows, macOS or Linux](https://github.com/fazin-ahamed/tandem/releases/tag/v3.0.0-beta.26). If you're on Windows, just run the x64 setup .exe and pick the option to connect your tools. If you're on macOS, just open Tandem.app from the disk image, and if you're on Linux, unpack the archive and run `./tandem setup` from that folder.
 
 Open your agent, approve any hooks it asks for and work for a few minutes to check if activity is being sent and then use the `tandem doctor` command to find out which tools sent activity. Nothing on the dashboard? Entering `tandem status` shows what's still pending and the last upload error. If an error occurs then use `tandem sync` to retry.
 
-Run `tandem setup` once to connect detected local agents, including Cline 3 CLI, OpenCode, T3 Code and Freebuff. [Check agent support and exceptions](docs/harness-matrix.md#connecting-local-agents) or [connect a cloud agent, ACP or MCP](docs/cloud-agents.md).
+Run `tandem setup` once to connect detected local agents, including Cline 3 CLI, OpenCode, T3 Code, Freebuff and Freebuff Desktop. [Check agent support and exceptions](docs/harness-matrix.md#connecting-local-agents) or [connect a cloud agent, ACP or MCP](docs/cloud-agents.md).
 
 Working over Mosh or SSH? [Set up Tandem in tmux on the remote host](crates/daemon/README.md#remote-terminals-and-tmux) so it measures prompt activity wherever your agent may run.
 
