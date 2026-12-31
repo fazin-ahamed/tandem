@@ -592,7 +592,6 @@ mod tests {
         let project = home.join("canary");
         fs::create_dir_all(project.join(".git"))?;
         let store = Store::open(&home.join("state"), home)?;
-        // Match `tandem add` even when the temporary directory has a platform alias.
         store.add_project(&project.canonicalize()?)?;
         let now = crate::now_ms();
         let begin = now - 8000;
