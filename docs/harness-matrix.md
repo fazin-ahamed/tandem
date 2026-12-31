@@ -5,14 +5,38 @@
 What Tandem can prove about a run depends on what the harness reports. This is what each one reports, and what the
 recorder therefore does and does not claim about it.
 
-Three harnesses are covered end to end: Codex and Cursor through the fixture files under `crates/daemon/tests/fixtures`,
-Claude Code through payloads written in its tests. For those three every mark means three things at once: the field is
-in the harness's own published payload, the adapter in `crates/daemon/src/observe.rs` reads it, and a test replays it
-through the real binary, with leak canaries in the free-text fields, and checks the events that come out. The rows for
-the other sources are one step weaker: they say which field names the adapter recognizes, without a replay behind
-them, as their section explains. **No live Codex, Cursor or Claude Code was exercised.** The fixtures were written from
-the documents, not captured from a running tool, so this matrix says what the published shapes support, not what any
-particular installed build sends.
+Codex and Cursor use the fixture files under `crates/daemon/tests/fixtures`. Claude Code and several other
+harnesses use documented payloads in [recorder tests](../crates/daemon/tests/recorder.rs). These tests run the
+actual binary and check what reached the journal. A replay does not verify a particular installed host. The
+[plugin tests](../apps/adapters/test_origins.cjs) exercise simulated host callbacks.
+
+For Amp Orbs, Capy, Claude Code on the web, Cursor and Copilot cloud agents, managed Codex, ACP or MCP,
+see [setup, limitations and removal](cloud-agents.md). Those connections only report agent activity.
+
+## Connecting local agents
+
+Run `tandem setup` once or select **Connect** beside a detected tool in the desktop app. Preview the changes with `tandem setup --dry-run`. Restart the host and approve any new hooks it shows. Check `tandem doctor` after a turn. A configured connection means the files are present. A recent report confirms the host actually used them.
+
+Use `tandem connect NAME` or `tandem disconnect NAME` for an individual connection. To track a checkout before the first turn, run `tandem add /absolute/path/to/project`. Local metadata readers need a running recorder and an already tracked checkout. They ignore history, pauses, changed project bindings and runs older than 15 minutes. Setup can enroll detected readers. Background discovery cannot.
+
+| Host | Name or command | What reaches Tandem |
+| --- | --- | --- |
+| Cline 3 CLI | `cline` | The JavaScript plugin reports machine turns. The Cline editor extension has a different API and is outside this connection. |
+| Roo Code | `code` or `roo` | The shared VS Code extension observes the active Roo API in a trusted, local, single-folder workspace. Root tasks only. Use `disconnect roo` to keep editor tracking. |
+| OpenCode, OpenChamber | `opencode` or `opencode2` | The OpenCode server running the session loads one plugin. Setup selects v2 when it can identify it. For an ambiguous CLI, disconnect the other version before switching. OpenChamber shares the server's reports. |
+| T3 Code | `t3code` | Completed runs from the local v2 projection. The workspace and any worktree must match the project. A matching provider hook takes precedence. |
+| Freebuff / Codebuff | `freebuff` | Latest completed user and agent pair in the local Manicode project store. The reply ID and last main-agent activity bound the run. Other storage layouts are skipped. |
+| Warp | `warp` | A terminal query in the local database gives a timestamp. There is no measured end, so the run adds zero duration. |
+| Zed Agent | `tandem connect zed-agent` | Separate opt-in for [client trace logging](../PRIVACY.md#local-agent-metadata). Pairs native message and completion records with a single stored workspace. |
+| Kiro CLI v3, JetBrains Junie, Trae and Trae CN | `kiro-agent`, `junie`, `trae-agent`, `trae-cn` | Prompt-to-stop boundaries with a session and working directory. Approve new hooks in the host when prompted. |
+| Windsurf Cascade | `cascade` | Prompt and response events by trajectory, with the hook's working directory as the workspace. |
+| [Mistral Vibe](https://docs.mistral.ai/vibe/code/cli/hooks), Crush | `vibe`, `crush` | Main-agent notifications or turn hooks. An interrupt or session exit can close a turn without declaring success. |
+| [Augment / Auggie](https://docs.augmentcode.com/cli/v0/hooks), [Command Code](https://commandcode.ai/docs/hooks) | `augment`, `commandcode` | First tool through stop. A tool-free reply has no measurable start. Auggie requires one workspace root. |
+| Aider | `tandem aider --` with normal Aider arguments | Launch in a tracked checkout. A private local analytics log provides send and result times to the second. Run plain `aider` to stop using the connection. |
+| Capy, Pi Durable | `tandem connect capy`, `tandem connect pi-durable` | Run in the Git root. The [host must load the generated plugin](cloud-agents.md#capy-and-pi-durable). |
+| ACP and MCP | [Launch commands](cloud-agents.md#local-agents-using-acp) | Local ACP turns or MCP tool and sampling calls over stdio. |
+
+A machine interval alone earns zero human time. The Linux checks ran [Cline 3.0.77](../research/cline-native-replay.py) and [Aider 0.86.2, Crush 1.2.1, Vibe 3.2.10 and OpenCode 1.19.0](../research/native-agent-replay.py) with local test providers. OpenCode needed its matching npm plugin library. Command Code 1.93.5 required sign-in before a live turn. Pi Durable 1.12.0 loaded the extension in its real registry with simulated generation callbacks. Tests for the other connections use fixture payloads, isolated host stores or simulated callbacks. A host update can change a hook or storage format. Check for a recent report before relying on a connection.
 
 ## Checking Codex locally
 
@@ -54,32 +78,26 @@ Codex to reject the whole file.
 | Claude Code | yes | yes | yes | yes | yes | yes | yes | no | no | n/a | yes | yes: prompt and patch |
 | Codex | yes | yes | yes | yes | part | yes | part | no | no | n/a | yes | yes: prompt and patch |
 | Cursor agent | yes | yes | part | no | no | yes | part | no | no | n/a | yes | yes: prompt and edit |
-| Gemini CLI | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
-| GitHub Copilot CLI, Factory Droid, Qwen Code | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
-| Hermes Agent | yes | yes | no | no | no | no | no | no | no | n/a | yes | no |
+| Gemini CLI | yes | yes | part | no | no | no | no | no | no | n/a | yes | no |
+| GitHub Copilot CLI and VS Code, Factory Droid, Qwen Code | yes | yes | part | no | no | no | no | no | no | n/a | yes | no |
+| Hermes Agent | part | no | no | no | no | no | no | no | no | n/a | yes | no |
 | opencode, Kilo, pi, omp (Tandem plugin) | yes | part | no | no | no | no | no | no | no | n/a | yes | no |
-| amp (Tandem plugin) | part | no | no | no | no | no | no | no | no | n/a | yes | no |
+| Cline 3 CLI (JS plugin) | yes | no | no | no | no | no | no | no | no | n/a | yes | no |
+| Amp (Tandem plugin) | part | no | no | no | no | no | no | no | no | n/a | yes | no |
 | Qoder, Kimi Code, Devin, fx, Grok Build, Snowflake Cortex Code (CoCo) | yes | yes | yes | part | no | yes | part | no | no | n/a | yes | no |
 | Antigravity agent | yes | yes | part | no | no | yes | part | no | no | n/a | yes | no |
 | DeepSeek Harness (through its Claude Code bridge) | yes | yes | yes | no | no | yes | part | no | no | n/a | yes | no |
 | Anything else, through the generic adapter | part | no | no | no | no | no | no | no | no | n/a | yes | no |
 
-"Feature text" is whether a report carries the words themselves, which is all a feature record can be derived from.
-Claude Code, Codex and Cursor are read: their payloads hold the prompt and the patch the tool was going to send
-anyway, and nothing new is collected. The others only say that a prompt happened. Gemini CLI, Copilot, Droid, Qwen,
-Hermes and the plugin sources are not wired, and none of them is documented here, or covered by a fixture, as carrying
-prompt or diff text, so there would be nothing to read even if the hook were added. Nothing is read unless
-`tandem features on` was run by hand: see [Privacy](#privacy).
+The feature extractor reads prompt and patch text only for Claude Code, Codex and Cursor, and only after
+`tandem features on`. Other harnesses can report boundaries or counts without contributing feature text.
+See [Privacy](#privacy).
 
 The Qoder, Kimi Code, Devin, fx, Grok Build, Antigravity, DeepSeek Harness and Snowflake Cortex Code rows were built in December 2026 from
 their published hook documentation (and, for fx and DeepSeek Harness, their source). The tests send payloads shaped
 that way to the real hook. **None of those eight has been run live**, so read their rows as what should arrive, not
 what has been seen to. Token counts aren't read for them.
 
-Not connected, and why. Kairos also reads Cline, Roo Code and Freebuff from their session logs. Tandem connects through
-hooks it can install and remove cleanly, and none of the three publishes a hook format that was checkable in December
-2026: Cline's docs give two different global folders, Roo Code has no hooks, and Freebuff documents none. Cline and Roo
-Code run inside VS Code. The Tandem extension can report supported input and checks, but cannot identify who changed a document.
 Snowflake Cortex Code also loads Claude Code's user settings, so a hook installed for Claude Code runs inside it too;
 the recorder tells those apart by the project variable CoCo sets, and counts them as CoCo.
 
@@ -160,28 +178,25 @@ Hooks registered in `~/.cursor/hooks.json`, with the file's `version` set to `1`
 Cursor's payload also carries `model`, `model_id`, `cursor_version`, `session_id`, `transcript_path` and `user_email`.
 Only `model` is kept, as a label on the run's start, and only when it fits 48 characters. The rest are dropped.
 
-## The harnesses with lifecycle only
+## Other hooks and plugins
 
-Gemini CLI, GitHub Copilot CLI, Factory Droid, Qwen Code and Hermes Agent report prompts and run boundaries.
-The generic adapter can report run boundaries. Without tool calls, `delegated-v2` has no basis for additional agent credit.
-
-The following plugin behavior is tested with simulated host events. Verify the installed host version before relying on it.
-
-- OpenCode and Kilo queue events separately per session and timestamp them before parent lookup. Only a confirmed root
-  can report a prompt. Synthetic and ignored parts and the headless run command are excluded. A missing parent lookup
-  can suppress a prompt while the run itself remains visible.
-- Pi and OMP require top-level interactive input in a UI for a prompt. Child runs provide machine activity and use
-  a separate session identity. A child stop cannot close a top-level run.
-- Amp reports confirmed top-level run boundaries only. Starting a thread gives no prompt evidence.
-
-GitHub Copilot CLI
-is connected by a Tandem-written hooks manifest that registers only `UserPromptSubmit`, `Stop` and `SessionEnd`;
-Factory Droid and Qwen Code are wired with the Claude Code hook shape and labelled untested by `tandem setup`.
-
-These rows are weaker evidence than the three above. No fixture file and no replay test covers any of them: what is
-recorded here is the name each harness gives a prompt, a start and a stop, read from `phase()` in the adapter. The
-engine's parity test sends events labelled `gemini-cli` and the generic adapter's source through the ledger, which
-shows the policy treats them the same way, not that their payloads arrive as described.
+- Gemini CLI pairs `BeforeTool` with `AfterTool` and recognizes a reported error. Qwen Code and Factory Droid use
+  Claude-shaped tool hooks. Qwen also reports failed calls and failed turns. Correlation can be approximate
+  where a host omits the call ID.
+- Copilot CLI and VS Code report successful and failed tool completions. A completion gives a point in time
+  unless the host includes a duration. Tandem avoids pre-tool permission hooks for these hosts.
+- Hermes reports model calls. A model call alone cannot establish that a person submitted a prompt.
+- OpenCode and Kilo queue events separately per session. Only a confirmed root can report a prompt.
+  Synthetic and ignored parts and the headless run command are excluded.
+- Pi and OMP require top-level interactive input in a UI for a prompt. Each checkout and child has a separate
+  session identity so a child stop cannot close a parent run.
+- Amp requires a confirmed top-level thread and captures its workspace before parent lookup. A delayed end
+  must match the active message. Amp and Cline can contribute daily tool outcome counts to the opt-in local
+  [recovery report](recovery.md). These summaries do not establish human input.
+- Setup detects Cline 3 CLI. Use `tandem connect cline` to refresh it. [The Linux replay](../research/cline-native-replay.py)
+  exercised Cline 3.0.77 with a local test provider. It covers successful and failed reads and a provider error.
+- The generic adapter binds both edges to the same checkout, project, source and session. It reports machine
+  boundaries only. A missing or ambiguous end cannot transfer a run to a different checkout.
 
 ## What was read, and when
 

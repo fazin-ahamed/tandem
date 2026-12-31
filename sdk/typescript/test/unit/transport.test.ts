@@ -189,3 +189,107 @@ describe('transport output', () => {
     assert.equal(calls[0]?.url.origin, ORIGIN);
   });
 });
+
+describe('ordinary request grant and body lifetime', () => {
+  it('never retries a write after a different account becomes current', async () => {
+    let client!: Tandem;
+    let seen = 0;
+    const fetch = async (_url: URL, _init: RequestInit) => {
+      seen++;
+      if (seen === 1) {
+        client.setAccessToken('other-test-token');
+        return problem(503, 'unavailable', 'retry');
+      }
+      return json(201, {id:PROJECT});
+    };
+    client = new Tandem({baseUrl:ORIGIN, accessToken:TOKEN, fetch, ...FAST});
+    const err = await failure(client.measurements.create({projectId:PROJECT,from:'2026-11-01T00:00:00Z',to:'2026-11-30T00:00:00Z',idempotencyKey:'fixed-test-key'}));
+    assert.equal(err.code, 'authorization_changed');
+    assert.equal(seen,1);
+  });
+
+  it('does not give a stale read to the newly selected account even after switching back', async () => {
+    let client!: Tandem;
+    const fetch = async () => {
+      client.setAccessToken('other-test-token');
+      client.setAccessToken(TOKEN);
+      return json(200, {id:PROJECT, handle:'ada'});
+    };
+    client = new Tandem({baseUrl:ORIGIN,accessToken:TOKEN,fetch});
+    assert.equal((await failure(client.me.get())).code,'authorization_changed');
+  });
+
+  it('maps body timeout to a retryable timeout, not invalid JSON', async () => {
+    let attempts = 0;
+    const fetch = async (_url: URL, init: RequestInit) => {
+      attempts++;
+      if (attempts === 2) return json(200, {id:PROJECT,handle:'ada'});
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          const keepAlive = setTimeout(()=>undefined,1000);
+          init.signal?.addEventListener('abort',()=>{
+            clearTimeout(keepAlive); c.error(new DOMException('body abort','AbortError'));
+          },{once:true});
+        }
+      });
+      return new Response(body,{status:200,headers:{'content-type':'application/json'}});
+    };
+    const client = new Tandem({baseUrl:ORIGIN,accessToken:TOKEN,fetch,timeoutMs:20,retries:1,...FAST});
+    assert.equal((await client.me.get()).handle,'ada');
+    assert.equal(attempts,2);
+  });
+
+  it('maps body cancellation on a server error to aborted', async () => {
+    const controller = new AbortController();
+    const fetch = async (_url: URL, init: RequestInit) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          init.signal?.addEventListener('abort',()=>c.error(new DOMException('body abort','AbortError')),{once:true});
+          queueMicrotask(()=>controller.abort());
+        }
+      });
+      return new Response(body,{status:503,headers:{'content-type':'application/problem+json'}});
+    };
+    const client = new Tandem({baseUrl:ORIGIN,accessToken:TOKEN,fetch,retries:0});
+    assert.equal((await failure(client.me.get({signal:controller.signal}))).code,'aborted');
+  });
+});
+
+describe('known HTTP headers survive interrupted error bodies', () => {
+  for (const status of [400, 401, 403, 429, 503]) {
+    it(`preserves HTTP ${status}, its request id and allowed backoff when its body fails`, async () => {
+      let attempts = 0;
+      const fetch = async () => {
+        if (++attempts !== 1) return json(200, { handle: 'should not be returned' });
+        const body = new ReadableStream<Uint8Array>({ start(c) { c.error(new TypeError('synthetic body interruption')); } });
+        return new Response(body, {status, headers: {'content-type': 'application/problem+json',
+          'retry-after': '120', 'x-request-id': 'from-headers'}});
+      };
+      const c = new Tandem({baseUrl: ORIGIN, accessToken: TOKEN, fetch, retries: 1, maxRetryAfterMs: 1000, ...FAST});
+      const err = await failure(c.me.get());
+      assert.equal(attempts, 1);
+      assert.equal(err.status, status);
+      assert.equal(err.code, status === 429 ? 'rate_limited' : 'http_error');
+      assert.equal(err.retryAfterSeconds, 120);
+      assert.equal(err.requestId, 'from-headers');
+      assert.equal(err.message, `HTTP ${status}`);
+    });
+  }
+  it('keeps a known 503 retryable when its interrupted body has no backoff', async () => {
+    let attempts = 0;
+    const fetch = async () => ++attempts === 1
+      ? new Response(new ReadableStream({ start(c) { c.error(new Error('interrupted')); }}), { status: 503 })
+      : json(200, {handle: 'yes'});
+    const c = new Tandem({baseUrl: ORIGIN, accessToken: TOKEN, fetch, retries: 1, ...FAST});
+    assert.equal((await c.me.get()).handle, 'yes');
+    assert.equal(attempts, 2);
+  });
+  it('does not mistake an application error code on HTTP 400 for a transport failure', async () => {
+    const {fetch, calls} = scriptedFetch([problem(400, 'network', 'bad inputs')]);
+    const c = new Tandem({baseUrl: ORIGIN, accessToken: TOKEN, fetch, retries: 2, ...FAST});
+    const err = await failure(c.me.get());
+    assert.equal(err.status, 400);
+    assert.equal(err.code, 'network'); // preserve the server's code, not its retry authority
+    assert.equal(calls.length, 1);
+  });
+});

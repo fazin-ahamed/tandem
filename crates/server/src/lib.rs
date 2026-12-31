@@ -9,6 +9,7 @@ pub mod breakdown;
 pub mod cache;
 pub mod checkpoints;
 pub mod checks;
+mod cloud;
 pub mod compat;
 mod delegation;
 pub mod error;
@@ -290,6 +291,8 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(overview::overview))
         .routes(routes!(overview::timeline))
         .routes(routes!(problems::problem_loops))
+        .routes(routes!(cloud::agent_key))
+        .routes(routes!(cloud::agent_run))
         .routes(routes!(compat::create_key))
         .routes(routes!(compat::heartbeat))
         .routes(routes!(compat::bulk))
@@ -335,6 +338,10 @@ pub fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
     );
     components.add_security_scheme(
         "device",
+        SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+    );
+    components.add_security_scheme(
+        "agent",
         SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
     );
     components.add_security_scheme(

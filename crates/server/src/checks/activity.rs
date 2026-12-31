@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Looks for recorded activity that a person could not have made. It reads when things happened and nothing else, and it
-//! only speaks up for patterns that chance and ordinary habits don't produce: the same stretch of work turning up twice,
-//! a beat no hand keeps, times that were typed in rather than measured. Each source has habits of its own (an editor
-//! sends typing at most every five seconds, a WakaTime plugin about every two minutes), so nothing here judges a
-//! pattern a normal recorder makes. `tests/activity_benchmark.rs` measures how often it is wrong.
+//! Summarizes timestamp patterns for a submission. A pattern is not proof of intent or a duration.
+//! Only the submitted project in the claim window can be the destination of a repetition. Other
+//! histories may supply a comparison, not a debit. Agent runtime by itself is not a human claim.
 
 use super::{Finding, Weight};
 use sha2::{Digest, Sha256};
@@ -78,30 +76,68 @@ pub fn look(moments: &mut [Moment], from: i64, to: i64) -> Seen {
     };
     let mut seen = Seen::default();
     let hands = [Kind::Typing, Kind::Prompt];
-    let sets: [(&[Kind], &str); 3] = [
-        (&hands, "typing and prompts"),
-        (&[Kind::Beat], "WakaTime heartbeats"),
-        (&[Kind::Tool], "agent steps"),
-    ];
-    for (kinds, what) in sets {
-        let set = pick(kinds, true);
-        let found = copied(&set, from, to, what).or_else(|| stretched(&set, from, to, what));
+    // Agent tools can legitimately replay the same workflow on several projects. That is evidence
+    // about a machine's run, not a conflicting claim about a person's work.
+    for (kinds, what) in [
+        (&hands[..], "typing and prompts"),
+        (&[Kind::Beat][..], "WakaTime heartbeats"),
+    ] {
+        let submitted = pick(kinds, false);
+        if submitted.is_empty() {
+            continue;
+        }
+        let match_in = |prior: &[Moment]| {
+            copied(prior, &submitted, what).or_else(|| stretched(prior, &submitted, what))
+        };
+        // Check exactly what the reviewer may see first. If an older observation outside the
+        // submitted view is needed, do not disclose its timestamp, project or account in prose.
+        let redact_source = |mut f: Finding| {
+            f.seen = "A recorded sequence in the submitted period matches earlier observations. Source details outside the submission are not shown.".into();
+            f
+        };
+        let mut found = match_in(&submitted);
+        if found.is_none()
+            && moments.iter().any(|m| {
+                m.here && !m.held && kinds.contains(&m.kind) && !(from..to).contains(&m.at)
+            })
+        {
+            // A concurrently active editor may have many more events; do not let it obscure a
+            // real same-project match. Only build this view if there are older own observations.
+            let mut own_history: Vec<_> = moments
+                .iter()
+                .filter(|m| m.here && !m.held && kinds.contains(&m.kind))
+                .copied()
+                .collect();
+            own_history.dedup_by_key(|m| m.at);
+            found = match_in(&own_history).map(redact_source);
+        }
+        if found.is_none()
+            && moments
+                .iter()
+                .any(|m| !m.here && !m.held && kinds.contains(&m.kind))
+        {
+            found = match_in(&pick(kinds, true)).map(redact_source);
+        }
+        if kinds == [Kind::Beat] {
+            if let Some(f) = &mut found {
+                f.weight = Weight::Ask;
+                f.title = "A heartbeat sequence repeats".into();
+                f.usual = "The importer may have replayed a batch. It does not identify the person or determine any invalid duration.".into();
+            }
+        }
         seen.findings.extend(found);
     }
     let typed = pick(&hands, false);
     let beats = pick(&[Kind::Beat], false);
-    // A machine's beat is looked for in what claims to be a person, and in heartbeats, which are counted as one.
-    for (set, what) in [(&typed, "typing and prompts"), (&beats, "heartbeats")] {
-        seen.findings.extend(machine(set, what));
-    }
+    // A recorder's regular heartbeat is normal and must not be judged as typing.
+    seen.findings.extend(machine(&typed, "typing and prompts"));
     seen.findings.extend(rounded(&typed));
-    let person: Vec<Moment> = moments
+    seen.findings.extend(unbroken(&typed));
+    let own: Vec<Moment> = moments
         .iter()
-        .filter(|m| m.kind != Kind::Tool && (from..to).contains(&m.at))
+        .filter(|m| m.here && !m.held && m.kind != Kind::Tool && (from..to).contains(&m.at))
         .copied()
         .collect();
-    seen.findings.extend(unbroken(&person));
-    let own: Vec<Moment> = person.iter().filter(|m| m.here).copied().collect();
     seen.findings.extend(arrival(&own));
     if typed.is_empty() && !beats.is_empty() {
         seen.findings.push(Finding::unknown(
@@ -111,15 +147,13 @@ pub fn look(moments: &mut [Moment], from: i64, to: i64) -> Seen {
         ));
     }
     seen.prints = prints(&typed);
-    if seen.prints.is_empty() {
-        seen.prints = prints(&beats);
-    }
+
     if typed.len() + beats.len() < 15 {
         seen.findings.push(Finding::unknown(
             "little_activity",
             "Too little to compare",
             format!(
-                "Only {} moments of typing or prompting are recorded here, so patterns can't be checked.",
+                "Only {} timing observations are available here, so patterns can't be checked.",
                 typed.len() + beats.len()
             ),
         ));
@@ -147,32 +181,28 @@ struct Copy {
     shift: i64,
 }
 
-/// Slides every day over every other and asks whether many moments line up at one offset. Two real days never do: people
-/// pause for different lengths each time. How many line up by luck is read from all the other offsets of the same two
-/// days, so busy days and steady typists set their own bar.
-fn copied(set: &[Moment], from: i64, to: i64, what: &str) -> Option<Finding> {
-    let mut days: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-    let mut here: BTreeMap<i64, bool> = BTreeMap::new();
-    let mut last = i64::MIN / 2;
-    for m in set {
-        let quiet = m.at - last;
-        last = m.at;
-        if quiet < THINK {
-            continue;
-        }
-        let day = m.at.div_euclid(DAY_MS);
-        days.entry(day).or_default().push(m.at);
-        *here.entry(day).or_default() |= m.here && (from..to).contains(&m.at);
-    }
-    days.retain(|_, at| at.len() >= 12);
-    let days: Vec<(i64, Vec<i64>)> = days.into_iter().collect();
-    let mut found: Vec<Copy> = Vec::new();
-    for (i, (a_day, a)) in days.iter().enumerate() {
-        for (b_day, b) in &days[i..] {
-            if !here[b_day] {
-                continue;
+/// Historical rows may explain an observed repetition. Only the submitted project's own rows in
+/// the claim window may be the *destination*. One unrelated event must not transfer a whole day.
+fn copied(history: &[Moment], submitted: &[Moment], what: &str) -> Option<Finding> {
+    fn grouped(set: &[Moment]) -> BTreeMap<i64, Vec<i64>> {
+        let mut days: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        let mut last = i64::MIN / 2;
+        for m in set {
+            let quiet = m.at - last;
+            last = m.at;
+            if quiet >= THINK {
+                days.entry(m.at.div_euclid(DAY_MS)).or_default().push(m.at);
             }
-            found.extend(slide(*a_day, a, *b_day, b));
+        }
+        days.retain(|_, v| v.len() >= 12);
+        days
+    }
+    let days = grouped(history);
+    let targets = grouped(submitted);
+    let mut found = Vec::new();
+    for (bd, b) in &targets {
+        for (ad, a) in days.range(..=bd) {
+            found.extend(slide(*ad, a, *bd, b));
         }
     }
     // One copied day can match several others. The earliest is the original.
@@ -215,9 +245,9 @@ fn copied(set: &[Moment], from: i64, to: i64, what: &str) -> Option<Finding> {
             what.split(' ').next().unwrap_or_default().to_lowercase()
         ),
         weight: Weight::Conflict,
-        title: "The same work was recorded twice".into(),
+        title: "A recorded sequence repeats".into(),
         seen,
-        usual: "Two real days don't share their pauses. A script the maker runs on a timer could, if it types for them."
+        usual: "The recorder or an import may have repeated a session. Timing alone does not establish who did the work or what part of the day was affected."
             .into(),
         ask: format!(
             "Your activity on {} has the same pauses as an earlier stretch. How was that day recorded, and what did you work on?",
@@ -228,7 +258,7 @@ fn copied(set: &[Moment], from: i64, to: i64, what: &str) -> Option<Finding> {
                 .join(", ")
         ),
         days: best.keys().map(|d| date(d * DAY_MS)).collect(),
-        off: true,
+        off: false,
     })
 }
 
@@ -296,46 +326,59 @@ fn slide(a_day: i64, a: &[i64], b_day: i64, b: &[i64]) -> Option<Copy> {
 
 /// The same pauses played back faster or slower. Each pause compared with the one before it doesn't change with speed,
 /// so six such steps in a row are as telling as the pauses themselves.
-fn stretched(set: &[Moment], from: i64, to: i64, what: &str) -> Option<Finding> {
-    let mut starts: Vec<&Moment> = Vec::new();
-    let mut last = i64::MIN / 2;
-    for m in set {
-        if m.at - last >= THINK {
-            starts.push(m);
+fn stretched(history: &[Moment], submitted: &[Moment], what: &str) -> Option<Finding> {
+    fn runs(set: &[Moment]) -> (Vec<i64>, Vec<f64>) {
+        let mut starts = vec![];
+        let mut last = i64::MIN / 2;
+        for m in set {
+            if m.at - last >= THINK {
+                starts.push(m.at);
+            }
+            last = m.at;
         }
-        last = m.at;
+        let gaps: Vec<_> = starts.windows(2).map(|w| w[1] - w[0]).collect();
+        let steps = gaps
+            .windows(2)
+            .map(|w| (w[1] as f64 / w[0] as f64).log2() * 24.0)
+            .collect();
+        (starts, steps)
     }
-    let gaps: Vec<i64> = starts.windows(2).map(|w| w[1].at - w[0].at).collect();
-    let steps: Vec<f64> = gaps
-        .windows(2)
-        .map(|w| (w[1] as f64 / w[0] as f64).log2() * 24.0)
-        .collect();
+    fn key(run: &[f64], half: f64) -> Option<[i16; RUN]> {
+        let key: [i16; RUN] = std::array::from_fn(|k| (run[k] + half).round() as i16);
+        let mut kinds = key;
+        kinds.sort_unstable();
+        (kinds.windows(2).filter(|w| w[0] != w[1]).count() >= 4).then_some(key)
+    }
+    // Every point of a target shape is in scope, not just its first timestamp.
+    let (prior, prior_steps) = runs(history);
+    let (target, target_steps) = runs(submitted);
     let mut known: HashMap<[i16; RUN], Vec<usize>> = HashMap::new();
     let mut hits: BTreeMap<i64, Vec<(usize, usize, f64)>> = BTreeMap::new();
-    // Rounded twice, half a step apart, so a value on an edge still meets itself.
     for half in [0.0, 0.5] {
         known.clear();
-        for (i, run) in steps.windows(RUN).enumerate() {
-            let key: [i16; RUN] = std::array::from_fn(|k| (run[k] + half).round() as i16);
-            let mut kinds = key;
-            kinds.sort_unstable();
-            if kinds.windows(2).filter(|w| w[0] != w[1]).count() < 4 {
-                continue;
+        for (j, run) in prior_steps.windows(RUN).enumerate() {
+            if let Some(k) = key(run, half) {
+                let entry = known.entry(k).or_default();
+                if entry.len() < 20 {
+                    entry.push(j);
+                }
             }
-            let before = known.entry(key).or_default();
-            for &j in before.iter() {
-                let length = |at: usize| (starts[at + RUN + 1].at - starts[at].at) as f64;
-                let speed = length(i) / length(j);
-                let here = starts[i].here && (from..to).contains(&starts[i].at);
-                if here && starts[i].at - starts[j].at >= 10 * MINUTE && (0.2..5.0).contains(&speed)
-                {
-                    hits.entry(starts[i].at.div_euclid(DAY_MS))
+        }
+        for (i, run) in target_steps.windows(RUN).enumerate() {
+            let Some(originals) = key(run, half).and_then(|k| known.get(&k)) else {
+                continue;
+            };
+            for &j in originals {
+                if target[i] - prior[j] < 10 * MINUTE {
+                    continue;
+                }
+                let speed = (target[i + RUN + 1] - target[i]) as f64
+                    / (prior[j + RUN + 1] - prior[j]) as f64;
+                if (0.2..5.0).contains(&speed) {
+                    hits.entry(target[i].div_euclid(DAY_MS))
                         .or_default()
                         .push((i, j, speed));
                 }
-            }
-            if before.len() < 20 {
-                before.push(i);
             }
         }
     }
@@ -366,19 +409,19 @@ fn stretched(set: &[Moment], from: i64, to: i64, what: &str) -> Option<Finding> 
     Some(Finding {
         id: "copied_stretched".into(),
         weight: Weight::Conflict,
-        title: "The same work was recorded twice".into(),
+        title: "A recorded sequence repeats".into(),
         seen: format!(
             "On {}, {runs} stretches of {what} have the pauses of {}, {how}.",
             day_name(day * DAY_MS),
-            day_name(starts[original].at)
+            day_name(prior[original])
         ),
-        usual: "Two real days don't share their pauses, at any speed.".into(),
+        usual: "A recorder or import can repeat a session. The timing does not identify who did the work.".into(),
         ask: format!(
             "Your activity on {} follows an earlier day, only {how}. How was that day recorded?",
             day_name(day * DAY_MS)
         ),
         days: vec![date(day * DAY_MS)],
-        off: true,
+        off: false,
     })
 }
 
@@ -437,12 +480,12 @@ fn machine(set: &[Moment], what: &str) -> Option<Finding> {
     }
     days.sort_unstable();
     days.dedup();
-    let harmless = "A key held down or a stuck key is already left out. An auto clicker, a macro or a test that types can do this.";
+    let harmless = "An accessibility tool, keyboard repeat or a test can send input on a schedule. The clock pattern does not establish who was working.";
     if let Some((at, middle)) = shown {
         return Some(Finding {
             id: "machine_beat".into(),
-            weight: Weight::Conflict,
-            title: "A beat no hand keeps".into(),
+            weight: Weight::Ask,
+            title: "Input arrived at a regular interval".into(),
             seen: format!(
                 "From {} on {}, {run} pauses in a row between {what} are all {} within a few hundredths of a second.",
                 clock(at),
@@ -456,7 +499,7 @@ fn machine(set: &[Moment], what: &str) -> Option<Finding> {
                 seconds_text(middle),
             ),
             days: days.iter().map(|d| date(d * DAY_MS)).collect(),
-            off: true,
+            off: false,
         });
     }
     // Real work has quick bursts and long thinks. A script that picks a random pause between two limits has neither.
@@ -473,14 +516,14 @@ fn machine(set: &[Moment], what: &str) -> Option<Finding> {
         Finding {
             id: "no_long_pauses".into(),
             weight: Weight::Ask,
-            title: "No quick bursts and no long thinks".into(),
+            title: "Input intervals have a narrow range".into(),
             seen: format!(
-                "Across {} pauses between {what}, the usual one is {} and 98 in 100 are under {}. People's pauses vary far more.",
+                "Across {} pauses between {what}, the usual one is {} and 98 in 100 are under {}.",
                 sorted.len(),
                 seconds_text(middle),
                 seconds_text(long),
             ),
-            usual: "Copying out a long text by hand comes closest. A script that waits a random time looks just like this.".into(),
+            usual: "A steady task, assisted input or the recorder’s reporting cadence can produce the same observation. It does not measure thinking time.".into(),
             ask: "Your activity has almost no short or long pauses. How did you work on this, and was anything typing for you?".into(),
             days: days.iter().map(|d| date(d * DAY_MS)).collect(),
             off: false,
@@ -488,7 +531,7 @@ fn machine(set: &[Moment], what: &str) -> Option<Finding> {
     })
 }
 
-/// Measured times end in any thousandth of a second. Times someone made up tend to be round.
+/// Record a concentration of whole-second timestamps as a source-resolution question.
 fn rounded(set: &[Moment]) -> Option<Finding> {
     let round: Vec<&Moment> = set.iter().filter(|m| m.at % 1000 == 0).collect();
     // One in a thousand lands on a whole second by luck, so eight, and a fifth of them all, can't be luck.
@@ -497,10 +540,10 @@ fn rounded(set: &[Moment]) -> Option<Finding> {
         days.dedup();
         Finding {
             id: "round_times".into(),
-            weight: Weight::Conflict,
-            title: "Times that weren't measured".into(),
+            weight: Weight::Ask,
+            title: "Check the recorder's time resolution".into(),
             seen: format!(
-                "{} of {} moments of typing and prompting fall exactly on a whole second. About 1 in 1,000 should.",
+                "{} of {} moments of typing and prompting fall exactly on a whole second. A recorder or importer with whole-second resolution can produce this.",
                 round.len(),
                 set.len()
             ),
@@ -529,7 +572,7 @@ fn unbroken(set: &[Moment]) -> Option<Finding> {
         weight: Weight::Ask,
         title: "No break for a very long time".into(),
         seen: format!(
-            "{} without a 20 minute break, from {} {} UTC. This looks at all of the maker's projects.",
+            "{} without a 20 minute break, from {} {} UTC. This is activity from this project inside the submitted window.",
             length(long),
             day_name(best.0),
             clock(best.0),
@@ -540,7 +583,7 @@ fn unbroken(set: &[Moment]) -> Option<Finding> {
             day_name(best.0),
             length(long)
         ),
-        days: vec![day_name(best.0)],
+        days: vec![date(best.0)],
         off: false,
     })
 }
@@ -550,15 +593,24 @@ fn arrival(set: &[Moment]) -> Option<Finding> {
     if set.len() < 15 {
         return None;
     }
-    let late = |limit: i64| set.iter().filter(|m| m.received - m.at > limit).count();
-    let (soon, long) = (set.len() - late(15 * MINUTE), late(6 * HOUR));
+    let latency = |m: &Moment| m.received.saturating_sub(m.at);
+    let future = set.iter().filter(|m| latency(m) < -2 * MINUTE).count();
+    if future > 0 && future * 10 >= set.len() {
+        return Some(Finding::unknown("clock_disagreement", "The recorder and server clocks disagree",
+            "The two clocks cannot establish when this work arrived. This does not imply intent or change credited time.".into()));
+    }
+    let soon = set
+        .iter()
+        .filter(|m| (-2 * MINUTE..=15 * MINUTE).contains(&latency(m)))
+        .count();
+    let long = set.iter().filter(|m| latency(m) > 6 * HOUR).count();
     if soon * 10 >= set.len() * 9 {
         return Some(Finding {
             id: "arrived_live".into(),
             weight: Weight::Clear,
-            title: "Recorded as it happened".into(),
+            title: "Received near the recorded time".into(),
             seen: format!(
-                "{} of {} moments reached Tandem within 15 minutes, by Tandem's own clock.",
+                "{} of {} receipts were close to the recorded time, allowing for a small device-clock offset. This concerns delivery, not who was present.",
                 soon,
                 set.len()
             ),
@@ -570,20 +622,20 @@ fn arrival(set: &[Moment]) -> Option<Finding> {
     }
     let mut arrivals: Vec<i64> = set
         .iter()
-        .filter(|m| m.received - m.at > 6 * HOUR)
+        .filter(|m| latency(m) > 6 * HOUR)
         .map(|m| m.received)
         .collect();
     arrivals.sort_unstable();
     let uploads = 1 + arrivals.windows(2).filter(|w| w[1] - w[0] > HOUR).count();
     let mut days: Vec<i64> = set
         .iter()
-        .filter(|m| m.received - m.at > 6 * HOUR)
+        .filter(|m| latency(m) > 6 * HOUR)
         .map(|m| m.at.div_euclid(DAY_MS))
         .collect();
     days.dedup();
     Some(Finding {
         id: "arrived_late".into(),
-        weight: Weight::Ask,
+        weight: Weight::Unknown,
         title: "Most of it arrived long after".into(),
         seen: format!(
             "{} of {} moments reached Tandem more than 6 hours after they say they happened, in {}.",
@@ -592,7 +644,7 @@ fn arrival(set: &[Moment]) -> Option<Finding> {
             if uploads == 1 { "one upload".into() } else { format!("{uploads} uploads") }
         ),
         usual: "A laptop that was offline, or a WakaTime plugin that caught up. Then other days usually arrived on time.".into(),
-        ask: "Most of this activity reached Tandem long after it happened. Were you offline on those days?".into(),
+        ask: String::new(),
         days: days.iter().map(|d| date(d * DAY_MS)).collect(),
         off: false,
     })

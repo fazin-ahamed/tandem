@@ -106,6 +106,9 @@ jobs:
         with:
           node-version: '22'
       - run: corepack enable
+      - run: cargo build --locked -p tandem-recorder
+      - run: pnpm install --frozen-lockfile --ignore-scripts && pnpm test
+        working-directory: apps/cloud
       - run: pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm build
         working-directory: apps/dashboard
       # Browser smoke test against the build above. It needs no server or secrets: the sign-in page renders alone.

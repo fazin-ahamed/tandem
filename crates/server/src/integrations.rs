@@ -25,7 +25,7 @@ const HEALTH_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1_000;
 pub struct DeviceHealth {
     pub id: Uuid,
     pub label: String,
-    /// `editor_key` for a WakaTime key, `computer` for the recorder.
+    /// `editor_key` for a WakaTime key, `agent_key` for a cloud connection, `computer` for the recorder.
     pub kind: String,
     /// The operating system the computer reported when paired, such as `linux`. Null when it didn't say.
     pub os: Option<String>,
@@ -164,7 +164,7 @@ pub async fn integrations(
         .execute(&mut *tx)
         .await?;
     let devices = sqlx::query(
-        "SELECT id, label, platform FROM devices WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at, id",
+        "SELECT id, label, platform, agent_project IS NOT NULL AS agent_key FROM devices WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at, id",
     )
     .bind(user)
     .fetch_all(&mut *tx)
@@ -356,7 +356,9 @@ pub async fn integrations(
         out.push(DeviceHealth {
             id,
             label: device.get("label"),
-            kind: if platform.as_deref() == Some("wakatime") {
+            kind: if device.get::<bool, _>("agent_key") {
+                "agent_key"
+            } else if platform.as_deref() == Some("wakatime") {
                 "editor_key"
             } else {
                 "computer"

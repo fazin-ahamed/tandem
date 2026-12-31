@@ -182,13 +182,12 @@ GitHub token on the server, a busy hour takes longer. Every finding is filed one
 
 | Group | Meaning |
 | --- | --- |
-| Doesn't add up | Two records contradict each other, or something happened that people don't do. Still ask first. |
+| Doesn't add up | Two records may refer to the same evidence, or a separate firm check disagrees. This is not a finding about a person's intent. |
 | Worth asking | Common in honest work too. A reason to ask, never a reason to decline. |
 | Couldn't check | Something was missing. It says nothing about the maker. |
 | Backs it up | Independent records agree. |
 
-There is no score. Each finding says what was seen and what to keep in mind, and can fill in a question for the maker. When
-it means that some counted time isn't real, one button takes exactly that time off, and you can still undo it.
+There is no score. Each finding says what was seen and what to keep in mind, and can fill in a question for the maker. A timing pattern never pre-fills an hours deduction. An unresolved question is not proof of invalid time.
 
 What the checks look for:
 
@@ -218,18 +217,13 @@ a resolution. Both the question and the resolution are immediate and cannot be u
 decision. Resolving returns the project to normal review without changing time or deciding the outcome. Read the
 exchange under **History**. If a reviewer leaves, the lead can add a replacement.
 
-### How accurate the activity check is
+### How to interpret activity findings
 
-Measured with generated people, 300 for each kind, in `crates/server/tests/activity_benchmark.rs`:
+A timing pattern can identify a sequence worth discussing; it cannot establish intent or how many minutes were invalid. The review endpoint returns `affected_ms: null` for these findings. `context_day_ms`, if present, describes the already-counted human and assisted time on the target dates. It is *not* a proposed deduction or an upper bound for invalid time across the project. Use source-bound evidence and the normal independent decision process, not a one-click date-wide removal.
 
-- None of 2,400 honest makers of eight kinds was told that something doesn't add up. For each kind, the real rate is at
-  most 1% with 95% confidence. People who work offline do get a question, because their records arrive late.
-- Of twelve ways to copy or script activity that it is built for, ten were noticed every time. A copied 20 minute loop was noticed 296
-  times and a copy slowed by 5% 291 times.
-- **Not noticed at all:** a copy given completely new random pauses, made-up pauses shaped like a person's, and a real
-  person typing without doing anything useful. Only the repository, the demo and a conversation can show those.
+Only submitted-project events inside the claim window can be the matched sequence. Scheduled agent activity across multiple projects is normal and stays in the runtime ledger, outside this human-pattern check. A sensor reporting an imprecise clock or an offline upload does not establish dishonesty. An earlier activity check with unknown collection scope is marked uncheckable instead of being reused as a review finding.
 
-These people are generated, so the real rates can differ. Treat the numbers as a starting point until a pilot confirms them.
+`crates/server/tests/activity_benchmark.rs` exercises simulated data, including lawful editor, agent, import and offline habits. Wilson intervals or zero false flags on a generator are not evidence about the real-world false-positive rate. A healthy-looking event record can still be uninformative about actual ownership. Do not publish a fraud detection percentage until validated against independently adjudicated field data.
 
 ### Measuring accuracy before relying on a signal
 

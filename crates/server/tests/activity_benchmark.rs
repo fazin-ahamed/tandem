@@ -489,6 +489,71 @@ fn prints_find_a_copy_in_another_account_and_nothing_else() {
     assert!(real.intersection(&copy).count() > 20);
 }
 
+/// The same submitted history must stay reviewable if its maker is also active on another project.
+/// An identical scheduled tool run, or a pattern only in the other project, is not a human contradiction.
+#[test]
+fn overlapping_editors_preserve_human_evidence_without_condemning_tools() {
+    let mut r = StdRng::seed_from_u64(3741);
+    let mut t = START + 9 * H;
+    let mut first = vec![];
+    for _ in 0..65 {
+        t += r.random_range(20 * S..154 * S);
+        first.push(moment(&mut r, t, Kind::Typing));
+    }
+    let dest: Vec<_> = first
+        .iter()
+        .map(|m| Moment {
+            at: m.at + DAY,
+            received: m.received + DAY,
+            ..*m
+        })
+        .collect();
+    let mut both = first.clone();
+    both.extend(dest.iter().copied());
+    let mut other = first[0].at - S;
+    while other < first.last().unwrap().at {
+        let mut busy = moment(&mut r, other, Kind::Typing);
+        busy.here = false;
+        both.push(busy);
+        other += 5 * S + r.random_range(101..2000);
+    }
+    let lo = START + DAY;
+    let hi = lo + DAY;
+    let got = look(&mut both, lo, hi);
+    assert!(got.findings.iter().any(|f| f.id.starts_with("copied_")));
+    assert!(got.findings.iter().all(|f| !f.off));
+    assert!(got.findings.iter().any(|f| {
+        f.id.starts_with("copied_")
+            && f.seen
+                .contains("Source details outside the submission are not shown")
+    }));
+
+    for m in &mut both {
+        m.kind = Kind::Tool;
+    }
+    let got = look(&mut both, lo, hi);
+    assert!(
+        got.findings
+            .iter()
+            .all(|f| f.weight != Weight::Conflict && f.weight != Weight::Ask)
+    );
+    let mut others: Vec<_> = first
+        .into_iter()
+        .chain(dest)
+        .map(|mut m| {
+            m.here = false;
+            m
+        })
+        .collect();
+    others.push(moment(&mut r, lo + 15 * M, Kind::Typing));
+    assert!(
+        !look(&mut others, lo, hi)
+            .findings
+            .iter()
+            .any(|f| f.id.starts_with("copied_"))
+    );
+}
+
 /// One real person's 22 days, when a private export of them is on this computer: lines of `at,kind`.
 #[test]
 #[ignore = "needs a private file"]

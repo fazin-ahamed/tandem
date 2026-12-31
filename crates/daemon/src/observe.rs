@@ -2,6 +2,7 @@
 //! Turns what tools report into events. Prompts, replies, commands, file contents and paths are read here, if at
 //! all, and only the fields of event envelope v1 are kept.
 
+mod machine;
 mod receiver;
 pub use receiver::deliver;
 
@@ -85,7 +86,7 @@ const HOOKED: [&str; 17] = [
     "vscode-copilot",
 ];
 /// These report through a small Tandem plugin, which sends the moments separately.
-const PLUGINS: [&str; 5] = ["pi", "omp", "opencode", "kilo", "amp"];
+const PLUGINS: [&str; 6] = ["pi", "omp", "opencode", "kilo", "amp", "cline"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
@@ -126,26 +127,27 @@ fn phase(source: &str, name: &str) -> Option<Phase> {
             | "dsh"
             | "coco"
     );
-    // These also report every tool call. The others were only ever asked about turns.
-    let tools = claude_shaped && !matches!(source, "copilot" | "vscode-copilot" | "droid" | "qwen");
+
     Some(match (source, name) {
         (_, "UserPromptSubmit") if claude_shaped => Prompt,
         (_, "Stop" | "SessionEnd") if claude_shaped => Stop,
         ("codex" | "kimi" | "antigravity", "Interrupt") => Interrupted,
-        ("claude" | "kimi" | "grok" | "fx" | "antigravity", "StopFailure") => Failed,
-        (_, "PreToolUse") if tools => ToolStart,
-        (_, "PostToolUse") if tools => ToolOk,
-        (_, "PostToolUseFailure") if tools && source != "codex" => ToolFailed,
-        (_, "PermissionRequest") if tools => Waiting,
+        ("claude" | "qwen" | "kimi" | "grok" | "fx" | "antigravity", "StopFailure") => Failed,
+        (_, "PreToolUse") if claude_shaped => ToolStart,
+        (_, "PostToolUse") if claude_shaped => ToolOk,
+        (_, "PostToolUseFailure") if claude_shaped && source != "codex" => ToolFailed,
+        (_, "PermissionRequest") if claude_shaped => Waiting,
         ("cursor", "beforeSubmitPrompt") => Prompt,
         // Cursor reports a call once, when it has ended, and edits as their own event.
         ("cursor", "postToolUse") => ToolOk,
         ("cursor", "postToolUseFailure") => ToolFailed,
         ("cursor", "afterFileEdit") => FileChange,
         ("cursor", "stop" | "sessionEnd") => Stop,
+        ("gemini", "BeforeTool") => ToolStart,
+        ("gemini", "AfterTool") => ToolOk,
         ("gemini", "BeforeAgent") => Prompt,
         ("gemini", "AfterAgent" | "SessionEnd") => Stop,
-        ("hermes", "pre_llm_call") => Prompt,
+        ("hermes", "pre_llm_call") => Start,
         ("hermes", "post_llm_call" | "on_session_end") => Stop,
         _ => return None,
     })
@@ -155,6 +157,10 @@ fn phase(source: &str, name: &str) -> Option<Phase> {
 /// name of its own.
 fn phase_of(source: &str, payload: &Value) -> Option<Phase> {
     let found = phase(source, text(payload, "hook_event_name")?)?;
+    if source == "gemini" && found == Phase::ToolOk && !payload["tool_response"]["error"].is_null()
+    {
+        return Some(Phase::ToolFailed);
+    }
     if found != Phase::Stop || source != "cursor" {
         return Some(found);
     }
@@ -337,11 +343,14 @@ fn from_subagent(payload: &Value) -> bool {
 /// tool or a function tool of their own, is "other".
 fn tool_category(name: &str) -> &'static str {
     match name {
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Delete" | "apply_patch" | "edit"
-        | "write" | "edit_file" | "write_file" | "create_file" | "search_replace" => "edit",
+        "Edit" | "Write" | "replace" | "Create" | "MultiEdit" | "NotebookEdit" | "Delete"
+        | "apply_patch" | "edit" | "write" | "edit_file" | "write_file" | "create_file"
+        | "search_replace" => "edit",
         "Read" | "NotebookRead" | "read" | "read_file" => "read",
         "Grep" | "Glob" | "LS" | "grep" | "glob" | "list_dir" => "search",
         "Bash"
+        | "run_shell_command"
+        | "Execute"
         | "Shell"
         | "bash"
         | "shell"
@@ -1052,9 +1061,9 @@ fn tool(
             json!({ "tool": category, "operation_id": operation, "signature": signature }),
         ));
     }
-    // Cursor reports a call only once it has ended, and says how long it ran: the start is that far back, never
-    // before the moment this run last reported.
-    if source == "cursor" {
+    // Post-only hosts supply an observation point unless they report duration.
+    // Copilot's pre hook can block a user's tool if the recorder is missing.
+    if matches!(source, "cursor" | "copilot" | "vscode-copilot") {
         let from = payload
             .get("duration")
             .and_then(Value::as_i64)
@@ -1269,12 +1278,15 @@ pub fn hook(
     if !payload.is_object() {
         return Ok(());
     }
+    if machine::SOURCES.contains(&source) {
+        return machine::record(store, source, payload, now);
+    }
     if source == "adapter" {
         return adapter(store, payload, now);
     }
     let (found, session) = if PLUGINS.contains(&source) {
         let found = match text(payload, "event") {
-            Some("prompt") => Phase::Prompt,
+            Some("prompt") if !matches!(source, "cline" | "amp") => Phase::Prompt,
             Some("start") => Phase::Start,
             Some("stop") => Phase::Stop,
             _ => return Ok(()),
@@ -1597,16 +1609,27 @@ fn adapter(store: &Store, payload: &Value, now: i64) -> Result<()> {
     if tandem_events::Slug::new(source.as_str()).is_none() || !(1..=256).contains(&session.len()) {
         return Ok(());
     }
-    let task = task_id(store, &source, session);
+    // Source/session alone is not a checkout. Bind both edges to a registered project.
+    // Older outstanding v1 runs remain unresolved instead of joining unrelated projects.
+    if phase == "start" {
+        store.locate(path)?;
+    }
+    let Some((project, checkout)) = store.checkout(path)? else {
+        return Ok(());
+    };
+    let task = task_id(
+        store,
+        &source,
+        &serde_json::to_string(&(&project.id, checkout, session))?,
+    );
     let run = open_run(store, &task)?;
     match (phase, run) {
         ("start", None) => {
-            if let Some((project, _)) = store.locate(path)? {
-                start_run(store, &source, &task, &project.id, None, now, None)?;
-            }
+            start_run(store, &source, &task, &project.id, None, now, None)?;
         }
-        ("stop", Some(mut run)) => {
-            end_run(store, &source, &task, &mut run, "completed", None, now)?;
+        ("stop", Some(mut run)) if run.project == project.id => {
+            // The v1 shape says it ended; it carries no completion outcome.
+            end_run(store, &source, &task, &mut run, "unknown", None, now)?;
         }
         _ => {}
     }

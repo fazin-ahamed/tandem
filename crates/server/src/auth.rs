@@ -21,6 +21,7 @@ pub enum Prefix {
     Session,
     Pairing,
     Device,
+    Agent,
     Access,
     Refresh,
     Code,
@@ -35,6 +36,7 @@ impl Prefix {
             Prefix::Session => "tds_",
             Prefix::Pairing => "tdp_",
             Prefix::Device => "tdd_",
+            Prefix::Agent => "tdm_",
             Prefix::Access => "tda_",
             Prefix::Refresh => "tdr_",
             Prefix::Code => "tdc_",
@@ -156,7 +158,7 @@ impl Caller {
     }
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)?
         .to_str()

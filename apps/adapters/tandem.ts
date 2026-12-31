@@ -3,6 +3,8 @@
 // The recorder can also keep opt-in daily tool and usage totals. Never forward messages, tool arguments, or results.
 import { spawn } from "node:child_process";
 
+import { createHash } from "node:crypto";
+
 const COMMAND = __TANDEM_COMMAND__;
 
 export default function tandem(pi) {
@@ -41,9 +43,9 @@ export default function tandem(pi) {
   const active = new Map();
   const sessionOf = ctx => {
     const id = ctx?.sessionManager?.getSessionId?.();
-    if (!id) return;
-    if (ctx?.agent?.kind === "sub") return "child:" + id;
-    return /^(child|root):/.test(id) ? "root:" + id : String(id);
+    if (typeof id !== "string" || !id || id.length > 512 || typeof ctx?.cwd !== "string" || !ctx.cwd) return;
+    const role = ctx?.agent?.kind === "sub" ? "child:" : "root:";
+    return role + createHash("sha256").update(JSON.stringify([ctx.cwd, id])).digest("hex");
   };
   const stopping = new Map();
   // Keep bounded counters in memory until the same run stops. No command,

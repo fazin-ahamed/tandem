@@ -6,6 +6,7 @@
 
 use crate::autostart;
 use crate::browser;
+use crate::feeds;
 use crate::json::Json;
 use crate::local::{DEFAULT_PORT, Keys};
 use crate::login;
@@ -31,6 +32,7 @@ const EXTENSION: &[u8] = include_bytes!("../../../apps/vscode-extension/tandem-r
 const PI_PLUGIN: &str = include_str!("../../../apps/adapters/tandem.ts");
 const OPENCODE_PLUGIN: &str = include_str!("../../../apps/adapters/opencode.js");
 const OPENCODE_V2: &str = include_str!("../../../apps/adapters/opencode-v2.js");
+const CLINE_PLUGIN: &str = include_str!("../../../apps/adapters/cline.js");
 const AMP_PLUGIN: &str = include_str!("../../../apps/adapters/amp.ts");
 const CLAUDE_TURNS: [&str; 3] = ["UserPromptSubmit", "Stop", "SessionEnd"];
 /// Reported in the background, so the agent never waits for Tandem.
@@ -106,6 +108,37 @@ impl Context {
     fn coco_folder(&self) -> PathBuf {
         self.folder(Some("SNOWFLAKE_HOME"), ".snowflake")
             .join("cortex")
+    }
+
+    fn augment_folder(&self) -> PathBuf {
+        variable("AUGGIE_CODING_AGENT_DIR")
+            .unwrap_or_else(|| self.folder(Some("AUGMENT_CACHE_DIR"), ".augment"))
+    }
+
+    fn augment_script(&self) -> PathBuf {
+        self.data.join("bin").join(if cfg!(windows) {
+            "tandem-augment.cmd"
+        } else {
+            "tandem-augment.sh"
+        })
+    }
+
+    fn augment_code(&self) -> String {
+        let command = self.hook_command("augment");
+        if cfg!(windows) {
+            format!("@echo off\r\nrem {OURS}\r\n{command}\r\n")
+        } else {
+            format!("#!/bin/sh\n# {OURS}\n{command}\n")
+        }
+    }
+
+    fn crush_folder(&self) -> PathBuf {
+        if cfg!(windows) {
+            self.folder(Some("LOCALAPPDATA"), "AppData/Local")
+        } else {
+            self.config_home()
+        }
+        .join("crush")
     }
 
     fn devin_folder(&self) -> PathBuf {
@@ -185,7 +218,7 @@ fn marker(source: &str) -> String {
     format!("hook {source} --managed")
 }
 
-fn read(path: &Path) -> Result<Option<String>> {
+pub(super) fn read(path: &Path) -> Result<Option<String>> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -194,7 +227,7 @@ fn read(path: &Path) -> Result<Option<String>> {
 }
 
 /// Backs up once, then replaces the file atomically. A linked dotfile stays a link and keeps its permissions.
-fn write(ctx: &mut Context, path: &Path, text: &str) -> Result<()> {
+pub(super) fn write(ctx: &mut Context, path: &Path, text: &str) -> Result<()> {
     let target = if path.is_symlink() {
         path.canonicalize()?
     } else {
@@ -259,12 +292,16 @@ enum Style {
     Codex,
     Cursor,
     Gemini,
+    Cascade,
+    Crush,
+    Augment,
 }
 
 #[derive(Clone, Copy)]
 enum Kind {
     /// Command hooks merged into a harness's JSON settings.
     Hooks(Style),
+    Feed,
     /// A plugin or hook file that is Tandem's alone.
     Plugin,
     Hermes,
@@ -304,7 +341,7 @@ const fn editor(command: &'static str, label: &'static str) -> Tool {
     }
 }
 
-pub static TOOLS: [Tool; 33] = [
+pub static TOOLS: [Tool; 47] = [
     tool(
         "claude",
         "Claude Code (also in T3 Code)",
@@ -315,9 +352,31 @@ pub static TOOLS: [Tool; 33] = [
         "Codex (also in T3 Code)",
         Kind::Hooks(Style::Codex),
     ),
+    tool("freebuff", "Freebuff / Codebuff", Kind::Feed),
+    tool("t3code", "T3 Code", Kind::Feed),
+    tool("warp", "Warp (query timestamps only)", Kind::Feed),
+    tool(
+        "zed-agent",
+        "Zed Agent (enables local client trace logging)",
+        Kind::Feed,
+    ),
     tool("omp", "oh-my-pi (omp)", Kind::Plugin),
     tool("pi", "pi", Kind::Plugin),
-    tool("opencode", "opencode", Kind::Plugin),
+    tool("opencode", "OpenCode (including OpenChamber)", Kind::Plugin),
+    tool("kiro-agent", "Kiro CLI v3", Kind::Plugin),
+    tool("junie", "JetBrains Junie", Kind::Hooks(Style::Claude)),
+    tool("trae-agent", "Trae agent", Kind::Hooks(Style::Claude)),
+    Tool {
+        name: "trae-cn",
+        source: "trae-agent",
+        label: "Trae CN agent",
+        kind: Kind::Hooks(Style::Claude),
+    },
+    tool("cascade", "Windsurf Cascade", Kind::Hooks(Style::Cascade)),
+    tool("augment", "Augment / Auggie", Kind::Hooks(Style::Augment)),
+    tool("commandcode", "Command Code", Kind::Hooks(Style::Claude)),
+    tool("crush", "Crush", Kind::Hooks(Style::Crush)),
+    tool("vibe", "Mistral Vibe", Kind::Kimi),
     Tool {
         name: "opencode2",
         label: "OpenCode v2",
@@ -359,9 +418,10 @@ pub static TOOLS: [Tool; 33] = [
     ),
     tool("qwen", "Qwen Code (untested)", Kind::Hooks(Style::Claude)),
     tool("kilo", "Kilo CLI (untested)", Kind::Plugin),
+    tool("cline", "Cline 3 CLI (JS plugins)", Kind::Plugin),
     tool("amp", "Amp (untested)", Kind::Plugin),
     tool("hermes", "Hermes Agent", Kind::Hermes),
-    editor("code", "VS Code"),
+    editor("code", "VS Code (including Roo Code)"),
     editor("code-insiders", "VS Code Insiders"),
     editor("codium", "VSCodium"),
     Tool {
@@ -407,6 +467,87 @@ fn on_path(command: &str) -> Option<PathBuf> {
     })
 }
 
+// Read the npm launcher manifest when present. Discovery never executes a
+// candidate CLI, downloads an update or asks for a provider login.
+fn package_major(binary: &str, package: &str) -> Option<u64> {
+    let bin = on_path(binary)?.canonicalize().ok()?;
+    for dir in bin.ancestors().skip(1).take(2) {
+        let path = dir.join("package.json");
+        if !path.is_file() || path.metadata().ok()?.len() > 256 * 1024 {
+            continue;
+        }
+        let value: serde_json::Value = serde_json::from_str(&read(&path).ok()??).ok()?;
+        if value["name"] == package {
+            return Some(
+                semver::Version::parse(value["version"].as_str()?)
+                    .ok()?
+                    .major,
+            );
+        }
+    }
+    None
+}
+
+/// Only an explicit Zed connection enables its local log. Preserve comments,
+/// trailing commas and other log filters. Don't remove somebody else's trace.
+fn zed_logging(ctx: &mut Context, enable: bool) -> Result<()> {
+    use jsonc_parser::cst::CstRootNode;
+    let path = if cfg!(windows) {
+        ctx.folder(Some("APPDATA"), "AppData/Roaming").join("Zed")
+    } else {
+        ctx.config_home().join("zed")
+    }
+    .join("settings.json");
+    let owner = feeds::marker(ctx, "zed-log");
+    if !enable && !owner.exists() {
+        return Ok(());
+    }
+    let text = read(&path)?.unwrap_or_default();
+    let tree = CstRootNode::parse(&text, &Default::default())
+        .context("Zed settings are invalid and were left alone")?;
+    let root = tree
+        .object_value_or_create()
+        .context("Zed settings must be an object")?;
+    let log = root
+        .object_value_or_create("log")
+        .context("Zed log settings must be an object")?;
+    let existing = log.get("client");
+    let trace = existing
+        .as_ref()
+        .and_then(|v| v.value())
+        .is_some_and(|v| v.to_string() == r#""trace""#);
+    if enable {
+        if trace {
+            return Ok(());
+        }
+        if existing.is_some() {
+            return manual(
+                "Zed already has a custom client log level. Set it to trace first.".into(),
+            );
+        }
+        log.append("client", "trace".into());
+        if owner.exists() || owner.is_symlink() {
+            return manual("Zed has a previous logging marker. Disconnect it first.".into());
+        }
+        write(ctx, &owner, &path.to_string_lossy())?;
+        if let Err(error) = write(ctx, &path, &tree.to_string()) {
+            std::fs::remove_file(owner)?;
+            return Err(error);
+        }
+    } else {
+        anyhow::ensure!(
+            !owner.is_symlink() && read(&owner)?.as_deref() == path.to_str(),
+            "Zed settings location changed. The client log level was left alone."
+        );
+        if trace && let Some(entry) = existing {
+            entry.remove();
+            write(ctx, &path, &tree.to_string())?;
+        }
+        std::fs::remove_file(owner)?;
+    }
+    Ok(())
+}
+
 impl Tool {
     /// The editor's command-line name.
     fn editor_command(&self) -> &str {
@@ -417,22 +558,74 @@ impl Tool {
         }
     }
 
+    // Sharing a host is not evidence that two different versions of its
+    // plugin API should be installed. Respect existing explicit v2 installs.
+    fn automatic(&self, ctx: &Context) -> bool {
+        match self.name {
+            // Verbose logging requires its own Connect action, even during setup.
+            "zed-agent" => false,
+            "opencode2" | "opencode" => {
+                let plugins = Self::opencode_folder(ctx).join("plugins");
+                let v2 = plugins.join("tandem-recorder/server.js").is_file()
+                    || (!plugins.join("tandem.js").is_file()
+                        && (package_major("opencode", "opencode-ai") == Some(2)
+                            || (on_path("opencode2").is_some() && on_path("opencode").is_none())));
+                (self.name == "opencode2") == v2
+            }
+            "cline" => package_major("cline", "cline").is_none_or(|major| major == 3),
+            _ => true,
+        }
+    }
+
     fn opencode_folder(ctx: &Context) -> PathBuf {
         variable("OPENCODE_CONFIG_DIR").unwrap_or_else(|| ctx.config_home().join("opencode"))
     }
 
+    // The desktop Connect button and doctor should offer the same API as
+    // setup. Keep an existing installation visible so it can be removed.
+    fn listed(&self, ctx: &Context) -> bool {
+        if matches!(self.kind, Kind::Feed) && self.installed(ctx) {
+            return true;
+        }
+        self.detect(ctx)
+            && (!matches!(self.name, "opencode" | "opencode2" | "cline")
+                || self.automatic(ctx)
+                || self.installed(ctx))
+    }
+
     pub fn detect(&self, ctx: &Context) -> bool {
         let (commands, folders): (&[&str], Vec<PathBuf>) = match self.name {
+            "freebuff" => (&["freebuff", "codebuff"], vec![feeds::path(ctx, self.name)]),
+            name if feeds::NAMES.contains(&name) => return feeds::path(ctx, name).exists(),
             "claude" => (&["claude"], vec![ctx.home.join(".claude")]),
             "codex" => (&["codex"], vec![ctx.home.join(".codex")]),
             "omp" => (&["omp"], vec![ctx.home.join(".omp")]),
             "pi" => (&["pi"], vec![ctx.home.join(".pi/agent")]),
-            "opencode" => (
-                &["opencode"],
-                vec![Self::opencode_folder(ctx), ctx.home.join(".opencode")],
+            "kiro-agent" => (&["kiro-cli"], vec![ctx.home.join(".kiro")]),
+            "junie" => (&["junie"], vec![ctx.home.join(".junie")]),
+            "trae-agent" => (&["trae"], vec![ctx.home.join(".trae")]),
+            "trae-cn" => (&["trae-cn"], vec![ctx.home.join(".trae-cn")]),
+            "cascade" => (&["windsurf"], vec![ctx.home.join(".codeium/windsurf")]),
+            "augment" => (&["auggie"], vec![ctx.augment_folder()]),
+            "commandcode" => (
+                if cfg!(windows) {
+                    &["commandcode", "cmdc"]
+                } else {
+                    &["commandcode", "cmd"]
+                },
+                vec![ctx.home.join(".commandcode")],
             ),
-            // Both generations ship an executable named opencode. Detect the
-            // shared host but install the new server API only on explicit choice.
+            "crush" => (&["crush"], vec![ctx.crush_folder()]),
+            "vibe" => (&["vibe"], vec![ctx.folder(Some("VIBE_HOME"), ".vibe")]),
+            "opencode" => (
+                &["opencode", "openchamber"],
+                vec![
+                    Self::opencode_folder(ctx),
+                    ctx.home.join(".opencode"),
+                    ctx.config_home().join("openchamber"),
+                ],
+            ),
+            // Both generations can ship the same executable. automatic() chooses one API.
             "opencode2" => (
                 &["opencode", "opencode2"],
                 vec![Self::opencode_folder(ctx), ctx.home.join(".opencode")],
@@ -461,6 +654,7 @@ impl Tool {
             "droid" => (&["droid"], vec![ctx.home.join(".factory")]),
             "qwen" => (&["qwen"], vec![ctx.home.join(".qwen")]),
             "kilo" => (&["kilo", "kilocode"], vec![ctx.config_home().join("kilo")]),
+            "cline" => (&["cline"], vec![]),
             "amp" => (&["amp"], vec![ctx.config_home().join("amp")]),
             "hermes" => (&["hermes"], vec![]),
             "wakatime" => return true,
@@ -477,6 +671,15 @@ impl Tool {
     /// The settings file or plugin files this tool's connection lives in.
     fn files(&self, ctx: &Context) -> Vec<PathBuf> {
         match self.name {
+            "kiro-agent" => vec![ctx.home.join(".kiro/hooks/tandem.json")],
+            "junie" => vec![ctx.home.join(".junie/config.json")],
+            "trae-agent" => vec![ctx.home.join(".trae/hooks.json")],
+            "trae-cn" => vec![ctx.home.join(".trae-cn/hooks.json")],
+            "cascade" => vec![ctx.home.join(".codeium/windsurf/hooks.json")],
+            "augment" => vec![ctx.augment_folder().join("settings.json")],
+            "commandcode" => vec![ctx.home.join(".commandcode/settings.json")],
+            "crush" => vec![ctx.crush_folder().join("crush.json")],
+            "vibe" => vec![ctx.folder(Some("VIBE_HOME"), ".vibe").join("hooks.toml")],
             "claude" => vec![
                 ctx.folder(Some("CLAUDE_CONFIG_DIR"), ".claude")
                     .join("settings.json"),
@@ -538,6 +741,7 @@ impl Tool {
                     .join("hooks/tandem.json"),
             ],
             "kilo" => vec![ctx.config_home().join("kilo/plugin/tandem.js")],
+            "cline" => vec![ctx.home.join(".cline/plugins/tandem.js")],
             "amp" => vec![ctx.config_home().join("amp/plugins/tandem.ts")],
             "hermes" => vec![
                 ctx.folder(Some("HERMES_HOME"), ".hermes")
@@ -565,6 +769,10 @@ impl Tool {
             Kind::Hooks(_) | Kind::Hermes | Kind::Kimi | Kind::Antigravity => {
                 format!("add hooks to {}", names())
             }
+            Kind::Feed => format!(
+                "read new agent metadata under {} for tracked projects",
+                ctx.short(&feeds::path(ctx, self.name))
+            ),
             Kind::Plugin => format!("add {}", names()),
             Kind::VsCode => "install the Tandem extension, which connects by itself".into(),
             Kind::Browser => {
@@ -606,7 +814,12 @@ impl Tool {
                 .any(|p| read(p).ok().flatten().is_some_and(|t| t.contains(needle)))
         };
         match self.kind {
+            Kind::Hooks(Style::Augment) => {
+                contains(&ctx.augment_script().to_string_lossy().replace('\\', "\\\\"))
+                    && read(&ctx.augment_script()).ok().flatten() == Some(ctx.augment_code())
+            }
             Kind::Hooks(_) => contains(&marker(self.source)),
+            Kind::Feed => feeds::enrolled(ctx, self.name).is_some(),
             Kind::Plugin => contains(OURS),
             Kind::Browser => browser::BROWSERS.iter().any(|b| {
                 read(&browser::manifest_path(&ctx.home, b))
@@ -656,13 +869,56 @@ impl Tool {
     /// Connects the tool and returns anything the person still has to do.
     fn install(&self, ctx: &mut Context) -> Result<String> {
         match self.kind {
+            Kind::Feed => {
+                let path = feeds::marker(ctx, self.name);
+                if path.is_symlink() || (path.exists() && !self.installed(ctx)) {
+                    return manual(format!(
+                        "{} was edited and was left alone",
+                        ctx.short(&path)
+                    ));
+                }
+                if self.name == "zed-agent" {
+                    zed_logging(ctx, true)?;
+                }
+                if !self.installed(ctx)
+                    && let Err(error) = write(ctx, &path, &format!("tandem-v1 {}", now_ms()))
+                {
+                    if self.name == "zed-agent" {
+                        zed_logging(ctx, false)?;
+                    }
+                    return Err(error);
+                }
+                Ok("Only new activity in tracked projects can report.".into())
+            }
             Kind::Hooks(style) => self.install_hooks(ctx, style),
             Kind::Plugin => {
+                if self.source == "opencode" {
+                    let other = if self.name == "opencode" {
+                        "opencode2"
+                    } else {
+                        "opencode"
+                    };
+                    if named(other)?
+                        .files(ctx)
+                        .iter()
+                        .any(|p| p.exists() || p.is_symlink())
+                    {
+                        return manual(format!(
+                            "Only one OpenCode plugin can run. Use `tandem disconnect {other}` before switching."
+                        ));
+                    }
+                }
                 let content = self.plugin(ctx);
                 for path in self.files(ctx) {
-                    if read(&path)?.is_some_and(|t| !t.contains(OURS)) {
+                    if path.is_symlink()
+                        || (if let Some(t) = read(&path)? {
+                            t != content && !known_old_plugin(self, ctx, &t)?
+                        } else {
+                            false
+                        })
+                    {
                         return manual(format!(
-                            "{} already exists and is not Tandem's, so it was left alone",
+                            "{} already exists and is not Tandem's exact managed template, so it was left alone",
                             ctx.short(&path)
                         ));
                     }
@@ -720,24 +976,53 @@ impl Tool {
         Ok(left.join("; "))
     }
 
+    fn copilot_manifest(&self, ctx: &Context, events: &[&str]) -> String {
+        let handler = Json::object([
+            ("type", Json::text("command")),
+            ("command", Json::text(ctx.hook_command(self.source))),
+            ("timeoutSec", Json::Number(10.into())),
+        ]);
+        let hooks = events
+            .iter()
+            .map(|&e| (e.to_owned(), Json::Array(vec![handler.clone()])))
+            .collect();
+        Json::object([
+            ("description", Json::text(OURS)),
+            ("version", Json::Number(1.into())),
+            ("hooks", Json::Object(hooks)),
+        ])
+        .pretty("  ")
+    }
+
     fn plugin(&self, ctx: &Context) -> String {
+        if self.name == "kiro-agent" {
+            let hooks: Vec<_> = ["UserPromptSubmit", "Stop"]
+                .into_iter()
+                .map(|trigger| {
+                    serde_json::json!({
+                        "name":format!("{OURS} ({trigger})"),"trigger":trigger,"timeout":3,
+                        "action":{"type":"command","command":ctx.hook_command(self.source)}
+                    })
+                })
+                .collect();
+            return serde_json::json!({"version":"v1","hooks":hooks}).to_string() + "\n";
+        }
         if self.name == "copilot" {
-            let handler = Json::object([
-                ("type", Json::text("command")),
-                ("command", Json::text(ctx.hook_command(self.source))),
-                ("timeoutSec", Json::Number(10.into())),
-            ]);
-            let hooks = CLAUDE_TURNS.map(|e| (e.to_owned(), Json::Array(vec![handler.clone()])));
-            return Json::object([
-                ("description", Json::text(OURS)),
-                ("version", Json::Number(1.into())),
-                ("hooks", Json::Object(hooks.into())),
-            ])
-            .pretty("  ");
+            return self.copilot_manifest(
+                ctx,
+                &[
+                    "UserPromptSubmit",
+                    "Stop",
+                    "SessionEnd",
+                    "PostToolUse",
+                    "PostToolUseFailure",
+                ],
+            );
         }
         let template = match self.name {
             "opencode" | "kilo" => OPENCODE_PLUGIN,
             "opencode2" => OPENCODE_V2,
+            "cline" => CLINE_PLUGIN,
             "amp" => AMP_PLUGIN,
             _ => PI_PLUGIN,
         };
@@ -829,13 +1114,19 @@ impl Tool {
     }
 
     /// Removes only entries that carry our marker. Returns whether there were any.
-    fn strip(&self, data: &mut Json) -> bool {
+    fn strip(&self, data: &mut Json, ctx: &Context) -> bool {
         let marker = marker(self.source);
         let ours = |handler: &Json| {
             handler
                 .get("command")
                 .and_then(Json::as_str)
-                .is_some_and(|c| c.contains(&marker))
+                .is_some_and(|c| {
+                    if self.name == "augment" {
+                        Path::new(c) == ctx.augment_script()
+                    } else {
+                        c.contains(&marker)
+                    }
+                })
         };
         let mut removed = self.status_line(data, None);
         let Json::Object(fields) = data else {
@@ -916,13 +1207,39 @@ impl Tool {
             ));
         }
         let before = data.clone();
-        self.strip(&mut data);
+        self.strip(&mut data, ctx);
         if std::env::var_os("TANDEM_NO_LIMITS").is_none() {
             self.status_line(&mut data, Some(ctx));
         }
         let command = Json::text(ctx.hook_command(self.source));
         let number = |n: u32| Json::Number(n.into());
         let handler = match style {
+            Style::Cascade => {
+                Json::object([("command", command), ("show_output", Json::Bool(false))])
+            }
+            Style::Crush => Json::object([("command", command), ("timeout", number(3))]),
+            Style::Augment => {
+                // Augment only accepts a path to a script, never a shell command line.
+                let script = ctx.augment_script();
+                let code = ctx.augment_code();
+                if script.is_symlink() || read(&script)?.is_some_and(|v| v != code) {
+                    return manual(format!(
+                        "{} is not Tandem's script. It was left alone.",
+                        ctx.short(&script)
+                    ));
+                }
+                write(ctx, &script, &code)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
+                }
+                Json::object([
+                    ("type", Json::text("command")),
+                    ("command", Json::text(script.to_string_lossy())),
+                    ("timeout", number(3000)),
+                ])
+            }
             Style::Claude => Json::object([
                 ("type", Json::text("command")),
                 ("command", command),
@@ -943,6 +1260,17 @@ impl Tool {
             ]),
         };
         let events: &[&str] = match style {
+            Style::Cascade => &["pre_user_prompt", "post_cascade_response"],
+            Style::Crush => &[
+                "TurnStart",
+                "TurnEnd",
+                "Interrupt",
+                "StopFailure",
+                "SessionEnd",
+            ],
+            Style::Augment => &["PreToolUse", "Stop", "SessionEnd"],
+            Style::Claude if self.name == "commandcode" => &["PreToolUse", "Stop"],
+            Style::Claude if self.source == "trae-agent" => &["UserPromptSubmit", "Stop"],
             Style::Claude => &CLAUDE_TURNS,
             Style::Codex => &["UserPromptSubmit", "Stop", "SessionEnd", "Interrupt"],
             Style::Cursor => &["beforeSubmitPrompt", "stop"],
@@ -959,7 +1287,7 @@ impl Tool {
         let group = |handler: Json| Json::object([("hooks", Json::Array(vec![handler]))]);
         for event in events {
             // Cursor lists handlers directly; the others group them.
-            let entry = if style == Style::Cursor {
+            let entry = if matches!(style, Style::Cursor | Style::Cascade | Style::Crush) {
                 handler.clone()
             } else {
                 group(handler.clone())
@@ -974,6 +1302,11 @@ impl Tool {
             }
             copy
         };
+        if style == Style::Gemini {
+            for event in ["BeforeTool", "AfterTool"] {
+                add(event, group(handler.clone()));
+            }
+        }
         if style == Style::Codex {
             let background = background(&handler);
             for event in ["PreToolUse", "PostToolUse", "PermissionRequest"] {
@@ -999,6 +1332,12 @@ impl Tool {
         }
         // The others that copy Claude Code's shape don't all run a hook in the background, so these are short.
         let (turns, calls): (&[&str], &[&str]) = match self.name {
+            "junie" => (&["StopFailure"], &[]),
+            "droid" => (&[], &["PreToolUse", "PostToolUse"]),
+            "qwen" => (
+                &["StopFailure"],
+                &["PreToolUse", "PostToolUse", "PostToolUseFailure"],
+            ),
             "qoder" => (
                 &[],
                 &[
@@ -1049,6 +1388,9 @@ impl Tool {
             }
             data.entry("version", Json::Number(1.into()));
         }
+        if self.source == "trae-agent" {
+            data.entry("version", Json::Number(1.into()));
+        }
         if data != before {
             self.save(ctx, &path, &data, previous.as_deref())?;
         }
@@ -1063,6 +1405,7 @@ impl Tool {
             "codex" => "One step left: open Codex, run /hooks and approve the Tandem hooks. Codex skips new \
                         hooks until you do."
                 .into(),
+            "trae-agent" | "trae-cn" => "Allow Global hooks in Trae Settings → Hooks.".into(),
             "qoder" => "Restart Qoder so it picks up the hooks.".into(),
             "coco" => "Restart CoCo sessions so they pick up the hooks. Run /hooks inside CoCo to check them.".into(),
             "devin" => "Restart Devin sessions so they pick up the hooks.".into(),
@@ -1090,10 +1433,49 @@ impl Tool {
         lines.join("\n") + "\n"
     }
 
-    /// Kimi Code reads hooks from TOML. Tables can be appended to any file, so setup adds its own marked block.
+    fn vibe_block(ctx: &Context) -> Result<String> {
+        let command = serde_json::to_string(&ctx.hook_command("vibe"))?;
+        let mut text = format!("{BEGIN}\n");
+        for (kind, matcher) in [
+            ("pre_agent", "main"),
+            ("notification", "re:turn_completed|turn_failed"),
+            ("session_end", ""),
+        ] {
+            text.push_str(&format!("[[hooks]]\nname = \"tandem-{kind}\"\ntype = \"{kind}\"\ncommand = {command}\ntimeout = 3.0\n"));
+            if !matcher.is_empty() {
+                text.push_str(&format!("match = \"{matcher}\"\n"));
+            }
+        }
+        text.push_str(END);
+        text.push('\n');
+        Ok(text)
+    }
+
+    fn strip_toml(&self, ctx: &Context, original: &str) -> Result<String> {
+        if self.name != "vibe" {
+            return Ok(remove_blocks(original));
+        }
+        let stripped = original.replacen(&Self::vibe_block(ctx)?, "", 1);
+        if stripped
+            .lines()
+            .any(|line| matches!(line.trim(), BEGIN | END))
+        {
+            return manual("The Tandem block in Vibe hooks was edited and was left alone.".into());
+        }
+        Ok(stripped)
+    }
+
+    /// Kimi Code and Mistral Vibe read hooks from TOML. Tables can be appended to any file, so setup adds its own marked block.
     fn install_kimi(&self, ctx: &mut Context) -> Result<String> {
         let path = self.files(ctx).remove(0);
-        let mut text = remove_blocks(&read(&path)?.unwrap_or_default());
+        let original = read(&path)?.unwrap_or_default();
+        if self.name == "vibe" && toml::from_str::<toml::Table>(&original).is_err() {
+            return manual(format!(
+                "{} is invalid TOML, so it was left alone",
+                ctx.short(&path)
+            ));
+        }
+        let mut text = self.strip_toml(ctx, &original)?;
         // An inline `hooks = [...]` can't be extended by a table.
         if text.lines().any(|l| {
             l.strip_prefix("hooks")
@@ -1109,6 +1491,17 @@ impl Tool {
         }
         // A JSON string is also a TOML basic string.
         let command = serde_json::to_string(&ctx.hook_command(self.source))?;
+        if self.name == "vibe" {
+            text.push_str(&Self::vibe_block(ctx)?);
+            if toml::from_str::<toml::Table>(&text).is_err() {
+                return manual(format!(
+                    "{} cannot accept additional hook tables",
+                    ctx.short(&path)
+                ));
+            }
+            write(ctx, &path, &text)?;
+            return Ok("Start a new Vibe session to load these hooks.".into());
+        }
         text.push_str(BEGIN);
         text.push('\n');
         for event in [
@@ -1196,6 +1589,16 @@ impl Tool {
     /// Removes this tool's connection. Returns whether there was one.
     fn uninstall(&self, ctx: &mut Context) -> Result<bool> {
         match self.kind {
+            Kind::Feed => {
+                if self.name == "zed-agent" {
+                    zed_logging(ctx, false)?;
+                }
+                if !self.installed(ctx) {
+                    return Ok(false);
+                }
+                std::fs::remove_file(feeds::marker(ctx, self.name))?;
+                Ok(true)
+            }
             Kind::Hooks(_) => {
                 let path = self.files(ctx).remove(0);
                 let (mut data, previous) = match self.load(ctx, &path) {
@@ -1205,7 +1608,7 @@ impl Tool {
                         return if ours { Err(error) } else { Ok(false) };
                     }
                 };
-                if !self.strip(&mut data) {
+                if !self.strip(&mut data, ctx) {
                     return Ok(false);
                 }
                 let nothing_left =
@@ -1215,12 +1618,30 @@ impl Tool {
                 } else {
                     self.save(ctx, &path, &data, previous.as_deref())?;
                 }
+                if self.name == "augment"
+                    && !ctx.augment_script().is_symlink()
+                    && read(&ctx.augment_script())? == Some(ctx.augment_code())
+                {
+                    std::fs::remove_file(ctx.augment_script())?;
+                }
                 Ok(true)
             }
             Kind::Plugin => {
                 let mut removed = false;
                 for path in self.files(ctx) {
-                    if read(&path)?.is_some_and(|t| t.contains(OURS)) {
+                    if path.is_symlink() {
+                        return manual(format!("{} is a symlink; left alone", ctx.short(&path)));
+                    }
+                    if let Some(t) = read(&path)? {
+                        if t != self.plugin(ctx) && !known_old_plugin(self, ctx, &t)? {
+                            if t.contains(OURS) {
+                                return manual(format!(
+                                    "{} was edited; left alone",
+                                    ctx.short(&path)
+                                ));
+                            }
+                            continue;
+                        }
                         std::fs::remove_file(&path)?;
                         removed = true;
                     }
@@ -1245,7 +1666,8 @@ impl Tool {
                 let path = self.files(ctx).remove(0);
                 match read(&path)? {
                     Some(text) if text.contains(BEGIN) => {
-                        write(ctx, &path, &remove_blocks(&text))?;
+                        let cleaned = self.strip_toml(ctx, &text)?;
+                        write(ctx, &path, &cleaned)?;
                         Ok(true)
                     }
                     _ => Ok(false),
@@ -1633,25 +2055,16 @@ pub fn tool_names() -> Vec<String> {
     TOOLS.iter().map(|t| t.name.to_owned()).collect()
 }
 
-fn selected(ctx: &Context, options: &Options) -> Result<Vec<&'static Tool>> {
-    let known: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
-    if let Some(unknown) = options
-        .only
-        .iter()
-        .chain(&options.skip)
-        .find(|n| !known.contains(&n.as_str()))
-    {
-        bail!("unknown tool {unknown}; choose from {}", known.join(", "));
-    }
-    Ok(TOOLS
+fn selected(ctx: &Context, options: &Options) -> Vec<&'static Tool> {
+    TOOLS
         .iter()
         .filter(|t| {
             t.detect(ctx)
-                && (t.name != "opencode2" || !options.only.is_empty())
+                && (!options.only.is_empty() || t.automatic(ctx))
                 && !options.skip.iter().any(|s| s == t.name)
                 && (options.only.is_empty() || options.only.iter().any(|o| o == t.name))
         })
-        .collect())
+        .collect()
 }
 
 fn confirmed(yes: bool, question: &str) -> Result<bool> {
@@ -1672,9 +2085,15 @@ fn confirmed(yes: bool, question: &str) -> Result<bool> {
     ))
 }
 
-pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
+pub async fn setup(ctx: &mut Context, mut options: Options) -> Result<bool> {
+    let only_roo = options.only.iter().any(|name| is_roo(name));
+    let skip_roo = options.skip.iter().any(|name| is_roo(name));
+    options.skip.retain(|name| !is_roo(name));
+    for name in options.only.iter_mut().chain(&mut options.skip) {
+        *name = named(name)?.name.to_owned();
+    }
     ctx.remote = !options.idle_check;
-    let found = selected(ctx, &options)?;
+    let found = selected(ctx, &options);
     // Checked before anything changes, so a bad address costs nothing.
     let given = options.server.as_deref().map(upload::origin).transpose()?;
     // With no --server and no --offline, this computer pairs with the hosted service.
@@ -1805,6 +2224,9 @@ pub async fn setup(ctx: &mut Context, options: Options) -> Result<bool> {
     // Every tool ends with a decision. Only a tool with no decision, or one setup found missing, may be connected
     // later by itself. A skipped or excluded tool never is, and neither is one setup has already connected.
     let store = Store::open(&ctx.state, &ctx.home)?;
+    if only_roo || skip_roo {
+        store.set_meta("tool.roo", skip_roo.then_some("disconnected"))?;
+    }
     for tool in &TOOLS {
         let skipped = options.skip.iter().any(|s| s == tool.name);
         let excluded = !options.only.is_empty() && !options.only.iter().any(|o| o == tool.name);
@@ -2003,7 +2425,8 @@ pub fn due(store: &Store, ctx: &Context) -> Result<Vec<&'static Tool>> {
     }
     let mut due = Vec::new();
     for tool in &TOOLS {
-        if tool.name != "opencode2"
+        if !matches!(tool.kind, Kind::Feed)
+            && tool.automatic(ctx)
             && may_connect_by_itself(store.meta(&decision_key(tool))?.as_deref())
             && tool.detect(ctx)
         {
@@ -2042,8 +2465,11 @@ pub fn refresh_connected(ctx: &mut Context, tool: &Tool) -> Result<()> {
         }
         let installed = std::fs::read(&package)?;
         if installed != EXTENSION
-            && format!("{:x}", Sha256::digest(&installed))
-                != "51d9e9883b49787f44b043386e06c6fb977fdccf5fe14a4f62fa2b60389943d7"
+            && !matches!(
+                format!("{:x}", Sha256::digest(&installed)).as_str(),
+                "51d9e9883b49787f44b043386e06c6fb977fdccf5fe14a4f62fa2b60389943d7"
+                    | "5283544da820ec00bacf436102818d6cd7cbac041b6b950cb7d1d9a2386dfc0a"
+            )
         {
             return Ok(());
         }
@@ -2051,47 +2477,57 @@ pub fn refresh_connected(ctx: &mut Context, tool: &Tool) -> Result<()> {
         if versions.lines().any(|line| {
             line.trim()
                 .eq_ignore_ascii_case("tandem.tandem-recorder@0.7.0")
+                || line
+                    .trim()
+                    .eq_ignore_ascii_case("tandem.tandem-recorder@0.8.0")
         }) {
             tool.install(ctx)?;
         }
         return Ok(());
     }
-    // Exact beta.18, beta.20, beta.22 and beta.24 templates before substitution of the local command.
-    let prior = match tool.name {
-        "pi" | "omp" => [
-            "3c4d8ab952c2f3744053cf4be08681a7996480775c3084ffd5cda822b26402cd",
-            "e87712f1fc506011eae550d8a49137d091d5a47060ecb00dbfcd745522d0275a",
-            "850077b133556f36bb6efd891bdd473608f31530be25fbd73c56b2682a2f1f8f",
-            "6e85fa4bbf56e35f50b8a3638954c3f9ba8a847f5d6504f821ecf235de0e1090",
-        ],
-        "opencode" | "kilo" => [
-            "9487b3e93486fe134ccf2917409b1cf3f8848db33222857f4e757adeb074a119",
-            "f5259712e197f2ea084551e78b7a66710ea07e16e27f00308219d90dd20b1bc3",
-            "39728c8dd336fe21dd2e98330889e2d9ba1a7d056035b453ef00e66739f336ef",
-            "d9ac6778986da58e37b5ff4a04757a561c63111e7c2a7427a2863f2bd62a0f48",
-        ],
-        "amp" => [
-            "de4c675877d035980a5ad4920aa83f750470682ba120f4f239f4bd2bb53ab6d7",
-            "a21037002e5329d5de47ae4cbee7725f841b5ae28054c189cc2b03d8ef2b65ce",
-            "f70ce85e5fa816476d13af8cd6925f2197d925ab1e62584d19dec695b2c783c9",
-            "0acd4e9165739af5e66542e0fa7c277c74827bb8919e1acc7ab3706e0015bc81",
-        ],
-        _ => return Ok(()),
-    };
-    let argv = serde_json::to_string(&ctx.hook_argv(tool.source))?;
     for file in tool.files(ctx) {
         if file.is_symlink() || !file.is_file() || file.metadata()?.len() > 16_384 {
             continue;
         }
         let current = std::fs::read_to_string(&file)?;
-        let template = current.replacen(&argv, "__TANDEM_COMMAND__", 1);
-        if current != template
-            && prior.contains(&format!("{:x}", Sha256::digest(template.as_bytes())).as_str())
-        {
+        if known_old_plugin(tool, ctx, &current)? {
             write(ctx, &file, &tool.plugin(ctx))?;
         }
     }
     Ok(())
+}
+
+/// Only exact shipped templates after installation-path substitution belong to us.
+fn known_old_plugin(tool: &Tool, ctx: &Context, current: &str) -> Result<bool> {
+    use sha2::{Digest, Sha256};
+    // Exact beta.18, beta.20, beta.22 and beta.24 templates before substitution of the local command.
+    let prior: &[&str] = match tool.name {
+        "copilot" => return Ok(current == tool.copilot_manifest(ctx, &CLAUDE_TURNS)),
+        "pi" | "omp" => &[
+            "06a3c35287511423ad7c4ca3a10857fee2bf81ef9b4812843b628065b919a9f0",
+            "3c4d8ab952c2f3744053cf4be08681a7996480775c3084ffd5cda822b26402cd",
+            "e87712f1fc506011eae550d8a49137d091d5a47060ecb00dbfcd745522d0275a",
+            "850077b133556f36bb6efd891bdd473608f31530be25fbd73c56b2682a2f1f8f",
+            "6e85fa4bbf56e35f50b8a3638954c3f9ba8a847f5d6504f821ecf235de0e1090",
+        ],
+        "opencode" | "kilo" => &[
+            "9487b3e93486fe134ccf2917409b1cf3f8848db33222857f4e757adeb074a119",
+            "f5259712e197f2ea084551e78b7a66710ea07e16e27f00308219d90dd20b1bc3",
+            "39728c8dd336fe21dd2e98330889e2d9ba1a7d056035b453ef00e66739f336ef",
+            "d9ac6778986da58e37b5ff4a04757a561c63111e7c2a7427a2863f2bd62a0f48",
+        ],
+        "amp" => &[
+            "de4c675877d035980a5ad4920aa83f750470682ba120f4f239f4bd2bb53ab6d7",
+            "a21037002e5329d5de47ae4cbee7725f841b5ae28054c189cc2b03d8ef2b65ce",
+            "f70ce85e5fa816476d13af8cd6925f2197d925ab1e62584d19dec695b2c783c9",
+            "0acd4e9165739af5e66542e0fa7c277c74827bb8919e1acc7ab3706e0015bc81",
+        ],
+        _ => return Ok(false),
+    };
+    let argv = serde_json::to_string(&ctx.hook_argv(tool.source))?;
+    let template = current.replacen(&argv, "__TANDEM_COMMAND__", 1);
+    Ok(current != template
+        && prior.contains(&format!("{:x}", Sha256::digest(template.as_bytes())).as_str()))
 }
 
 /// Connects one tool exactly as setup does, and returns the decision to keep for it.
@@ -2119,7 +2555,21 @@ pub fn record(store: &Store, tool: &Tool, decision: &str) -> Result<()> {
     decide(store, tool, decision)
 }
 
+fn is_roo(name: &str) -> bool {
+    matches!(name, "roo" | "roo-code")
+}
+
 fn named(name: &str) -> Result<&'static Tool> {
+    let name = match name {
+        "codebuff" => "freebuff",
+        "t3" | "t3-code" => "t3code",
+        "openchamber" => "opencode",
+        "auggie" => "augment",
+        "command-code" => "commandcode",
+        "zed" => "zed-agent",
+        name if is_roo(name) => "code",
+        name => name,
+    };
     TOOLS.iter().find(|t| t.name == name).with_context(|| {
         let known: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
         format!("unknown tool {name}; choose from {}", known.join(", "))
@@ -2138,6 +2588,9 @@ pub fn connect(ctx: &mut Context, store: &Store, name: &str) -> Result<String> {
     ctx.remote = store.meta("presence_check")?.as_deref() == Some("off");
     let note = tool.install(ctx)?;
     decide(store, tool, "connected")?;
+    if is_roo(name) {
+        store.set_meta("tool.roo", None)?;
+    }
     Ok(format!("Connected {}. {note}", tool.label)
         .trim_end()
         .to_owned())
@@ -2145,6 +2598,10 @@ pub fn connect(ctx: &mut Context, store: &Store, name: &str) -> Result<String> {
 
 /// Removes one tool's connection, and keeps Tandem from connecting it by itself again.
 pub fn disconnect(ctx: &mut Context, store: &Store, name: &str) -> Result<String> {
+    if is_roo(name) {
+        store.set_meta("tool.roo", Some("disconnected"))?;
+        return Ok("Disconnected Roo Code. The shared editor extension is still installed.".into());
+    }
     let tool = named(name)?;
     let removed = tool.uninstall(ctx)?;
     decide(store, tool, "disconnected")?;
@@ -2311,9 +2768,10 @@ pub fn sources_json(ctx: &Context, running: bool) -> Result<()> {
     let tools: Vec<_> = TOOLS
         .iter()
         .map(|tool| {
-            let detected = tool.detect(ctx);
+            let detected = tool.listed(ctx);
             let configured = detected.then(|| tool.installed(ctx));
             let template = match tool.name {
+                "cline" => Some("cline-cli-plugin-v3"),
                 "opencode2" => Some("opencode-server-v2"),
                 "opencode" | "kilo" => Some("opencode-plugin-v1"),
                 "pi" | "omp" => Some("pi-events-v1"),
@@ -2478,7 +2936,7 @@ pub async fn doctor(ctx: &Context) -> Result<bool> {
     }
     println!();
     for tool in &TOOLS {
-        if !tool.detect(ctx) {
+        if !tool.listed(ctx) {
             continue;
         }
         let last: Option<i64> = store.db.query_row(

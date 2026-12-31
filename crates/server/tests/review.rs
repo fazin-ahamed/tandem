@@ -35,10 +35,10 @@ impl Maker {
             },
             project,
         };
-        maker.work(h, project, 120, 60).await;
+        let start = maker.work(h, project, 120, 60).await;
         let run = maker.events.run(
-            recent(100),
-            recent(80),
+            start + 20 * M,
+            start + 40 * M,
             project,
             "run-1",
             "claude-code",
@@ -49,11 +49,13 @@ impl Maker {
     }
 
     /// `minutes` of typing on a project, starting `ago` minutes back.
-    async fn work(&mut self, h: &Harness, project: Uuid, ago: i64, minutes: i64) {
+    async fn work(&mut self, h: &Harness, project: Uuid, ago: i64, minutes: i64) -> i64 {
+        let start = recent(ago);
         let typed = (0..minutes)
-            .map(|i| self.events.typing(recent(ago - i), M, project))
+            .map(|i| self.events.typing(start + i * M, M, project))
             .collect();
         self.upload(h, typed).await;
+        start
     }
 
     async fn upload(&self, h: &Harness, events: Vec<Value>) {

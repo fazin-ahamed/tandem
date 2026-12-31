@@ -99,6 +99,7 @@ export function authList(security?: Record<string, string[]>[]): string[] {
     const [name, scopes] = Object.entries(scheme)[0] ?? ['unknown', []];
     if (name === 'session') return 'Signed in';
     if (name === 'device') return 'Device key';
+    if (name === 'agent') return 'Cloud agent key';
     if (name === 'wakatime') return 'WakaTime key';
     return scopes.length ? `OAuth ${scopes.join(' ')}` : 'OAuth';
   });

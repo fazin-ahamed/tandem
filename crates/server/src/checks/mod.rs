@@ -52,7 +52,7 @@ pub struct Finding {
     /// The UTC dates it is about.
     #[serde(default)]
     pub days: Vec<String>,
-    /// If it is true, the time counted on those dates isn't real.
+    /// Legacy hint; never infer a deduction from timestamps alone.
     #[serde(default)]
     pub off: bool,
 }
@@ -307,8 +307,8 @@ async fn activity_of(state: &AppState, due: &Due) -> anyhow::Result<Done> {
            (extract(epoch FROM received_at) * 1000)::bigint AS received, event_type, project_id = $2 AS here,
            coalesce(envelope->'payload'->>'typed_ms', '') = '0' AS held
          FROM events WHERE user_id = $1 AND source_id <> $3 AND occurred_at_ms < $4
-           AND event_type IN ('human.activity.span', 'human.prompt.submit', 'editor.heartbeat', 'agent.tool.start')
-         ORDER BY occurred_at_ms DESC LIMIT 300000",
+           AND event_type IN ('human.activity.span', 'human.prompt.submit', 'editor.heartbeat')
+         ORDER BY occurred_at_ms DESC LIMIT 300001",
     )
     .bind(due.user)
     .bind(due.project)
@@ -317,8 +317,13 @@ async fn activity_of(state: &AppState, due: &Due) -> anyhow::Result<Done> {
     .bind(due.to)
     .fetch(&state.db);
     let mut moments = Vec::new();
+    let mut truncated = false;
     while let Some(row) = rows.next().await {
         let row = row?;
+        if moments.len() >= 300_000 {
+            truncated = true;
+            break;
+        }
         moments.push(Moment {
             at: row.get("at"),
             received: row.get("received"),
@@ -326,23 +331,28 @@ async fn activity_of(state: &AppState, due: &Due) -> anyhow::Result<Done> {
                 "human.activity.span" => Kind::Typing,
                 "human.prompt.submit" => Kind::Prompt,
                 "editor.heartbeat" => Kind::Beat,
-                _ => Kind::Tool,
+                _ => continue,
             },
             here: row.get::<Option<bool>, _>("here").unwrap_or(false),
             held: row.get("held"),
         });
     }
+    drop(rows); // release the intake connection before CPU-heavy comparison
     let (from, to) = (due.from, due.to);
-    let seen = tokio::task::spawn_blocking(move || {
+    let mut seen = tokio::task::spawn_blocking(move || {
         let seen = activity::look(&mut moments, from, to);
         drop(moments);
         crate::memory::give_back();
         seen
     })
     .await?;
+    if truncated {
+        seen.findings.push(Finding::unknown("activity_partial_history", "Only part of the history was compared",
+            "The retained comparison window reached its bound. Uncompared time is unknown, not suspicious.".into()));
+    }
     Ok(Done {
         findings: seen.findings,
-        facts: None,
+        facts: Some(serde_json::json!({"scope_version": 2, "history_capped": truncated})),
         prints: seen.prints.iter().map(|p| p.0).collect(),
     })
 }
@@ -474,26 +484,45 @@ pub(crate) async fn stored(tx: &mut PgConnection, submission: Uuid) -> sqlx::Res
             state: row.get("state"),
             checked_at: row.get("checked_at"),
         });
+        let facts = row.get::<Option<serde_json::Value>, _>("facts");
+        let kind: &str = row.get("kind");
+        if kind == "activity"
+            && facts
+                .as_ref()
+                .and_then(|v| v.get("scope_version"))
+                .and_then(|v| v.as_i64())
+                != Some(2)
+        {
+            if row.get::<&str, _>("state") == "done" {
+                out.findings.push(Finding::unknown("activity_scope_legacy", "Activity scope is unverified",
+                    "This older review used a different collection scope. Its timing patterns cannot settle this submission.".into()));
+            }
+            continue;
+        }
         out.findings
             .extend(row.get::<sqlx::types::Json<Vec<Finding>>, _>("findings").0);
-        out.code = out.code.or_else(|| {
-            serde_json::from_value(row.get::<Option<serde_json::Value>, _>("facts")?).ok()
-        });
+        if kind == "code" {
+            out.code = facts.and_then(|v| serde_json::from_value(v).ok());
+        }
     }
     // A number that three other makers have too is a starter template or a common file, not a copy.
     let same = sqlx::query(
-        "WITH mine AS (SELECT kind, print FROM submission_prints WHERE submission_id = $1),
-         met AS (SELECT o.kind, o.print, o.submission_id, count(*) FILTER (WHERE s.user_id <> me.user_id) OVER (PARTITION BY o.kind, o.print) AS others
-           FROM mine m JOIN submission_prints o USING (kind, print) JOIN submissions s ON s.id = o.submission_id
-           CROSS JOIN (SELECT user_id FROM submissions WHERE id = $1) me WHERE o.submission_id <> $1)
+        "WITH me AS (SELECT user_id, sent_at, code_key FROM submissions WHERE id = $1),
+         mine AS (SELECT p.kind, p.print FROM submission_prints p JOIN submission_checks c USING (submission_id, kind)
+           WHERE p.submission_id = $1 AND c.state = 'done' AND (p.kind <> 'activity' OR c.facts->'scope_version' = '2'::jsonb)),
+         met AS (SELECT o.kind, o.print, s.id AS submission_id, s.user_id FROM mine m JOIN submission_prints o USING (kind, print)
+           JOIN submissions s ON s.id = o.submission_id JOIN submission_checks c ON (c.submission_id,c.kind) = (o.submission_id,o.kind)
+           WHERE o.submission_id <> $1 AND s.state <> 'withdrawn' AND c.state = 'done' AND (o.kind <> 'activity' OR c.facts->'scope_version' = '2'::jsonb)),
+         holders AS (SELECT met.kind, met.print, count(DISTINCT met.user_id) FILTER (WHERE met.user_id <> me.user_id) AS others
+           FROM met CROSS JOIN me GROUP BY met.kind, met.print)
          SELECT met.kind, count(*) AS shared, (SELECT count(*) FROM mine WHERE mine.kind = met.kind) AS of, p.name AS program,
            s.sent_at, s.sent_at < me.sent_at AS first, s.user_id = me.user_id AS own
-         FROM met JOIN submissions s ON s.id = met.submission_id JOIN programs p ON p.id = s.program_id
-         CROSS JOIN (SELECT user_id, sent_at, code_key FROM submissions WHERE id = $1) me
-         WHERE met.others < 3 AND s.state <> 'withdrawn'
+         FROM met JOIN holders h USING (kind, print) JOIN submissions s ON s.id = met.submission_id JOIN programs p ON p.id = s.program_id
+         CROSS JOIN me
+         WHERE h.others < 3
            AND (s.user_id <> me.user_id AND (met.kind = 'activity' OR s.code_key <> me.code_key)
              OR met.kind = 'code' AND s.state = 'approved' AND s.code_key <> me.code_key)
-         GROUP BY met.kind, s.id, p.name, s.sent_at, me.sent_at, me.user_id ORDER BY shared DESC",
+         GROUP BY met.kind, s.id, p.name, s.sent_at, me.sent_at, me.user_id ORDER BY shared DESC, met.kind, s.sent_at, s.id",
     )
     .bind(submission)
     .fetch_all(tx)
@@ -516,12 +545,12 @@ pub(crate) async fn stored(tx: &mut PgConnection, submission: Uuid) -> sqlx::Res
         out.findings.push(match (kind, row.get("own")) {
             ("activity", _) => Finding {
                 id: "same_rhythm".into(),
-                weight: Weight::Conflict,
+                weight: Weight::Ask,
                 title: "Another maker has the same pauses".into(),
                 seen: format!(
-                    "{shared} separate stretches have exactly the pauses of a project another maker sent to {program} on {sent}, {order} this one."
+                    "{shared} recorded stretches match another submission. Its maker, program, dates and project remain private."
                 ),
-                usual: "None is known for two people. The same person could have two accounts.".into(),
+                usual: "The same recording may be shared, imported twice or part of a team workflow. Timing alone does not identify a person.".into(),
                 ask: "Your activity has the same pauses as another maker's project. How was it recorded?".into(),
                 ..Finding::default()
             },

@@ -2,6 +2,8 @@
 
 `tandem setup` installs this extension into VS Code, VSCodium, Cursor, Windsurf and other VS Code editors it finds. It connects to the recorder on this computer by itself. Work in any git project and the time appears on your dashboard.
 
+When Roo Code is already active in a trusted local window with one folder, the extension reports root task boundaries, a random task key and the workspace path to your local recorder. It does not open Roo messages. An agent task alone earns no human time. Run `tandem disconnect roo` to disable those records while keeping the editor connection.
+
 To connect by hand, for example to a recorder with a custom data folder, copy the editor code from **Connect VS Code** in your dashboard. Then run **Tandem: Connect Recorder** from the Command Palette.
 
 The extension reports spaced keyboard or mouse cursor movements in focused local project files to the recorder on this device, and says which of the two it was. While a focused local editor remains open, it also asks the recorder every 10 seconds for a local input sample. The recorder stores a presence observation only when the operating system reports input idle for no more than 30 seconds. Presence can support an existing editor heartbeat interval; it adds no time by itself. Missing or unavailable input APIs produce no presence. When the window loses focus, it says so once. Switching workspace folders starts a new tracking period, even in the same window. The extension sends the file path for local project matching. File contents, selection ranges, keystrokes, window titles, and process data stay in the editor or operating system. The recorder drops the file path after matching.

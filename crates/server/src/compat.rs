@@ -207,7 +207,7 @@ async fn project_id(
 }
 
 /// A content-derived ID, so a plugin resending its offline queue adds nothing twice. Only stored fields feed it.
-fn event_id(device: Uuid, parts: &Value) -> Uuid {
+pub(crate) fn event_id(device: Uuid, parts: &Value) -> Uuid {
     let mut hash = Sha256::new();
     hash.update(device.as_bytes());
     hash.update(parts.to_string().as_bytes());
