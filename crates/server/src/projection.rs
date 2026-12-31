@@ -998,9 +998,8 @@ fn source_kind(source: &str) -> Option<SourceKind> {
         | "omp" | "qoder" | "kimi" | "grok" | "devin" | "antigravity" | "fx" | "dsh" | "coco"
         | "vscode-copilot" | "droid" | "qwen" | "hermes" | "amp" | "cline" | "kiro-agent"
         | "junie" | "trae-agent" | "cascade" | "crush" | "vibe" | "commandcode" | "augment"
-        | "roo" | "t3code" | "freebuff" | "warp" | "zed-agent" | "capy" | "pi-durable" => {
-            SourceKind::AgentNative
-        }
+        | "roo" | "t3code" | "freebuff" | "freebuff-desktop" | "warp" | "zed-agent" | "capy"
+        | "pi-durable" => SourceKind::AgentNative,
         "harness" | "acp-v1" | "acp-v2" | "mcp" => SourceKind::Harness,
         "focus" | "window" => SourceKind::WindowFocus,
         "recorder" | "wakatime" | "daemon" | "cli" => SourceKind::Device,

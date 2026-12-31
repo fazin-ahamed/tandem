@@ -26,6 +26,7 @@ Use `tandem connect NAME` or `tandem disconnect NAME` for an individual connecti
 | OpenCode, OpenChamber | `opencode` or `opencode2` | The OpenCode server running the session loads one plugin. Setup selects v2 when it can identify it. For an ambiguous CLI, disconnect the other version before switching. OpenChamber shares the server's reports. |
 | T3 Code | `t3code` | Completed runs from the local v2 projection. The workspace and any worktree must match the project. A matching provider hook takes precedence. |
 | Freebuff / Codebuff | `freebuff` | Latest completed user and agent pair in the local Manicode project store. The reply ID and last main-agent activity bound the run. Other storage layouts are skipped. |
+| Freebuff Desktop | `freebuff-desktop` | Latest finished turn in a tracked checkout from the desktop v2 store under `~/.config/freebuff-desktop/projects`. Skips unfinished, automatic, sponsored and coordinator runs. |
 | Warp | `warp` | A terminal query in the local database gives a timestamp. There is no measured end, so the run adds zero duration. |
 | Zed Agent | `tandem connect zed-agent` | Separate opt-in for [client trace logging](../PRIVACY.md#local-agent-metadata). Pairs native message and completion records with a single stored workspace. |
 | Kiro CLI v3, JetBrains Junie, Trae and Trae CN | `kiro-agent`, `junie`, `trae-agent`, `trae-cn` | Prompt-to-stop boundaries with a session and working directory. Approve new hooks in the host when prompted. |

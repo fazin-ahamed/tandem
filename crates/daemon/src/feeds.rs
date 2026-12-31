@@ -18,7 +18,13 @@ use std::{
 };
 use tandem_events::Actor;
 
-pub const NAMES: &[&str] = &["freebuff", "t3code", "warp", "zed-agent"];
+pub const NAMES: &[&str] = &[
+    "freebuff",
+    "freebuff-desktop",
+    "t3code",
+    "warp",
+    "zed-agent",
+];
 const WINDOW: i64 = 15 * 60 * 1000;
 const LIMIT: u64 = 8 << 20;
 
@@ -31,6 +37,7 @@ pub fn path(ctx: &Context, name: &str) -> PathBuf {
     };
     match name {
         "freebuff" => folder("FREEBUFF_CONFIG_DIR",".config/manicode").join("projects"),
+        "freebuff-desktop" => folder("XDG_CONFIG_HOME",".config").join("freebuff-desktop/projects"),
         "t3code" => folder("T3CODE_HOME",".t3").join("userdata/statev2.sqlite"),
         "warp" if cfg!(windows) => folder("LOCALAPPDATA","AppData/Local").join("warp/Warp/data/warp.sqlite"),
         "warp" if cfg!(target_os="macos") => ctx.home.join("Library/Group Containers/2BBY89MBSN.dev.warp/Library/Application Support/dev.warp.Warp-Stable/warp.sqlite"),
@@ -332,16 +339,73 @@ fn dirs(path: &Path) -> impl Iterator<Item = PathBuf> + use<> {
         .map(|e| e.path())
 }
 
+// A separate connection from the CLI. Only the last finished turn in a thread
+// is measurable. Never read the messages, credentials or serialized agent state.
+fn desktop_turns(path: &Path, since: i64, out: &mut Vec<Run>) -> Result<()> {
+    let db = database(path)?;
+    let mut query = db.prepare(
+        "SELECT t.id, p.root_path, coalesce(t.worktree_path,t.project_path),
+                t.last_prompt_at, t.last_turn_finished_at, t.last_turn_outcome
+         FROM threads t JOIN projects p ON p.id=t.project_id
+         WHERE t.turn_state='idle' AND t.last_prompt_at>=?1
+           AND t.last_turn_finished_at>t.last_prompt_at AND t.last_turn_outcome IS NOT NULL
+           AND t.sponsored IS NULL AND t.auto_run=0 AND t.coordinator=0
+           AND t.execution_target IN ('local','cloud')
+           AND (t.project_path=p.root_path OR t.project_path=t.worktree_path)
+         ORDER BY t.last_turn_finished_at DESC LIMIT 64",
+    )?;
+    let rows = query.query_map([since], |r| {
+        let outcome: String = r.get(5)?;
+        Ok(Run {
+            source: "freebuff-desktop",
+            id: r.get(0)?,
+            root: Some(r.get(1)?),
+            folder: r.get(2)?,
+            start: r.get(3)?,
+            end: r.get(4)?,
+            status: match outcome.as_str() {
+                "completed" | "succeeded" | "success" => "completed",
+                "failed" | "error" => "failed",
+                _ => "unknown",
+            },
+            provider: None,
+        })
+    })?;
+    out.extend(rows.flatten());
+    Ok(())
+}
+
+fn modified(path: &Path) -> Option<i64> {
+    let info = path.symlink_metadata().ok()?;
+    if !info.is_file() {
+        return None;
+    }
+    let at = info
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(at.as_millis() as i64)
+}
+
+fn desktop_projects(path: &Path, since: i64, changed_since: i64, out: &mut Vec<Run>) {
+    // A running desktop may have written only the WAL. Ignore unrelated or stale stores.
+    for project in dirs(path) {
+        let db = project.join("desktop-v2.db");
+        let Some(at) = modified(&db) else { continue };
+        if at >= changed_since
+            || modified(&project.join("desktop-v2.db-wal")).is_some_and(|t| t >= changed_since)
+        {
+            let _ = desktop_turns(&db, since, out);
+        }
+    }
+}
+
 fn chats(path: &Path, since: i64, out: &mut Vec<Run>) {
     let mut changed = Vec::new();
     for chat in dirs(path).flat_map(|p| dirs(&p.join("chats"))).take(4096) {
-        if let Ok(at) = chat
-            .join("chat-messages.json")
-            .symlink_metadata()
-            .and_then(|m| m.modified())
-            && at
-                .duration_since(std::time::UNIX_EPOCH)
-                .is_ok_and(|t| t.as_millis() >= since as u128)
+        if let Some(at) = modified(&chat.join("chat-messages.json"))
+            && at >= since
         {
             changed.push((at, chat));
         }
@@ -446,6 +510,9 @@ impl Scanner {
             let mut found = Vec::new();
             match name {
                 "freebuff" => chats(&file, since.max(self.last - 10_000), &mut found),
+                "freebuff-desktop" => {
+                    desktop_projects(&file, since, since.max(self.last - 10_000), &mut found)
+                }
                 "t3code" => {
                     let _ = t3(&file, &mut found);
                 }

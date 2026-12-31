@@ -341,7 +341,7 @@ const fn editor(command: &'static str, label: &'static str) -> Tool {
     }
 }
 
-pub static TOOLS: [Tool; 47] = [
+pub static TOOLS: [Tool; 48] = [
     tool(
         "claude",
         "Claude Code (also in T3 Code)",
@@ -353,6 +353,7 @@ pub static TOOLS: [Tool; 47] = [
         Kind::Hooks(Style::Codex),
     ),
     tool("freebuff", "Freebuff / Codebuff", Kind::Feed),
+    tool("freebuff-desktop", "Freebuff Desktop", Kind::Feed),
     tool("t3code", "T3 Code", Kind::Feed),
     tool("warp", "Warp (query timestamps only)", Kind::Feed),
     tool(

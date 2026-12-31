@@ -461,6 +461,7 @@ pub fn agent_name(source: &str) -> String {
         "roo" => "Roo Code",
         "t3code" => "T3 Code",
         "freebuff" => "Freebuff / Codebuff",
+        "freebuff-desktop" => "Freebuff Desktop",
         "warp" => "Warp",
         "zed-agent" => "Zed Agent",
         "capy" => "Capy",

@@ -1818,6 +1818,15 @@ fn mcp_is_transparent_and_pairs_concurrent_calls_by_id() {
 fn setup_detects_new_metadata_sources_and_zed_requires_its_own_opt_in() {
     let _alone = setup_runs_alone();
     let m = Machine::new("metadata");
+    let desktop = m.home.join(".config/freebuff-desktop/projects/local");
+    std::fs::create_dir_all(&desktop).unwrap();
+    let host = Connection::open(desktop.join("desktop-v2.db")).unwrap();
+    host.execute_batch("PRAGMA journal_mode=WAL;
+        CREATE TABLE projects(id,root_path);
+        CREATE TABLE threads(id,project_id,project_path,worktree_path,last_prompt_at,last_turn_finished_at,
+            last_turn_outcome,turn_state,sponsored,auto_run,coordinator,execution_target);").unwrap();
+    host.execute("INSERT INTO projects VALUES(1,?1)", [m.project.to_str()])
+        .unwrap();
     let work = m.home.join(".config/manicode/projects/p/chats/chat");
     std::fs::create_dir_all(&work).unwrap();
     let t3 = m.home.join(".t3/userdata");
@@ -1841,7 +1850,7 @@ fn setup_detects_new_metadata_sources_and_zed_requires_its_own_opt_in() {
     m.ok(&["add", m.project.to_str().unwrap()]);
     let report = m.ok(&["setup", "--offline", "--yes", "--skip", "wakatime"]);
     assert!(
-        report.contains("Freebuff") && report.contains("T3 Code"),
+        report.contains("Freebuff Desktop") && report.contains("T3 Code"),
         "{report}"
     );
     assert_eq!(std::fs::read_to_string(&zed).unwrap(), original);
@@ -1854,6 +1863,20 @@ fn setup_detects_new_metadata_sources_and_zed_requires_its_own_opt_in() {
     let start = chrono::Utc::now();
     std::thread::sleep(Duration::from_millis(50));
     let end = chrono::Utc::now();
+    host.execute(
+        "INSERT INTO threads VALUES
+        ('canary',1,?1,NULL,?2,?3,'completed','idle',NULL,0,0,'local'),
+        ('incomplete',1,?1,NULL,?2,?3,'completed','running',NULL,0,0,'local'),
+        ('sponsored',1,?1,NULL,?2,?3,'completed','idle','yes',0,0,'local'),
+        ('automatic',1,?1,NULL,?2,?3,'completed','idle',NULL,1,0,'local'),
+        ('unbound',1,'/unknown',NULL,?2,?3,'completed','idle',NULL,0,0,'cloud')",
+        rusqlite::params![
+            m.project.to_str(),
+            start.timestamp_millis(),
+            end.timestamp_millis()
+        ],
+    )
+    .unwrap();
     db.execute("INSERT INTO orchestration_v2_projection_runs VALUES('canary','t','codex','completed',?1,?2)",
         [start.to_rfc3339(),end.to_rfc3339()]).unwrap();
     std::fs::write(
@@ -1868,14 +1891,27 @@ fn setup_detects_new_metadata_sources_and_zed_requires_its_own_opt_in() {
     let runs = || {
         m.events()
             .into_iter()
-            .filter(|v| matches!(v["source_id"].as_str(), Some("freebuff" | "t3code")))
+            .filter(|v| {
+                matches!(
+                    v["source_id"].as_str(),
+                    Some("freebuff" | "freebuff-desktop" | "t3code")
+                )
+            })
             .collect::<Vec<_>>()
     };
     let until = std::time::Instant::now() + Duration::from_secs(12);
-    while runs().len() < 4 && std::time::Instant::now() < until {
+    while runs().len() < 6 && std::time::Instant::now() < until {
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(runs().len(), 4, "{report} {:?}", runs());
+    assert_eq!(runs().len(), 6, "{report} {:?}", runs());
+    assert_eq!(
+        runs()
+            .iter()
+            .filter(|v| v["source_id"] == "freebuff-desktop" && v["actor"] == "agent")
+            .count(),
+        2
+    );
+    m.ok(&["disconnect", "freebuff-desktop"]);
     assert!(!format!("{:?}", runs()).contains("canary"));
     m.ok(&["disconnect", "codebuff"]);
     m.ok(&["disconnect", "t3code"]);

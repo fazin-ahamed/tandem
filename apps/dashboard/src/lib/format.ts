@@ -95,6 +95,7 @@ const SOURCES: Record<string, string> = {
   'roo': 'Roo Code',
   't3code': 'T3 Code',
   'freebuff': 'Freebuff / Codebuff',
+  'freebuff-desktop': 'Freebuff Desktop',
   'warp': 'Warp',
   'zed-agent': 'Zed Agent',
   'capy': 'Capy',
