@@ -592,7 +592,7 @@ mod tests {
         let project = home.join("canary");
         fs::create_dir_all(project.join(".git"))?;
         let store = Store::open(&home.join("state"), home)?;
-        store.add_project(&project)?;
+        store.add_project(&project.canonicalize()?)?;
         let now = crate::now_ms();
         let begin = now - 8000;
         let iso = |at| DateTime::from_timestamp_millis(at).unwrap().to_rfc3339();
