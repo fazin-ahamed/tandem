@@ -24,6 +24,8 @@ After you [Sign in with Hack Club Auth](https://tandem.fazin.surf/login), pick t
 
 Open your agent, approve any hooks it asks for and work for a few minutes to check if activity is being sent and then use the `tandem doctor` command to find out which tools sent activity. Nothing on the dashboard? Entering `tandem status` shows what's still pending and the last upload error. If an error occurs then use `tandem sync` to retry.
 
+Run `tandem setup` once to connect detected local agents, including Cline 3 CLI, OpenCode, T3 Code and Freebuff. [Check agent support and exceptions](docs/harness-matrix.md#connecting-local-agents) or [connect a cloud agent, ACP or MCP](docs/cloud-agents.md).
+
 Working over Mosh or SSH? [Set up Tandem in tmux on the remote host](crates/daemon/README.md#remote-terminals-and-tmux) so it measures prompt activity wherever your agent may run.
 
 ## Your dashboard

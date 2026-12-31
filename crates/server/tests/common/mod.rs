@@ -71,7 +71,11 @@ impl Harness {
     /// deployed budget is the default; a sweep is not a client, and a 429 partway through would quietly turn an
     /// isolation check into a check of nothing.
     pub fn sweeping(db: PgPool) -> Self {
-        let mut config = Config::new(ORIGIN, Policy::strict()).unwrap();
+        Self::sweeping_with_policy(db, Policy::strict())
+    }
+
+    pub fn sweeping_with_policy(db: PgPool, policy: Policy) -> Self {
+        let mut config = Config::new(ORIGIN, policy).unwrap();
         let room = tandem_server::limits::Rate {
             per_second: 100_000.0,
             burst: 100_000.0,

@@ -31,10 +31,11 @@
     return () => clearInterval(tick);
   });
 
-  // The newest report from anything, and where it came from.
+  // A remote turn can arrive while every local recorder is offline.
   const latest = $derived.by(() => {
     let best: { at: number; device: string; source: string } | null = null;
     for (const d of health.data ?? []) {
+      if (d.kind === 'agent_key') continue;
       for (const s of d.sources) {
         const at = Date.parse(s.last_reported_at);
         if (!best || at > best.at) best = { at, device: d.label, source: s.source_id };
@@ -43,7 +44,9 @@
     return best;
   });
   const tracking = $derived(
-    !devices.data || !health.data ? 'loading' : !devices.data.length ? 'none' : !latest ? 'waiting' : now - latest.at < LIVE_MS ? 'live' : 'quiet',
+    !devices.data || !health.data ? 'loading' : !devices.data.length ? 'none'
+      : devices.data.every((d) => reports.get(d.id)?.kind === 'agent_key') ? 'cloud'
+      : !latest ? 'waiting' : now - latest.at < LIVE_MS ? 'live' : 'quiet',
   );
   // Minutes are what matter while checking that tracking works.
   const ago = (at: number) => {
@@ -53,6 +56,7 @@
 
   const kind = (device: Schemas['Device']) => {
     if (device.platform === 'wakatime') return 'Editor key';
+    if (reports.get(device.id)?.kind === 'agent_key') return 'Cloud agent key';
     const os = reports.get(device.id)?.os;
     return os ? `${os} computer` : device.platform || 'Computer';
   };
@@ -97,6 +101,9 @@
     {:else if tracking === 'quiet'}
       <h2><span class="track-light" aria-hidden="true"></span>Quiet</h2>
       <p>Last heartbeat {ago(latest!.at)} from {latest!.device}. Start working and this turns green within a minute. Still quiet? Run <span class="code">tandem doctor</span> on that computer.</p>
+    {:else if tracking === 'cloud'}
+      <h2><span class="track-light" aria-hidden="true"></span>Cloud agents only</h2>
+      <p>Cloud keys report agent runtime. Add a computer to record your own work.</p>
     {:else if tracking === 'waiting'}
       <h2><span class="track-light" aria-hidden="true"></span>Waiting for the first heartbeat</h2>
       <p>Something is paired but hasn’t sent anything yet. Open a project and type for a minute, or run <span class="code">tandem doctor</span>.</p>
@@ -104,7 +111,7 @@
       <h2><span class="track-light" aria-hidden="true"></span>Not connected yet</h2>
       <p>Add this computer and Tandem starts counting a minute after you begin.</p>
     {/if}
-    {#if tracking === 'none'}<a class="pill pill--primary" href="/setup">Add this computer</a>{/if}
+    {#if tracking === 'none' || tracking === 'cloud'}<a class="pill pill--primary" href="/setup">Add this computer</a>{/if}
   </div>
   <PairArt asleep={tracking !== 'live'} />
 </section>
@@ -123,7 +130,7 @@
         {@const status = health.data ? deviceState(report, now) : null}
         {@const notes = (report?.sources ?? []).filter((s) => s.status === 'problem').flatMap((s) => sourceLines(s).map((line) => `${sourceName(s.source_id)}: ${line}`))}
         <li class="device-row">
-          <span class="device-icon"><Icon name={device.platform === 'wakatime' ? 'key' : 'laptop'} /></span>
+          <span class="device-icon"><Icon name={device.platform === 'wakatime' || report?.kind === 'agent_key' ? 'key' : 'laptop'} /></span>
           <div class="device-main">
             <p class="device-name"><strong>{device.label}</strong>{#if status}<span class="badge {status.tone}">{status.label}</span>{/if}</p>
             <p class="rule">{kind(device)}{version(device.id) ? `, recorder ${version(device.id)}` : ''}, last sent {when(device.last_seen_at)}</p>

@@ -323,7 +323,12 @@ pub fn source_group_of(source: &Slug) -> SourceGroup {
         "recorder" | "wakatime" => SourceGroup::LocalDaemon,
         "claude" | "codex" | "opencode" | "copilot" | "gemini" | "kilo" | "pi" | "omp"
         | "qoder" | "kimi" | "grok" | "devin" | "antigravity" | "fx" | "dsh" | "vscode-copilot"
-        | "droid" | "qwen" | "hermes" | "amp" | "coco" => SourceGroup::HarnessLocal,
+        | "droid" | "qwen" | "hermes" | "amp" | "cline" | "aider" | "kiro-agent" | "junie"
+        | "trae-agent" | "cascade" | "crush" | "vibe" | "commandcode" | "augment" | "roo"
+        | "t3code" | "freebuff" | "warp" | "zed-agent" | "capy" | "pi-durable" | "coco"
+        | "acp-v1" | "acp-v2" | "mcp" => SourceGroup::HarnessLocal,
+        "amp-orb" | "claude-cloud" | "copilot-cloud" | "cursor-cloud" | "codex-cloud"
+        | "capy-cloud" => SourceGroup::Hook,
         other if other.starts_with("hook-") => SourceGroup::Hook,
         _ => SourceGroup::Other,
     }

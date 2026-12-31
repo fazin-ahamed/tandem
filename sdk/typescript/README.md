@@ -74,6 +74,14 @@ Scopes: `profile:read`, `projects:read`, `time:read`, `measurements:create`, `an
 - Reusing an old refresh token **revokes the whole grant**: every access and refresh token from it stops working.
   Do not retry a refresh. The SDK never retries refresh, exchange or revoke.
 - `oauth.revoke({ clientId, token })` ends the grant behind any of its tokens.
+- Authenticated requests bind the token generation at invocation. If `setAccessToken()` swaps the token before a call
+  settles, the SDK returns `authorization_changed` instead of retrying under the new account or displaying an old
+  account's response. A write might already have committed under the original grant. Reconcile it using the original
+  authorization and stable request key, not the newly selected account.
+- The per-attempt timeout covers reading the body as well as receiving response headers. Retry rules remain unchanged:
+  a read or idempotent write can retry within the configured limit, whereas token exchange and refresh never retry.
+  Once HTTP error headers arrive, their status and `Retry-After` still apply if the diagnostic body is interrupted;
+  explicit caller cancellation remains terminal.
 
 ### Confidential apps (client secret): server only
 

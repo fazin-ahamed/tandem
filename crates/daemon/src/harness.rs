@@ -26,6 +26,12 @@ fn has_own_hooks(home: &Path, source: &str) -> bool {
         "devin" if cfg!(windows) => folder("APPDATA", "AppData/Roaming").join("devin/config.json"),
         "devin" => folder("XDG_CONFIG_HOME", ".config").join("devin/config.json"),
         "fx" => home.join(".fx/hooks.json"),
+        "trae-agent" => {
+            return [".trae/hooks.json", ".trae-cn/hooks.json"].iter().any(|p| {
+                std::fs::read_to_string(home.join(p))
+                    .is_ok_and(|s| s.contains("hook trae-agent --managed"))
+            });
+        }
         "cursor" => home.join(".cursor/hooks.json"),
         "coco" => folder("SNOWFLAKE_HOME", ".snowflake").join("cortex/hooks.json"),
         _ => return false,
@@ -41,6 +47,7 @@ fn sender(source: &str, payload: &Value, home: &Path) -> Option<String> {
         "claude" if payload.get("cursor_version").is_some() => {
             return (!has_own_hooks(home, "cursor")).then(|| source.to_owned());
         }
+        "claude" if variable("TRAE_PROJECT_DIR").is_some() => "trae-agent",
         "claude" if variable("GROK_HOOK_EVENT").is_some() => "grok",
         "claude" if variable("DEVIN_PROJECT_DIR").is_some() => "devin",
         // CoCo also loads Claude Code's user settings, and sets this for every hook it runs.
@@ -133,6 +140,11 @@ pub fn canonical(
             alias(object, "tool_name", "toolName");
             alias(object, "tool_input", "toolInput");
             alias(object, "agent_id", "subagentType");
+        }
+        "trae-agent" if !object.contains_key("cwd") => {
+            if let Some(folder) = variable("TRAE_PROJECT_DIR") {
+                object.insert("cwd".into(), folder.into());
+            }
         }
         "devin" if !object.contains_key("cwd") => {
             if let Some(folder) = variable("DEVIN_PROJECT_DIR") {

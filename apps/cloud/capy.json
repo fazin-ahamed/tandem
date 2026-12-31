@@ -1,0 +1,6 @@
+{
+  "name": "tandem-recorder",
+  "version": "1.0.0",
+  "description": "Report top-level agent turn boundaries to Tandem without sending message content.",
+  "extensions": { "ai.capy": { "hooks": "./hooks.js" } }
+}

@@ -1534,8 +1534,33 @@ pub struct ReviewEvidence {
 pub struct ReviewFinding {
     #[serde(flatten)]
     pub finding: Finding,
-    /// Counted time on the dates it is about, when that time wouldn't be real if the finding is.
+    /// Proven invalid duration only. Timing similarity cannot establish any amount; null is not zero.
     pub affected_ms: Option<i64>,
+    /// Counted time on the indicated UTC dates for context only. Never a suggested deduction.
+    pub context_day_ms: Option<i64>,
+}
+
+/// A day is a search location, not a measure of how many credited minutes are contradicted.
+fn for_review(mut finding: Finding, days: &[SentDay]) -> ReviewFinding {
+    finding.off = false;
+    let mut selected = days
+        .iter()
+        .filter(|d| finding.days.contains(&d.date))
+        .peekable();
+    let context_day_ms = if matches!(
+        finding.weight,
+        checks::Weight::Conflict | checks::Weight::Ask
+    ) && selected.peek().is_some()
+    {
+        Some(selected.map(|d| d.you_ms + d.with_ms).sum())
+    } else {
+        None
+    };
+    ReviewFinding {
+        finding,
+        affected_ms: None,
+        context_day_ms,
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1626,15 +1651,7 @@ pub async fn evidence(
     let days = days_of(&row).unwrap_or_default();
     let findings = findings
         .into_iter()
-        .map(|finding| ReviewFinding {
-            affected_ms: finding.off.then(|| {
-                days.iter()
-                    .filter(|d| finding.days.contains(&d.date))
-                    .map(|d| d.you_ms + d.with_ms)
-                    .sum()
-            }),
-            finding,
-        })
+        .map(|finding| for_review(finding, &days))
         .collect();
     tx.commit().await?;
     record_view(&state.db, id, reviewer).await?;

@@ -700,8 +700,10 @@ async fn a_day_played_back_is_found_in_one_account_and_across_two(db: PgPool) {
             .iter()
             .any(|day| iso(again[0])[..10] == *day.as_str().unwrap())
     );
-    assert!(copy["affected_ms"].as_i64().unwrap() > 0);
-    assert!(copy["affected_ms"].as_i64().unwrap() < juno_total(&d, &id).await);
+    assert!(copy["affected_ms"].is_null());
+    assert_eq!(copy["off"], false);
+    assert!(copy["context_day_ms"].as_i64().unwrap() > 0);
+    assert!(copy["context_day_ms"].as_i64().unwrap() < juno_total(&d, &id).await);
 
     // The same first day, moved, in someone else's account.
     let mut wren = Maker::new(&d, "wren").await;
@@ -715,7 +717,7 @@ async fn a_day_played_back_is_found_in_one_account_and_across_two(db: PgPool) {
     d.check().await;
     assert_eq!(
         found(&d.evidence(&theirs).await, "same_rhythm").unwrap()["weight"],
-        "conflict"
+        "ask"
     );
     let clean = d.evidence(&honest).await;
     assert!(
@@ -732,6 +734,34 @@ async fn a_day_played_back_is_found_in_one_account_and_across_two(db: PgPool) {
         d.h.get(&format!("/api/v1/review/{id}/evidence"), &juno.auth)
             .await;
     assert_eq!(reply.status, 404);
+}
+
+/// Timing output produced before scoping was introduced cannot survive an upgrade as adjudicated evidence.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn stale_activity_checks_are_unknown_and_cannot_offer_an_amount(db: PgPool) {
+    let d = desk(db).await;
+    d.read_ships().await;
+    let mut maker = Maker::new(&d, "scope-user").await;
+    maker
+        .type_at(&d, &sitting(recent(0) - 2 * DAY, 120, 15))
+        .await;
+    let id = id_of(&maker.send(&d, KELP).await);
+    d.check().await;
+    let total = juno_total(&d, &id).await;
+    sqlx::query(
+        "UPDATE submission_checks SET facts = NULL WHERE submission_id = $1 AND kind = 'activity'",
+    )
+    .bind(uuid::Uuid::parse_str(&id).unwrap())
+    .execute(&d.db)
+    .await
+    .unwrap();
+    let evidence = d.evidence(&id).await;
+    let old = found(&evidence, "activity_scope_legacy").unwrap();
+    assert_eq!(old["weight"], "unknown");
+    assert!(old["affected_ms"].is_null());
+    assert!(old["context_day_ms"].is_null());
+    assert_eq!(old["off"], false);
+    assert_eq!(juno_total(&d, &id).await, total);
 }
 
 async fn juno_total(d: &Desk, id: &str) -> i64 {

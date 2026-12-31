@@ -47,12 +47,16 @@ It pairs with the hosted service, or the server this computer was last paired wi
 
 Grok Build, Devin and fx also run the hooks in Claude Code's settings. The recorder tells them apart (by the variables Grok and Devin set, and by a field fx sends) and records them under their own name. When the tool also has Tandem's own hooks, the copy from Claude Code's settings is dropped, so one prompt is never counted twice. Run `tandem setup` again after updating to add those hooks.
 
-Three tools need a word:
+Setup installs the Cline 3 CLI plugin when detected. Roo Code uses the shared VS Code extension. Run `tandem connect NAME` to refresh one connection or `tandem disconnect NAME` to remove it. [Check names, host versions and what each connection measures](../../docs/harness-matrix.md#connecting-local-agents).
 
-- **Codex and T3 Code** use seven activity hooks. Interactive setup lists their approval before you confirm. Unattended setup needs `--yes --approve-codex-hooks` to grant trust. Background auto-connect never grants trust. If Codex cannot verify the hooks, approve Tandem in `/hooks`. Restart open sessions and check `tandem doctor`.
+See [cloud agents, ACP and MCP](../../docs/cloud-agents.md) for project-specific connections.
+
+Other host requirements vary.
+
+- **Codex**, including Codex inside T3 Code, uses seven activity hooks. The separate T3 Code connection reads completed run metadata from the local v2 database. Interactive setup lists their approval before you confirm. Unattended setup needs `--yes --approve-codex-hooks` to grant trust. Background auto-connect never grants trust. If Codex cannot verify the hooks, approve Tandem in `/hooks`. Restart open sessions and check `tandem doctor`.
 - **DeepSeek Harness** runs hooks only through its `@deepseek-ai/dsh-hooks-claude-code` bridge, which is experimental. Setup writes `~/.dsh/tandem-hooks.json` and prints the few lines to add to your patch file; it doesn't edit that file.
 - **Grok Build** runs your own hooks only in folders you trust (`/hooks-trust`).
-- **Zed**'s own agent has no hooks, so its turns aren't counted. Agents you run inside Zed (Claude Code, Codex, Gemini CLI) report through their own hooks, and Zed's editing through its WakaTime extension.
+- **Zed Agent** needs a separate `tandem connect zed-agent` to enable local client trace logging. Read the [privacy details](../../PRIVACY.md#local-agent-metadata) first. External agents inside Zed use their own connections.
 
 ## Screen lock
 
@@ -210,8 +214,8 @@ The recorder sends facts, and the server's engine decides the credit. The rules 
 
 | Source | What counts | What doesn't count |
 | --- | --- | --- |
-| Your prompt, Claude Code (and Codex, Cursor, GitHub Copilot, Gemini CLI, Qoder, Kimi Code, Grok Build, Devin, Antigravity, fx, DeepSeek Harness, Snowflake Cortex Code, Hermes, pi, oh-my-pi, opencode) | Measured typing up to submission under `strict-v5` | Prompts the harness sends on its own (task notifications, loops, scheduled runs) and any prompt sent when the desktop shows no input. A prompt repeated word for word a third time in one session counts only when the desktop shows input in the last minute; otherwise it is kept with no author and adds no time |
-| Agent runs and tool calls (Claude Code) | The agent's runtime, recorded as agent time. Test, build and lint results | Unattended agent time earns nothing in `strict-v5`. The private `delegated-v4` estimate gives limited credit for directed work and more for a supported return |
+| Your prompt, Claude Code (and Codex, Cursor, GitHub Copilot, Gemini CLI, Qoder, Kimi Code, Grok Build, Devin, Antigravity, fx, DeepSeek Harness, Snowflake Cortex Code, pi, oh-my-pi, opencode) | Measured typing up to submission under `strict-v5` | Prompts the harness sends on its own (task notifications, loops, scheduled runs) and any prompt sent when the desktop shows no input. A prompt repeated word for word a third time in one session counts only when the desktop shows input in the last minute; otherwise it is kept with no author and adds no time |
+| Agent runs and tool calls (Claude Code) | The agent's runtime, recorded as agent time. Test, build and lint results | Unattended agent time earns nothing in `strict-v5`. The private `delegated-v5` estimate requires both measured direction and a supported return |
 | Approvals (Claude Code) | A permission prompt that you decided (permission mode `default` or `acceptEdits`), followed by its tool running, with the desktop showing input after the prompt. The approval is placed at that last input | Tools a rule or a mode allowed, classifier or policy decisions (`auto`, `bypassPermissions`, `dontAsk`, `plan`), any prompt whose mode is missing, rejections (the hooks don't say they were yours), and approvals with no input seen |
 | Interruptions (Claude Code) | An aborted tool, when the desktop showed input within the last 5 seconds. The interruption is placed at that input | An abort with no recent input |
 | VS Code and forks, through the Tandem extension | Your selections, typed edits and scrolling, when the desktop shows input at that moment. Focus with input in the last 30 seconds shows you were there | Focus alone, scrolling with no input, and an editor left open |

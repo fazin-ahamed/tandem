@@ -1,0 +1,10 @@
+{
+  "name": "tandem-managed-hooks",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "engines": { "node": ">=22.12" },
+  "packageManager": "pnpm@11.7.0",
+  "scripts": { "start": "node codex.mjs", "test": "node --test *.test.mjs" },
+  "dependencies": { "@modelcontextprotocol/sdk": "1.32.3", "zod": "^4.3.6" }
+}

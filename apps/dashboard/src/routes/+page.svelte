@@ -205,7 +205,7 @@
       {#if shown.delegatedMs >= 1000}
         <details class="hero-note">
           <summary><strong>{duration(shown.counted + shown.delegatedMs / 1000)}</strong> with delegated work</summary>
-          <p>Includes {duration(shown.delegatedMs / 1000)} for work you directed. Tandem automatically checks for progress, follow-up and overlap. This private estimate uses recent records. Programs and rankings use the human total above.</p>
+          <p>Includes {duration(shown.delegatedMs / 1000)} for runs with both direction and follow-up. A prompt alone adds no agent time. This private estimate uses recent records. Programs and rankings use the human total above.</p>
         </details>
       {/if}
       {#if !loading && shown.delegatedMs < 1000 && ['strict-v4', 'strict-v5'].includes(overview.data?.policy_id ?? '')}
