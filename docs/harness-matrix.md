@@ -168,9 +168,10 @@ Hooks registered in `~/.cursor/hooks.json`, with the file's `version` set to `1`
   records no waits or approvals for Cursor.
 - **File changes.** `afterFileEdit` names the file; the text before and after it is ignored. The documents give no
   line counts for an edit.
-- **Checks.** Cursor puts the tool's own JSON in `tool_output`, and only the `exitCode` number is read from it, up to
-  1 MB. That gives a real verdict for a shell call: `pass` or `fail` rather than `ran`. Without a number in the output,
-  the check says only that the command ran. Anything else about the output is dropped.
+- **Checks.** Cursor puts the tool's JSON in `tool_output`. Tandem parses strings up to 1 MiB and checks the
+  exit code and execution status. An interrupted, timed-out or background command keeps its tool activity
+  without a check result. Conflicting numeric exit codes give `ran`, and an explicit error blocks a pass.
+  Tandem discards the output after reading the status.
 - **Reply length.** No documented field carries the reply, so nothing is recorded.
 - **Attribution.** `workspace_roots`, since Cursor's hooks carry no `cwd`. The conversation id names the task, with
   the generation id only as a fallback.
@@ -238,7 +239,7 @@ Every run start also keeps which harness reported it and, when the harness names
 | --- | --- | --- |
 | Claude Code | session id as a hashed task, event name, the tool's category, a hash of its arguments, file paths as hashed resource ids, a command classified into a check with its verdict, reply length in words, token sums; with `tandem features on`, one feature record of labels per prompt and per patch | prompt text, command text, patch text, tool results, file contents, transcript paths, the reply itself |
 | Codex | as above, plus the files an `apply_patch` header named, and, with the switch on, one feature record per prompt and per patch | prompt text, patch hunks and contents, `last_assistant_message`, `tool_response`, `permission_mode` beyond the two values that mean "you decide", `workspace_cwd`, transcript paths |
-| Cursor | conversation id as a hashed task, event name, tool name as a category, a hash of the arguments, `failure_type`, `duration`, `exitCode`, edited file paths | prompt text, `tool_input` values, `tool_output` apart from `exitCode`, `model_id`, `cursor_version`, `session_id`, `user_email`, transcript paths, `generation_id` once a conversation id is present; with the switch on, one feature record per prompt and per edit |
+| Cursor | conversation id as a hashed task, event name, tool name as a category, a hash of the arguments, `failure_type`, `duration`, check verdict from exit code and execution status, edited file paths | prompt text, `tool_input` values, raw `tool_output`, `model_id`, `cursor_version`, `session_id`, `user_email`, transcript paths, `generation_id` once a conversation id is present; with the switch on, one feature record per prompt and per edit |
 | Plugins and adapters | session id as a hashed task, a phase, a project folder resolved to a project id | everything else, including prompts |
 | Editors and WakaTime | which file, what kind of activity, whether the window was focused, one idle number | file paths as text, branches, line and cursor positions, diff counts |
 
