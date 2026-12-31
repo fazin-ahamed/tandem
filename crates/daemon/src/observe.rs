@@ -2093,6 +2093,52 @@ mod tests {
     const MINUTE: i64 = 60 * SECOND;
 
     #[test]
+    fn shell_verdicts_respect_status_across_hook_formats() {
+        use checks::Outcome::*;
+        let result = |response: Value, output: Value| {
+            shell_outcome(
+                "cursor",
+                &json!({
+                    "tool_input": {"command": "vitest run"},
+                    "tool_response": response,
+                    "tool_output": output,
+                }),
+                Phase::ToolOk,
+            )
+            .map(|(check, _)| check.outcome)
+        };
+        for status in [
+            json!({"exitCode": 0, "timedOut": true}),
+            json!({"exit_code": 1, "timed_out": true}),
+            json!({"exitCode": 0, "interrupted": true}),
+            json!({"exitCode": 0, "backgroundTaskId": "pending"}),
+            json!({"metadata": {"exit_code": 0, "timed_out": true}}),
+        ] {
+            assert_eq!(result(Value::Null, json!(status.to_string())), None);
+            assert_eq!(result(Value::Null, status.clone()), None);
+            assert_eq!(result(status, Value::Null), None);
+        }
+        let passed = json!({"exitCode": 0, "stdout": "Test Files 1 passed (1)"});
+        for output in [
+            json!({"exit_code": 1}),
+            json!({"is_error": true}),
+            json!({"success": false}),
+        ] {
+            assert_eq!(result(passed.clone(), json!(output.to_string())), Some(Ran));
+        }
+        assert_eq!(result(passed, json!({"exit_code": 0})), Some(Pass));
+        assert_eq!(result(Value::Null, json!({"exitCode": 1})), Some(Fail));
+        assert_eq!(
+            result(Value::Null, json!({"exitCode": 0, "exit_code": 1})),
+            Some(Ran)
+        );
+        assert_eq!(
+            result(Value::Null, json!({"stdout": "Test Files 1 passed (1)"})),
+            Some(Ran)
+        );
+    }
+
+    #[test]
     fn shell_verdicts_require_an_exit_code_or_an_unambiguous_runner_report() {
         use checks::Outcome::*;
         let result = |cmd: &str, response: Value| {
@@ -3171,6 +3217,17 @@ mod tests {
         // Codex's SessionEnd then has no run left to close.
         session.replay("codex", "session_end", 4 * MINUTE, None);
         assert_eq!(session.kinds("agent.run.end").len(), 1);
+    }
+
+    #[test]
+    fn shell_verdicts_keep_cursor_tool_activity_when_a_check_times_out() {
+        let session = Session::new();
+        session.replay("cursor", "before_submit_prompt", MINUTE, live(0));
+        let mut payload = fixture("cursor", "post_tool_use_shell", &session.folder);
+        payload["tool_output"] = json!(r#"{"exitCode":0,"timedOut":true}"#);
+        hook(&session.store, "cursor", &payload, None, START + 5 * MINUTE).unwrap();
+        assert_eq!(session.kinds("agent.tool.end").len(), 1);
+        assert!(session.kinds("test.result").is_empty());
     }
 
     /// Cursor says nothing before a call runs, but hands over its length, its exit code and its edits.
