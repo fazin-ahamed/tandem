@@ -15,7 +15,7 @@
 set -eu
 
 now() { date +%s%N; }
-VERSION=${TANDEM_VERSION:-v3.0.0-beta.28}
+VERSION=${TANDEM_VERSION:-v3.0.0-beta.29}
 
 step_done() { # name start
   end=$(now)

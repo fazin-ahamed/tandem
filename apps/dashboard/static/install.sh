@@ -9,7 +9,7 @@
 
 main() (
   set -eu
-  version=v3.0.0-beta.28
+  version=v3.0.0-beta.29
   expected=6a88e992f9ae1dbc9e9f52d8b88603a52a51813064a677db1afa882ff92bfa52
   umask 077
   tmp=$(mktemp -d)
