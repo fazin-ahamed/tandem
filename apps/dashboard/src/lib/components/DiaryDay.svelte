@@ -1,13 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      One day of the Sessions page: its stream, and a name under it for each session. Pressing either opens the session
-     right here, under its day. A past day with nothing on it is a thin line of calm water. -->
+     right here, under its day. A past day with nothing on it is a thin line of calm water. In furry mode the stream is smooth hills. -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { ribbon, shadowed, stretches } from '#lib/dots.ts';
+  import { busy, soften } from '#lib/bands.ts';
   import { clockTime, duration } from '#lib/format.ts';
+  import { furry } from '#lib/furry.svelte.ts';
   import { keyOf, kind, sessionActivity } from '#lib/session-list.ts';
   import { piecesOf, runs, type Segment, type Session } from '#lib/timeline.ts';
+  import Bands from './Bands.svelte';
   import Mark from './Mark.svelte';
   import Pal from './Pal.svelte';
   import Water from './Water.svelte';
@@ -44,6 +47,7 @@
     const draw = (from: Segment[]) => ribbon(lane(from, 'agent_alone'), lane(from, 'you'), lanes, width, height, cell);
     return bright.length === segments.length ? draw(segments) : shadowed(draw(segments), draw(bright));
   }
+  const bands = (from: Segment[]) => (width: number) => soften(busy(from, view, Math.round(width / 6)));
 </script>
 
 <section class="day" class:day--calm={calm} aria-label={title}>
@@ -56,12 +60,13 @@
     <!-- The names below do the same for the keyboard and for screen readers. -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="day-water" aria-hidden="true" style:height="{calm ? 26 : lanes.thick * 2 - lanes.overlap + lanes.top * 2}px" onpointerdown={(event) => water?.touch(event)}>
-      <Water bind:this={water} {dots} {cell} />
+      {#if furry.on}<Bands whole bands={bands(bright)} behind={bright.length === segments.length ? undefined : bands(segments)} mark={now === null ? null : at(now) / 100} />
+      {:else}<Water bind:this={water} {dots} {cell} />{/if}
       {#each seen as s (keyOf(s))}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <span class="reach" class:is-on={pointed === keyOf(s) || opened === s} style:left="{at(s.start)}%" style:width="{at(s.end) - at(s.start)}%" onpointerenter={() => (pointed = keyOf(s))} onpointerleave={() => (pointed = null)} onclick={() => onpick(keyOf(s))}></span>
       {/each}
-      {#if now !== null}<span class="day-pals" style:--at="{at(now)}%"><Pal who="you" asleep={!awake} /><Pal who="agent" /></span>{/if}
+      {#if now !== null && !furry.on}<span class="day-pals" style:--at="{at(now)}%"><Pal who="you" asleep={!awake} /><Pal who="agent" /></span>{/if}
       {#if tip && !opened}<div class="tip" style:--at="{at((tip.start + tip.end) / 2)}%"><b>{name(tip)}, {duration(tip.counted || tip.alone)}</b>{range(tip)}</div>{/if}
     </div>
     {#if seen.length}

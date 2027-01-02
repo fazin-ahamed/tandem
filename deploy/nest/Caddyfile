@@ -24,7 +24,7 @@
 	handle @site {
 		# The page raises `?v=` whenever one of these changes. The font has no number, so browsers keep it for a week.
 		@numbered {
-			path *.css *.js *.svg *.png *.ico
+			path *.css *.js *.svg *.png *.ico *.bin *.webp
 			query v=*
 		}
 		header @numbered Cache-Control "public, max-age=31536000, immutable"

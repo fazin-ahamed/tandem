@@ -4,6 +4,7 @@
 use crate::app::{asleep, held_question, pals, pause_menu};
 use crate::core::Core;
 use crate::draw::{self, Stream, Thick};
+use crate::hills;
 use crate::kit::{self, Tone};
 use crate::recorder::{HOUR, Kind, agent_name};
 use crate::theme::{FONT, Theme, theme};
@@ -17,8 +18,10 @@ use std::rc::Rc;
 
 pub const WIDTH: f32 = 372.;
 
-/// Room at the end of the stream for the two of them.
-const AFTER: f32 = 78.;
+/// Room at the end of the stream for the two of them. Hills have a marker instead.
+fn after(t: Theme) -> f32 {
+    if t.furry { 0. } else { 78. }
+}
 
 /// About how tall the panel will be. Once drawn it fits the window to itself.
 pub fn height(core: &Core) -> f32 {
@@ -83,12 +86,13 @@ impl Panel {
         let (shown, _) = days::hours(&day, now.pieces.iter().map(|p| p.at.clone()));
         let long = (shown.end - shown.start).max(1) as f32;
         let part = ((now.at - shown.start) as f32 / long).clamp(0., 1.);
+        let at = now.at;
         let stream = Stream {
             work: vec![now.pieces.clone()],
             faint: Vec::new(),
             shown: shown.clone(),
             thick: Thick::SHEET,
-            after: AFTER,
+            after: after(t),
             ink: t.ink,
         };
         let ends = (time::hour(shown.start), time::hour(shown.end));
@@ -106,22 +110,25 @@ impl Panel {
                 .child(
                     canvas(
                         |_, _, _| (),
-                        move |b, _, window, _| draw::stream(window, b, &stream, 1.),
+                        move |b, _, window, _| hills::stream(window, b, &stream, Some(at), t, 1.),
                     )
                     .absolute()
                     .size_full(),
                 )
-                .child(div().absolute().inset_0().right(px(AFTER)).child(pals(
-                    part,
-                    Thick::SHEET,
-                    46.,
-                    asleep(&now.pieces, now.at),
-                ))),
+                .when(!t.furry, |d| {
+                    d.child(div().absolute().inset_0().right(px(after(t))).child(pals(
+                        part,
+                        Thick::SHEET,
+                        46.,
+                        asleep(&now.pieces, now.at),
+                        false,
+                    )))
+                }),
         )
         .child(
             div()
                 .mt(px(2.))
-                .mr(px(AFTER))
+                .mr(px(after(t)))
                 .flex()
                 .justify_between()
                 .text_size(px(13.))

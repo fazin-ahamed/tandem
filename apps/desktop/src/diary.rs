@@ -4,6 +4,7 @@
 use crate::app::{Shell, asleep, hour_labels, number, pals};
 use crate::days;
 use crate::draw::{self, Stream, Thick};
+use crate::hills;
 use crate::kit::{self, Tone, choice};
 use crate::pages::{empty, flowing, header, said, week_title};
 use crate::recorder::{Day, Kind, Session, agent_logo, agent_name};
@@ -234,9 +235,10 @@ impl Shell {
         };
         let water = flowing(
             format!("diary-{}", day.at.start),
-            move |window, b, grown| draw::stream(window, b, &stream, grown),
+            move |window, b, grown| hills::stream(window, b, &stream, now, t, grown),
         );
-        let two = now.map(|now| {
+        // Hills have a marker instead of the two of them.
+        let two = now.filter(|_| !t.furry).map(|now| {
             let part = (now - shown.start) as f32 / (shown.end - shown.start).max(1) as f32;
             let yours: Vec<_> = all.iter().flat_map(|s| s.pieces.clone()).collect();
             // The space before them gives way, so late in the day they stay on the page.
@@ -250,6 +252,7 @@ impl Shell {
                     thick,
                     PAL,
                     asleep(&yours, now),
+                    false,
                 )))
         });
         let name = match now {

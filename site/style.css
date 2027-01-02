@@ -100,6 +100,7 @@ h1{font-size:clamp(46px,min(7.2vw,15vh),112px);line-height:.94;white-space:nowra
 .wake .slot{flex:none;width:clamp(64px,9vw,132px)}
 .wake .you{margin:0 0 9% -2%}
 .wake .agent{margin:9% calc(var(--gut)*.62) 0 1.6%}
+[data-furry] .wake .slot{display:none}
 .key{display:flex;flex-wrap:wrap;gap:6px 28px;margin-top:20px;font-weight:500}
 .key span{display:flex;align-items:center;gap:10px}
 .key span::before{content:"";width:13px;height:13px;border-radius:50%;background:var(--you)}
@@ -184,7 +185,9 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 40px;pa
 footer p{padding:10px 0}
 footer nav{display:flex;flex-wrap:wrap;gap:0 24px}
 footer a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-weight:500;text-decoration:none}
-@media(hover:hover) and (pointer:fine){footer a:hover{text-decoration:underline}}
+.undress{display:none;min-height:44px;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-weight:500;cursor:pointer}
+[data-furry] .undress{display:inline-flex;align-items:center}
+@media(hover:hover) and (pointer:fine){footer a:hover,.undress:hover{text-decoration:underline}}
 
 @media(max-width:1000px){
   .duo,#install .duo{grid-template-columns:minmax(0,1fr)}
@@ -249,6 +252,8 @@ footer a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink)
 .still .slot.agent{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='%230f2a22'%3E%3Crect x='6' y='6' width='88' height='88' rx='16' fill='%23ffd93d'/%3E%3Cpath d='M32 37h8v13h-8zM60 37h8v13h-8zM44 59h12v3H44z'/%3E%3C/svg%3E")}
 .still .worn{position:relative;border-radius:16%;background:var(--agent)}
 .still .worn::after{content:"";position:absolute;inset:20%;background:var(--dark);mask:var(--logo) center/contain no-repeat}
+[data-furry].still .slot:not(.worn){background:url(assets/you.webp) center/contain no-repeat}
+[data-furry].still .slot.agent:not(.worn){background-image:url(assets/agent.webp)}
 .still .pair{display:flex;justify-content:flex-end;gap:4%;position:absolute;right:var(--gut);bottom:20%}
 .still .pair .slot{width:clamp(130px,17vw,240px)}
 .still .tag{display:none}

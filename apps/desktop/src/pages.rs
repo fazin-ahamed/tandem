@@ -4,6 +4,7 @@
 use crate::app::{Page, Shell, View, asleep, held_question, hour_labels, kinds, number, pals};
 use crate::days;
 use crate::draw::{self, Stream, Thick, Wake};
+use crate::hills;
 use crate::kit::{self, Tone, choice};
 use crate::recorder::{Agent, Clock, Day, HOUR, History, Period, Session, agent_logo, agent_name};
 use crate::theme::{INK, PINK, Theme};
@@ -16,8 +17,10 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Room at the end of the day's stream for the two of them.
-const AFTER: f32 = 124.;
+/// Room at the end of the day's stream for the two of them. Hills have a marker instead.
+fn after(t: Theme) -> f32 {
+    if t.furry { 0. } else { 124. }
+}
 
 /// A drawing that flows in once, when its id is new. `paint` is given how far along it is.
 pub fn flowing(
@@ -43,7 +46,7 @@ fn water(
     sessions: &[Session],
     shown: &Range<i64>,
     thick: Thick,
-    after: f32,
+    now: Option<i64>,
     t: Theme,
 ) -> impl IntoElement {
     let stream = Stream {
@@ -51,12 +54,12 @@ fn water(
         faint: Vec::new(),
         shown: shown.clone(),
         thick,
-        after,
+        after: after(t),
         ink: t.ink,
     };
     flowing(
-        format!("{place}-water-{}", shown.start),
-        move |window, b, grown| draw::stream(window, b, &stream, grown),
+        format!("{place}-water-{}-{}", t.furry, shown.start),
+        move |window, b, grown| hills::stream(window, b, &stream, now, t, grown),
     )
 }
 
@@ -354,17 +357,19 @@ impl Shell {
                         div()
                             .absolute()
                             .inset_0()
-                            .right(px(AFTER))
+                            .right(px(after(t)))
                             .child(measured)
                             .children(bars),
                     )
-                    .child(water("day", sessions, &shown, Thick::BIG, AFTER, t))
+                    .child(water("day", sessions, &shown, Thick::BIG, now, t))
                     .child(
                         div()
                             .absolute()
                             .inset_0()
-                            .right(px(AFTER))
-                            .child(pals(part(head), Thick::BIG, 72., away))
+                            .right(px(after(t)))
+                            .when(!t.furry, |d| {
+                                d.child(pals(part(head), Thick::BIG, 72., away, false))
+                            })
                             .children(pointer),
                     )
                     .on_mouse_move(cx.listener(|shell, moved: &gpui::MouseMoveEvent, _, cx| {
@@ -382,7 +387,7 @@ impl Shell {
                         }
                     })),
             )
-            .child(hour_labels(shown, step, t.mute).mt(px(4.)).mr(px(AFTER)))
+            .child(hour_labels(shown, step, t.mute).mt(px(4.)).mr(px(after(t))))
             .into_any_element()
     }
 
@@ -506,9 +511,10 @@ impl Shell {
             ink: t.ink,
         };
         let key = days.first().map_or(0, |d| d.at.start);
-        let water = flowing(format!("week-wake-{key}"), move |window, b, grown| {
-            draw::wake(window, b, &stream, grown)
-        });
+        let water = flowing(
+            format!("week-wake-{}-{key}", t.furry),
+            move |window, b, grown| hills::wake(window, b, &stream, t, grown),
+        );
         div()
             .relative()
             // The column under the pointer lights up below the dots, and the words stay above them.

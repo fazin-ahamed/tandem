@@ -17,7 +17,7 @@
   // The landing page's own script, which draws the canvas and a character in every .slot.
   onMount(() => {
     const script = document.createElement('script');
-    script.src = '/water.js?v=3';
+    script.src = '/water.js?v=4';
     document.head.append(script);
     return () => {
       script.remove();

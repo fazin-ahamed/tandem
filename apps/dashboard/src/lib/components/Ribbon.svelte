@@ -1,12 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      A stretch of the clock as two streams of dots: you are the round pink pieces on top, your agent the square yellow
      ones below, and orange is where both ran at once. The two of you float where the streams end. Pointing at a piece
-     says what it was. -->
+     says what it was. In furry mode they are smooth hills instead, as high as each part of it was busy, with what your
+     agent did alone below the line. -->
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
+  import { busy, soften } from '#lib/bands.ts';
   import { clockTime, duration, spokenDuration } from '#lib/format.ts';
   import { ribbon, stretches } from '#lib/dots.ts';
+  import { furry } from '#lib/furry.svelte.ts';
   import { place, runs, ticks, totals, type Segment } from '#lib/timeline.ts';
+  import Bands from './Bands.svelte';
   import Pal from './Pal.svelte';
   import Water from './Water.svelte';
 
@@ -22,7 +26,7 @@
   const sums = $derived(totals(segments));
   const lanes = $derived([
     { id: 'you', kinds: ['you', 'with_agent'], spoken: `You: ${spokenDuration(sums.counted)} counted, ${spokenDuration(sums.withAgent)} of it with your agent` },
-    { id: 'agent', kinds: ['with_agent', 'agent_alone'], spoken: `Agent: ${spokenDuration(sums.withAgent)} with you, ${spokenDuration(sums.alone)} outside counted work` },
+    { id: 'agent', kinds: furry.on ? ['agent_alone'] : ['with_agent', 'agent_alone'], spoken: `Agent: ${spokenDuration(sums.withAgent)} with you, ${spokenDuration(sums.alone)} outside counted work` },
   ].map((lane) => ({ ...lane, runs: runs(segments.filter((s) => lane.kinds.includes(s.kind)), span / 400) })));
 
   const WORDS = { you: 'You', with_agent: 'You and your agent', agent_alone: 'Agent alone' } as const;
@@ -43,8 +47,9 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="rib" style:--top="{LANES.top}px" style:--t="{LANES.thick}px" style:--ov="{LANES.overlap}px" onpointerdown={(event) => water?.touch(event)}>
-  <Water bind:this={water} {dots} {cell} />
+<div class="rib" class:rib--hills={furry.on} style:--top="{LANES.top}px" style:--t="{LANES.thick}px" style:--ov="{LANES.overlap}px" onpointerdown={(event) => water?.touch(event)}>
+  {#if furry.on}<Bands whole bands={(width) => soften(busy(segments, view, Math.round(width / 7)))} mark={now === null || now > view[1] ? null : at(now) / 100} />
+  {:else}<Water bind:this={water} {dots} {cell} />{/if}
   <div class="rib-plot" bind:clientWidth={plot}>
   {#each lanes as lane (lane.id)}
     <div class="lane lane--{lane.id}" role="img" aria-label={lane.spoken}>
@@ -59,7 +64,7 @@
       {/each}
     </div>
   {/each}
-  <span class="rib-pals" style:left="{at(head)}%"><Pal who="you" {asleep} /><Pal who="agent" /></span>
+  {#if !furry.on}<span class="rib-pals" style:left="{at(head)}%"><Pal who="you" {asleep} /><Pal who="agent" /></span>{/if}
   {#if shown}
     <div class="tip" style:--at="{at((shown.start_ms + shown.end_ms) / 2)}%">
       <b>{WORDS[shown.kind]}, {duration(seconds(shown))}</b>

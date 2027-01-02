@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      "Coding time": the last fourteen days as one stream. Each day is a button over it: the shown week's days
-     filter the page. Earlier days open their own week. -->
+     filter the page. Earlier days open their own week. In furry mode the stream is smooth hills. -->
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
   import Icon from './Icon.svelte';
+  import Bands from './Bands.svelte';
   import Water from './Water.svelte';
   import { wake } from '#lib/dots.ts';
+  import { furry } from '#lib/furry.svelte.ts';
   import type { DayTotals } from '#lib/overview.ts';
   import { dayLong, weekdayShort, duration, monthDay, spokenDuration } from '#lib/format.ts';
 
@@ -36,6 +38,10 @@
   let hover = $state(-1);
   // The line under the title reads out the hovered day, else the picked one, else today.
   const tip = $derived(hover >= 0 && hover < days.length ? hover : selected >= 0 ? selected : today);
+
+  // The hills have a marker on the day being read out.
+  const first = $derived(phone.current && !ranged ? 7 : start);
+  const mark = $derived(!loading && tip >= first && tip < end ? (tip - first + 0.5) / visibleDays.length : null);
 
   const label = (i: number) => (i === today ? 'Today' : monthDay.format(dates[i]));
   // Under a column there is only room for the day, so the month shows on the first one and where it changes.
@@ -72,7 +78,8 @@
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="fn-plot" class:ranged onpointerdown={(event) => water?.touch(event)}>
-    <Water bind:this={water} {cell} dots={(width, height) => (stream.length ? wake(stream, width, height, cell) : [])} />
+    {#if furry.on}<Bands bands={() => stream} {mark} />
+    {:else}<Water bind:this={water} {cell} dots={(width, height) => (stream.length ? wake(stream, width, height, cell) : [])} />{/if}
     <div class="fn-cols" style:grid-template-columns={ranged ? `repeat(${columns.length}, minmax(0,1fr))` : undefined} role="group" aria-label="Pick a day">
       {#each columns as _, index (index + start)}
         {@const i = start + index}

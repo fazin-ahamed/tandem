@@ -36,6 +36,27 @@ const water = window.water;
   for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchmove', 'scroll']) addEventListener(type, busy, { passive: true });
   document.addEventListener('visibilitychange', () => { count(); busy(); });
   count(); setInterval(count, 200);
+  // Poke the pink one five times in a row, or type the word, and the two of them get dressed up. Settings has a switch for it.
+  let pokes = 0, poked = 0, typed = '', changing = false;
+  async function dress() {
+    const root = document.documentElement, on = !('furry' in root.dataset);
+    if (changing) return;
+    changing = true; pokes = 0;
+    try {
+      await water.dress(on);
+      root.toggleAttribute('data-furry', on);
+      // The two of them leave the month when it turns into hills.
+      dispatchEvent(new Event('resize'));
+      speak(0, on ? 'rawr :3' : 'round again', 3600); speak(1, on ? 'i have arms now?' : 'where did my arms go', 3600);
+      on ? localStorage.setItem('tandem.furry', '1') : localStorage.removeItem('tandem.furry');
+    } catch (e) { console.warn(e); }
+    changing = false;
+  }
+  addEventListener('keydown', e => {
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typed = (typed + e.key.toLowerCase()).slice(-5);
+    if (typed === 'furry') { typed = ''; dress(); }
+  });
+  $('.undress').addEventListener('click', dress);
   const LINES = [
     ['hey!', 'one more fix, then bed', 'who wrote this? oh. me.', 'ow'],
     ['on it.', 'done. next?', 'i can do this all night', 'technically i helped'],
@@ -44,6 +65,10 @@ const water = window.water;
     if (e.target.closest('a')) return;
     const box = hero.getBoundingClientRect(), size = Math.min(box.height * .3, 230);
     const who = spots.findIndex(([x, y]) => Math.abs(e.clientX - box.left - x) < size / 2 && Math.abs(e.clientY - box.top - y - size / 2) < size / 2 + 20);
+    if (who === 0) {
+      pokes = e.timeStamp - poked < 2500 ? pokes + 1 : 1; poked = e.timeStamp;
+      if (pokes > 4) return dress();
+    }
     if (who >= 0) { speak(who, LINES[who][said[who]++ % LINES[who].length]); water.hop?.(who); }
   });
   $('.say .btn').addEventListener('click', () => { water.hop?.(0); setTimeout(() => water.hop?.(1), 90); });
@@ -98,12 +123,38 @@ const water = window.water;
   function size() {
     const k = Math.min(devicePixelRatio || 1, 2), b = canvas.getBoundingClientRect(); w = b.width; h = b.height; canvas.width = Math.round(w * k); canvas.height = Math.round(h * k); pen.setTransform(k, 0, 0, k, 0, 0);
     // How long they worked doesn't move, so each column's is worked out once.
+    if (furry()) { columns = Array.from({ length: Math.round(w / 3) }, (_, c, all = Math.round(w / 3) - 1) => { const day = (c / all * 1.1 - .05) * 28; return [day, 1, ...at(day - .5, .62)]; }); return draw(last); }
     const across = Math.round(clamp(w / 28 / 11, 2, 4)) * 28;
     columns = Array.from({ length: across }, (_, c) => { const day = c / across * 28, ends = ease(clamp((29.4 - day) / 5)); return [day, ends, ...at(day - .5, w < 700 ? 1.5 : .95).map(m => m * ends)]; });
     draw(last);
   }
+  const furry = () => 'furry' in document.documentElement.dataset;
+  // Furry mode: the month as smooth hills. What you did stands on the line, orange with your agent, and what it did alone
+  // hangs below. They stay still; the light and the soft shapes behind them follow the day you point at.
+  function hills() {
+    const up = Math.max(...columns.map(c => c[2])), down = Math.max(...columns.map(c => c[3] - c[4])), unit = (h - 56) / (up + down), line = 28 + up * unit, lean = glow / 13.5 - 1, night = dark.matches;
+    const shape = (of, way, dx = 0, dy = 0) => { const p = new Path2D(); p.moveTo(-60, line + dy); columns.forEach((c, i) => p.lineTo((i / (columns.length - 1) * 1.1 - .05) * w + dx, line + dy + way * of(c) * unit)); p.lineTo(w + 60, line + dy); p.closePath(); return p; };
+    const fade = (from, to, ...all) => { const g = pen.createLinearGradient(0, from, 0, to); all.forEach((c, i) => g.addColorStop(i / (all.length - 1), c)); return g; };
+    const mine = [c => c[2], -1], its = [c => c[3] - c[4], 1], top = line - up * unit, low = line + down * unit, k = canvas.width / w;
+    const lay = (p, paint, shadow, drop) => { pen.save(); pen.shadowColor = shadow; pen.shadowBlur = 20 * k; pen.shadowOffsetX = lean * -9 * k; pen.shadowOffsetY = drop * k; pen.fillStyle = paint; pen.fill(p); pen.restore(); };
+    const dotted = (p, colour, from, to) => {
+      const g = 7, all = new Path2D(); pen.save(); pen.clip(p); pen.fillStyle = colour;
+      for (let r = Math.floor(Math.min(from, to) / 6.1); r * 6.1 < Math.max(from, to); r++) { const y = (r + .5) * 6.1, s = clamp((y - from) / (to - from)) ** 1.3 * 2.5; if (s > .4) for (let x = r % 2 ? g : g / 2; x < w; x += g) { all.moveTo(x + s, y); all.arc(x, y, s, 0, 7); } }
+      pen.fill(all); pen.restore();
+    };
+    pen.clearRect(0, 0, w, h);
+    pen.save(); pen.filter = `blur(${7 * k}px)`; pen.globalAlpha = night ? .16 : .24; pen.fillStyle = '#ff7db4'; pen.fill(shape(...mine, 16 - lean * 26, -14)); pen.fillStyle = '#ffd93d'; pen.fill(shape(...its, 12 - lean * 18, 12)); pen.restore();
+    const a = shape(...its), b = shape(...mine), c = shape(c => c[4], -1);
+    lay(a, fade(line, low, '#ffd93d', '#ffe267'), night ? '#0006' : '#b9860038', 8); dotted(a, '#f2b705', low - (low - line) * .25, line);
+    lay(b, fade(top, line, '#ff94c1', '#ff7db4', '#ff7db4'), night ? '#0006' : '#c93f7d3d', 4); dotted(b, '#e8559a', top + (line - top) * .3, line);
+    pen.save(); pen.clip(b); lay(c, fade(top, line, '#ff8a52', '#ff6a2b'), '#8f1f4a66', -3); dotted(c, '#e2501a', top + (line - top) * .35, line); pen.restore();
+    const ink = night ? '#f3faf5' : '#0f2a22', x = (glow + .5) / 28 * w, [, , you, agent, both] = columns[Math.round((x / w + .05) / 1.1 * (columns.length - 1))], y = line - you * unit;
+    pen.strokeStyle = ink; pen.lineWidth = 2; pen.beginPath(); pen.moveTo(x, y); pen.lineTo(x, line + (agent - both) * unit); pen.stroke();
+    pen.lineWidth = 3; pen.fillStyle = night ? '#0c1f19' : '#fff9ec'; pen.beginPath(); pen.arc(x, y, 6, 0, 7); pen.fill(); pen.stroke();
+  }
   function draw(now) {
     if (!w) return;
+    if (furry()) return hills();
     const t = calm ? 2 : now / 1000, g = w / columns.length, scale = h * (w < 700 ? .78 : .92) / 345, paints = [[], [], [], []];
     for (let c = 0; c < columns.length; c++) {
       const [day, ends, you, agent, both] = columns[c], all = (you + agent - both) * scale;
@@ -134,8 +185,8 @@ const water = window.water;
     const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 7, PageDown: -7, Home: -28, End: 28 }[e.key];
     if (step) { e.preventDefault(); choose(clamp(picked + step, 0, 27)); }
   });
-  choose(18); size(); new ResizeObserver(size).observe(canvas); dark.addEventListener('change', () => draw(last));
-  function frame(now) { raf = onscreen ? requestAnimationFrame(frame) : 0; if (now - last < 30) return; glow = mix(glow, picked, .22); last = now; draw(now); }
+  choose(18); size(); new ResizeObserver(size).observe(canvas); new MutationObserver(size).observe(document.documentElement, { attributeFilter: ['data-furry'] }); dark.addEventListener('change', () => draw(last));
+  function frame(now) { raf = onscreen ? requestAnimationFrame(frame) : 0; if (now - last < 30 || (furry() && Math.abs(glow - picked) < .004)) return; glow = mix(glow, picked, .22); last = now; draw(now); }
   if (!calm) new IntersectionObserver(([e]) => { onscreen = e.isIntersecting; if (onscreen && !raf) raf = requestAnimationFrame(frame); }).observe(wake);
 }
 

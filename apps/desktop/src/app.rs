@@ -3,6 +3,7 @@
 
 use crate::core::Core;
 use crate::draw::{self, Stream, Thick, Who};
+use crate::hills;
 use crate::kit::{self, Tone};
 use crate::recorder::{HOUR, Kind, Period, Piece, Session, agent_name};
 use crate::theme::{FONT, Theme, theme};
@@ -592,7 +593,7 @@ impl Shell {
                     .child(
                         canvas(
                             |_, _, _| (),
-                            move |b, _, window, _| draw::stream(window, b, &stream, 1.),
+                            move |b, _, window, _| hills::stream(window, b, &stream, None, t, 1.),
                         )
                         .w_full()
                         .h(px(Thick::SHEET.height())),
@@ -782,7 +783,7 @@ pub fn asleep(pieces: &[Piece], now: i64) -> bool {
 }
 
 /// The two of them, floating where the streams have got to.
-pub fn pals(part: f32, thick: Thick, side: f32, asleep: bool) -> Div {
+pub fn pals(part: f32, thick: Thick, side: f32, asleep: bool, furry: bool) -> Div {
     let place = |left: f32, middle: f32| {
         div()
             .absolute()
@@ -797,11 +798,12 @@ pub fn pals(part: f32, thick: Thick, side: f32, asleep: bool) -> Div {
         .absolute()
         .top_0()
         .left(relative(part))
-        .child(
-            place(side * -0.14, first)
-                .child(draw::pal(if asleep { "you-asleep" } else { "you" }, side)),
-        )
-        .child(place(side * 0.72, second).child(draw::pal("agent", side)))
+        .child(place(side * -0.14, first).child(draw::pal(
+            if asleep { "you-asleep" } else { "you" },
+            furry,
+            side,
+        )))
+        .child(place(side * 0.72, second).child(draw::pal("agent", furry, side)))
 }
 
 /// The three kinds of time side by side.

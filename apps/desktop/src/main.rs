@@ -10,6 +10,7 @@ mod core;
 mod days;
 mod diary;
 mod draw;
+mod hills;
 mod instance;
 mod kit;
 mod pages;
@@ -80,6 +81,9 @@ bundled!(
     "pals/you.png",
     "pals/you-asleep.png",
     "pals/agent.png",
+    "pals/furry/you.png",
+    "pals/furry/you-asleep.png",
+    "pals/furry/agent.png",
     "icons/close.svg",
     "icons/computer.svg",
     "icons/down.svg",

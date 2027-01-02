@@ -82,7 +82,7 @@ fn pair(awake: bool, t: Theme) -> Div {
         .child(flowing("pair".to_owned(), move |window, b, grown| {
             draw::stream(window, b, &stream, grown)
         }))
-        .child(pals(0.56, THICK, 76., !awake))
+        .child(pals(0.56, THICK, 76., !awake, t.furry))
 }
 
 /// A one-time code looks like letters and digits, perhaps in groups. Anything else on the clipboard isn't sent.
@@ -529,9 +529,18 @@ impl Shell {
                         .font_weight(kit::semibold())
                         .child(name),
                 )
-                .on_click(move |_, _: &mut Window, cx| theme::choose(look, cx))
+                .on_click(move |_, _: &mut Window, cx| theme::choose(look, t.furry, cx))
         });
-        div().flex().gap(px(14.)).children(cards)
+        let flip = kit::switch("furry", "Furry mode", t.furry, t)
+            .on_click(move |_, _: &mut Window, cx| theme::choose(chosen, !t.furry, cx))
+            .into_any_element();
+        div()
+            .child(div().flex().gap(px(14.)).children(cards))
+            .child(
+                div()
+                    .mt(px(20.))
+                    .child(line(true, None, "Furry mode", "", Some(flip), t)),
+            )
     }
 }
 

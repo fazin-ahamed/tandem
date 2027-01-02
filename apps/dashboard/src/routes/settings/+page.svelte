@@ -3,6 +3,8 @@
 <script lang="ts">
   import Avatar from '#lib/components/Avatar.svelte';
   import LookPicker from '#lib/components/LookPicker.svelte';
+  import Pal from '#lib/components/Pal.svelte';
+  import { furry } from '#lib/furry.svelte.ts';
   import DevicesSettings from '#lib/components/DevicesSettings.svelte';
   import SharedLearning from '#lib/components/SharedLearning.svelte';
   import { goto } from '$app/navigation';
@@ -253,7 +255,13 @@
       <h2 id="look-title">Look</h2>
       <p>Kept in this browser.</p>
     </div>
-    <div><LookPicker /></div>
+    <div>
+      <LookPicker />
+      <div class="furry">
+        <Pal who="you" /><Pal who="agent" />
+        <Switch checked={furry.on} label="Furry mode" onchange={(on) => (furry.on = on)} />
+      </div>
+    </div>
   </section>
 
   {#if member.data}

@@ -10,11 +10,11 @@ use gpui::{
 };
 use std::ops::Range;
 
-fn area(x: Pixels, y: Pixels, w: Pixels, h: Pixels) -> Bounds<Pixels> {
+pub fn area(x: Pixels, y: Pixels, w: Pixels, h: Pixels) -> Bounds<Pixels> {
     Bounds::new(point(x, y), size(w.max(px(0.)), h.max(px(0.))))
 }
 
-fn fill(window: &mut Window, bounds: Bounds<Pixels>, radius: Pixels, color: Hsla) {
+pub fn fill(window: &mut Window, bounds: Bounds<Pixels>, radius: Pixels, color: Hsla) {
     let style = BorderStyle::default();
     window.paint_quad(quad(
         bounds,
@@ -27,7 +27,7 @@ fn fill(window: &mut Window, bounds: Bounds<Pixels>, radius: Pixels, color: Hsla
 }
 
 /// A dot that starts and ends on whole pixels of the screen, so every one in a row comes out alike.
-fn dot(window: &mut Window, x: f32, y: f32, radius: f32, color: Hsla) {
+pub fn dot(window: &mut Window, x: f32, y: f32, radius: f32, color: Hsla) {
     let scale = window.scale_factor();
     let whole = |n: f32| (n * scale).round() / scale;
     let side = whole(radius * 2.).max(1. / scale);
@@ -44,7 +44,7 @@ fn within(window: &mut Window, bounds: Bounds<Pixels>, paint: impl FnOnce(&mut W
     window.with_content_mask(Some(ContentMask { bounds }), paint);
 }
 
-fn ink(hex: u32, alpha: f32) -> Hsla {
+pub fn ink(hex: u32, alpha: f32) -> Hsla {
     Hsla::from(rgb(hex)).opacity(alpha)
 }
 
@@ -104,8 +104,9 @@ pub fn mark(height: f32, who: Who, apart: f32, line: Hsla) -> Canvas<()> {
 }
 
 /// One of the two characters, pictured from the landing page's own.
-pub fn pal(name: &'static str, side: f32) -> Img {
-    img(SharedString::from(format!("pals/{name}.png")))
+pub fn pal(name: &'static str, furry: bool, side: f32) -> Img {
+    let set = if furry { "furry/" } else { "" };
+    img(SharedString::from(format!("pals/{set}{name}.png")))
         .size(px(side))
         .flex_none()
 }

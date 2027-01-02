@@ -112,7 +112,7 @@ a:hover { text-decoration-color: currentColor; }
 /* The ribbon: you on top, your agent below, orange where the two overlap. A canvas draws it as dots over the pieces,
    which are clear and only answer the pointer, so what lights up under it never covers a dot. */
 .rib, .fn-plot, .day-water { isolation: isolate; }
-.water { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; color: var(--ink); pointer-events: none; }
+.water, .bands { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; color: var(--ink); pointer-events: none; }
 .rib { position: relative; height: calc(var(--t) * 2 - var(--ov) + var(--top) * 2); }
 .rib > .water { -webkit-mask: linear-gradient(#0000, #000 26%, #000 74%, #0000); mask: linear-gradient(#0000, #000 26%, #000 74%, #0000); }
 .rib-plot { position: absolute; inset: 0 7.5rem 0 0; }
@@ -129,7 +129,16 @@ a:hover { text-decoration-color: currentColor; }
 .rib-pals .pal { position: absolute; width: 4.3rem; }
 .rib-pals .pal--you { left: -.6rem; top: calc(var(--top) + var(--t) / 2 - 2.35rem); }
 .rib-pals .pal--agent { left: 3.1rem; bottom: calc(var(--top) + var(--t) / 2 - 2.35rem); }
+/* Furry mode: hills over the whole width, yours above the line and the agent's own below it. */
+.rib--hills { height: 11rem; }
+.rib--hills .rib-plot { right: 0; }
+.rib--hills .lane { height: 50%; }
+.rib--hills .lane--you { top: 0; }
+.rib--hills .lane--agent { bottom: 0; }
+.rib--hills .run { border-radius: 0; }
 .hours { position: relative; height: 1.4rem; margin-block-start: .5rem; color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
+/* The hours end where the stream does, not under the room kept for the two of them. */
+.rib:not(.rib--hills) + .hours { margin-inline-end: 7.5rem; }
 .hours span { position: absolute; translate: -50% 0; white-space: nowrap; }
 .hours span:first-child { translate: 0 0; }
 .hours span:last-child:not(:first-child).is-end { translate: -100% 0; }
@@ -304,8 +313,10 @@ h2 + .rule { margin-block-start: .3rem; }
 .fortnight .card-head { margin-block-end: 1.1rem; }
 .fn-plot { position: relative; margin-inline: calc(var(--spill) * -1); --spill: .5rem; }
 .fn-plot > .water { inset: 0 0 auto; height: 13.5rem; }
+.fn-plot > .bands { inset: 0 0 auto; height: 16.5rem; -webkit-mask: linear-gradient(90deg, #0000, #000 1.75rem calc(100% - 1.75rem), #0000); mask: linear-gradient(90deg, #0000, #000 1.75rem calc(100% - 1.75rem), #0000); }
 .fn-cols { position: relative; display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); }
 .fn-col { display: grid; align-items: end; justify-items: center; min-width: 0; height: 15.5rem; padding-block-end: .3rem; border-radius: 16px; transition: background-color 150ms; }
+.bands + .fn-cols .fn-col { height: 18.5rem; }
 .fn-col[aria-pressed='true'] { background: color-mix(in srgb, var(--ink) 8%, #0000); }
 .fn-label { color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fn-col.is-lit .fn-label { color: var(--ink); font-weight: 600; }
@@ -555,6 +566,9 @@ input[type='search']::-webkit-search-cancel-button { appearance: none; width: .8
 .look:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
 .look input { position: absolute; opacity: 0; }
 .look svg { width: 100%; height: auto; border-radius: 9px; }
+.furry { display: flex; align-items: center; gap: .3rem; margin-block-start: 1.1rem; }
+.furry .pal { flex: none; width: 3.4rem; }
+.furry .switch-row { flex: 1; margin-inline-start: .7rem; }
 .look span { display: block; padding: .6rem .5rem .75rem; font-weight: 600; }
 /* Settings: what it's about on one side, the controls on the other, a line between subjects. */
 .settings { max-width: 68rem; }
@@ -642,6 +656,10 @@ input[type='search']::-webkit-search-cancel-button { appearance: none; width: .8
 .pair-art .pal { position: absolute; width: 27%; }
 .pair-art .pal--you { left: 30%; top: 17%; }
 .pair-art .pal--agent { left: 65%; top: 33%; }
+/* Furry mode, waist deep: the water hides the rest of them. */
+[data-furry] .pair-art .pal { width: 36%; -webkit-mask: linear-gradient(#000 74%, #0000 74.5%); mask: linear-gradient(#000 74%, #0000 74.5%); }
+[data-furry] .pair-art .pal--you { left: 24%; top: 2%; }
+[data-furry] .pair-art .pal--agent { left: 60%; top: 18%; }
 .gate { position: relative; z-index: 0; min-height: 100vh; }
 #water { position: absolute; z-index: -1; left: 0; top: 0; width: 100%; height: 100vh; pointer-events: none; }
 .slot { display: block; aspect-ratio: 1; pointer-events: none; }
@@ -807,13 +825,18 @@ ol.route li[data-state='now'] .route-dot { background: var(--ink); color: var(--
   .day-pick { width: 100%; }
   .day-pick button { flex: 1; min-width: 0; min-height: 38px; padding-inline: 0; font-size: .84rem; }
   .rib-plot { right: 5.4rem; }
+  .rib:not(.rib--hills) + .hours { margin-inline-end: 5.4rem; }
   .rib-pals .pal { width: 3.1rem; }
   .rib-pals .pal--you { left: -.4rem; top: calc(var(--top) + var(--t) / 2 - 1.7rem); }
   .rib-pals .pal--agent { left: 2.25rem; bottom: calc(var(--top) + var(--t) / 2 - 1.7rem); }
   .invite { padding: 1.15rem 1.1rem; }
   .invite .actions { justify-content: flex-start; }
+  .rib--hills { height: 8.5rem; }
+  .rib--hills .rib-plot { right: 0; }
   .fn-plot > .water { height: 10.5rem; }
+  .fn-plot > .bands { height: 12.5rem; }
   .fn-col { height: 12.5rem; }
+  .bands + .fn-cols .fn-col { height: 14.5rem; }
   .fn-tip { justify-content: flex-start; gap: .2rem .9rem; font-size: .84rem; }
   .fn-cols { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .fn-col.is-earlier { display: none; }

@@ -26,6 +26,8 @@ pub enum Look {
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub dark: bool,
+    /// The two characters as a red panda and a square with arms and legs, and time as hills.
+    pub furry: bool,
     pub page: Hsla,
     pub panel: Hsla,
     pub ink: Hsla,
@@ -54,6 +56,7 @@ impl Theme {
     pub fn light() -> Theme {
         Theme {
             dark: false,
+            furry: false,
             page: c(0xfff9ec),
             panel: c(0xffffff),
             ink: c(INK),
@@ -73,6 +76,7 @@ impl Theme {
     pub fn dark() -> Theme {
         Theme {
             dark: true,
+            furry: false,
             page: c(0x0c1f19),
             panel: c(0x132b23),
             ink: c(0xf3faf5),
@@ -99,15 +103,23 @@ impl Global for Chosen {}
 
 /// Reads the saved choice. Call once at start.
 pub fn init(cx: &mut App) {
-    let look = match file().and_then(|f| std::fs::read_to_string(f).ok()) {
-        Some(s) if s.trim() == "light" => Look::Light,
-        Some(s) if s.trim() == "dark" => Look::Dark,
-        _ => Look::Computer,
-    };
-    apply(look, cx);
+    let saved = file().and_then(|f| std::fs::read_to_string(f).ok());
+    let (look, furry) = read(saved.as_deref().unwrap_or_default());
+    apply(look, furry, cx);
 }
 
-fn apply(look: Look, cx: &mut App) {
+/// What the file says: the look, and "furry" after it in furry mode.
+fn read(saved: &str) -> (Look, bool) {
+    let mut words = saved.split_whitespace();
+    let look = match words.next() {
+        Some("light") => Look::Light,
+        Some("dark") => Look::Dark,
+        _ => Look::Computer,
+    };
+    (look, words.next() == Some("furry"))
+}
+
+fn apply(look: Look, furry: bool, cx: &mut App) {
     let forced = match look {
         Look::Computer => None,
         Look::Light => Some(WindowAppearance::Light),
@@ -115,10 +127,11 @@ fn apply(look: Look, cx: &mut App) {
     };
     cx.set_window_appearance(forced);
     let appearance = forced.unwrap_or_else(|| cx.window_appearance());
-    let theme = match appearance {
+    let mut theme = match appearance {
         WindowAppearance::Dark | WindowAppearance::VibrantDark => Theme::dark(),
         _ => Theme::light(),
     };
+    theme.furry = furry;
     cx.set_global(Chosen { look, theme });
     cx.refresh_windows();
 }
@@ -126,13 +139,13 @@ fn apply(look: Look, cx: &mut App) {
 /// The computer switched between light and dark.
 pub fn follow(cx: &mut App) {
     if look(cx) == Look::Computer {
-        apply(Look::Computer, cx);
+        apply(Look::Computer, theme(cx).furry, cx);
     }
 }
 
-/// Changes the look and remembers it. Not being able to save only means asking again next time.
-pub fn choose(look: Look, cx: &mut App) {
-    apply(look, cx);
+/// Changes the look or furry mode, and remembers both. Not being able to save only means asking again next time.
+pub fn choose(look: Look, furry: bool, cx: &mut App) {
+    apply(look, furry, cx);
     let Some(file) = file() else { return };
     let word = match look {
         Look::Computer => "computer",
@@ -142,7 +155,7 @@ pub fn choose(look: Look, cx: &mut App) {
     if let Some(folder) = file.parent() {
         let _ = std::fs::create_dir_all(folder);
     }
-    let _ = std::fs::write(file, word);
+    let _ = std::fs::write(file, format!("{word}{}", if furry { " furry" } else { "" }));
 }
 
 pub fn look(cx: &App) -> Look {
@@ -175,4 +188,17 @@ pub fn folder() -> Option<PathBuf> {
 
 fn file() -> Option<PathBuf> {
     Some(folder()?.join("look"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Look, read};
+
+    #[test]
+    fn the_saved_look_may_be_furry() {
+        assert_eq!(read(""), (Look::Computer, false));
+        assert_eq!(read("dark\n"), (Look::Dark, false));
+        assert_eq!(read("light furry"), (Look::Light, true));
+        assert_eq!(read("computer furry"), (Look::Computer, true));
+    }
 }
