@@ -268,6 +268,12 @@ enum Do {
     /// Called by that hook after each command, which it reads on standard input.
     #[command(hide = true)]
     Ran { exit: i64 },
+    /// Install the newest signed release now.
+    Update {
+        /// Only say whether there is one.
+        #[arg(long)]
+        check: bool,
+    },
     /// Allow signed desktop updates from Tandem while paired.
     AutoUpdate {
         #[arg(value_enum)]
@@ -1112,6 +1118,10 @@ fn run(cli: Cli) -> Result<bool> {
             if waiting > 0 {
                 println!("{waiting} are still waiting. `tandem status` says why.");
             }
+        }
+        Do::Update { check } => {
+            let said = runtime()?.block_on(update::now(&open()?, &context(), check))?;
+            println!("{said}");
         }
         Do::AutoUpdate { setting } => {
             let store = open()?;

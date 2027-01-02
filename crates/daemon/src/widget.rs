@@ -98,6 +98,7 @@ pub fn state(store: &Store, now: i64) -> Result<Value> {
         "v": 1,
         "now_ms": now,
         "version": crate::release_version(),
+        "update": crate::update::found(store)?,
         "computer": computer_name(),
         "paired": server.is_some(),
         "dashboard": server.unwrap_or_else(|| crate::upload::default_server()),

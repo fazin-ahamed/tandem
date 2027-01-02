@@ -44,6 +44,12 @@ pub fn enabled(store: &Store) -> Result<bool> {
     ))
 }
 
+/// Whether to look for a new release once a day. With updates off on hosted Tandem it is only announced, and a
+/// self-hosted pairing that never turned them on doesn't ask anyone.
+fn looks(store: &Store) -> Result<bool> {
+    Ok(enabled(store)? || policy(store.meta("server")?.as_deref(), None))
+}
+
 pub fn status(store: &Store) -> Result<()> {
     let state = if !release_version().starts_with('v') || archive().is_none() {
         "unavailable in this build"
@@ -52,7 +58,7 @@ pub fn status(store: &Store) -> Result<()> {
     } else if enabled(store)? {
         "on, checked daily (tandem auto-update off to disable)"
     } else {
-        "off (tandem auto-update on to enable)"
+        "off, you are told about new ones (tandem auto-update on to install them by themselves)"
     };
     println!("  updates    {state}");
     Ok(())
@@ -164,8 +170,12 @@ fn stage(ctx: &setup::Context, bytes: &[u8], sum: &str, tag: &str) -> Result<tem
 // image renamed first. Keep the previous pair for recovery until the next update.
 fn replace(from: &Path, to: &Path) -> Result<()> {
     let old = to.with_extension("previous");
-    if old.exists() {
-        fs::remove_file(&old)?;
+    // Windows won't delete a program that is still running, but lets it be moved out of the way.
+    if old.exists() && fs::remove_file(&old).is_err() {
+        fs::rename(
+            &old,
+            old.with_extension(format!("previous-{}", crate::now_ms())),
+        )?;
     }
     #[cfg(unix)]
     fs::hard_link(to, &old)?;
@@ -195,21 +205,75 @@ fn install(ctx: &setup::Context, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn check(app: &App, ctx: &setup::Context, file: &'static str) -> Result<bool> {
+fn client() -> Result<reqwest::Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = reqwest::Client::builder()
+    Ok(reqwest::Client::builder()
         .https_only(true)
         .timeout(Duration::from_secs(180))
-        .build()?;
-    let feed = String::from_utf8(fetch(&client, FEED, 16384).await?)?;
-    let Some((tag, sum)) = candidate(&STANDARD.decode(KEY)?, &feed, file, release_version())?
-    else {
+        .build()?)
+}
+
+/// The announced release, its tag and checksum, when it is newer than this one.
+async fn newer(client: &reqwest::Client, file: &str) -> Result<Option<(String, String)>> {
+    let feed = String::from_utf8(fetch(client, FEED, 16384).await?)?;
+    let found = candidate(&STANDARD.decode(KEY)?, &feed, file, release_version())?;
+    Ok(found.map(|(tag, sum)| (tag.to_owned(), sum.to_owned())))
+}
+
+/// Downloads, checks and unpacks a release next to the installed one.
+async fn download(
+    client: &reqwest::Client,
+    ctx: &setup::Context,
+    file: &str,
+    (tag, sum): (String, String),
+) -> Result<tempfile::TempDir> {
+    let url = format!("https://github.com/fazin-ahamed/tandem/releases/download/{tag}/{file}");
+    let bytes = fetch(client, &url, 128 * 1024 * 1024).await?;
+    let ctx = ctx.clone();
+    tokio::task::spawn_blocking(move || stage(&ctx, &bytes, &sum, &tag)).await?
+}
+
+/// A newer release this computer has heard of and not installed.
+pub fn found(store: &Store) -> Result<Option<String>> {
+    let current = version(release_version()).ok();
+    Ok(store
+        .meta("update_found")?
+        .filter(|tag| matches!((version(tag), &current), (Ok(new), Some(old)) if new > *old)))
+}
+
+/// What `tandem update` does: looks now, and installs what it finds unless asked only to look.
+pub async fn now(store: &Store, ctx: &setup::Context, only_look: bool) -> Result<String> {
+    let file = archive()
+        .filter(|_| version(release_version()).is_ok() && managed(ctx))
+        .context(
+            "this copy of Tandem was not installed by its installer, so it can't update itself",
+        )?;
+    let client = client()?;
+    let release = newer(&client, file).await?;
+    store.set_meta("update_found", release.as_ref().map(|r| r.0.as_str()))?;
+    let Some(release) = release else {
+        return Ok("You have the latest Tandem.".to_owned());
+    };
+    let name = release.0.trim_start_matches('v').to_owned();
+    if only_look {
+        return Ok(format!("Tandem {name} is available."));
+    }
+    let tag = release.0.clone();
+    let staged = download(&client, ctx, file, release).await?;
+    install(ctx, staged.path())?;
+    // The recorder that is running sees this and hands over to the new one.
+    store.set_meta("update_installed", Some(&tag))?;
+    Ok(format!("Updated to Tandem {name}."))
+}
+
+async fn check(app: &App, ctx: &setup::Context, file: &'static str) -> Result<bool> {
+    let client = client()?;
+    let release = newer(&client, file).await?;
+    lock(&app.store).set_meta("update_found", release.as_ref().map(|r| r.0.as_str()))?;
+    let Some(release) = release.filter(|_| enabled(&lock(&app.store)).unwrap_or(false)) else {
         return Ok(false);
     };
-    let url = format!("https://github.com/fazin-ahamed/tandem/releases/download/{tag}/{file}");
-    let bytes = fetch(&client, &url, 128 * 1024 * 1024).await?;
-    let (copy, sum, tag) = (ctx.clone(), sum.to_owned(), tag.to_owned());
-    let staged = tokio::task::spawn_blocking(move || stage(&copy, &bytes, &sum, &tag)).await??;
+    let staged = download(&client, ctx, file, release).await?;
     // Recheck after download. No network or unpacking while holding the journal.
     let store = lock(&app.store);
     if !enabled(&store)? || !managed(ctx) {
@@ -251,31 +315,36 @@ pub async fn watch(app: &App, ctx: &setup::Context) {
             }
         });
     }
+    let mut tried = None::<tokio::time::Instant>;
     loop {
         let due = {
             let store = lock(&app.store);
-            let last = store
-                .meta("update_checked_ms")
-                .ok()
-                .flatten()
+            let meta = |key| store.meta(key).ok().flatten();
+            let installed = meta("update_installed").and_then(|tag| version(&tag).ok());
+            if installed.is_some_and(|new| version(release_version()).is_ok_and(|old| new > old)) {
+                return;
+            }
+            let last = meta("update_checked_ms")
                 .and_then(|s| s.parse::<i64>().ok())
                 .unwrap_or_default();
-            enabled(&store).unwrap_or(false)
+            looks(&store).unwrap_or(false)
                 && !(0..DAY).contains(&crate::now_ms().saturating_sub(last))
+                && tried.is_none_or(|at| at.elapsed() > Duration::from_secs(3600))
         };
         if due {
+            tried = Some(tokio::time::Instant::now());
             match check(app, ctx, file).await {
-                Ok(updated) => {
-                    let _ = lock(&app.store)
-                        .set_meta("update_checked_ms", Some(&crate::now_ms().to_string()));
-                    if updated {
+                Ok(installed) => {
+                    let now = crate::now_ms().to_string();
+                    let _ = lock(&app.store).set_meta("update_checked_ms", Some(&now));
+                    if installed {
                         return;
                     }
                 }
                 Err(error) => eprintln!("Tandem update deferred: {error}"),
             }
         }
-        tokio::time::sleep(Duration::from_secs(3600)).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
 
@@ -300,6 +369,32 @@ mod tests {
         assert!(!policy(None, Some("on")));
         assert!(!policy(Some("https://tandem.fazin.surf.example"), None));
         assert!(policy(Some("https://self.example"), Some("on")));
+    }
+
+    #[test]
+    fn a_release_is_announced_until_it_is_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(&tmp.path().join("state"), tmp.path()).unwrap();
+        for (tag, said) in [
+            (None, false),
+            (Some("v3.999.0"), true),
+            (Some("v3.0.0-0"), false),
+            (Some("nonsense"), false),
+        ] {
+            store.set_meta("update_found", tag).unwrap();
+            let current = version(release_version()).is_ok();
+            assert_eq!(found(&store).unwrap().is_some(), said && current, "{tag:?}");
+        }
+        for (server, setting, wanted) in [
+            (None, None, false),
+            (Some("https://tandem.fazin.surf"), Some("off"), true),
+            (Some("https://self.example"), None, false),
+            (Some("https://self.example"), Some("on"), true),
+        ] {
+            store.set_meta("server", server).unwrap();
+            store.set_meta("auto_update", setting).unwrap();
+            assert_eq!(looks(&store).unwrap(), wanted, "{server:?} {setting:?}");
+        }
     }
 
     #[test]
