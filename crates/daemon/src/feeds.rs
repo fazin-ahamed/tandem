@@ -92,16 +92,29 @@ impl Run {
             "host-run",
             &format!("{}:{}:{}", self.source, self.id, self.start),
         );
-        if store.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM receipts WHERE id=?1)",
-            [&key],
-            |r| r.get::<_, bool>(0),
-        )? {
+        let kept = |key: &str| {
+            store.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM receipts WHERE id=?1)",
+                [key],
+                |r| r.get::<_, bool>(0),
+            )
+        };
+        if kept(&key)? {
             return Ok(());
         }
-        let Some((project, _)) = store.checkout(&self.folder)? else {
+        let Some((project, checkout)) = store.checkout(&self.folder)? else {
             return Ok(());
         };
+        // Two projects can hold the same thread id and start. The check above still recognizes turns kept before
+        // the project was part of the key.
+        let mut key = key;
+        if self.source == "freebuff-desktop" {
+            let name = json!([self.source, project.id, checkout, self.id, self.start]);
+            key = store.key("host-run-v2", &name.to_string());
+            if kept(&key)? {
+                return Ok(());
+            }
+        }
         if let Some(root) = &self.root
             && store
                 .checkout(root)?
@@ -767,6 +780,24 @@ mod tests {
         assert_eq!(count()?, 6);
         let leaked:bool=store.db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE body LIKE '%canary%' OR json_extract(body,'$.actor')!='agent')",[],|r|r.get(0))?;
         assert!(!leaked);
+        // Two projects can hold the same thread, begun at the same moment.
+        let other = home.join("other");
+        fs::create_dir_all(other.join(".git"))?;
+        store.add_project(&other.canonicalize()?)?;
+        for folder in [&project, &other, &other] {
+            Run {
+                source: "freebuff-desktop",
+                folder: folder.to_str().unwrap().to_owned(),
+                id: "same".to_owned(),
+                start: begin,
+                end: now,
+                status: "completed",
+                provider: None,
+                root: None,
+            }
+            .save(&store, now, begin)?;
+        }
+        assert_eq!(count()?, 10);
         Ok(())
     }
 }

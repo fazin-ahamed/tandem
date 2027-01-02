@@ -6,6 +6,7 @@
 //! target from another, and pass, fail or ran.
 
 use sha2::{Digest, Sha256};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
@@ -30,6 +31,43 @@ pub struct Check {
     /// It ran the whole suite.
     pub broad: bool,
     pub outcome: Outcome,
+    /// Where the command line went with `cd` before the check ran, one step at a time.
+    pub into: Vec<String>,
+}
+
+/// The package this check covers, when that isn't the whole project: the folder it ran in, or the nearest one above
+/// with a manifest. One package passing says nothing about another, so each is a target of its own.
+pub fn package(check: &Check, folder: &Path, root: &Path) -> Option<String> {
+    const MANIFESTS: [&str; 7] = [
+        "package.json",
+        "Cargo.toml",
+        "pyproject.toml",
+        "go.mod",
+        "deno.json",
+        "pom.xml",
+        "pubspec.yaml",
+    ];
+    // These look only below the folder they are started in, whatever package it belongs to.
+    let here = ["go ", "pytest", "unittest"]
+        .iter()
+        .any(|t| check.tool.starts_with(t));
+    let at = check
+        .into
+        .iter()
+        .fold(folder.to_owned(), |at, step| at.join(step));
+    let at = crate::projects::resolve(at.to_str()?)?;
+    let inside = at
+        .ancestors()
+        .take_while(|f| f.starts_with(root) && *f != root);
+    let nearest = |f: &&Path| here || MANIFESTS.iter().any(|m| f.join(m).is_file());
+    let found = inside.into_iter().find(nearest)?;
+    Some(
+        found
+            .strip_prefix(root)
+            .ok()?
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 use Category::{Build, Lint, Test};
@@ -419,6 +457,11 @@ pub fn observed(command: &str, exit_code: Option<i64>) -> Option<Check> {
         id,
         broad,
         outcome,
+        into: segments[..index]
+            .iter()
+            .filter(|(words, _)| words.len() == 2 && words[0] == "cd")
+            .map(|(words, _)| words[1].clone())
+            .collect(),
     })
 }
 

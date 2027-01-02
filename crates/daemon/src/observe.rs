@@ -446,7 +446,7 @@ pub(crate) fn resource(store: &Store, project: &Project, inside: &Path) -> Strin
 fn check(
     store: &Store,
     source: &str,
-    found: checks::Check,
+    mut found: checks::Check,
     cwd: Option<&str>,
     project: &str,
     task: Option<&str>,
@@ -458,6 +458,13 @@ fn check(
         Category::Test => "test.result",
         Category::Build | Category::Lint => "build.result",
     };
+    if let Some(folder) = cwd
+        && let Some(root) = store.root_of(folder)?
+        && let Some(package) = checks::package(&found, Path::new(folder), &root)
+    {
+        found.id = format!("{}\0{package}", found.id);
+        found.broad = false;
+    }
     let mut draft = Draft::new(source, event_type, actor, at);
     draft.project = Some(project);
     draft.task = task;
@@ -1760,7 +1767,7 @@ pub fn shell(
         store,
         source,
         found,
-        None,
+        Some(folder),
         &project.id,
         None,
         None,
@@ -1902,7 +1909,7 @@ pub fn editor(
                     store,
                     editor_source(idle),
                     found,
-                    None,
+                    text(body, "folder"),
                     &project.id,
                     None,
                     None,
@@ -1935,6 +1942,7 @@ pub fn editor(
                     } else {
                         checks::Outcome::Fail
                     },
+                    into: Vec::new(),
                 };
                 check(
                     store,
@@ -4068,6 +4076,51 @@ mod tests {
                 (6 * MINUTE - SECOND, SECOND, None, json!("navigate")),
             ]
         );
+    }
+
+    #[test]
+    fn one_package_passing_does_not_settle_another() {
+        let session = Session::new();
+        let root = session.folder.join("home/app");
+        for package in ["front", "worker"] {
+            std::fs::create_dir_all(root.join(package).join("src")).unwrap();
+            std::fs::write(root.join(package).join("package.json"), "{}").unwrap();
+        }
+        let run = |at: i64, command: &str, folder: &str, exit| {
+            let found = checks::observed(command, Some(exit)).unwrap();
+            let folder = root.join(folder);
+            shell(
+                &session.store,
+                found,
+                folder.to_str().unwrap(),
+                None,
+                START + at * MINUTE,
+            )
+            .unwrap();
+        };
+        run(0, "npm test", "front", 1);
+        run(1, "npm test", "worker", 0);
+        run(2, "cd worker && npm test", "", 0);
+        run(3, "cd front/src && npm test", "", 1);
+        run(4, "npm test", "", 0);
+        run(5, "npm test", "docs", 0);
+        let said: Vec<_> = bodies(&session, "test.result")
+            .iter()
+            .map(|b| {
+                (
+                    b["payload"]["target"].clone(),
+                    b["payload"]["broad"].clone(),
+                )
+            })
+            .collect();
+        let (front, worker, whole) = (&said[0], &said[1], &said[4]);
+        assert_eq!((&front.1, &worker.1), (&json!(false), &json!(false)));
+        assert_ne!(front.0, worker.0);
+        assert_eq!(worker, &said[2]);
+        assert_eq!(front, &said[3]);
+        assert_eq!(whole.1, json!(true));
+        assert_eq!(whole, &said[5], "a folder without a package is the project");
+        assert!(!format!("{said:?}").contains("front"));
     }
 
     #[test]

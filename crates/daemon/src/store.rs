@@ -485,6 +485,19 @@ impl Store {
         Ok(Some((project, self.hash("checkout", path))))
     }
 
+    /// The top of the tracked project, or of the worktree of it, that this folder is in.
+    pub fn root_of(&self, raw: &str) -> rusqlite::Result<Option<PathBuf>> {
+        let Some((project, inside)) = self.locate_inner(raw, false)? else {
+            return Ok(None);
+        };
+        let path = projects::resolve(raw).unwrap_or_default();
+        let depth = inside.components().count();
+        Ok(path
+            .ancestors()
+            .nth(depth)
+            .map_or(Some(project.root), |root| Some(root.to_owned())))
+    }
+
     fn locate_inner(
         &self,
         raw: &str,

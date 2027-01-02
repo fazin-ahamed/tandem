@@ -1824,6 +1824,128 @@ exit 7
     assert!(!format!("{:?}", m.events()).contains("canary"));
 }
 
+/// Sends each message through the program and back, then returns what was recorded.
+#[cfg(unix)]
+fn relayed(name: &str, program: &[&str], messages: impl Fn(&Machine) -> Vec<Value>) -> Vec<Value> {
+    use std::io::{BufRead, BufReader};
+    let m = Machine::new(name);
+    let project = m.project.to_str().unwrap();
+    m.ok(&["add", project]);
+    let mut args = program.to_vec();
+    if name.starts_with("mcp") {
+        args.extend(["--project", project]);
+    }
+    let echo = r#"while IFS= read -r q; do printf '%s\n' "$q"; done"#;
+    args.extend(["--", "/bin/sh", "-c", echo]);
+    let mut child = m
+        .command(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    for mut message in messages(&m) {
+        message["jsonrpc"] = json!("2.0");
+        writeln!(input, "{message}").unwrap();
+        out.read_line(&mut String::new()).unwrap();
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    m.events()
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_calls_without_a_handshake_count_only_once_they_are_complete() {
+    let meta = |version: &str| {
+        json!({"io.modelcontextprotocol/protocolVersion":version,
+            "io.modelcontextprotocol/clientInfo":{"name":"canary"},"io.modelcontextprotocol/clientCapabilities":{}})
+    };
+    let call = |id: i64, meta: Value| json!({"id":id,"method":"tools/call","params":{"name":"canary","_meta":meta}});
+    let events = relayed("mcp-modern", &["mcp"], |_| {
+        vec![
+            call(1, meta("2026-07-28")),
+            json!({"id":1,"result":{"resultType":"complete","content":[]}}),
+            call(2, meta("2026-07-28")),
+            json!({"id":2,"result":{"resultType":"complete","isError":true}}),
+            call(3, meta("2026-07-28")),
+            json!({"id":3,"result":{"resultType":"input_required"}}),
+            call(4, meta("2026-07-28")),
+            json!({"id":4,"error":{"code":-32602}}),
+            call(5, meta("2031-01-01")),
+            json!({"id":5,"result":{"resultType":"complete"}}),
+            call(6, json!({"progressToken":1})),
+            json!({"id":6,"result":{"content":[]}}),
+        ]
+    });
+    let ends: Vec<_> = events
+        .iter()
+        .filter(|e| e["event_type"] == "agent.run.end")
+        .map(|e| e["payload"]["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(ends, ["completed", "failed"]);
+    assert!(!format!("{events:?}").contains("canary"));
+
+    // A peer with a handshake may send `_meta` too, for progress.
+    let events = relayed("mcp-progress", &["mcp"], |_| {
+        vec![
+            json!({"id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}),
+            json!({"id":1,"result":{"protocolVersion":"2025-11-25"}}),
+            call(2, json!({"progressToken":1})),
+            json!({"id":2,"result":{"content":[]}}),
+        ]
+    });
+    assert_eq!(events.len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn reloading_an_acp_session_keeps_the_turn_running_in_it() {
+    for (name, elsewhere) in [("acp-reload", false), ("acp-moved", true)] {
+        let events = relayed(name, &["acp"], |m| {
+            let cwd = if elsewhere { &m.home } else { &m.project };
+            vec![
+                json!({"id":1,"method":"initialize"}),
+                json!({"id":1,"result":{"protocolVersion":1}}),
+                json!({"id":2,"method":"session/new","params":{"cwd":m.project}}),
+                json!({"id":2,"result":{"sessionId":"s"}}),
+                json!({"id":3,"method":"session/prompt","params":{"sessionId":"s"}}),
+                json!({"id":4,"method":"session/load","params":{"sessionId":"s","cwd":cwd}}),
+                json!({"id":4,"result":{}}),
+                json!({"id":3,"result":{"stopReason":"end_turn"}}),
+            ]
+        });
+        assert_eq!(events.len(), if elsewhere { 0 } else { 2 }, "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_junie_turn_ends_where_it_began_however_its_folder_is_written() {
+    let m = Machine::new("junie-paths");
+    m.ok(&["add", m.project.to_str().unwrap()]);
+    let link = m.home.join("link");
+    std::os::unix::fs::symlink(&m.project, &link).unwrap();
+    let inside = m.project.join("src");
+    std::fs::create_dir_all(&inside).unwrap();
+    for from in [&link, &inside] {
+        for (event, path) in [("UserPromptSubmit", from), ("Stop", &m.project)] {
+            m.hook(
+                "junie",
+                json!({"session_id":"one","cwd":m.home,"project_path":path,"hook_event_name":event}),
+            );
+        }
+    }
+    let events = m.events();
+    assert_eq!(events.len(), 4, "{events:?}");
+    for pair in events.as_chunks::<2>().0 {
+        assert_eq!(pair[0]["run_id"], pair[1]["run_id"]);
+        assert_eq!(pair[1]["payload"]["status"], "completed");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn mcp_is_transparent_and_pairs_concurrent_calls_by_id() {

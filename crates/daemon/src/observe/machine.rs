@@ -3,7 +3,7 @@
 //! Do not pass these through prompt, tool, intervention, transcript or usage inference.
 use super::{SILENT_RUN_MS, Store, end_run, from_subagent, open_run, start_run, task_id, text};
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::Path;
 
 pub const SOURCES: &[&str] = &[
@@ -118,11 +118,23 @@ pub fn record(store: &Store, source: &str, body: &Value, now: i64) -> Result<()>
         store.locate(&folder)?
     };
     let epoch = store.meta("review_epoch")?.unwrap_or_default();
-    let task = task_id(
-        store,
-        source,
-        &format!("{epoch}:{}:{folder}:{id}", folder.len()),
-    );
+    let task_of = |name: String| task_id(store, source, &name);
+    let by_path = task_of(format!("{epoch}:{}:{folder}:{id}", folder.len()));
+    let mut task = by_path.clone();
+    // A turn can start under a link or a subfolder and end at the checkout's own path.
+    if source == "junie" {
+        let Some((project, checkout)) = store.checkout(&folder)? else {
+            return Ok(());
+        };
+        task = task_of(json!(["v2", epoch, project.id, checkout, id]).to_string());
+        // One that was open before this version is still known by its path.
+        if matches!(edge, Edge::End(_))
+            && open_run(store, &task)?.is_none()
+            && open_run(store, &by_path)?.is_some()
+        {
+            task = by_path;
+        }
+    }
     let mut open = open_run(store, &task)?;
     if let Some(run) = &mut open {
         if now < run.seen {

@@ -241,3 +241,19 @@ test("DSH observes only top-level turns and omits message content", async () => 
     hook_event_name, cwd: "/p", session_id: "s/1",
   })));
 });
+
+test("DSH delivers a repeated turn once and retries one that failed", async () => {
+  const exits = [1];
+  const h = host("dsh.mjs", exits);
+  h.plugin(h);
+  // The host can hand over a new object for the session it already has.
+  const emit = async type => {
+    exits.push(0);
+    h.handlers["session/event"]({ header: { id: "s", cwd: "/p" } }, {
+      type, data: { turn: 1, reason: { kind: "completed" } },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  for (const type of ["turn/start", "turn/start", "turn/start", "turn/end", "turn/end", "turn/start"]) await emit(type);
+  assert.deepEqual(h.sent.map(row => row.hook_event_name), ["start", "start", "stop"]);
+});

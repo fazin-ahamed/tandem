@@ -29,12 +29,28 @@ struct Fields {
     capabilities: Option<Capabilities>,
     protocol_version: serde_json::Value,
     is_error: Option<bool>,
+    result_type: Option<String>,
+    #[serde(rename = "_meta")]
+    meta: Option<McpMeta>,
     session_id: Option<String>,
     cwd: Option<String>,
     additional_directories: Vec<String>,
     stop_reason: Option<String>,
     update: Option<Update>,
 }
+
+#[derive(Deserialize)]
+struct McpMeta {
+    // Anything else in `_meta` is ignored.
+    #[serde(default, rename = "io.modelcontextprotocol/protocolVersion")]
+    version: Option<String>,
+    #[serde(default, rename = "io.modelcontextprotocol/clientInfo")]
+    info: Option<McpPresence>,
+    #[serde(default, rename = "io.modelcontextprotocol/clientCapabilities")]
+    caps: Option<McpPresence>,
+}
+#[derive(Deserialize)]
+struct McpPresence {}
 
 #[derive(Deserialize)]
 struct Capabilities {
@@ -185,6 +201,27 @@ impl Observer {
                     Request::Init
                 }
                 Some("session/new" | "session/load" | "session/resume") if self.version != 0 => {
+                    // Reloading the view of a session keeps the turn that is still running in it.
+                    if self.version == 1
+                        && matches!(method, Some("session/load" | "session/resume"))
+                        && p.additional_directories.is_empty()
+                        && let (Some(sid), Some(folder)) = (&p.session_id, &p.cwd)
+                        && folder.len() <= 4096
+                        && Path::new(folder).is_absolute()
+                        && self
+                            .pending
+                            .values()
+                            .any(|req| matches!(req, Request::Prompt(k) if k == sid))
+                        && let Some(old) = self.sessions.get(sid)
+                        && old.start.is_some()
+                        && !store.paused()?
+                        && store.meta("review_epoch")? == old.epoch
+                        && store.checkout(folder)?.is_some_and(|(proj, chk)| {
+                            proj.id == old.project && chk == old.checkout
+                        })
+                    {
+                        return Ok(());
+                    }
                     if let Some(sid) = &p.session_id {
                         self.sessions.remove(sid);
                     }
@@ -344,6 +381,9 @@ fn relay(
     }
 }
 
+/// The version without a handshake that has been checked against real peers.
+const MCP_MODERN: &str = "2026-07-28";
+
 // MCP has no general chat-turn event. Measure only completed tool and
 // sampling exchanges. Peers may use the same ID at the same time.
 #[derive(Default)]
@@ -351,7 +391,7 @@ struct Mcp {
     handshake: Option<String>,
     initialized: bool,
     sampling: bool,
-    pending: HashMap<(bool, String), Session>,
+    pending: HashMap<(bool, String), (Session, bool)>,
 }
 
 impl Mcp {
@@ -373,6 +413,14 @@ impl Mcp {
         else {
             return Ok(());
         };
+        // Newer peers skip the handshake and name their version on every request. Older ones also
+        // send `_meta`, for progress, so only a version there says which kind this is.
+        let meta = msg.params.meta.as_ref();
+        let named = meta.is_some_and(|m| m.version.is_some());
+        let modern = client
+            && meta.is_some_and(|m| {
+                m.version.as_deref() == Some(MCP_MODERN) && m.info.is_some() && m.caps.is_some()
+            });
         match (client, msg.method.as_deref()) {
             (true, Some("initialize")) => {
                 *self = Self::default();
@@ -388,7 +436,7 @@ impl Mcp {
                     && msg.result.is_some_and(|r| r.protocol_version.is_string());
             }
             (true, Some("tools/call")) | (false, Some("sampling/createMessage"))
-                if self.initialized && (client || self.sampling) =>
+                if modern || (!named && self.initialized && (client || self.sampling)) =>
             {
                 let key = (client, id);
                 anyhow::ensure!(
@@ -400,19 +448,28 @@ impl Mcp {
                 };
                 self.pending.insert(
                     key,
-                    Session {
-                        source: "mcp",
-                        project: project.id,
-                        checkout,
-                        folder: folder.to_owned(),
-                        task: Uuid::new_v4().to_string(),
-                        start: Some(at),
-                        epoch: store.meta("review_epoch")?,
-                    },
+                    (
+                        Session {
+                            source: "mcp",
+                            project: project.id,
+                            checkout,
+                            folder: folder.to_owned(),
+                            task: Uuid::new_v4().to_string(),
+                            start: Some(at),
+                            epoch: store.meta("review_epoch")?,
+                        },
+                        modern,
+                    ),
                 );
             }
             (_, None) => {
-                if let Some(mut session) = self.pending.remove(&(!client, id)) {
+                if let Some((mut session, modern)) = self.pending.remove(&(!client, id)) {
+                    // It may also answer that it needs input or has queued the work. Neither is done.
+                    let complete = |r: &Fields| r.result_type.as_deref() == Some("complete");
+                    if modern && !(msg.error.is_none() && msg.result.as_ref().is_some_and(complete))
+                    {
+                        return Ok(());
+                    }
                     if msg.error.is_some()
                         || msg
                             .result
