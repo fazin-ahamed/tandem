@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The small panel behind the tray icon: today at a glance, pause, and the question about held work.
 
-use crate::app::{asleep, held_question, pals, pause_menu};
+use crate::app::{asleep, held_question, pals, pause_menu, update_offer};
 use crate::core::Core;
 use crate::draw::{self, Stream, Thick};
 use crate::hills;
@@ -289,6 +289,13 @@ impl Render for Panel {
             .child(fit.absolute().size_full())
             .child(self.today(t, cx))
             .child(self.state(t, cx))
+            .children(update_offer(&self.core, t, cx).map(|offer| {
+                offer
+                    .px(px(18.))
+                    .py(px(16.))
+                    .border_t_1()
+                    .border_color(t.line)
+            }))
             .children(notice.map(|said| {
                 div()
                     .px(px(18.))

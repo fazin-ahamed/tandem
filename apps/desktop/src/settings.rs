@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Settings: this computer, the look, and the tools connected on it. All of it happens here, through the recorder.
 
-use crate::app::{Section, Shell, pals, sent};
+use crate::app::{Section, Shell, pals, sent, update_buttons};
 use crate::draw::{self, Stream, Thick};
 use crate::kit::{self, Tone, line};
 use crate::pages::{flowing, header};
@@ -19,6 +19,7 @@ const SECTIONS: [(Section, &str, f32); 2] = [
 ];
 const BETWEEN: f32 = 26.;
 const RECORDING: &str = "Recording";
+pub const SIGNED_IN: &str = "Signed in. Your hours are on their way.";
 
 /// One subject: what it's about on one side, its controls on the other, and a line above to part it from the last.
 fn part(
@@ -55,7 +56,7 @@ fn part(
 }
 
 /// The two of them on their water, awake while the recorder is.
-fn pair(awake: bool, t: Theme) -> Div {
+pub fn pair(awake: bool, t: Theme) -> Div {
     const THICK: Thick = Thick::SHEET;
     let stream = Stream {
         work: vec![vec![
@@ -311,7 +312,7 @@ impl Shell {
                 "Sign in",
                 "Waiting for your browser",
                 "login",
-                Some("Signed in. Your hours are on their way."),
+                Some(SIGNED_IN),
                 Tone::Main,
                 cx,
             );
@@ -352,7 +353,10 @@ impl Shell {
                 (
                     "auto-update",
                     "Update by itself",
-                    "Signed updates, checked once a day.",
+                    match set.auto_update {
+                        true => "Signed updates, checked once a day.",
+                        false => "Tandem asks you first.",
+                    },
                     set.auto_update,
                 ),
                 (
@@ -401,21 +405,50 @@ impl Shell {
             "This app keeps about a month of hours, and your account has the rest. Your handle and public profile are on the website.",
             None,
             t,
-        ));
+        ))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .pb(px(14.))
+                .child(self.look_for_update(t, cx))
+                .child(
+                    kit::button("welcome-again", "Show the welcome again", Tone::Plain, t)
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.welcome = Some(0);
+                            cx.notify();
+                        })),
+                ),
+        );
         content
             .child(part("Look", "", narrow, t, self.looks(t, cx).pb(px(10.))))
             .child(part("About", "", narrow, t, about))
     }
 
-    fn paste_code(&mut self, cx: &mut Context<Self>) {
+    fn look_for_update(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+        const LOOK: &str = "update --check";
+        if self.core.read(cx).update().is_some() {
+            return update_buttons(&self.core, false, t, cx).into_any_element();
+        }
+        let busy = self.core.read(cx).busy(LOOK);
+        let label = if busy {
+            "Checking"
+        } else {
+            "Check for updates"
+        };
+        kit::button("check-update", label, Tone::Plain, t)
+            .when(busy, |b| b.opacity(0.55))
+            .on_click(cx.listener(|shell, _, _, cx| {
+                shell.core.update(cx, |core, cx| core.ask_aloud(LOOK, cx))
+            }))
+            .into_any_element()
+    }
+
+    pub fn paste_code(&mut self, cx: &mut Context<Self>) {
         let copied = cx.read_from_clipboard().and_then(|c| c.text());
         self.core
             .update(cx, |core, cx| match copied.as_deref().and_then(code) {
-                Some(code) => core.ask(
-                    &format!("pair {code}"),
-                    Some("Signed in. Your hours are on their way."),
-                    cx,
-                ),
+                Some(code) => core.ask(&format!("pair {code}"), Some(SIGNED_IN), cx),
                 None => core.say(
                     "There's no code on the clipboard. Copy it first.".to_owned(),
                     cx,
@@ -463,7 +496,7 @@ impl Shell {
         ))
     }
 
-    fn tool(&self, first: bool, tool: Tool, now: i64, t: Theme, cx: &mut Context<Self>) -> Div {
+    pub fn tool(&self, first: bool, tool: Tool, now: i64, t: Theme, cx: &mut Context<Self>) -> Div {
         // "Codex (also in T3 Code)" reads better in two lines.
         let (name, note) = match tool.label.split_once(" (") {
             Some((name, note)) => (name.to_owned(), note.trim_end_matches(')').to_owned()),
@@ -495,7 +528,8 @@ impl Shell {
         line(first, Some(logo), name, under, Some(end), t)
     }
 
-    fn looks(&self, t: Theme, cx: &mut Context<Self>) -> Div {
+    /// The three looks, as small pictures to pick from.
+    pub fn look_cards(&self, t: Theme, cx: &mut Context<Self>) -> Div {
         let chosen = theme::look(cx);
         let (light, dark) = (Theme::light(), Theme::dark());
         let looks = [
@@ -531,11 +565,16 @@ impl Shell {
                 )
                 .on_click(move |_, _: &mut Window, cx| theme::choose(look, t.furry, cx))
         });
+        div().flex().gap(px(14.)).children(cards)
+    }
+
+    fn looks(&self, t: Theme, cx: &mut Context<Self>) -> Div {
+        let chosen = theme::look(cx);
         let flip = kit::switch("furry", "Furry mode", t.furry, t)
             .on_click(move |_, _: &mut Window, cx| theme::choose(chosen, !t.furry, cx))
             .into_any_element();
         div()
-            .child(div().flex().gap(px(14.)).children(cards))
+            .child(self.look_cards(t, cx))
             .child(
                 div()
                     .mt(px(20.))

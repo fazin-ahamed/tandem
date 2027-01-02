@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The main window: the sidebar, the page beside it, and one session in a sheet over the right edge.
 
-use crate::core::Core;
+use crate::core::{Core, UPDATE};
 use crate::draw::{self, Stream, Thick, Who};
 use crate::hills;
 use crate::kit::{self, Tone};
@@ -68,6 +68,9 @@ pub struct Shell {
     pub shown: bool,
     pub pausing: bool,
     pub unpairing: bool,
+    /// The step of the first welcome, while it is shown, and whether that was decided.
+    pub welcome: Option<usize>,
+    pub greeted: bool,
     /// Where the pointer is along today's chart, from 0 to 1.
     pub pointer: Option<f32>,
     pub chart: Rc<Cell<Bounds<Pixels>>>,
@@ -87,6 +90,7 @@ impl Shell {
             {
                 shell.open = Some(grown.clone());
             }
+            shell.greet(cx);
             cx.notify();
         })
         .detach();
@@ -115,6 +119,8 @@ impl Shell {
             shown: false,
             pausing: false,
             unpairing: false,
+            welcome: None,
+            greeted: crate::welcome::done(),
             pointer: None,
             chart: Rc::default(),
             scroll: ScrollHandle::new(),
@@ -227,6 +233,13 @@ impl Shell {
         if held.control || held.alt || held.platform {
             return;
         }
+        if self.welcome.is_some() {
+            return match press.keystroke.key.as_str() {
+                "left" => self.welcome_step(true, cx),
+                "right" => self.welcome_step(false, cx),
+                _ => {}
+            };
+        }
         let dated = matches!(self.page, Page::Home | Page::Sessions);
         match press.keystroke.key.as_str() {
             "escape" if self.pausing => self.pausing = false,
@@ -322,6 +335,10 @@ impl Shell {
                     .children(links),
             )
             .child(div().flex_1())
+            .children(update_offer(&self.core, t, cx).map(|offer| {
+                let card = offer.p(px(14.)).mb(px(16.)).bg(t.panel).rounded(px(16.));
+                kit::enter("update", 0, card)
+            }))
             .child(self.live(t, cx))
             .child(self.sent(t, cx))
     }
@@ -639,6 +656,84 @@ impl Shell {
     }
 }
 
+/// Says there is a newer Tandem, until you take it or put it off.
+pub fn update_offer(core: &Entity<Core>, t: Theme, cx: &App) -> Option<Div> {
+    let update = core.read(cx).offers()?;
+    let under = match core.read(cx).busy(UPDATE) {
+        true => "Tandem opens again by itself.".to_owned(),
+        false => format!("Tandem {}", update.version),
+    };
+    let said = div().child(kit::heading("Update available", 16.)).child(
+        div()
+            .text_size(px(13.5))
+            .line_height(px(19.))
+            .text_color(t.mute)
+            .child(under),
+    );
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(said)
+            .child(update_buttons(core, true, t, cx)),
+    )
+}
+
+/// Takes the update, or puts it off for a day.
+pub fn update_buttons(core: &Entity<Core>, later: bool, t: Theme, cx: &App) -> Div {
+    let busy = core.read(cx).busy(UPDATE);
+    let label = if busy { "Updating" } else { "Update" };
+    let (install, put_off) = (core.clone(), core.clone());
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(6.))
+        .child(
+            kit::button("update-now", label, Tone::Main, t)
+                .flex_grow(1.)
+                .when(busy, |b| b.opacity(0.55))
+                .on_click(move |_, _, cx| install.update(cx, |core, cx| core.install(cx))),
+        )
+        .when(later && !busy, |d| {
+            d.child(
+                kit::button("update-later", "Remind me later", Tone::Plain, t)
+                    .flex_grow(1.)
+                    .on_click(move |_, _, cx| put_off.update(cx, |core, cx| core.remind_later(cx))),
+            )
+        })
+}
+
+/// The middle of a page with nothing on it: the two of them, what's going on, and what you can do about it.
+pub fn blank(
+    awake: bool,
+    title: impl Into<SharedString>,
+    under: impl Into<SharedString>,
+    act: Option<AnyElement>,
+    t: Theme,
+) -> Div {
+    let under = under.into();
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .text_center()
+        .pt(px(64.))
+        .pb(px(40.))
+        .child(crate::settings::pair(awake, t))
+        .child(kit::heading(title, 25.).mt(px(14.)))
+        .when(!under.is_empty(), |d| {
+            d.child(
+                div()
+                    .mt(px(4.))
+                    .max_w(px(440.))
+                    .text_color(t.mute)
+                    .child(under),
+            )
+        })
+        .children(act.map(|act| div().mt(px(20.)).child(act)))
+}
+
 /// Synced 1 min ago, or why not.
 pub fn sent(now: &crate::recorder::Now) -> String {
     match (now.paired, &now.problem, now.sent) {
@@ -864,16 +959,69 @@ pub fn hour_labels(shown: std::ops::Range<i64>, step: i64, color: gpui::Hsla) ->
         }))
 }
 
+impl Shell {
+    fn root(&self, t: Theme, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        chrome::frame(window, t)
+            .id("tandem")
+            .key_context("Tandem")
+            .track_focus(&self.focus)
+            .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
+            .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_key_down(cx.listener(Self::key))
+            .font_family(FONT)
+            .text_size(px(15.5))
+            .line_height(px(22.))
+            .text_color(t.ink)
+            .bg(t.page)
+    }
+
+    /// What went wrong or was done, over the bottom of the page, which begins at `left`.
+    fn notice(&self, left: f32, t: Theme, cx: &App) -> Option<impl IntoElement + use<>> {
+        let said = self.core.read(cx).notice.clone()?;
+        let id = SharedString::from(format!("notice-{said}"));
+        let said = div()
+            .id("notice")
+            .role(Role::Alert)
+            .aria_label(said.clone())
+            .max_w(px(560.))
+            .px(px(16.))
+            .py(px(11.))
+            .rounded(px(12.))
+            .bg(t.ink)
+            .text_color(t.on_ink)
+            .shadow_lg()
+            .child(said);
+        let row = div().flex().justify_center().child(said);
+        Some(deferred(
+            div()
+                .absolute()
+                .bottom(px(22.))
+                .left(px(left))
+                .right_0()
+                .child(kit::enter(id, 0, row)),
+        ))
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let waits = !self.greeted && self.core.read(cx).silent.is_none();
+        if self.welcome.is_some() || waits {
+            let step = self.welcome.map(|step| self.welcoming(step, t, window, cx));
+            return self
+                .root(t, window, cx)
+                .children(step)
+                .children(self.notice(0., t, cx))
+                .children(chrome::edges(window));
+        }
         let page: AnyElement = match self.page {
             Page::Home => self.home(t, window, cx),
             Page::Sessions => self.sessions(t, window, cx),
             Page::Leaderboard => self.leaderboard(t, cx),
             Page::Settings => self.settings(t, window, cx),
         };
-        let notice = self.core.read(cx).notice.clone();
         let body = div()
             .flex()
             .flex_1()
@@ -911,45 +1059,10 @@ impl Render for Shell {
                             ),
                     ),
             );
-        chrome::frame(window, t)
-            .id("tandem")
-            .key_context("Tandem")
-            .track_focus(&self.focus)
-            .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
-            .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
-            .on_key_down(cx.listener(Self::key))
-            .font_family(FONT)
-            .text_size(px(15.5))
-            .line_height(px(22.))
-            .text_color(t.ink)
-            .bg(t.page)
+        self.root(t, window, cx)
             .child(body)
             .child(self.sheet(t, window, cx))
-            .children(notice.map(|said| {
-                let id = SharedString::from(format!("notice-{said}"));
-                let said = div()
-                    .id("notice")
-                    .role(Role::Alert)
-                    .aria_label(said.clone())
-                    .max_w(px(560.))
-                    .px(px(16.))
-                    .py(px(11.))
-                    .rounded(px(12.))
-                    .bg(t.ink)
-                    .text_color(t.on_ink)
-                    .shadow_lg()
-                    .child(said);
-                let row = div().flex().justify_center().child(said);
-                deferred(
-                    div()
-                        .absolute()
-                        .bottom(px(22.))
-                        .left(px(236.))
-                        .right_0()
-                        .child(kit::enter(id, 0, row)),
-                )
-            }))
+            .children(self.notice(236., t, cx))
             .children(chrome::edges(window))
     }
 }

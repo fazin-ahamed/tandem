@@ -20,6 +20,7 @@ mod settings;
 mod theme;
 mod time;
 mod tray;
+mod welcome;
 
 use crate::app::Shell;
 use crate::core::{Core, Event};
@@ -284,6 +285,46 @@ fn kinds(low: bool) -> Vec<WindowKind> {
     }
 }
 
+/// Tells the app that an update put in place to wait for this one to be gone.
+const AGAIN: &str = "--again";
+
+/// Makes way for the app that is installed now.
+fn reopen(program: Option<&std::path::Path>, cx: &mut App) {
+    let Some(program) = program else {
+        return cx.quit();
+    };
+    let mut next = std::process::Command::new(program);
+    next.arg(AGAIN);
+    // Taking this one's place keeps it in the same session. Elsewhere the new one waits for this one's end of the
+    // pipe to close.
+    #[cfg(target_os = "linux")]
+    let failed = Some(std::os::unix::process::CommandExt::exec(&mut next));
+    #[cfg(not(target_os = "linux"))]
+    let failed = match next.stdin(std::process::Stdio::piped()).spawn() {
+        Ok(mut child) => {
+            std::mem::forget(child.stdin.take());
+            cx.quit();
+            None
+        }
+        Err(error) => Some(error),
+    };
+    if let Some(error) = failed {
+        let core = cx.global::<Tandem>().core.clone();
+        let said = format!("Tandem is updated. Quit it and open it again ({error}).");
+        core.update(cx, |core, cx| core.say(said, cx));
+    }
+}
+
+/// Waits for the one before to be gone, when it asked for this one.
+fn wait_for_the_last() {
+    if std::env::args().any(|a| a == AGAIN) {
+        if cfg!(not(target_os = "linux")) {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
 fn begin(start: Start, cx: &mut App) {
     match start {
         Start::Window => open(cx),
@@ -344,6 +385,9 @@ fn shown(core: &Core) -> Shown {
 }
 
 fn main() {
+    // Asked now, because an update puts another file in this one's place.
+    let program = std::env::current_exe().ok();
+    wait_for_the_last();
     let start = Start::from(std::env::args().skip(1));
     let (asked, mut asks) = unbounded();
     let Some(only) = instance::claim(start, asked) else {
@@ -389,7 +433,8 @@ fn main() {
             panel: None,
             opening: false,
         });
-        cx.subscribe(&core, |_, event, cx| match event {
+        cx.subscribe(&core, move |_, event, cx| match event {
+            Event::Updated => reopen(program.as_deref(), cx),
             // The main window asks too, so give one that is just opening a moment to come to the front.
             Event::Asked => cx
                 .spawn(async move |cx| {

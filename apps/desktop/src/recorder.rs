@@ -273,6 +273,8 @@ pub struct Current {
 pub struct Now {
     pub at: i64,
     pub version: String,
+    /// A newer release that isn't installed yet.
+    pub update: Option<String>,
     pub computer: String,
     pub paired: bool,
     pub server: String,
@@ -296,6 +298,7 @@ fn now_of(v: &Value) -> Now {
     Now {
         at: ms(&v["now_ms"]),
         version: text(&v["version"]).unwrap_or_default(),
+        update: text(&v["update"]),
         computer: text(&v["computer"]).unwrap_or_else(|| "This computer".to_owned()),
         paired: v["paired"].as_bool().unwrap_or(false),
         server: text(&v["dashboard"]).unwrap_or_default(),

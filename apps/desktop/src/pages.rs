@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Home and Leaderboard, and what the pages share.
 
-use crate::app::{Page, Shell, View, asleep, held_question, hour_labels, kinds, number, pals};
+use crate::app::{
+    Page, Shell, View, asleep, blank, held_question, hour_labels, kinds, number, pals,
+};
 use crate::days;
 use crate::draw::{self, Stream, Thick, Wake};
 use crate::hills;
@@ -10,8 +12,8 @@ use crate::recorder::{Agent, Clock, Day, HOUR, History, Period, Session, agent_l
 use crate::theme::{INK, PINK, Theme};
 use crate::time::{self, length};
 use gpui::{
-    Animation, AnimationExt, AnyElement, Bounds, Context, Div, Pixels, Role, SharedString, Window,
-    canvas, div, prelude::*, px, relative, rgb,
+    Animation, AnimationExt, AnyElement, Bounds, Context, Div, Pixels, Role, SharedString,
+    SpringAnimation, SpringConfig, Window, canvas, div, prelude::*, px, relative, rgb,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -99,13 +101,18 @@ impl Shell {
     }
 
     pub fn waiting(&self, title: &str, t: Theme, cx: &Context<Self>) -> AnyElement {
-        let said = match &self.core.read(cx).silent {
-            Some(said) => format!("The recorder isn't answering. {said}"),
-            None => "Reading your hours".to_owned(),
+        let page = div().child(header(title.to_owned()));
+        let Some(said) = self.core.read(cx).silent.clone() else {
+            return page
+                .child(empty("Reading your hours", t))
+                .into_any_element();
         };
-        div()
-            .child(header(title.to_owned()))
-            .child(empty(said, t))
+        let core = self.core.clone();
+        let again = kit::button("again", "Try again", Tone::Main, t)
+            .on_click(move |_, _, cx| core.update(cx, |core, cx| core.watch_again(cx)))
+            .into_any_element();
+        let title = "The recorder isn't answering";
+        page.child(blank(false, title, said, Some(again), t))
             .into_any_element()
     }
 
@@ -250,7 +257,22 @@ impl Shell {
                     )
                     .child(kit::enter("home-hero", 0, hero))
                     .children(ponds.map(|p| kit::enter("home-agents", 1, p)))
-                    .child(kit::enter("home-lists", 2, div().child(two))),
+                    .when(!sessions.is_empty(), |d| {
+                        d.child(kit::enter("home-lists", 2, div().child(two)))
+                    })
+                    .when(sessions.is_empty(), |d| {
+                        let said = match self.day {
+                            0 => "It shows up here as you work.",
+                            _ => "A day off.",
+                        };
+                        d.child(
+                            div()
+                                .pt(px(20.))
+                                .text_center()
+                                .child(kit::heading("Nothing recorded", 25.))
+                                .child(div().mt(px(4.)).text_color(t.mute).child(said)),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -698,28 +720,30 @@ impl Shell {
     pub fn leaderboard(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let core = self.core.read(cx);
         let paired = core.now.as_ref().is_none_or(|n| n.paired);
-        let mut card = div();
         if !paired {
-            card =
-                card.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(empty("Sign this computer in to see the leaderboard.", t))
-                        .child(kit::button("sign-in", "Sign in", Tone::Main, t).on_click(
-                            cx.listener(|shell, _, _, cx| {
-                                shell.section = crate::app::Section::Computer;
-                                shell.go(Page::Settings, cx);
-                            }),
-                        )),
-                );
-        } else {
-            card = match core.board(self.period) {
-                None => card.child(empty("Fetching the board", t)),
-                Some(Err(said)) => card.child(empty(said.clone(), t)),
+            let sign = kit::button("sign-in", "Sign in", Tone::Main, t)
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.section = crate::app::Section::Computer;
+                    shell.go(Page::Settings, cx);
+                }))
+                .into_any_element();
+            let title = "Sign in to see the board";
+            return div()
+                .child(header("Leaderboard".to_owned()))
+                .child(blank(true, title, "", Some(sign), t))
+                .into_any_element();
+        }
+        let card = {
+            let card = div();
+            match core.board(self.period) {
+                None => card.children((0..6).map(|i| waiting_row(i, t))),
+                Some(Err(said)) => {
+                    let title = "The board didn't come through";
+                    card.child(blank(false, title, said.clone(), None, t))
+                }
                 Some(Ok(board)) if board.rows.is_empty() => {
-                    card.child(empty("Nobody has counted time yet. A fresh board.", t))
+                    let under = "Nobody has counted time yet.";
+                    card.child(blank(true, "A fresh board", under, None, t))
                 }
                 Some(Ok(board)) => {
                     let top = board
@@ -782,9 +806,9 @@ impl Shell {
                     });
                     card.children(rows)
                 }
-            };
-        }
-        let left_out = matches!(core.board(self.period), Some(Ok(b)) if !b.joined) && paired;
+            }
+        };
+        let left_out = matches!(core.board(self.period), Some(Ok(b)) if !b.joined);
         let shell = cx.weak_entity();
         let periods = kit::segmented(
             "period",
@@ -814,6 +838,28 @@ impl Shell {
             )
             .into_any_element()
     }
+}
+
+/// Where a row of the board will be.
+fn waiting_row(i: usize, t: Theme) -> Div {
+    let pill = |wide: f32, tall: f32| div().w(px(wide)).h(px(tall)).rounded_full().bg(t.card);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .py(px(11.))
+        .child(pill(30., 12.))
+        .child(pill(30., 30.))
+        .child(
+            div()
+                .w(px(150.))
+                .child(pill(64. + (i * 37 % 60) as f32, 12.)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .child(pill(10., 10.).w(relative(0.9 - i as f32 * 0.13))),
+        )
 }
 
 /// The longest of these sessions, with the time the agent worked alone.
@@ -856,8 +902,14 @@ fn pond(a: &Agent, most: i64, t: Theme) -> Div {
     let full = 0.24 + 0.46 * a.ran as f32 / most.max(1) as f32;
     let shared = a.with_you as f32 / a.ran.max(1) as f32;
     let name = agent_name(&a.source);
-    let logo = kit::logo(agent_logo(&a.source, ""), &name, TILE);
-    let id = format!("pond-{}-{}-{}", a.source, a.ran, a.with_you);
+    let logo = agent_logo(&a.source, "");
+    let (long, under) = match a.with_you {
+        0 => (a.ran, "by itself, not counted".to_owned()),
+        _ => (a.with_you, format!("with you, of {}", length(a.ran))),
+    };
+    // Named after the agent alone: the water moves on from where it stood when the time changes, and doesn't start over.
+    let id = SharedString::from(format!("pond-{}", a.source));
+    let rise = SpringAnimation::new(SpringConfig::new(70., 15., 1.));
     kit::card(t)
         .flex_1()
         .min_w_0()
@@ -865,30 +917,38 @@ fn pond(a: &Agent, most: i64, t: Theme) -> Div {
             div()
                 .px(px(20.))
                 .pt(px(18.))
-                .child(div().truncate().font_weight(kit::semibold()).child(name))
-                .child(number(length(a.with_you), 30.).my(px(5.)))
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(kit::semibold())
+                        .child(name.clone()),
+                )
+                .child(number(length(long), 30.).my(px(5.)))
                 .child(
                     div()
                         .truncate()
                         .text_size(px(14.))
                         .text_color(t.mute)
-                        .child(format!("with you, of {}", length(a.ran))),
+                        .child(under),
                 ),
         )
-        .child(
-            div()
-                .relative()
-                .h(px(TALL))
-                .child(flowing(id, move |window, b, grown| {
-                    draw::pond(window, b, full * kit::out(grown), shared, 24.)
-                }))
-                .child(
-                    logo.shadow_md()
+        .child(div().relative().h(px(TALL)).with_spring(
+            id,
+            rise.to(full).from(0.),
+            move |d, full: f32| {
+                let water = canvas(
+                    |_, _, _| (),
+                    move |b, _, window, _| hills::pond(window, b, full, shared, 24., t),
+                );
+                d.child(water.absolute().size_full()).child(
+                    kit::logo(logo, &name, TILE)
+                        .shadow_md()
                         .absolute()
                         .right(px(26.))
                         .bottom(px(TALL * full - TILE * 0.36)),
-                ),
-        )
+                )
+            },
+        ))
 }
 
 fn labelled(name: String, value: String, t: Theme) -> Div {

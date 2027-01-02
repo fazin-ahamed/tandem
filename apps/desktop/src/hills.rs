@@ -57,6 +57,68 @@ pub fn wake(window: &mut Window, b: Bounds<Pixels>, s: &Wake, t: Theme, grown: f
     hills(window, b, &sheet, t, grown);
 }
 
+/// An agent's pond: `full` of its height, orange as far up as `shared`. In furry mode two smooth swells, one behind the
+/// other. `round` is the card's lower corners.
+pub fn pond(window: &mut Window, b: Bounds<Pixels>, full: f32, shared: f32, round: f32, t: Theme) {
+    if !t.furry {
+        return draw::pond(window, b, full, shared, round);
+    }
+    let (wide, tall) = (f32::from(b.size.width), f32::from(b.size.height));
+    let (left, floor) = (f32::from(b.origin.x), f32::from(b.origin.y) + tall);
+    let deep = tall * full.max(0.);
+    let swell = |x: f32, at: f32| (x * 0.021 + at).sin() * 7. + (x * 0.043 + at * 2.).sin() * 2.5;
+    // Never lower than the round corners reach, once it has risen.
+    let ran = |x: f32| (deep + swell(x, 0.6)).max(round + 1.) * (deep / 12.).min(1.);
+    let both = |x: f32| match shared {
+        part if part <= 0. => 0.,
+        part if part >= 0.995 => ran(x),
+        part => (deep * part + swell(x, 3.4) * 0.8).clamp(0., ran(x)),
+    };
+    // How far up the card's corner reaches at this place.
+    let corner = |x: f32| {
+        let aside = (round - x.min(wide - x)).max(0.);
+        round - (round * round - aside * aside).max(0.).sqrt()
+    };
+    let mut layer = |height: &dyn Fn(f32) -> f32, from: u32, to: u32, deeper: u32| {
+        let mut path = PathBuilder::fill();
+        let end = (wide / 3.).ceil() as usize;
+        let at = |i: usize| (i as f32 * 3.).min(wide);
+        path.move_to(point(px(left), px(floor - height(0.).max(corner(0.)))));
+        for x in (1..=end).map(at) {
+            path.line_to(point(px(left + x), px(floor - height(x).max(corner(x)))));
+        }
+        for x in (0..=end).rev().map(at) {
+            path.line_to(point(px(left + x), px(floor - corner(x))));
+        }
+        path.close();
+        let fade = linear_gradient(
+            180.,
+            linear_color_stop(ink(from, 1.), 0.),
+            linear_color_stop(ink(to, 1.), 1.),
+        );
+        if let Ok(path) = path.build() {
+            window.paint_path(path, fade);
+        }
+        const CELL: f32 = 7.;
+        let most = (0..=end).map(|i| height(at(i))).fold(0., f32::max) * 0.72;
+        for row in 0..(most / (CELL * 0.87)) as usize {
+            let up = (row as f32 + 0.5) * CELL * 0.87;
+            let size = (1. - up / most).powf(1.3) * CELL * 0.36;
+            let start = if row % 2 == 1 { CELL } else { CELL / 2. };
+            for i in 0..((wide - start) / CELL).ceil().max(0.) as usize {
+                let x = start + i as f32 * CELL;
+                if size >= 0.4 && up + size < height(x) && up - size > corner(x) {
+                    dot(window, left + x, floor - up, size, ink(deeper, 1.));
+                }
+            }
+        }
+    };
+    layer(&ran, 0xffe267, YELLOW, 0xf2b705);
+    if shared > 0. {
+        layer(&both, 0xff8a52, ORANGE, 0xe2501a);
+    }
+}
+
 /// What stands at one place: you on your own, the two of you, and the agent by itself.
 type Band = [f32; 3];
 
