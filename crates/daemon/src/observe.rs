@@ -905,29 +905,36 @@ fn shell_outcome(
     let input = payload.get("tool_input")?;
     let command = text(input, "command")?;
     let response = &payload["tool_response"];
-    if input["run_in_background"] == true
-        || payload["is_interrupt"] == true
-        || response["interrupted"] == true
-        || response["timed_out"] == true
-        || response["timedOut"] == true
-        || response["backgroundTaskId"].is_string()
-    {
+    if input["run_in_background"] == true || payload["is_interrupt"] == true {
         return None;
     }
-    let output = payload.get("tool_output");
+    let output = &payload["tool_output"];
     let parsed = output
-        .and_then(Value::as_str)
+        .as_str()
         .filter(|s| s.len() <= CHECK_OUTPUT_BYTES)
         .and_then(|s| serde_json::from_str::<Value>(s).ok());
-    let code_of = |v: &Value| {
-        v["exit_code"]
-            .as_i64()
-            .or_else(|| v["exitCode"].as_i64())
-            .or_else(|| v["metadata"]["exit_code"].as_i64())
-    };
-    let structured = code_of(response)
-        .or_else(|| output.and_then(code_of))
-        .or_else(|| parsed.as_ref().and_then(code_of));
+    let output = parsed.as_ref().unwrap_or(output);
+    // Check every source of exit status before trusting any one of them.
+    let mut structured = None;
+    let mut conflicting = false;
+    let mut reported_error = false;
+    for status in [response, &response["metadata"], output, &output["metadata"]] {
+        if status["interrupted"] == true
+            || status["timed_out"] == true
+            || status["timedOut"] == true
+            || status["backgroundTaskId"].is_string()
+        {
+            return None;
+        }
+        reported_error |= status["success"] == false || status["is_error"] == true;
+        for code in [status["exit_code"].as_i64(), status["exitCode"].as_i64()]
+            .into_iter()
+            .flatten()
+        {
+            conflicting |= structured.is_some_and(|previous| previous != code);
+            structured = Some(code);
+        }
+    }
     let code = match phase {
         Phase::ToolFailed if source == "cursor" => return None,
         Phase::ToolFailed => structured.filter(|n| *n != 0).or_else(|| {
@@ -946,6 +953,11 @@ fn shell_outcome(
         _ => return None,
     };
     let mut found = checks::observed(command, code)?;
+    if conflicting {
+        // A printed test summary cannot resolve contradictory native statuses.
+        found.outcome = checks::Outcome::Ran;
+        return Some((found, None));
+    }
     let from_report = found.outcome == checks::Outcome::Ran;
     if found.outcome == checks::Outcome::Ran && found.category == Category::Test {
         let stdout = text(response, "stdout")
@@ -965,11 +977,7 @@ fn shell_outcome(
             );
         }
     }
-    if found.outcome == checks::Outcome::Pass
-        && (phase == Phase::ToolFailed
-            || response["success"] == false
-            || response["is_error"] == true)
-    {
+    if found.outcome == checks::Outcome::Pass && (phase == Phase::ToolFailed || reported_error) {
         found.outcome = checks::Outcome::Ran;
     }
     // A text-only Playwright report is an experimental local observation.
@@ -2114,6 +2122,52 @@ mod tests {
     const MINUTE: i64 = 60 * SECOND;
 
     #[test]
+    fn shell_verdicts_respect_status_across_hook_formats() {
+        use checks::Outcome::*;
+        let result = |response: Value, output: Value| {
+            shell_outcome(
+                "cursor",
+                &json!({
+                    "tool_input": {"command": "vitest run"},
+                    "tool_response": response,
+                    "tool_output": output,
+                }),
+                Phase::ToolOk,
+            )
+            .map(|(check, _)| check.outcome)
+        };
+        for status in [
+            json!({"exitCode": 0, "timedOut": true}),
+            json!({"exit_code": 1, "timed_out": true}),
+            json!({"exitCode": 0, "interrupted": true}),
+            json!({"exitCode": 0, "backgroundTaskId": "pending"}),
+            json!({"metadata": {"exit_code": 0, "timed_out": true}}),
+        ] {
+            assert_eq!(result(Value::Null, json!(status.to_string())), None);
+            assert_eq!(result(Value::Null, status.clone()), None);
+            assert_eq!(result(status, Value::Null), None);
+        }
+        let passed = json!({"exitCode": 0, "stdout": "Test Files 1 passed (1)"});
+        for output in [
+            json!({"exit_code": 1}),
+            json!({"is_error": true}),
+            json!({"success": false}),
+        ] {
+            assert_eq!(result(passed.clone(), json!(output.to_string())), Some(Ran));
+        }
+        assert_eq!(result(passed, json!({"exit_code": 0})), Some(Pass));
+        assert_eq!(result(Value::Null, json!({"exitCode": 1})), Some(Fail));
+        assert_eq!(
+            result(Value::Null, json!({"exitCode": 0, "exit_code": 1})),
+            Some(Ran)
+        );
+        assert_eq!(
+            result(Value::Null, json!({"stdout": "Test Files 1 passed (1)"})),
+            Some(Ran)
+        );
+    }
+
+    #[test]
     fn shell_verdicts_require_an_exit_code_or_an_unambiguous_runner_report() {
         use checks::Outcome::*;
         let result = |cmd: &str, response: Value| {
@@ -3192,6 +3246,17 @@ mod tests {
         // Codex's SessionEnd then has no run left to close.
         session.replay("codex", "session_end", 4 * MINUTE, None);
         assert_eq!(session.kinds("agent.run.end").len(), 1);
+    }
+
+    #[test]
+    fn shell_verdicts_keep_cursor_tool_activity_when_a_check_times_out() {
+        let session = Session::new();
+        session.replay("cursor", "before_submit_prompt", MINUTE, live(0));
+        let mut payload = fixture("cursor", "post_tool_use_shell", &session.folder);
+        payload["tool_output"] = json!(r#"{"exitCode":0,"timedOut":true}"#);
+        hook(&session.store, "cursor", &payload, None, START + 5 * MINUTE).unwrap();
+        assert_eq!(session.kinds("agent.tool.end").len(), 1);
+        assert!(session.kinds("test.result").is_empty());
     }
 
     /// Cursor says nothing before a call runs, but hands over its length, its exit code and its edits.
